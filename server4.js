@@ -220,8 +220,6 @@ const projectionModel = require('./lib/projection');   // 2026-11-21: the launch
 const ModelName = require('./ui/shared/modelname.js'); // model display names (split suffix dropped), shared with the browser and dash-cli
 const modelScan = require('./lib/modelscan');     // GET /api/models: the gguf files under the model roots (split models once, at their total size)
 const webFetch = require('./lib/webfetch');
-const sweepModel = require('./plugins/bench/lib/sweep') /* TRANSITIONAL-BENCH */;
-const codebenchModel = require('./plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */; // quality benchmarks: spawns ~/code/codebench, reads its results (plugin seam)
 // The Models catalog's prebuilt answer and the strength bootstrap it carries: plugins/bench/lib/state.js (2026-11-26).
 // The page's own JS/CSS under /v/<hash>/..., immutable and never stale (lib/assets.js, 2026-10-06).
 const appAssets = require('./lib/assets').createAssets(__dirname);
@@ -243,14 +241,6 @@ let plugins = pluginsModel.createRegistry();     // empty until initServer has r
 const gateModel = require('./lib/gate');          // the tunnel gate's login: a wrong password's answer (remoteAccess.failRedirect), the page's script
 const strataModel = require('./lib/strata'); // Strata engine (Qwen3.8-Flash-Next IQ3_XXS / coder IQ1_M): base configs + GUI-override merge, launched via queue-serve.sh
 const mayaModel = require('./lib/maya');     // 2026-11-21: Project Maya configs (dashboard.config.json mayaInstalls), launched on the Strata engine path
-codebenchModel.broadcast = (payload) => { const data = JSON.stringify({ state: serverState, model: currentModel, isRpc, log: '', error: '', loadStartTime, startedAt: serverStartedAt, finalLoadTime, launchCommand: currentLaunchCommand, launchConfig: currentLaunchConfig, codebench: JSON.parse(payload) }); for (const c of clients) { try { c.write(`event: codebench\ndata: ${data}\n\n`); } catch { /* reaped by the heartbeat */ } } }; // named SSE event (browser onmessage never sees it; lib/sweep.js skips non-`data:` frames) wrapped in the normal state envelope so dash-cli, which reads every data: line as state, is not blanked by it
-// lib/runlabel.js names no card itself: ids are named from each record's machine, this machine's device list, then
-// dashboard.config.json `deviceNames` (set in loadDashboardConfig) for cards that have left the machine. The device
-// list it is given comes from the CACHE only (cachedDetected): naming a recorded run must never spawn a binary --
-// the Models catalog describes every launch command in the request log, most of them of builds long gone.
-codebenchModel.setDeviceResolver((binary) => cachedDetected(binary)); // Live view: name device ids after the card they are on in THIS machine
-const applyRunLabelNames = () => require('./plugins/bench/lib/runlabel') /* TRANSITIONAL-BENCH */.configure({ detected: (binary) => cachedDetected(binary), cardNames: dashboardConfig.deviceNames || null });
-sweepModel.port = PORT; // lib/sweep talks to this server over loopback
 const DASHBOARD_CONFIG_FILE = path.join(__dirname, 'dashboard.config.json');
 let dashboardConfig = { llamaServerBuilds: DEFAULT_LLAMA_SERVER_BUILDS, rpcWorkers: {} };
 // The file as written (2026-11-26): `plugins` and each plugin's own keys are read from it, not from dashboardConfig,
@@ -311,7 +301,6 @@ async function loadDashboardConfig() {
     } catch {
         // missing/invalid config file -- keep the default
     }
-    applyRunLabelNames();
     plugins.call('config.loaded', dashboardFile);
 }
 
@@ -773,6 +762,14 @@ let lanesForMonitorLast = [];
 function broadcastLaneCompletion(row) {
     try { broadcastState(`LANE_COMPLETION:${JSON.stringify(row)}`); } catch { /* a Monitor row is best-effort */ }
 }
+// A plugin's named event on the status stream (ctx.broadcastEvent): `event: <name>`, which the browser's onmessage never
+// sees, wrapped in the normal state envelope so dash-cli, which reads every data: line as state, is not blanked by it
+// (lib/sweep.js skips non-`data:` frames). The bench plugin's `codebench` live updates.
+function broadcastNamedEvent(name, value) {
+    if (!/^[a-z][a-z0-9-]*$/.test(String(name))) return;
+    const data = JSON.stringify({ state: serverState, model: currentModel, isRpc, log: '', error: '', loadStartTime, startedAt: serverStartedAt, finalLoadTime, launchCommand: currentLaunchCommand, launchConfig: currentLaunchConfig, [name]: value });
+    for (const c of clients) { try { c.write(`event: ${name}\ndata: ${data}\n\n`); } catch { /* reaped by the heartbeat */ } }
+}
 // An external server's exact prefill rate, from a plugin's tap (ctx.externalPrefill): the live prefill card.
 function externalPrefill(t) {
     if (externalSource && Number(t.prompt_n) >= 32 && Number(t.prompt_per_second) > 0) {
@@ -942,7 +939,6 @@ function bearerMatches(token) {
 // token is never written to disk, logged, or sent anywhere off-process, so it
 // grants nothing to anyone who couldn't already read this process's memory.
 const INTERNAL_SESSION = crypto.randomBytes(32).toString('hex');
-sweepModel.authToken = INTERNAL_SESSION; // must be after the const: TDZ, not hoisted
 
 // remoteAccess.allowIps: peers trusted without the password, matched on the
 // SOCKET's remote address (never a header -- X-Forwarded-For/CF-Connecting-IP
@@ -4387,6 +4383,12 @@ async function initServer() {
             // the server on the external port the dashboard did not launch (its /slots poll), and its exact prefill rate
             externalServer: () => (externalSource ? { port: externalSource.port, model: externalSource.model, modelPath: externalSource.modelPath, busy: !!externalSource.busy } : null),
             externalPrefill: (timings) => externalPrefill(timings || {}),
+            // a plugin's own named stream event (the page's status stream: `event: <name>`, the state envelope + {<name>: value})
+            broadcastEvent: (name, value) => broadcastNamedEvent(name, value),
+            // the cached --list-devices of a build (never a probe), and dashboard.config.json deviceNames (checked)
+            cachedDevices: (binary) => cachedDetected(binary), deviceNames: () => dashboardConfig.deviceNames || null,
+            // calls back to this server over loopback (port + the internal session a request carries as mc_session)
+            loopback: () => ({ port: PORT, session: INTERNAL_SESSION }),
             // what the dashboard is running: its own server's state, a launch starting, a llama-bench run
             launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending, llamaBench: !!benchRunning }),
         },

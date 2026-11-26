@@ -61,6 +61,23 @@ exports.register = (ctx) => {
         return launchGuard.busyCards(Object.values(q.running || {}), q.runtimes || {}, topology);
     });
 
+    // What the bench modules are told about this dashboard (moved from server4.js, 2026-11-26):
+    //  - lib/codebench.js's live updates go out as the status stream's named `codebench` event, and the Live view names
+    //    device ids after the card they are on in THIS machine (the cached device listings: never a probe)
+    //  - lib/runlabel.js names no card itself: ids are named from each record's machine, this machine's device list,
+    //    then dashboard.config.json `deviceNames` for cards that have left the machine; set again after a config read
+    //  - lib/sweep.js talks to this server over loopback, as the internal session
+    const codebenchModel = require('./lib/codebench');
+    codebenchModel.broadcast = (payload) => ctx.broadcastEvent('codebench', JSON.parse(payload));
+    codebenchModel.setDeviceResolver((binary) => ctx.cachedDevices(binary));
+    const runLabelNames = () => require('./lib/runlabel').configure({ detected: (binary) => ctx.cachedDevices(binary), cardNames: ctx.deviceNames() });
+    runLabelNames();
+    ctx.hook('config.loaded', () => runLabelNames());
+    const sweepModel = require('./lib/sweep');
+    const lb = ctx.loopback();
+    sweepModel.port = lb.port;
+    sweepModel.authToken = lb.session;
+
     // The long-lived objects (the queue, the Models catalog, the strength bootstrap, the Auto queue's timer)
     const state = require('./lib/state');
     state.configure({ topology: () => ctx.topology(), modelRoots: () => ctx.modelRoots() });

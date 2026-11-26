@@ -60,6 +60,8 @@ function withPlugin(rows, fn) {
         lib: (n) => (n === 'db' ? { DB_PATH: dbPath } : core.checkout(n)),
         hook: (n, f) => { hooks[n] = f; }, configKeys() {}, route() {}, timer() {}, tab() {}, cli() {}, tables() {}, onStart() {}, onShutdown() {},
         topology: () => ({ cards: [] }), modelRoots: () => [], parseBody: async () => '', launchState: () => ({ state: 'stopped' }),
+        broadcastEvent() {}, cachedDevices: () => null, deviceNames: () => null, loopback: () => ({ port: 0, session: 'x' }),
+        telemetry: () => null, externalServer: () => null, externalPrefill() {}, lanesChanged() {}, broadcastLaneCompletion() {}, requestSamples: { put() {}, identity: () => null },
     };
     delete require.cache[require.resolve('../index.js')];
     require('../index.js').register(ctx);

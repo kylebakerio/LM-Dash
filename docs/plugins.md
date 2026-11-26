@@ -62,6 +62,9 @@ The core also passes the services a plugin may use on `ctx`, and decides this li
 | `broadcastLaneCompletion(row)` | one finished lane request as a Monitor row |
 | `requestSamples` | the store of every request's telemetry series (lib/reqsamples.js) |
 | `externalServer()`, `externalPrefill(timings)` | the server on the external port the dashboard did not launch (`{port, model, modelPath, busy}` or `null`), and an exact prefill rate for its live card |
+| `broadcastEvent(name, value)` | a named event on the page's status stream (`event: <name>`), carrying the state envelope and `{<name>: value}` |
+| `cachedDevices(binary)`, `deviceNames()` | a build's cached `--list-devices` (never a probe), and the config's names for cards that have left the machine |
+| `loopback()` | `{port, session}`: to call this dashboard's own API from inside it, as the internal session (cookie `mc_session`) |
 
 ## Hooks
 
