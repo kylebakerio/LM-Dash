@@ -320,6 +320,7 @@ test('lib/officialboard: earliest 3 per problem, cap judged at 2 h, plain prompt
 
 test('route: #results/leaderboard is the Leaderboard (old #results/curated links still open it); #results/solve-map is the overview', () => {
     const R = require('../ui/shared/route.js');
+    require('../plugins/bench/ui/routes.js');   // the Results tab's route words (the bench plugin's)
     assert.deepEqual(R.parse('#results/curated'), { tab: 'models', curated: true });
     assert.deepEqual(R.parse('#models/curated'), { tab: 'models', curated: true });
     assert.equal(R.format({ tab: 'models', curated: true }), '#results/leaderboard');

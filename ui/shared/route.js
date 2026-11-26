@@ -15,19 +15,7 @@
 //   #bench/codebench/runs/<battery>                      one battery's task rows
 //   #bench/codebench/live/<battery>                      Live following that battery (the lane switcher)
 //   #bench/codebench/live/<battery>/<task>               Live showing a finished task
-//   #results  #results/<key>[/<tab>]  #results/task/<id>  Results overview, a model's page (speed is the default tab), a task's page
-//   #results/leaderboard                                 the Leaderboard (2026-11-22 as the "curated board"; renamed 11-23):
-//                                                        one row per model, one config each; #results/curated still opens it
-//   #results/solve-map                                   the Results overview (the Solve map), spelled out: the public site's
-//                                                        Results opens on the Leaderboard (11-23), so the overview needs a name
-//   #results/compare/<a>/<b>[/<c>...]                    two Solve map rows head to head (2026-10-11), or more side by side
-//                                                        (2026-10-20); each id is a model's key (its pooled row) or a config
-//                                                        group's key (one config's row), its own "/" encoded
-//   #models...                                           the same pages: the tab was "Models" until 2026-10-22 (Kyle: "the
-//                                                        'models' page should be 'results'"). Old links still open, and the
-//                                                        address bar is rewritten to the #results spelling (sync).
-//                                                        Inside the app the tab is still `models` (route.tab, the #tab-models
-//                                                        and #models-view elements): only what a reader sees was renamed.
+//   #results...                                          the Results tab: the bench plugin's (plugins/bench/ui/routes.js)
 //   #livechat                                            old link (a top-level tab until 2026-09-25): Live with the chat on
 //   #<plugin tab>[/a/b...]                               a plugin's tab (2026-11-26, addTab): { tab, path: ['a', 'b'] }, or what
 //                                                        its own grammar makes of the words
@@ -42,13 +30,10 @@
 (function (root) {
     'use strict';
 
-    const TABS = ['interactive', 'monitor', 'history', 'bench', 'models'];
+    const TABS = ['interactive', 'monitor', 'history', 'bench'];   // and each plugin tab (addTab): the Results tab is the bench plugin's
     // Bench sub-tab id (script.js setBenchSubtab, localStorage 'bench_subtab') -> its word in the URL.
     const SUBS = { hw: 'llama-bench', server: 'sweep', suites: 'suites', codebench: 'codebench' };
     const CB_VIEWS = ['runs', 'board', 'live', 'kickoff', 'queue', 'autoqueue', 'experiments'];
-    const MODEL_VIEWS = ['speed', 'quality', 'history', 'tunings', 'sources'];
-    const RESULTS = '#results';             // the Results tab's spelling in the URL (`models` inside the app)
-    const RESULTS_WORDS = ['results', 'models'];   // what a link may say: the current word, and the old one
 
     const enc = encodeURIComponent;
     const dec = (s) => { try { return decodeURIComponent(s); } catch { return s; } };   // a hand-typed "%" must not throw
@@ -65,6 +50,14 @@
     }
     const grammarFor = (word) => Object.keys(GRAMMARS).find((id) => id === word || (GRAMMARS[id].words || []).includes(word)) || null;
     const plainPath = (seg) => seg.slice(1).filter((x) => x !== '').map(dec);
+    // A prefix in one of a plugin tab's other words, in the tab's own spelling: '#models/x' -> '#results/x'
+    function spelled(prefix) {
+        const m = /^#([^/]*)(.*)$/.exec(prefix);
+        const gid = m && grammarFor(m[1]);
+        if (!gid) return prefix;
+        const own = format({ tab: gid }).slice(1).split('/')[0];
+        return own === m[1] ? prefix : '#' + own + m[2];
+    }
     const subId = (word) => Object.keys(SUBS).find((id) => id === word || SUBS[id] === word) || null;
 
     /** '#bench/codebench/live/x' -> { tab, sub, view, dir, task } | { tab, model, view } | { tab, task } | { tab, compare: [a, b, ...] } | { tab }. Never throws. */
@@ -85,27 +78,6 @@
             if (r.view === 'live' && r.dir && seg[4]) r.task = dec(seg.slice(4).join('/'));
             return r;
         }
-        if (RESULTS_WORDS.includes(seg[0])) {
-            // #results/task/<id> is a task page; any other #results/<key> is a model (a key's own "/" is encoded,
-            // and an old link with it unencoded still reads as one key). #models/... reads the same.
-            if (seg[1] === 'task' && seg[2]) return { tab: 'models', task: dec(seg.slice(2).join('/')) };
-            // #results/curated: the curated board (2026-11-22, Kyle: one row per model + quant, preliminary composites until
-            // official runs supersede them; ui/shared/curated.js). No model key is "curated" (keys are local:... / cloud:...).
-            if ((seg[1] === 'curated' || seg[1] === 'leaderboard') && seg.slice(2).every((x) => x === '')) return { tab: 'models', curated: true };
-            // #results/solve-map: the overview by name (2026-11-23: the public Results opens on the Leaderboard)
-            if (seg[1] === 'solve-map' && seg.slice(2).every((x) => x === '')) return { tab: 'models' };
-            // #results/compare/<a>/<b>[/<c>...]: two ids or more, one per segment (each one's own "/" is encoded, as format()
-            // writes it); anything less is a model key. Since 2026-10-20 (any number of rows) a further segment is a further
-            // row: a hand-typed second id with its "/" unencoded no longer reads as one id. Empty segments are skipped.
-            if (seg[1] === 'compare' && seg[2] && seg[3]) {
-                const ids = seg.slice(2).filter((x) => x !== '').map(dec);
-                if (ids.length >= 2) return { tab: 'models', compare: ids };
-            }
-            const rest = seg.slice(1);
-            const view = rest.length > 1 && MODEL_VIEWS.includes(rest[rest.length - 1]) ? rest.pop() : 'speed';
-            const model = dec(rest.join('/'));
-            return model ? { tab: 'models', model, view } : { tab: 'models' };
-        }
         return { tab: TABS.includes(seg[0]) ? seg[0] : 'interactive' };
     }
 
@@ -125,13 +97,6 @@
             h += '/' + r.view;
             if ((r.view === 'runs' || r.view === 'live') && r.dir) h += '/' + enc(r.dir) + (r.view === 'live' && r.task ? '/' + enc(r.task) : '');
             return h;
-        }
-        if (r.tab === 'models') {
-            if (r.curated) return RESULTS + '/leaderboard';   // renamed 11-23 (Kyle: "don't call them curated leaderboards"); old links still parse
-            if (r.task) return RESULTS + '/task/' + enc(r.task);
-            if (Array.isArray(r.compare) && r.compare.filter(Boolean).length >= 2) return RESULTS + '/compare/' + r.compare.filter(Boolean).map(enc).join('/');
-            if (!r.model) return RESULTS;
-            return RESULTS + '/' + enc(r.model) + (r.view !== 'speed' && MODEL_VIEWS.includes(r.view) ? '/' + r.view : '');
         }
         return '#' + r.tab;
     }
@@ -235,7 +200,7 @@
 
         /** The most recent route shown at or under `prefix` ('#results' -> '#results/<the page you left>'), else null. */
         function last(prefix) {
-            const p = String(prefix).replace(/^#models(?=\/|$)/, RESULTS);   // the tab button still says '#models' (script.js: '#' + its id)
+            const p = spelled(String(prefix));   // '#models' (the Results tab's old word) finds '#results/...'
             for (let i = recent.length - 1; i >= 0; i--) if (recent[i] === p || recent[i].startsWith(p + '/')) return recent[i];
             return null;
         }
@@ -306,7 +271,7 @@
         return { on, start, go, up, note, last, overlay: setOverlay, current: () => cur };
     }
 
-    const api = { TABS, SUBS, CB_VIEWS, MODEL_VIEWS, parse, format, resolve, createRouter, addTab };
+    const api = { TABS, SUBS, CB_VIEWS, parse, format, resolve, createRouter, addTab };
     root.Route = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else if (root.history && root.location) root.Nav = createRouter(root);

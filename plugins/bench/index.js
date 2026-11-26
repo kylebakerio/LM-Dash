@@ -116,12 +116,18 @@ exports.register = (ctx) => {
     ctx.onStart(() => lanes.start());
     ctx.onShutdown(() => lanes.stop());
 
-    // The page's bench modules (plugins/bench/ui, moved from the core's ui/ 2026-11-26): the live chat's reducer
-    // (window.LiveChatModel, shared with lib/livechat.js), codebench's views, the Results tab, the suites' board, and the
-    // launcher's model and profile pickers (ranked by the Results catalog; without this plugin the launcher keeps its
-    // plain selects). TRANSITIONAL-BENCH: they still mount into the Bench and Results markup of the core's index.html.
+    // The page (plugins/bench/ui, moved from the core's ui/ and index.html 2026-11-26):
+    //  - the Results tab (`models` inside the app, #results in the URL): its button, its view, its route words
+    //    (ui/routes.js, read before script.js reads the URL) and ui/models/index.js, which draws it
+    //  - the live chat's reducer (window.LiveChatModel, shared with lib/livechat.js), codebench's views, the suites'
+    //    board, and the launcher's model and profile pickers (ranked by the Results catalog; without this plugin the
+    //    launcher keeps its plain selects). TRANSITIONAL-BENCH: these still mount into the Bench markup of the core's
+    //    index.html.
+    const ui = (rel) => require('fs').readFileSync(path.join(__dirname, rel), 'utf-8').trim();
+    ctx.tab({ id: 'models', label: 'Results', order: 20, icon: ui('ui/models/icon.svg'), html: 'ui/models/view.html',
+              early: 'ui/routes.js', modules: 'ui/models/index.js' });
     ctx.page({ scripts: 'ui/livechat/model.js',
-               modules: ['ui/benchmarks/index.js', 'ui/models/index.js', 'ui/leaderboards/index.js', 'ui/modelpicker/index.js', 'ui/profilepicker/index.js'] });
+               modules: ['ui/benchmarks/index.js', 'ui/leaderboards/index.js', 'ui/modelpicker/index.js', 'ui/profilepicker/index.js'] });
 
     // Routes (moved from server4.js a cluster at a time)
     require('./routes/posts')(ctx);

@@ -8264,7 +8264,6 @@ function showPluginTab(id) {
     isHistoryModeActive = false;
     stopSessionOmniRefresh();
     for (const t of ['tab-interactive', 'tab-monitor', 'tab-history', 'tab-bench']) setTabButtonActive(t, false);
-    hideModelsView();
     document.getElementById('bench-view').classList.add('hidden');   // TRANSITIONAL-BENCH: the core's own Bench tab until it moves
     document.getElementById('bench-view').classList.remove('flex');
     if (typeof benchOmniPollTimer !== 'undefined' && benchOmniPollTimer) { benchOmniPollTimer.stop(); benchOmniPollTimer = null; }
@@ -8277,35 +8276,6 @@ function showPluginTab(id) {
     if (v) { v.classList.remove('hidden'); v.classList.add('flex'); }
     pluginTabOpen = id;
 }
-// The Models tab's view is owned by ui/models/index.js (an ES module); script.js only has to
-// get it out of the way when another top-level tab is selected. One helper, called as a
-// one-liner from each of the four existing handlers, so adding a fifth tab stays cheap.
-function hideModelsView() {
-    const v = document.getElementById('models-view');
-    if (v) { v.classList.add('hidden'); v.classList.remove('flex'); }
-    setTabButtonActive('tab-models', false);
-}
-function showModelsTab() {
-    hidePluginViews();
-    isInteractiveModeActive = false; syncBootOverlay();
-    isMonitorModeActive = false;
-    isHistoryModeActive = false;
-    stopSessionOmniRefresh();
-    setTabButtonActive('tab-models', true);
-    for (const id of ['tab-interactive', 'tab-monitor', 'tab-history', 'tab-bench']) setTabButtonActive(id, false);
-    document.getElementById('bench-view').classList.add('hidden');
-    document.getElementById('bench-view').classList.remove('flex');
-    if (typeof benchOmniPollTimer !== 'undefined' && benchOmniPollTimer) { benchOmniPollTimer.stop(); benchOmniPollTimer = null; }
-    document.getElementById('monitor-view').classList.add('hidden');
-    document.getElementById('monitor-view').classList.remove('flex');
-    document.getElementById('history-view').classList.add('hidden');
-    document.getElementById('history-view').classList.remove('flex');
-    document.getElementById('chat-container').classList.add('hidden');
-    document.getElementById('chat-input-bar').classList.add('hidden');
-    const v = document.getElementById('models-view');
-    if (v) { v.classList.remove('hidden'); v.classList.add('flex'); }
-    // ui/models/index.js has its own route handler for the data load.
-}
 function showInteractiveTab() {
     hidePluginViews();
     isInteractiveModeActive = true; syncBootOverlay();
@@ -8317,7 +8287,6 @@ function showInteractiveTab() {
     setTabButtonActive('tab-history', false);
     setTabButtonActive('tab-bench', false);
     document.getElementById('bench-view').classList.add('hidden');
-    hideModelsView();
     if (typeof benchOmniPollTimer !== 'undefined' && benchOmniPollTimer) { benchOmniPollTimer.stop(); benchOmniPollTimer = null; }
     document.getElementById('monitor-view').classList.add('hidden');
     document.getElementById('monitor-view').classList.remove('flex');
@@ -8336,7 +8305,6 @@ function showMonitorTab() {
     setTabButtonActive('tab-history', false);
     setTabButtonActive('tab-bench', false);
     document.getElementById('bench-view').classList.add('hidden');
-    hideModelsView();
     if (typeof benchOmniPollTimer !== 'undefined' && benchOmniPollTimer) { benchOmniPollTimer.stop(); benchOmniPollTimer = null; }
     document.getElementById('monitor-view').classList.remove('hidden');
     document.getElementById('monitor-view').classList.add('flex');
@@ -8363,7 +8331,6 @@ function showHistoryTab() {
     setTabButtonActive('tab-monitor', false);
     setTabButtonActive('tab-bench', false);
     document.getElementById('bench-view').classList.add('hidden');
-    hideModelsView();
     if (typeof benchOmniPollTimer !== 'undefined' && benchOmniPollTimer) { benchOmniPollTimer.stop(); benchOmniPollTimer = null; }
     document.getElementById('history-view').classList.remove('hidden');
     document.getElementById('history-view').classList.add('flex');
@@ -9109,7 +9076,6 @@ async function showBenchTab() {
     setTabButtonActive('tab-interactive', false);
     setTabButtonActive('tab-monitor', false);
     setTabButtonActive('tab-history', false);
-    hideModelsView();
     document.getElementById('bench-view').classList.remove('hidden');
     document.getElementById('bench-view').classList.add('flex');
     document.getElementById('monitor-view').classList.add('hidden');
@@ -10153,11 +10119,12 @@ try { setBenchSubtab(localStorage.getItem('bench_subtab') || 'hw'); } catch (e) 
 // is drawn the same way by ui/benchmarks/index.js (codebench's views) and ui/models/index.js (model and task pages).
 // A tab keeps its place: its button returns to the page you left there (Nav.last), as it did when tabs only
 // hid each other, and pressing the open tab's button again refreshes it without adding an entry.
-const TAB_SHOW = { interactive: showInteractiveTab, monitor: showMonitorTab, history: showHistoryTab, bench: showBenchTab, models: showModelsTab };
+const TAB_SHOW = { interactive: showInteractiveTab, monitor: showMonitorTab, history: showHistoryTab, bench: showBenchTab };   // a plugin's tab: showPluginTab
 // Each tab's view is its own scroll box; Back returns it to where it was. Not the chat: it follows its own stream.
-const TAB_SCROLLER = { monitor: 'monitor-view', history: 'history-view', bench: 'bench-view', models: 'models-view' };
+const TAB_SCROLLER = { monitor: 'monitor-view', history: 'history-view', bench: 'bench-view' };   // a plugin's tab: its #<id>-view
 for (const tab of Route.TABS) {
-    document.getElementById('tab-' + tab)?.addEventListener('click', () => Nav.go(Nav.last('#' + tab) || '#' + tab, { again: 'tab' }));
+    const home = Route.format({ tab });   // the tab's own spelling (a plugin's Results tab is #results)
+    document.getElementById('tab-' + tab)?.addEventListener('click', () => Nav.go(Nav.last(home) || home, { again: 'tab' }));
 }
 for (const sub of Object.keys(Route.SUBS)) {
     const hash = Route.format({ tab: 'bench', sub });

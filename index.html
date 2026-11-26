@@ -687,7 +687,6 @@
                     <button type="button" id="tab-monitor" class="nav-tab"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 10h3l2-5 3 10 2-5h5"/></svg>Monitor</button>
                     <button type="button" id="tab-history" class="nav-tab"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/></svg>History</button>
                     <button type="button" id="tab-bench" class="nav-tab"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16.5h14M5.5 13.5V9M10 13.5V4.5M14.5 13.5v-6"/></svg>Bench</button>
-                    <button type="button" id="tab-models" class="nav-tab"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5l6.5 3.75v7.5L10 17.5l-6.5-3.75v-7.5L10 2.5z"/><path d="M3.5 6.25L10 10l6.5-3.75M10 10v7.5"/></svg>Results</button>
                     <!-- plugin:nav -->
                 </nav>
             </div>
@@ -1077,13 +1076,6 @@
             </div>
         </div>
 
-        <!-- Results tab (the Models tab until 2026-10-22; still #tab-models / #models-view inside): rendered by
-             ui/models/index.js (ES module, loaded at the bottom of the page). Lands on the all-models overview;
-             clicking a row opens the detail view. -->
-
-        <div id="models-view" class="hidden flex-1 flex-col overflow-y-auto p-3 md:p-6">
-            <div class="text-xs text-gray-500 py-8 text-center animate-pulse">Loading the Results page…</div>
-        </div>
 
         <!-- Boot Animation Overlay: floats over whatever view is active
              (absolute within <main>, below the tab bar) instead of living at
