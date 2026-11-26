@@ -4,12 +4,12 @@
 // task context panel and battery controls. Moved from server4.js 2026-11-26.
 const { json } = require('./http');
 
-module.exports = function codebenchRoutes(ctx, state) {
+module.exports = function codebenchRoutes(ctx, state, lanes) {
     const codebenchModel = require('../lib/codebench');
     const autoqueueModel = require('../lib/autoqueue');
     const liveOddsModel = require('../lib/liveodds');
-    // per-task t/s of a live state / task snapshot: server4.js's tap / slots / request-log book until the lanes move
-    const tpsOf = (l) => ctx.codebenchTps(l);   // TRANSITIONAL-BENCH
+    // per-task t/s of a live state / task snapshot (lib/lanes.js: the tap's timings, the /slots poll's, the request log)
+    const tpsOf = (l) => lanes.codebenchTps(l);
 
     ctx.route({ prefix: '/api/codebench/', handle: async (req, res) => {
         const cbUrl = new URL(req.url, 'http://x'); const cbQ = cbUrl.searchParams; const cbPath = cbUrl.pathname;

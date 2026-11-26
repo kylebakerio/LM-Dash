@@ -51,14 +51,16 @@ function fakeEngine(kind) {
     return new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve({ st, port: srv.address().port, close: () => new Promise((r) => srv.close(r)) })));
 }
 
-// ---- server4.js's own-server path, live in a sandbox (no queue lanes: laneInfo says nothing runs) ----
+// ---- server4.js's own-server path, live in a sandbox (no plugin lanes: monitor.lanes answers nothing) ----
+// Since 2026-11-26 the engine sampler is lib/enginesampler.js (the own server's instance here; a plugin's lanes have theirs).
+const engineSampler = require('../lib/enginesampler');
 function serverPath(port, { engine }) {
-    const names = ['engineAt', 'ownServerTarget', 'ownServerRecord', 'lanesLive', 'setLaneSample', 'pollLaneEngines'];
+    const names = ['ownServerTarget', 'ownServerRecord', 'lanesLive'];
     const code = [
-        'let ownEngineProbe = { key: null, engine: null, at: 0 }, laneEngineTargets = [], lanesPolledAt = Date.now();',
-        'const LANES_WANT_MS = 30000, lanesWanted = new Set(), laneSamples = new Map(), laneSlotStates = new Map();',
+        'let ownEngineProbe = { key: null, engine: null, at: 0 };',
+        'const ownSampler = engineSampler.createEngineSampler({ wanted: () => true });',
         ...names.map((n) => sliceFn(server, n)),
-        'return { lanesLive, pollLaneEngines, probe: () => ownEngineProbe };',
+        'return { lanesLive, pollLaneEngines: () => ownSampler.poll(), probe: () => ownEngineProbe };',
     ].join('\n');
     const env = {
         serverState: 'ready', llamaProcess: { pid: 4242 }, currentLaunchConfig: engine === 'strata' ? { engine: 'strata', port } : { port },
@@ -67,8 +69,8 @@ function serverPath(port, { engine }) {
         lastServerTelemetry: { stats: { devices: [{ label: 'RX 7900 XTX #1', host: 'local' }, { label: 'RX 7900 XTX #2', host: 'local' }] } },
     };
     const sandbox = {
-        laneTps: lt, slotsModel, path, fetch, AbortSignal, Date,
-        laneInfo: () => ({ running: {}, taps: {}, runtimes: {} }), lanesEdge() {},
+        laneTps: lt, engineSampler, path, Date,
+        plugins: { call: () => [] }, lanesEdge() {},
         portFromLaunchCommand: () => port, modelNameFromPath: (p) => path.basename(String(p)).replace(/\.gguf$/, ''),
         get serverState() { return env.serverState; }, get llamaProcess() { return env.llamaProcess; },
         get currentLaunchConfig() { return env.currentLaunchConfig; }, get currentLaunchCommand() { return env.currentLaunchCommand; },
@@ -245,7 +247,8 @@ test('browser: the dashboard-launched model AND a queue lane -- both cards, the 
 
 test('source: the managed COMPLETION does not add to the averages the lanes answer already drives; the public file leaves the own record out', () => {
     assert.match(script, /if \(!lanesDriveAverages\) saveMetricsToAverages\(payload\.promptTps, payload\.genTps, payload\.promptTokens, payload\.genTokens\);/);
-    assert.match(server, /const lanes = \(Array\.isArray\(L\.lanes\) \? L\.lanes : \[\]\)\.filter\(\(l\) => !l\.own\)\.map\(/);
+    // the public file is written from the bench plugin's own lane records, which never hold the dashboard's server
+    assert.match(read('plugins/bench/lib/lanes.js') /* TRANSITIONAL-BENCH */, /const recs = lanes\(\);[^\n]*\n\s*const pub = recs\.map\(/);
     assert.match(server, /prefillTps: ownListed \? null : \(liveProgress\.prefillTps \?\? null\), lanes \}/);
     assert.match(sliceFn(server, 'lanesForMonitor'), /\.\.\.\(l\.own \? \{ own: true \} : \{\}\)/);
     // a queue lane whose engine IS the dashboard's server is shown once, as the lane

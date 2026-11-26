@@ -57,6 +57,11 @@ The core also passes the services a plugin may use on `ctx`, and decides this li
 | `modelRoots()` | the folders the dashboard scans for gguf files |
 | `sendJsonCompressed(req, res, obj, headers?)` | a JSON answer, brotli / gzip compressed when the client takes it |
 | `launchState()` | `{state, ownServer, pending, llamaBench}`: the dashboard's own server's state (`stopped`, `loading`, `ready`, ...), whether it runs one, a launch starting, a llama-bench run |
+| `telemetry()` | the last telemetry tick (`{t, stats, lanes, totals, live}`), or `null` |
+| `lanesChanged()` | a lane's phase just changed (a request sent, its first token, its end): the browsers get the lanes answer now, not on the next 1 s tick |
+| `broadcastLaneCompletion(row)` | one finished lane request as a Monitor row |
+| `requestSamples` | the store of every request's telemetry series (lib/reqsamples.js) |
+| `externalServer()`, `externalPrefill(timings)` | the server on the external port the dashboard did not launch (`{port, model, modelPath, busy}` or `null`), and an exact prefill rate for its live card |
 
 ## Hooks
 
@@ -68,8 +73,9 @@ behaves as a dashboard without that feature.
 
 | Hook | Asked, with | Answer | Combined |
 |---|---|---|---|
-| `monitor.lanes` | each telemetry tick, with its readings | work running outside the dashboard (queue lanes), as lane records for the Monitor and the sidebar | concatenated |
-| `slots.finished` | a request finished on a server the dashboard did not launch, with `{finished, tapConnected}` | nothing | told to every plugin |
+| `monitor.lanes` | whenever the lanes are read (each telemetry tick, the 1 s lanes tick, an edge push, `GET /api/lanes/live`), with `{now, stats}` | work running outside the dashboard (queue lanes), as lane records (`lane`, `label`, `gpu`, `engine`, `phase`, `gen`, `prefill`, `enginePort`, ...). Reading them must store nothing | concatenated |
+| `telemetry.tick` | once per telemetry tick, after the lanes were read, with `{stats, lanes, now}` | nothing: the place to append to a series kept per tick | told to every plugin |
+| `slots.finished` | a request finished on a server the dashboard did not launch, with `{finished}` | nothing | told to every plugin |
 | `launch.busyCards` | before a launch, with this machine's topology | `[{cardKey, ...}]`: cards another workload holds. A launch that needs one is refused unless forced | concatenated |
 | `deviceProbe.busy` | before a `--list-devices` probe | why the probe should wait, or `null`. An explicit refresh probes anyway | the first reason |
 | `deviceProbe.hardBusy` | before any probe, an explicit refresh included | why no probe may run at all, or `null` | the first reason |

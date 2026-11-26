@@ -10,6 +10,8 @@
 //   - the Models tab and the boards (/api/models/catalog|running|leaderboards|tasks, /api/model): the catalog's
 //     prebuilt answer, kept current, and the strength bootstrap that it carries
 //   - codebench (/api/codebench/*): runs, the Live view, transcripts, task pages, battery controls
+//   - the queue's lanes, live: Monitor / sidebar records (monitor.lanes), the live chat (/api/livechat*), per-task t/s,
+//     lane request series (telemetry.tick, slots.finished) and the public live snapshot
 // Config (dashboard.config.json): bench.codebenchRoot (default $CODEBENCH_ROOT, else ~/code/codebench).
 const path = require('path');
 const os = require('os');
@@ -75,12 +77,22 @@ exports.register = (ctx) => {
     ctx.timer('catalog-tick', 10000, () => state.catalog().tick());
     ctx.onShutdown(() => state.stop());
 
+    // The queue's lanes, live (lib/lanes.js): their records for the Monitor and sidebar, the live chat, per-task t/s,
+    // the lane request series and the public live snapshot
+    const lanes = require('./lib/lanes').createLanes(ctx, state);
+    ctx.hook('monitor.lanes', () => lanes.lanes());
+    ctx.hook('telemetry.tick', (args) => lanes.telemetryTick(args));
+    ctx.hook('slots.finished', (args) => lanes.slotsFinished(args));
+    ctx.onStart(() => lanes.start());
+    ctx.onShutdown(() => lanes.stop());
+
     // Routes (moved from server4.js a cluster at a time)
     require('./routes/posts')(ctx);
     require('./routes/sweeps')(ctx);
     require('./routes/queue')(ctx, state);
     require('./routes/models')(ctx, state);
-    require('./routes/codebench')(ctx, state);
+    require('./routes/codebench')(ctx, state, lanes);
+    require('./routes/lanes')(ctx, lanes);
 
     const identity = createIdentity({ harnessDir: () => process.env.CODEBENCH_HARNESS || path.join(codebenchRoot(), 'harness'), warn: ctx.log.warn });
     ctx.hook('requests.identity', (binary) => identity.forBinary(binary));

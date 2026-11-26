@@ -227,10 +227,8 @@ const codebenchModel = require('./plugins/bench/lib/codebench') /* TRANSITIONAL-
 const appAssets = require('./lib/assets').createAssets(__dirname);
 const ASSET_IMMUTABLE = require('./lib/assets').IMMUTABLE;
 const slotsModel = require('./lib/slots');        // live rates for a llama-server we did NOT launch, from its GET /slots
-const livechatModel = require('./plugins/bench/lib/livechat') /* TRANSITIONAL-BENCH */;
 const telemetryHistory = require('./lib/telemetryhistory').createTelemetryHistory();   // every telemetry tick since start (GET /api/telemetry/range)
 const laneTps = require('./lib/lanetps');
-const laneProcs = require('./lib/laneprocs');
 const gpuSafety = require('./lib/gpusafety');   // 2026-10-17: what may touch the cards while the queue has work on them (no boot probe, guarded port cleanup)
 const topologyModel = require('./lib/topology');   // this machine's cards (identical ones told apart), profile availability
 const pathsModel = require('./lib/paths');         // ~ / ${ROOT} / modelsRoot in dashboard.config.json and profile paths
@@ -243,11 +241,6 @@ const reqSamples = require('./lib/reqsamples');   // every request's telemetry s
 const pluginsModel = require('./lib/plugins');   // 2026-11-25: optional plugins (docs/plugins.md); loaded in initServer
 let plugins = pluginsModel.createRegistry();     // empty until initServer has read dashboard.config.json `plugins`
 const gateModel = require('./lib/gate');          // the tunnel gate's login: a wrong password's answer (remoteAccess.failRedirect), the page's script
-const tpsModel = require('./lib/tps');            // Bench -> Live: per-task prefill/gen t/s averages (token-weighted)
-// The queue, the Models catalog and the Auto queue's refill timer are the bench plugin's (plugins/bench/lib/state.js);
-// the code here that still reads them shares its objects until it moves too.
-const benchState = require('./plugins/bench/lib/state') /* TRANSITIONAL-BENCH */;
-benchState.configure({ topology: () => currentTopology(), modelRoots: () => modelRoots() });
 const strataModel = require('./lib/strata'); // Strata engine (Qwen3.8-Flash-Next IQ3_XXS / coder IQ1_M): base configs + GUI-override merge, launched via queue-serve.sh
 const mayaModel = require('./lib/maya');     // 2026-11-21: Project Maya configs (dashboard.config.json mayaInstalls), launched on the Strata engine path
 codebenchModel.broadcast = (payload) => { const data = JSON.stringify({ state: serverState, model: currentModel, isRpc, log: '', error: '', loadStartTime, startedAt: serverStartedAt, finalLoadTime, launchCommand: currentLaunchCommand, launchConfig: currentLaunchConfig, codebench: JSON.parse(payload) }); for (const c of clients) { try { c.write(`event: codebench\ndata: ${data}\n\n`); } catch { /* reaped by the heartbeat */ } } }; // named SSE event (browser onmessage never sees it; lib/sweep.js skips non-`data:` frames) wrapped in the normal state envelope so dash-cli, which reads every data: line as state, is not blanked by it
@@ -709,375 +702,24 @@ function broadcastState(logLine = '', errorMessage = '') {
     clients = clients.filter(c => !deadClients.includes(c));
 }
 
-// --- PER-TASK T/S (lib/tps.js) ---
-// Every finished request's prefill/gen numbers go to the accumulator of the task running when it
-// ended: exact llama-server timings from the tap while the live-chat relay has it dialled, else the
-// /slots poll's `finished` request (pollExternalSlots) -- one source per request, never both. In
-// memory, so a page reload keeps it and a dashboard restart does not; tasks with nothing here fall
-// back to the request log over their time window (dbTaskTps), cached TPS_DB_TTL_MS because
-// queue-launched servers' rows only arrive when codebench's db-import-llama-logs.py runs.
-const taskTps = tpsModel.createBook();
-const TPS_DB_TTL_MS = 60000;
-const tpsDbCache = new Map();   // task key -> { at, val }
-// Only a battery whose agent talks to the local server (`llama-local/...`) owns its requests: a
-// cloud battery (claude/haiku) can run beside it, and adoption shows the NEWEST battery, which
-// may be the cloud one -- then the local battery is looked up on its own (scan cached 10 s).
-const isLocalBattery = (l) => !!(l && l.battery && l.battery.config && /^llama-local\//.test(l.battery.config.model || ''));
-let localLiveCache = { at: 0, l: null };
-function localBatteryLive() {
-    const l = codebenchModel.live({ maxAgeMs: Infinity });   // the cached transcript tail is fine: only the labels are needed
-    if (isLocalBattery(l)) return l;
-    if (Date.now() - localLiveCache.at < 10000) return localLiveCache.l;
-    let other = null;
-    try {
-        const rec = codebenchModel.scanBatteries().find((r) => r.adoptable && /^llama-local\//.test((r.battery && r.battery.model) || ''));
-        other = rec ? codebenchModel.adoptedLive(rec) : null;
-    } catch { other = null; }
-    localLiveCache = { at: Date.now(), l: other };
-    return other;
-}
-function runningTaskKey() {
-    if (laneInfo().running['local-gpu']) return laneTaskKey('local-gpu');   // the default tap / external server is the local-gpu lane's
-    const l = localBatteryLive();
-    const c = l && l.running ? l.current : null;
-    return c && l.battery && l.battery.name ? tpsModel.taskKey(l.battery.name, c.task, c.run) : null;
-}
-const isoSec = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');   // `completed_at` is stored without ms
-function dbTaskTps(key, windowFn) {
-    const hit = tpsDbCache.get(key);
-    if (hit && Date.now() - hit.at < TPS_DB_TTL_MS) return hit.val;
-    let val = null;
-    const w = windowFn();
-    if (w && w.from && w.to >= w.from) {
-        const rows = benchDb.requestsBetween(isoSec(w.from - 1000), isoSec(w.to + 5000));
-        val = rows ? tpsModel.fromRows(tpsModel.rowsForModel(rows, w.modelPath)) : null;
-    }
-    tpsDbCache.set(key, { at: Date.now(), val });
-    if (tpsDbCache.size > 500) tpsDbCache.delete(tpsDbCache.keys().next().value);
-    return val;
-}
-// A finished task's window and server, from its result JSON: manifest.started_at + run.wall_s.
-const fsSync = require('fs');   // one small read per task per TPS_DB_TTL_MS, on a cache miss only
-function resultWindow(outDir, task, run) {
-    if (!outDir) return null;
-    const f = path.join(outDir, run > 1 ? `${task}__r${run}.json` : `${task}.json`);
-    try {
-        const d = JSON.parse(fsSync.readFileSync(f, 'utf-8'));
-        const wall = Number(d.run && d.run.wall_s) || 0;
-        const from = Date.parse((d.manifest || {}).started_at) || (fsSync.statSync(f).mtimeMs - wall * 1000);
-        return { from, to: from + wall * 1000, modelPath: (d.server || {}).model_path || null };
-    } catch { return null; }
-}
-// {"task#run": {pp, gen, n, src, ...} | null} for the battery in `l` (codebenchModel.live()).
-function codebenchTps(l) {
-    if (!l || !l.battery || !l.battery.name || !isLocalBattery(l)) return null;   // a cloud battery's requests never reach this server
-    const name = l.battery.name, out = {};
-    const one = (task, run, windowFn) => {
-        const key = tpsModel.taskKey(name, task, run);
-        out[`${task}#${run || 1}`] = taskTps.get(key) || dbTaskTps(key, windowFn);
-    };
-    const c = l.running ? l.current : null;
-    for (const t of l.tasks || []) {
-        if (t.status === 'running' || (c && t.task === c.task && (t.run || 1) === (c.run || 1))) continue;
-        one(t.task, t.run, () => resultWindow(l.outDir || l.battery.out, t.task, t.run || 1));
-    }
-    if (c) one(c.task, c.run, () => {
-        if (!c.startedAt) return null;
-        // The running task's server: the external one only for the local-gpu lane; another lane's from a finished
-        // task of the same battery. Unknown -> no window (a null model filter would mix in every lane's requests).
-        const lane = laneOfBattery(name);
-        let modelPath = null;
-        if (!lane || lane === 'local-gpu') modelPath = externalSource && externalSource.modelPath;
-        else for (const t of l.tasks || []) {
-            if (t.status === 'running') continue;
-            const w = resultWindow(l.outDir || l.battery.out, t.task, t.run || 1);
-            if (w && w.modelPath) { modelPath = w.modelPath; break; }
-        }
-        return modelPath ? { from: c.startedAt, to: Date.now(), modelPath } : null;
-    });
-    return out;
-}
-
-// --- LIVE CHAT per GPU lane (2026-09-30) ---
-// Every GPU queue lane (codebench tools/queue_runner.py: local-gpu plus one lane per card or remote machine) runs its own
-// record-proxy with its own tap port, published in queue_lanes.runtime_json. /api/livechat?battery=<dir> dials
-// the tap of that battery's lane; without ?battery= (or for local-gpu) it is the original relay below.
-// `runtimes` (whole runtime_json) and the running item's id added 2026-10-01 for /api/lanes/live: its
-// lane labels use runtime.gpu, its engine probe goes to runtime.server_port, and a new item id resets
-// that lane's meter (a different model's rates must not linger).
-const laneInfoCache = { at: 0, taps: {}, running: {}, runtimes: {} };
-function laneInfo() {
-    if (Date.now() - laneInfoCache.at < 5000) return laneInfoCache;
-    const taps = {}, running = {}, runtimes = {};
-    let ok = true;   // false: the queue database is there but could not be read (lib/gpusafety.js reads that as busy)
-    try {
-        const Database = require('better-sqlite3');
-        const ro = new Database(benchDb.DB_PATH, { readonly: true, fileMustExist: true });
-        try {
-            const cols = ro.prepare('PRAGMA table_info(queue_lanes)').all().map((c) => c.name);
-            if (cols.includes('runtime_json')) for (const r of ro.prepare('SELECT lane, runtime_json FROM queue_lanes').all()) {
-                let j = {}; try { j = JSON.parse(r.runtime_json || '{}') || {}; } catch { j = {}; }
-                if (Number(j.tap_port)) taps[r.lane] = Number(j.tap_port);
-                runtimes[r.lane] = j;
-            }
-            for (const r of ro.prepare("SELECT id, lane, label, model, launch_cmd, env_json FROM queue_items WHERE status='running'").all()) running[r.lane] = r;
-        } finally { ro.close(); }
-    } catch { ok = !fsSync.existsSync(benchDb.DB_PATH); /* no db: default relay only */ }
-    Object.assign(laneInfoCache, { at: Date.now(), taps, running, runtimes, ok });
-    return laneInfoCache;
-}
-function laneOfBattery(dir) {
-    if (!dir) return null;
-    for (const [lane, r] of Object.entries(laneInfo().running)) if (r.label === dir) return lane;
-    try {
-        const Database = require('better-sqlite3');
-        const ro = new Database(benchDb.DB_PATH, { readonly: true, fileMustExist: true });
-        try { const r = ro.prepare('SELECT lane FROM queue_items WHERE label=? ORDER BY id DESC LIMIT 1').get(dir); return r ? r.lane : null; } finally { ro.close(); }
-    } catch { return null; }
-}
-// The task key of the battery a lane is running now (2026-10-01: with two GPU lanes the NEWEST local battery is not
-// necessarily the one a tap's request came from -- the XTX's Strata timings were landing on the 3060's task).
-function laneTaskKey(lane) {
-    const l = laneBatteryLive(lane);
-    const c = l && l.running ? l.current : null;
-    return c && l.battery && l.battery.name ? tpsModel.taskKey(l.battery.name, c.task, c.run) : null;
-}
-// The battery a lane is running now, as lib/codebench.js's live state (null: fall back to the old guess).
-function laneBatteryLive(lane) {
-    const r = laneInfo().running[lane];
-    if (!r || !r.label) return null;
-    try { const rec = codebenchModel.scanBatteries().find((x) => x.dir === r.label); return rec ? codebenchModel.adoptedLive(rec) : null; } catch { return null; }
-}
-function chatCtx(l) {
-    const c = l && l.current;
-    const cfg = l && l.battery && l.battery.config ? l.battery.config : {};
-    return {
-        battery: l && l.running && l.battery ? l.battery.name : null,
-        runner: cfg.runner || null, scaffold: cfg.scaffold || null, agentModel: cfg.model || null,
-        task: c ? c.task : null, run: c ? c.run : null, of: c ? c.of : null, index: c ? c.index : null, total: c ? c.total : null,
-        done: l ? l.done : null, planned: l ? l.total : null,
-    };
-}
-const laneRelays = new Map();   // tap port -> relay, for lanes other than the default tap
-// --- PER-REQUEST SAMPLES FOR EVERY LANE (lib/reqsamples.js, 2026-10-22) ---
-// Kyle: "in monitor, 'no telemetry samples for this request', always...". A lane's rows (LANE_COMPLETION) had no run id
-// and nothing recorded their progress; the only series were those of a server this dashboard launched, 30 of them, in
-// memory. Each lane request now gets one: its tap frames open and close it, the telemetry loop appends the lane's live
-// record (lanesLive(): the same records the sidebar, Monitor's lane lines and the Live view's strip read) every tick,
-// and the store keeps them in bench.sqlite (request_samples), flushed every FLUSH_MS, bounded by count and age.
-const laneRequests = reqSamples.createRecorder();
+// --- LANES: EVERY SERVER AT ONCE (2026-10-01 / 10-06; split 2026-11-26) ---
+// The Monitor, the sidebar's combined rates and the Live view's strip read one list of servers: work other code runs
+// (a plugin's lanes, monitor.lanes: the bench plugin's queue lanes) plus the server this dashboard launched. With 2+
+// busy, the browser sums their rates (lib/lanetps.js combine); with 0-1 it gets {combined:false} and the cards stay on
+// the single-server path. Not a broadcastState tick: script.js's 'stopped' branch zeroes the cards and refetches history
+// on every /api/status frame without `external`, and dash-cli takes every frame as a state envelope.
+const fsSync = require('fs');
+const engineSampler = require('./lib/enginesampler');
+// Every request's telemetry series (lib/reqsamples.js, 2026-10-22), kept in the database, flushed every FLUSH_MS,
+// bounded by count and age: the dashboard's own requests' and those a plugin records (ctx.requestSamples).
 const requestSamplesStore = reqSamples.createStore({ db: () => benchDb.open(), warn: (m) => console.error(m) });
 setInterval(() => { if (requestSamplesStore.pendingCount()) requestSamplesStore.flush(); }, reqSamples.FLUSH_MS).unref();
-// The queue lane the default tap (18090) belongs to: the one running an item with that tap port, or null.
-function defaultTapLane() {
-    const info = laneInfo();
-    return Object.keys(info.running).find((l) => info.taps[l] === defaultTapPort()) || null;
-}
-// What a lane request's series is labelled with when it starts or ends: its queue item and engine, and its cards' readings.
-function laneRequestCtx(lane) {
-    const item = laneInfo().running[lane] || {};
-    const eng = laneEngine.get(lane);
-    return { itemId: item.id ?? null, label: item.label || null, engine: (eng && eng.engine) || null,
-        devices: laneDeviceReadings(lane, lastServerTelemetry && lastServerTelemetry.stats) };
-}
-// One frame from a lane's record-proxy tap, either relay kind: the lane's meter, its request series, and on an edge (a
-// request sent, its first token, its end: lib/lanetps.js feed) the lanes tick pushed now, not on the next 1 s tick.
-function onLaneTapEvent(lane, port, ev) {
-    const now = Date.now();
-    const edge = laneMeter(port).feed(ev, now);
-    if (lane && ev && ev.type === 'request') laneRequests.begin(lane, ev, laneRequestCtx(lane), now);
-    if (edge) lanesEdge();
-}
-// One lib/lanetps.js meter per tap port, fed by that port's relay (onEvent) -- the same single tap
-// connection the live chat uses, so watching the chat and the combined t/s never dial a tap twice.
-const laneMeters = new Map();
-const defaultTapPort = () => dashboardConfig.liveChatTapPort || livechatModel.DEFAULT_TAP_PORT;
-function laneMeter(port) {
-    if (!laneMeters.has(port)) laneMeters.set(port, laneTps.createLaneMeter());
-    return laneMeters.get(port);
-}
-// Split out of relayForBattery 2026-10-01 so /api/lanes/live can reach a lane's relay by lane name.
-function relayForLane(lane) {
-    const port = lane ? laneInfo().taps[lane] : null;
-    if (!port || port === defaultTapPort()) return liveChat;
-    if (!laneRelays.has(port)) {
-        laneRelays.set(port, livechatModel.createRelay({
-            port, log: (m) => console.log(`[${lane}] ${m}`),
-            onEvent: (ev) => onLaneTapEvent(lane, port, ev),
-            onEnd: (ev) => { taskTps.addTimings(laneTaskKey(lane), ev.timings, 'tap'); broadcastLaneCompletion(lane, ev); },
-            getCtx: () => { const l = laneBatteryLive(lane); return { model: null, lane, ...chatCtx(l) }; },
-        }));
-    }
-    return laneRelays.get(port);
-}
-function relayForBattery(dir) {
-    return relayForLane(laneOfBattery(dir));
-}
-
-// --- LIVE CHAT (lib/livechat.js) ---
-// Labels for the chat header: which battery/task is running (lib/codebench.js's live state,
-// throttled there) and which model the external server has loaded.
-const liveChat = livechatModel.createRelay({
-    port: () => dashboardConfig.liveChatTapPort || livechatModel.DEFAULT_TAP_PORT,   // dashboard.config.json `liveChatTapPort`, read per dial
-    log: (m) => console.log(m),
-    onEvent: (ev) => onLaneTapEvent(defaultTapLane(), defaultTapPort(), ev),   // the local-gpu lane's meter (lib/lanetps.js) and request series
-    onEnd: (ev) => {
-        taskTps.addTimings(runningTaskKey(), ev.timings, 'tap');
-        // Monitor row for the default tap's lane (the queue's local-gpu lane), when a queue item is what is running there.
-        { const dl = defaultTapLane(); if (dl) broadcastLaneCompletion(dl, ev); }
-        // The live prefill card for an external server: each finished request's exact prefill rate.
-        const t = ev.timings || {};
-        if (externalSource && Number(t.prompt_n) >= 32 && Number(t.prompt_per_second) > 0) {
-            externalSource.prefillTps = +Number(t.prompt_per_second).toFixed(2);
-            broadcastState(`PREFILL_PROGRESS:1.00:${Number(t.prompt_per_second).toFixed(2)}:${Number(t.prompt_n)}:${Number(t.prompt_per_second).toFixed(2)}`);
-        }
-    },
-    getCtx: () => {
-        const l = laneBatteryLive('local-gpu') || localBatteryLive();   // this tap carries the local-gpu lane's server
-        const c = l && l.current;
-        return {
-            model: (externalSource && externalSource.model) || null,
-            battery: l && l.running && l.battery ? l.battery.name : null,
-            runner: l && l.battery && l.battery.config ? l.battery.config.runner || null : null,
-            scaffold: l && l.battery && l.battery.config ? l.battery.config.scaffold || null : null,   // pi: none | sol-pi
-            agentModel: l && l.battery && l.battery.config ? l.battery.config.model || null : null,
-            task: c ? c.task : null, run: c ? c.run : null, of: c ? c.of : null, index: c ? c.index : null, total: c ? c.total : null,
-            done: l ? l.done : null, planned: l ? l.total : null,
-        };
-    },
-});
-
-// --- COMBINED LIVE T/S ACROSS LOCAL LANES (GET /api/lanes/live, lib/lanetps.js; 2026-10-01) ---
-// Kyle: with 2 local lanes running, the sidebar's generation/prefill numbers are the two models
-// COMBINED. A local lane = one whose runtime_json publishes a tap_port (cloud's is {}) and that has a
-// queue item running. With 2+ of them the browser's poll gets each lane's live rate (its tap meter)
-// and the sums; with 0-1 it gets {combined:false} and the cards stay on the single-server path.
-// Not a broadcastState tick: script.js's 'stopped' branch zeroes the cards and refetches history
-// on every /api/status frame without `external` (3060 + XTX lanes, nothing on :8080), and dash-cli
-// takes every frame as a state envelope.
-// Taps are dialled only while it matters: 2+ local lanes busy AND a browser polled within
-// LANES_WANT_MS. The non-default relays are released after that (setWanted(false) -> they linger
-// livechat's LINGER_MS, then hang up unless a chat viewer holds them). The default 18090 relay is
-// left alone: pollExternalSlots keeps it wanted whenever :8080 is up, and un-wanting it here would
-// fight that.
+// The lanes are wanted while something reads them (the telemetry loop, a browser's lanes tick, GET /api/lanes/live):
+// the own server's engine sampler lets go LANES_WANT_MS after the last read.
 const LANES_WANT_MS = 30000;
 let lanesPolledAt = 0;
-const lanesWanted = new Set();            // non-default relays this feature set wanted
-const laneItemSeen = new Map();           // lane -> running item id its meter was last reset for
-const laneEngine = new Map();             // lane -> { itemId, engine, at } from /props (async, once per item)
-// Ports each lane's process tree listens on (lib/laneprocs.js), refreshed in the background every 15 s while
-// lanes are being polled: a `shell` item serves wherever its script says (the Strata needle sweep: :18089),
-// not on the lane's runtime server_port, and the lane read as idle while its GPU was flat out (Kyle, 2026-10-01).
-// Same snapshot: the PCI buses each lane holds VRAM on, which names the card for a lane whose runtime_json has
-// no `gpu` (local-gpu read "gpu" -- Kyle, 2026-10-01).
-let lanePortsMap = new Map(), laneGpusMap = new Map(), lanePortsAt = 0, lanePortsBusy = false;
-function refreshLanePorts() {
-    if (lanePortsBusy || Date.now() - lanePortsAt < 15000) return;
-    lanePortsBusy = true;
-    laneProcs.laneSnapshot().then((r) => { lanePortsMap = r.ports; laneGpusMap = r.gpus; lanePortsAt = Date.now(); })
-        .catch(() => {}).finally(() => { lanePortsBusy = false; });
-}
-/**
- * The card(s) a lane is on, in words ("RX 7900 XTX #2", "2x RX 7900 XTX", "RTX 4090 Laptop"); null if unknown.
- * Where its processes hold VRAM wins (a lane can be pointed at another card): PCI bus -> that reading's label. Before
- * the first process snapshot, and for a lane on another machine, it is what the lane's device list resolves to on this
- * machine, or the card name its runner published (lib/topology.js laneCards). No card is named in code.
- */
-// The telemetry readings (fetchCurrentTelemetry's stats.gpus) of the cards a lane's processes hold VRAM on; [] for a lane
-// on another machine or before the first process snapshot.
-function laneGpus(lane, stats) {
-    const buses = laneGpusMap.get(lane) || [];
-    const gpus = (stats && stats.gpus) || [];
-    const norm = (b) => String(b || '').toLowerCase().replace(/^[0-9a-f]{4,8}:(?=[0-9a-f]{2}:)/, '');
-    return buses.map((b) => gpus.find((x) => (x.host || 'local') === 'local' && norm(x.pci) === b)).filter(Boolean);
-}
-// The same, as a chart sample's `devices` (lib/telemetry.js sampleFromRecord's shape; VRAM in GB).
-function laneDeviceReadings(lane, stats) {
-    return laneGpus(lane, stats).map((g) => ({ id: g.card || g.pci || null, label: g.label || topologyModel.shortName(g.gpu_name), host: 'local',
-        util: g.gpu_util ?? null, pwr: g.gpu_pwr ?? null, temp: g.gpu_temp ?? null,
-        vram: g.vram_used != null ? +(g.vram_used / 1024).toFixed(2) : null, thermal: isRealThermal(g) }));
-}
-function laneCardName(lane, runtime) {
-    const names = laneGpus(lane, lastServerTelemetry && lastServerTelemetry.stats)
-        .map((g) => g.label || topologyModel.shortName(g.gpu_name)).filter(Boolean);
-    if (names.length) return laneTps.joinCardLabels(names);
-    try { return topologyModel.laneCards(lane, runtime, currentTopology()).label; } catch { return null; }
-}
-// What engine answers on a port: Strata's /metrics carries {engine, live}; llama-server's /props a build_info.
-async function engineAt(port) {
-    try {
-        const m = await (await fetch(`http://127.0.0.1:${port}/metrics`, { signal: AbortSignal.timeout(1200) })).json();
-        if (m && m.engine && 'live' in m) return 'Strata';
-    } catch { /* not JSON metrics: llama's are Prometheus text, or nothing listens */ }
-    try {
-        const p = await (await fetch(`http://127.0.0.1:${port}/props`, { signal: AbortSignal.timeout(1200) })).json();
-        return laneTps.engineOf(p);
-    } catch { return null; }
-}
-function probeLaneEngine(lane, itemId, runtime) {
-    refreshLanePorts();
-    const hit = laneEngine.get(lane);
-    if (hit && hit.itemId === itemId && (hit.engine || Date.now() - hit.at < 30000)) return hit;
-    laneEngine.set(lane, { itemId, engine: hit && hit.itemId === itemId ? hit.engine : null, port: hit && hit.itemId === itemId ? hit.port : null, at: Date.now() });
-    // The lane's own server_port first; then every port its process tree holds (minus the tap and proxy).
-    const own = Number(runtime.server_port) || Number(runtime.proxy_port) || null;
-    const skip = new Set([Number(runtime.tap_port), Number(runtime.proxy_port)].filter(Boolean));
-    const candidates = [own, ...(lanePortsMap.get(lane) || []).filter((p) => !skip.has(p) && p !== own)].filter(Boolean);
-    const mapReady = lanePortsAt > 0;
-    (async () => {
-        for (const port of candidates) {
-            const e = await engineAt(port);
-            if (e) { laneEngine.set(lane, { itemId, engine: e, port, at: Date.now() }); return; }
-        }
-        // Nothing yet. If the process-port map hadn't loaded (first poll after a restart), retry on the next poll
-        // instead of waiting out the 30 s back-off.
-        const cur = laneEngine.get(lane);
-        if (!mapReady && cur && cur.itemId === itemId && !cur.engine) cur.at = 0;
-    })().catch(() => { /* loading / gone: label without engine, retried in 30 s */ });
-    return laneEngine.get(lane);
-}
-// Exact live rates from each lane's engine (lib/lanetps.js laneRates: preferred over the tap's
-// text-based estimate, which measured 20-35% off). ~1 Hz, only while lanesLive() last saw 2+ lanes
-// AND a browser polled within LANES_WANT_MS; straight to runtime.server_port (no proxy hop). Not
-// pollExternalSlots: that one stays the single-server path for :8080, untouched.
-const LANE_ENGINE_POLL_MS = 1000;
-let laneEngineTargets = [];               // [{lane, itemId, port, engine}] from the last combined lanesLive()
-const laneSamples = new Map();            // lane -> engine sample {at, src, phase, gen, prefill, progress}
-const laneSlotStates = new Map();         // lane -> { itemId, st } (lib/slots.js reducer state, llama lanes)
-// The engine's word on a lane; a change of phase is pushed at once like a tap edge (lanesEdge).
-function setLaneSample(lane, smp) {
-    const prev = laneSamples.get(lane);
-    laneSamples.set(lane, smp);
-    if (smp && (!prev || prev.phase !== smp.phase)) lanesEdge();
-}
-async function pollLaneEngines() {
-    const now = Date.now();
-    if (now - lanesPolledAt > LANES_WANT_MS || laneEngineTargets.length < 1) return;
-    await Promise.all(laneEngineTargets.map(async (t) => {
-        if (!t.port || !t.engine) return;   // engine unknown yet: the tap meter carries the lane
-        // A sample is stamped when its poll was SENT (2026-10-22): the engine may have answered from the moment before a
-        // tap edge that landed while the answer travelled, and laneRates trusts a sample only when it is newer than the edge.
-        const sentAt = Date.now();
-        try {
-            if (t.engine === 'Strata') {
-                const j = await (await fetch(`http://127.0.0.1:${t.port}/metrics`, { signal: AbortSignal.timeout(1500) })).json();
-                const smp = laneTps.parseStrataLive(j, sentAt);
-                if (smp) setLaneSample(t.lane, smp);
-            } else {
-                const slots = await (await fetch(`http://127.0.0.1:${t.port}/slots`, { signal: AbortSignal.timeout(1500) })).json();
-                if (!Array.isArray(slots) || !slots.length) return;
-                let ss = laneSlotStates.get(t.lane);
-                if (!ss || ss.itemId !== t.itemId) { ss = { itemId: t.itemId, st: null }; laneSlotStates.set(t.lane, ss); }
-                const out = slotsModel.stepSlots(ss.st, slots, Date.now());
-                ss.st = out.state;
-                setLaneSample(t.lane, laneTps.slotsSample(out, sentAt));
-            }
-        } catch { /* loading / restarting / gone: the sample goes stale and the tap meter takes over */ }
-    }));
-}
-(function laneEngineTick() {
-    pollLaneEngines().catch(() => {}).finally(() => setTimeout(laneEngineTick, LANE_ENGINE_POLL_MS).unref());
-})();
+const ownSampler = engineSampler.createEngineSampler({ wanted: () => Date.now() - lanesPolledAt <= LANES_WANT_MS, onPhase: () => lanesEdge() });
+ownSampler.start();
 // The dashboard's own server as one more record on the lanes answer (2026-11-02, lib/lanetps.js ownServerLane): while
 // a model this dashboard launched is up, its port and engine (a guess from the launch, then what answers on the port).
 let ownEngineProbe = { key: null, engine: null, at: 0 };
@@ -1089,7 +731,7 @@ function ownServerTarget() {
     if (ownEngineProbe.key !== key || (!ownEngineProbe.engine && Date.now() - ownEngineProbe.at > 30000)) {
         const probe = { key, engine: null, at: Date.now() };
         ownEngineProbe = probe;
-        engineAt(port).then((e) => { if (ownEngineProbe === probe) probe.engine = e; }).catch(() => {});
+        engineSampler.engineAt(port).then((e) => { if (ownEngineProbe === probe) probe.engine = e; }).catch(() => {});
     }
     return { lane: laneTps.OWN_LANE, itemId: key, port, engine: ownEngineProbe.engine || guess };
 }
@@ -1097,204 +739,47 @@ function ownServerRecord(own, now) {
     const devs = (lastServerTelemetry && lastServerTelemetry.stats && lastServerTelemetry.stats.devices) || [];
     const gpu = laneTps.joinCardLabels(devs.filter((d) => (d.host || 'local') === 'local').map((d) => d.label));
     const model = modelNameFromPath(currentModel) || (currentModel ? path.basename(String(currentModel)) : null);
-    return laneTps.ownServerLane({ engine: own.engine, port: own.port, gpu, model, sample: laneSamples.get(own.lane), stdout: liveProgress, now });
+    return laneTps.ownServerLane({ engine: own.engine, port: own.port, gpu, model, sample: ownSampler.sample(own.lane), stdout: liveProgress, now });
 }
 function lanesLive() {
     const now = Date.now();
-    const info = laneInfo();
-    const local = laneTps.busyLocalLanes(info);
+    let lanes = [];
+    try { lanes = plugins.call('monitor.lanes', { now, stats: lastServerTelemetry && lastServerTelemetry.stats }) || []; } catch { lanes = []; }
     const own = ownServerTarget();
-    const keep = new Set();
-    const release = () => { for (const r of lanesWanted) if (!keep.has(r)) { r.setWanted(false); lanesWanted.delete(r); } };
-    // One busy lane is reported too (2026-10-01): a queue lane serving off :8080 (the 3060's :18381) is invisible
-    // to the single-server path, so with only that lane busy the cards read 0.0 while it generated. `combined`
-    // still needs 2+ (lib/lanetps.js combine), which is what tells the browser to sum.
-    if (local.length < 1 && !own) { release(); laneEngineTargets = []; return { combined: false, at: now, lanes: [], totals: laneTps.totalsOf([]) }; }
-    const targets = [];
-    const lanes = local.map((lane) => {
-        const item = info.running[lane], runtime = info.runtimes[lane] || {};
-        const relay = relayForLane(lane);
-        relay.setWanted(true);
-        if (relay !== liveChat) { lanesWanted.add(relay); keep.add(relay); }
-        const meter = laneMeter(info.taps[lane]);
-        if (laneItemSeen.has(lane) && laneItemSeen.get(lane) !== item.id) { meter.reset(); laneSamples.delete(lane); }
-        laneItemSeen.set(lane, item.id);
-        // Where the lane's VRAM actually is wins over the lane's declared gpu (a lane can be pointed at another card);
-        // the declared one / the item label are the fallback before the first process snapshot.
-        const gpu = laneCardName(lane, runtime) || laneTps.gpuShort(runtime, item.label, lane);
-        const probed = probeLaneEngine(lane, item.id, runtime) || {};
-        const engine = probed.engine || null;
-        targets.push({ lane, itemId: item.id, port: probed.port || Number(runtime.server_port) || null, engine });
-        return { lane, label: engine ? `${gpu} ${engine}` : gpu, gpu, engine, item: item.label || null, model: item.model || null,
-            enginePort: probed.port || null, ports: lanePortsMap.get(lane) || [],
-            tap: info.taps[lane], connected: relay.connected(), ...laneTps.laneRates(meter.rates(now), laneSamples.get(lane), now) };
-    });
-    // The dashboard's own server (2026-11-02), unless a queue lane's engine IS that server (then it is shown once, as the lane).
-    if (own && !lanes.some((l) => l.enginePort && l.enginePort === own.port)) {
-        targets.push(own);
-        lanes.push(ownServerRecord(own, now));
-    }
-    laneEngineTargets = targets;
-    release();   // a lane that finished its item since the last poll
+    ownSampler.setTargets(own ? [own] : []);
+    // The dashboard's own server (2026-11-02), unless a lane's engine IS that server (then it is shown once, as the lane).
+    if (own && !lanes.some((l) => l.enginePort && l.enginePort === own.port)) lanes = [...lanes, ownServerRecord(own, now)];
+    if (!lanes.length) return { combined: false, at: now, lanes: [], totals: laneTps.totalsOf([]) };
     return { at: now, ...laneTps.combine(lanes) };
 }
-// --- MONITOR: EVERY SERVER AT ONCE (2026-10-06) ---
-// Kyle: "monitor should allow us to monitor all separate servers running concurrently ... as opposed to the combined
-// summary numbers we see in telemetry", and its omni graph was "out of sync with the telemetry graphs". The cause: the
-// omni graph was stitched from three other sources (per-request sample batches of the ONE server on :8080, a separate
-// /api/logs/active-samples fetch, and a client-side idle filler), none of which knew about a second server. Now the
-// telemetry loop takes ONE snapshot per tick -- every GPU plus every busy lane's phase and rates -- and the sidebar,
-// the telemetry charts (history) and Monitor all read that same tick (GET /api/telemetry/latest: {t, stats, lanes, live}).
-const laneTaskCache = new Map();   // lane -> { at, itemId, ctx }: the lane's current task (a results scan; 5 s is plenty)
-function laneTaskCtx(lane, itemId) {
-    const hit = laneTaskCache.get(lane);
-    if (hit && hit.itemId === itemId && Date.now() - hit.at < 5000) return hit.ctx;
-    let ctx = null;
-    try { ctx = chatCtx(laneBatteryLive(lane)); } catch { ctx = null; }
-    laneTaskCache.set(lane, { at: Date.now(), itemId, ctx });
-    return ctx;
-}
-let lanesLiveFull = [];   // the last lanesForMonitor()'s whole lane records (lanesLive): what the request series samples
+// The telemetry loop takes ONE snapshot per tick -- every GPU plus every busy server's phase and rates -- and the
+// sidebar, the telemetry charts (history) and Monitor all read that same tick (GET /api/telemetry/latest: {t, stats,
+// lanes, live}).
+let lanesLiveFull = [];   // the last lanesForMonitor()'s whole lane records (lanesLive): what a request series samples
 function lanesForMonitor() {
-    lanesPolledAt = Date.now();        // keeps the lane engine sampler going with no browser open: history records lanes too
+    lanesPolledAt = Date.now();        // keeps the engine samplers going with no browser open: history records lanes too
     const L = lanesLive();
     lanesLiveFull = L.lanes || [];
-    const info = laneInfo();
-    return (L.lanes || []).map((l) => {
-        const item = info.running[l.lane] || {};
-        const c = laneTaskCtx(l.lane, item.id) || {};
+    return lanesLiveFull.map((l) => ({ lane: l.lane, label: l.label, gpu: l.gpu || null, engine: l.engine || null, item: l.item || null, model: l.model || null,
+        ...(l.own ? { own: true } : {}),   // the dashboard's own server (2026-11-02)
+        phase: l.phase || 'idle', gen: l.gen || 0, prefill: l.prefill || 0, progress: l.progress ?? null, connected: !!l.connected,
         // `shown` (2026-10-29): what every view shows for this lane (lib/lanetps.js shownRates) -- the telemetry tick's
         // `totals` and dash-cli's TOKENS rows are its sum, as the sidebar's are on the lanes answer
-        return { lane: l.lane, label: l.label, gpu: l.gpu || null, engine: l.engine || null, item: l.item || null, model: l.model || null,
-            ...(l.own ? { own: true } : {}),   // the dashboard's own server (2026-11-02)
-            phase: l.phase || 'idle', gen: l.gen || 0, prefill: l.prefill || 0, progress: l.progress ?? null, connected: !!l.connected,
-            shown: l.shown || laneTps.shownRates(l),
-            runner: c.runner || null, task: c.task || null, index: c.index ?? null, total: c.total ?? null };
-    });
-}
-// One finished response on a lane's server -> a Monitor row. The queue's servers are not this dashboard's child, so
-// logCompletedRequest() never sees them; the tap's `end` event carries the engine's own timings.
-// 2026-10-22: the row carries `runId` (rec:<item label>:<tap id>, lib/reqsamples.js), under which its sample series is
-// kept for GET /api/logs/samples, and a small `detail` for the expand modal. The end the tap replays on (re)connect --
-// every dashboard restart -- was a second row for a request already listed; one already kept is not broadcast again.
-function broadcastLaneCompletion(lane, ev) {
-    try {
-        const t = ev && ev.timings;
-        const rec = laneRequests.end(lane, ev, laneRequestCtx(lane), Date.now());   // closes its series either way
-        if (!t || !(Number(t.predicted_n) > 0 || Number(t.prompt_n) > 0)) return;
-        if (rec) {
-            const kept = requestSamplesStore.identity(rec.runId, rec.tStart, rec.itemId);
-            if (kept === 'same' && !rec.live) return;
-            if (kept === 'other') rec.runId = `${rec.runId}@${rec.itemId ?? rec.tStart}`;   // a queue label run again: its seq restarted
-            requestSamplesStore.put(rec);
-        }
-        const info = laneInfo(), item = info.running[lane] || {};
-        const label = (lanesForMonitorLast.find((l) => l.lane === lane) || {}).label || lane;
-        const n = (v) => (Number.isFinite(Number(v)) && v != null ? Number(v) : null);
-        broadcastState(`LANE_COMPLETION:${JSON.stringify({
-            runId: rec ? rec.runId : null,
-            timestamp: rec ? rec.completedAt : Date.now(), lane, server: label, model: item.label || lane, side: !!ev.side,
-            promptTokens: n(t.prompt_n), promptTps: n(t.prompt_per_second), genTokens: n(t.predicted_n), genTps: n(t.predicted_per_second),
-            wallTime: ((n(t.prompt_ms) || 0) + (n(t.predicted_ms) || 0)) / 1000 || null,
-            draftAccepted: n(t.draft_n_accepted), draftGenerated: n(t.draft_n),
-            draftAcceptRate: Number(t.draft_n) > 0 ? Number(t.draft_n_accepted || 0) / Number(t.draft_n) : null,
-            detail: { lane, server: label, item: item.label || null, itemId: item.id ?? null, engine: rec ? rec.engine : null,
-                cacheTokens: n(t.cache_n), promptMs: n(t.prompt_ms), genMs: n(t.predicted_ms) },
-        })}`);
-    } catch (e) { /* a Monitor row is best-effort */ }
+        shown: l.shown || laneTps.shownRates(l),
+        runner: l.runner || null, task: l.task || null, index: l.index ?? null, total: l.total ?? null }));
 }
 let lanesForMonitorLast = [];
-
-// --- PUBLIC LIVE SNAPSHOT (public/server.js and public/live_server.py read it; 2026-10-02) ---
-// The public site (lab.kylebaker.io; it was ai.kylebaker.io until 2026-10-22) never calls this process. This writes
-// logs/public-live.json every 3 s: each busy lane's card, engine, phase and live rates, and each running battery's
-// label, current task NAME and progress. Nothing else: no ports, paths, commands, prompts or transcripts (and the
-// public side scrubs it again through lib/publicdata.js).
-// 2026-10-22, the static site (public/STATIC-ARCHITECTURE.md): the same tick also writes the public API's answers into
-// logs/public-api/ (lib/publiclive.js: live.json, running.json, stats.json), which public/live_server.py serves as they
-// are. UNPROMPTED: it used to write only while public/server.js had touched logs/public-live.want in the last 30 s, but
-// the file server has no write path, and a static page's first probe must find a fresh file.
-// 2026-10-07 (Kyle: "the 'what's running now' should include the 'question' that queue item answers, and how many
-// passes/fails it is currently at"): `items` -- battery -> the running queue item's QUESTION and its tally (passed /
-// failed / excluded / remaining). A separate top-level key on purpose: public/server.js copies it field by field
-// (lib/publicdata.js liveRunning), and a public process started before this existed ignores it. Kyle's note on the
-// item, the item's notes, its launch command and its paths are never read into this file (publicdata.liveItem).
-const publicData = require('./plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
-const publicLive = require('./plugins/bench/lib/publiclive') /* TRANSITIONAL-BENCH */;
-const PUBLIC_LIVE_FILE = path.join(ROOT_DIR, 'logs', 'public-live.json');
-const PUBLIC_API_DIR = path.join(ROOT_DIR, 'logs', 'public-api');                  // public/live_server.py's LIVE_DIR
-const PUBLIC_DEPLOYED = path.join(__dirname, 'public', '.static-deployed.json');   // publish-static.js: the deployed snapshot
-// battery dir -> model display name, from the Models catalog's prebuilt answer: peek() never starts a build (the
-// catalog's own timers keep it current); parsed again only when its ETag moves.
-let publicNames = { etag: null, map: {} };
-function publicBatteryNames() {
-    const e = benchState.catalog().peek();
-    if (e && e.etag !== publicNames.etag) {
-        try { publicNames = { etag: e.etag, map: publicLive.batteryModels(JSON.parse(e.body.toString('utf-8'))) }; } catch { /* keep the last map */ }
-    }
-    return publicNames.map;
+// A finished request on a lane (a plugin's): one Monitor row (ctx.broadcastLaneCompletion)
+function broadcastLaneCompletion(row) {
+    try { broadcastState(`LANE_COMPLETION:${JSON.stringify(row)}`); } catch { /* a Monitor row is best-effort */ }
 }
-let publicDeployed = { mtimeMs: -1, value: null };
-function publicDeployedRecord() {
-    let st = null;
-    try { st = fsSync.statSync(PUBLIC_DEPLOYED); } catch { return null; }   // never deployed
-    if (st.mtimeMs !== publicDeployed.mtimeMs) {
-        let value = null;
-        try { value = JSON.parse(fsSync.readFileSync(PUBLIC_DEPLOYED, 'utf8')); } catch { /* unreadable: keep the last, look again next tick */ }
-        publicDeployed = value ? { mtimeMs: st.mtimeMs, value } : { mtimeMs: -1, value: publicDeployed.value };
+// An external server's exact prefill rate, from a plugin's tap (ctx.externalPrefill): the live prefill card.
+function externalPrefill(t) {
+    if (externalSource && Number(t.prompt_n) >= 32 && Number(t.prompt_per_second) > 0) {
+        externalSource.prefillTps = +Number(t.prompt_per_second).toFixed(2);
+        broadcastState(`PREFILL_PROGRESS:1.00:${Number(t.prompt_per_second).toFixed(2)}:${Number(t.prompt_n)}:${Number(t.prompt_per_second).toFixed(2)}`);
     }
-    return publicDeployed.value;
 }
-const publicResultCache = new Map();   // result file -> { mtimeMs, status }
-function publicBatteryProgress(r) {
-    const tasks = Array.isArray(r.battery && r.battery.tasks) ? r.battery.tasks : [];
-    let done = 0, solved = 0, current = null;
-    const statuses = [];   // of the finished tasks, for the tally (null: the result file is mid-write)
-    for (const t of tasks) {
-        const f = path.join(r.path, `${t}.json`);
-        let st = null;
-        try { st = fsSync.statSync(f); } catch { if (!current) current = t; continue; }
-        done++;
-        let hit = publicResultCache.get(f);
-        if (!hit || hit.mtimeMs !== st.mtimeMs) {
-            let status = null;
-            try { status = JSON.parse(fsSync.readFileSync(f, 'utf8')).status || null; } catch { /* mid-write */ }
-            hit = { mtimeMs: st.mtimeMs, status };
-            publicResultCache.set(f, hit);
-        }
-        if (/^pass/.test(hit.status || '')) solved++;
-        statuses.push(hit.status);
-    }
-    return { progress: { task: current, tasks: tasks.length, done, solved }, statuses };
-}
-setInterval(() => {
-    try {
-        lanesPolledAt = Date.now();   // keep the lane engine sampler going (the telemetry loop does too)
-        const L = lanesLive();
-        const lanes = (Array.isArray(L.lanes) ? L.lanes : []).filter((l) => !l.own).map((l) => ({ lane: l.lane, card: l.gpu, engine: l.engine || null,
-            phase: l.phase || 'idle', gen: l.gen || 0, prefill: l.prefill || 0, progress: l.progress ?? null, battery: l.item || null,
-            read: l.lastReadTps || 0, readN: l.lastReadN || 0 }));   // the last sizeable prefill, for a card that is generating
-        const running = [], items = {};
-        for (const r of codebenchModel.scanBatteries()) {
-            if (!r.adoptable) continue;
-            const b = r.battery || {};
-            const { progress, statuses } = publicBatteryProgress(r);
-            running.push({ dir: r.dir, runner: b.runner || null, state: r.state, lane: laneOfBattery(r.dir), ...progress });
-            let item = null;
-            try { item = benchState.queue().runningFor(r.dir); } catch { item = null; }   // a battery no queue item started: counts only
-            items[r.dir] = publicData.liveItem(item, publicData.liveTally(statuses, progress.tasks, { solved: codebenchModel.SOLVED, excluded: codebenchModel.EXCLUDED }));
-        }
-        const raw = { at: Date.now(), lanes, running, items };
-        publicLive.writeAtomic(path.dirname(PUBLIC_LIVE_FILE), { [path.basename(PUBLIC_LIVE_FILE)]: raw });
-        publicLive.writeAtomic(PUBLIC_API_DIR, publicLive.apiFiles(raw, { names: publicBatteryNames(), deployed: publicDeployedRecord(), now: raw.at }));
-    } catch (e) { /* best-effort: the files age, and the public side reads them as stale / offline */ }
-}, 3000).unref();
-
-setInterval(() => {
-    if (!lanesWanted.size || Date.now() - lanesPolledAt < LANES_WANT_MS) return;
-    for (const r of lanesWanted) r.setWanted(false);
-    lanesWanted.clear();
-}, 10000).unref();
 
 // --- LIVE TICKS ON THE STATUS STREAM (2026-10-22) ---
 // Kyle: "cloudflare says lab.kylebaker.io got 65.1k requests in the last 24 hours ... that's an internal site ... sounds
@@ -1348,8 +833,6 @@ setInterval(() => {
         }
     }
     if (deadClients.length > 0) clients = clients.filter(c => !deadClients.includes(c));
-    liveChat.ping();
-    for (const r of laneRelays.values()) r.ping();
 }, 15000).unref();
 
 // --- REMOTE ACCESS: Cloudflare tunnel + hard password gate ---
@@ -2903,8 +2386,8 @@ function startTelemetryLoop() {
         let lanes = [];
         try { lanes = lanesForMonitor(); } catch { lanes = []; }
         lanesForMonitorLast = lanes;
-        // Every open lane request's series takes this tick's record of its lane (lib/reqsamples.js).
-        try { laneRequests.tick(lanesLiveFull, (lane) => laneDeviceReadings(lane, stats), Date.now()); } catch { /* best-effort */ }
+        // Once per tick, after the lanes were read: a plugin's per-tick series (the bench plugin's lane request series).
+        plugins.call('telemetry.tick', { stats, lanes: lanesLiveFull, now: Date.now() });
         const genTpsNow = liveProgress.genTps ?? (externalSource && externalSource.busy ? externalSource.genTps : null);
         // `totals` (2026-10-29): the sidebar's numbers for THESE lanes (lib/lanetps.js totalsOf, the sum of each lane's
         // `shown`) -- dash-cli's TOKENS rows print them while a lane is busy, next to its line of the same lanes.
@@ -2993,13 +2476,12 @@ async function pollExternalSlots() {
     externalSlotState = out.state;
     // Gen only: a 1 Hz poll cannot time a prefill that takes 1-4 s (it read ~150 t/s where the tap's
     // timings said 220-420), while its per-token gen rate lands within ~5-10%. The tap, when dialled, reports both exactly.
-    if (out.finished && !liveChat.connected()) taskTps.addRates(runningTaskKey(), { genTokens: out.finished.genTokens, genTps: out.finished.genTps }, 'slots');
+    if (out.finished) plugins.call('slots.finished', { finished: out.finished });   // the bench plugin's per-task t/s
     const wasBusy = externalSource.busy;
     externalSource.busy = !!out.ctx?.busy;
     externalSource.nCtx = out.ctx?.limit ?? externalSource.nCtx;
     externalSource.idTask = out.state.req ? out.state.req.taskId : externalSource.idTask;
     if (out.prefill && Number.isFinite(out.prefill.instTps)) externalSource.prefillTps = +out.prefill.instTps.toFixed(2);   // else keep the tap's last exact rate
-    if (typeof liveChat !== 'undefined' && liveChat.setWanted) liveChat.setWanted(true);
     externalSource.genTps = out.gen ? +out.gen.instTps.toFixed(2) : null;
     if (out.state.last) externalSource.last = out.state.last;
 
@@ -3538,23 +3020,13 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
-        // --- LIVE CHAT (lib/livechat.js): the agent<->model conversation from the proxy tap ---
-        else if ((req.url === '/api/livechat' || req.url.startsWith('/api/livechat?')) && req.method === 'GET') {
-            const bat = new URL(req.url, 'http://x').searchParams.get('battery');
-            relayForBattery(bat).attach(req, res);
-            return;
-        }
+        // The live chat (/api/livechat, /api/livechat/status) is the bench plugin's (plugins/bench/routes/lanes.js).
         // The lab blog's editor (GET /posts, /api/posts/*) is the bench plugin's (plugins/bench/routes/posts.js).
         // Combined live t/s across local GPU lanes (lanesLive above). 2026-10-01. Since 2026-10-22 the browser gets it
         // on its status stream (`event: lanes`) and asks here only while that stream is quiet.
         else if (req.url === '/api/lanes/live' && req.method === 'GET') {
             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
             return res.end(JSON.stringify(lanesLiveAnswer()));
-        }
-        else if ((req.url === '/api/livechat/status' || req.url.startsWith('/api/livechat/status?')) && req.method === 'GET') {
-            const bat = new URL(req.url, 'http://x').searchParams.get('battery');
-            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-            return res.end(JSON.stringify(relayForBattery(bat).status()));
         }
 
         // The Models tab and the boards (/api/models/catalog|running|leaderboards|tasks, /api/model) are the bench plugin's
@@ -4907,7 +4379,14 @@ async function initServer() {
             parseBody: (req, max) => parseBody(req, max),
             topology: (binary) => currentTopology(binary || null), modelRoots: () => modelRoots(),
             sendJsonCompressed: (req, res, obj, headers) => sendJsonCompressed(req, res, obj, headers),
-            codebenchTps: (l) => codebenchTps(l),   // TRANSITIONAL-BENCH: per-task t/s, until the lanes / live chat move
+            // the live lanes (a plugin's monitor.lanes records): their edge pushes, Monitor rows and request series
+            lanesChanged: () => lanesEdge(),
+            broadcastLaneCompletion: (row) => broadcastLaneCompletion(row),
+            requestSamples: requestSamplesStore,
+            telemetry: () => lastServerTelemetry,
+            // the server on the external port the dashboard did not launch (its /slots poll), and its exact prefill rate
+            externalServer: () => (externalSource ? { port: externalSource.port, model: externalSource.model, modelPath: externalSource.modelPath, busy: !!externalSource.busy } : null),
+            externalPrefill: (timings) => externalPrefill(timings || {}),
             // what the dashboard is running: its own server's state, a launch starting, a llama-bench run
             launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending, llamaBench: !!benchRunning }),
         },
