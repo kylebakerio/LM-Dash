@@ -12,9 +12,9 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const M = require('../lib/models');
-const C = require('../lib/codebench');
-const A = require('../lib/annotations');
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
+const A = require('../plugins/bench/lib/annotations') /* TRANSITIONAL-BENCH */;
 
 const touch = (p, data = 'x') => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); return p; };
 function tmpRoot(t, tag) {
@@ -141,7 +141,7 @@ test('strata: the launch facts come from the snapshot, edited-since from its sha
 });
 
 test('public: the launched config never leaves this machine (lib/publicdata.js DROP_KEYS)', () => {
-    const { sanitizePayload } = require('../lib/publicdata');
+    const { sanitizePayload } = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
     const out = sanitizePayload({ server: { model_path: 'pack/full', launch_config: { path: '/home/x/maya.json', content: { env: { MAYA_GLM_RESERVE_MB: '512' } } } } });
     assert.equal(JSON.stringify(out).includes('launch_config'), false);
     assert.equal(JSON.stringify(out).includes('MAYA_GLM_RESERVE_MB'), false);

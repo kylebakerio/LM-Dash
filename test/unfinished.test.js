@@ -13,11 +13,11 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const A = require('../lib/annotations');
-const C = require('../lib/codebench');
-const M = require('../lib/models');
-const ID = require('../lib/configid');
-const { sanitizeCatalog, sanitizePayload } = require('../lib/publicdata');
+const A = require('../plugins/bench/lib/annotations') /* TRANSITIONAL-BENCH */;
+const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
+const { sanitizeCatalog, sanitizePayload } = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
 
 let uiDir = null;
 async function ui(rel) {
@@ -377,7 +377,7 @@ test('queue guard: dropScored holds a task waiting for a continuation apart from
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'unf-q-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     fs.writeFileSync(path.join(dir, 'vars.env'), '');
-    const { createQueue } = require('../lib/queue.js');
+    const { createQueue } = require('../plugins/bench/lib/queue.js') /* TRANSITIONAL-BENCH */;
     const q = createQueue({ dbPath: path.join(dir, 'bench.sqlite'), envFiles: [path.join(dir, 'vars.env')], identity: true });
     t.after(() => { try { q.close(); } catch { /* closed */ } });
     const settings = { models: [{ id: 'A', lane: 'local', cmd: SERVER.launch_command, opencodeModel: 'qwen38-27b-q4-128k' }] };

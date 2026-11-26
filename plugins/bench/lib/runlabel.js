@@ -10,7 +10,7 @@
 // reported as null, never as "MTP off" or "f16".
 
 const { canonicalModel, parseFlags } = require('./models');
-const { ctxLabel } = require('../ui/shared/ctxlabel.js');   // a context size in words: the one rule (2026-10-25)
+const { ctxLabel } = require('./core').lib('ctxlabel');   // a context size in words: the one rule (2026-10-25)
 
 // --- DEVICE NAMES ---
 // A launch command names devices by llama.cpp id (-dev ROCm0,CUDA0); a person wants the card. No card is named in this
@@ -43,9 +43,9 @@ const { ctxLabel } = require('../ui/shared/ctxlabel.js');   // a context size in
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { shortName } = require('./topology');
+const { shortName } = require('./core').lib('topology');
 
-const CONFIG_FILE = path.join(__dirname, '..', 'dashboard.config.json');
+const CONFIG_FILE = path.join(require('./core').DASH_DIR, 'dashboard.config.json');
 const thisHost = () => { try { return os.hostname() || null; } catch { return null; } };
 let defaults = { detected: null, cardNames: null, machineNames: null, host: thisHost(), configFile: CONFIG_FILE };
 let fileConfig;   // { deviceNames, machineNames } read from the config file: undefined = not read yet

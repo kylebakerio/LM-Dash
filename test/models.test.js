@@ -11,7 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const M = require('../lib/models.js');
+const M = require('../plugins/bench/lib/models.js') /* TRANSITIONAL-BENCH */;
 
 // ---------------------------------------------------------------- gguf name splitting
 
@@ -1170,7 +1170,7 @@ test('every model detail page renders without throwing', async (t) => {
     // the template only runs when something renders it. `th` was used in the by-configuration
     // table and never imported; nothing failed until a page was actually opened. This renders the
     // quality tab for every model that has one.
-    const models = require(path.join(__dirname, '..', 'lib', 'models.js'));
+    const models = require(path.join(__dirname, '..', 'plugins', 'bench', 'lib', 'models.js') /* TRANSITIONAL-BENCH */);
     // Earlier tests point PATHS at fixtures and restore with configure({}); do the same so this
     // one reads the real corpus regardless of what ran before it.
     models.configure({});
@@ -1200,7 +1200,7 @@ test('denominators never include excluded rows, and every scoring path agrees', 
     // aggregateQuality by two tasks on the same data (8/9 vs 10/11) because one took its numbers
     // from the latest run and the other from the fold. One task was `excluded: true` AND
     // `solved: true` at once.
-    const models = require(path.join(__dirname, '..', 'lib', 'models.js'));
+    const models = require(path.join(__dirname, '..', 'plugins', 'bench', 'lib', 'models.js') /* TRANSITIONAL-BENCH */);
     models.configure({});
     const cat = models.listModels();
     const withQuality = cat.models.filter((x) => x.counts.qualityTasks > 0);

@@ -202,7 +202,7 @@ async function shell({ path: p = '/', title = 'ai lab', description, main = '', 
     // the home page's cost panel names its rental rates' sources (public/labcost.config.json): links, so they ride here,
     // not in the scrubbed data (lib/publicdata.js drops `sources` keys and cuts URL paths)
     let costSources = [];
-    try { const L = require(path.join(__dirname, '..', 'lib', 'labcost')); costSources = L.rateSources(L.loadConfig()); } catch { costSources = []; }
+    try { const L = require(path.join(__dirname, '..', 'plugins', 'bench', 'lib', 'labcost') /* TRANSITIONAL-BENCH */); costSources = L.rateSources(L.loadConfig()); } catch { costSources = []; }
     const desc = description || cfg.description || 'Local LLMs on consumer GPUs, measured: speed, quality on private coding tasks, and what each costs.';
     const active = (href) => (href === '/' ? p === '/' : p === href || p.startsWith(href + '/') || (href === '/writing' && p.startsWith('/blog')) || (href === '/results' && p.startsWith('/models')));
     return `<!DOCTYPE html>

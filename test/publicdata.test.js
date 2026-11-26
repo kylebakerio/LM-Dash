@@ -2,7 +2,7 @@
 // Tests the OUTPUT: whatever the catalog grows later, these strings must not survive serialization.
 const test = require('node:test');
 const assert = require('node:assert');
-const { sanitizeCatalog, sanitizePayload, scrubString, PUBLIC_SKILL_TAGS } = require('../lib/publicdata');
+const { sanitizeCatalog, sanitizePayload, scrubString, PUBLIC_SKILL_TAGS } = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
 
 const fixture = () => ({
     generatedAt: 1,

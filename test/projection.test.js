@@ -22,8 +22,8 @@ const gguf = require('../lib/gguf');
 const projection = require('../lib/projection');
 const strata = require('../lib/strata');
 const recipes = require('../lib/recipes');
-const M = require('../lib/models');
-const ID = require('../lib/configid');
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
 const LP = require('../ui/shared/launchprojection');
 
 const server = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
@@ -365,7 +365,7 @@ test('row identity, Strata: the -esp copy is the -esp row (the one the queue\'s 
 
 // ---------------------------------------------------------------- the queue
 test('queue presets: a bench profile with projection queues the -esp copy / its own saved command; off is unchanged', (t) => {
-    const { createQueue } = require('../lib/queue');
+    const { createQueue } = require('../plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */;
     const root = tmpRoot(t, 'queue');
     const vector = withVector(t, root);
     const f = strataFixture(t, root);

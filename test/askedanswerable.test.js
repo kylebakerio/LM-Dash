@@ -7,9 +7,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const A = require('../lib/annotations');
-const C = require('../lib/codebench');
-const M = require('../lib/models');
+const A = require('../plugins/bench/lib/annotations') /* TRANSITIONAL-BENCH */;
+const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 
 const FIXTURE_DIR = path.join(__dirname, 'fixtures', 'annotations-asked');
 

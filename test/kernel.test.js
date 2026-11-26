@@ -17,9 +17,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const C = require('../lib/codebench');
-const M = require('../lib/models');
-const P = require('../lib/publicdata');
+const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const P = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
 
 const D711 = '7.1.1-76070101-generic', D7215 = '7.2.15-76070215-generic', L726 = '7.2.6-76070206-generic';
 const MP = '/m/Qwen3.8-27B-UD-Q4_K_XL.gguf';

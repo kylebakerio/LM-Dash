@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const SL = require('../lib/stratalog');
 const tps = require('../lib/tps');
-const M = require('../lib/models');
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 
 // the engine's lines as v0.2.2 and 0.1.44.1 both write them (times are the engine's LOCAL clock)
 const start = (when) => `[strata] ${when} engine started: /home/kyle/AI/Strata-0.2.2/engine/strata --serve --pack /p --resident-budget-gib 42`;

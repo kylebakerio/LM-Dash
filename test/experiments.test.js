@@ -13,8 +13,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const C = require('../lib/codebench');
-const M = require('../lib/models');
+const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 
 const line = (o) => JSON.stringify(o) + '\n';
 function fixture(t) {
@@ -91,9 +91,9 @@ test('mainline isolation: verify.status=pass still counts as fail in the row, th
 });
 
 test('mainline code never reads `verify` (source guard: models fold, status derivation)', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'models.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'lib', 'models.js') /* TRANSITIONAL-BENCH */, 'utf-8');
     assert.ok(!/\bverify\b|\.verify\b|\['verify'\]/.test(src), 'lib/models.js must not read result.verify');
-    const cb = fs.readFileSync(path.join(__dirname, '..', 'lib', 'codebench.js'), 'utf-8');
+    const cb = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'lib', 'codebench.js') /* TRANSITIONAL-BENCH */, 'utf-8');
     for (const fn of ['deriveStatus', 'taskRow', 'assertionsOf', 'summarize']) {
         const start = cb.indexOf(`function ${fn}(`); assert.ok(start >= 0, fn);
         const body = cb.slice(start, cb.indexOf('\n}\n', start));

@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 const R = require('../lib/recipes');
 const topo = require('../lib/topology');
-const { createQueue } = require('../lib/queue');
+const { createQueue } = require('../plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */;
 
 const XTX = 'AMD Radeon RX 7900 XTX', R3060 = 'NVIDIA GeForce RTX 3060';
 const dev = (id, description, totalMib) => ({ id, description, totalMib, freeMib: totalMib - 500 });

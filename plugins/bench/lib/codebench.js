@@ -26,7 +26,7 @@ const path = require('path');
 const composites = require('./composites');
 const os = require('os');
 
-const CONFIG_FILE = path.join(__dirname, '..', 'dashboard.config.json');
+const CONFIG_FILE = path.join(require('./core').DASH_DIR, 'dashboard.config.json');
 const DEFAULT_ROOT = path.join(os.homedir(), 'code', 'codebench');
 const DEFAULT_LOCK = '/tmp/codebench-lldash.lock';
 const DEFAULT_CAP_S = 7200;   // harness/status.py DEFAULT_CAP; 2 h since 2026-09-23
@@ -1697,7 +1697,7 @@ function queueLane(dir) {
     let v = null;
     try {
         const Database = require('better-sqlite3');
-        const ro = new Database(require('./db').DB_PATH, { readonly: true, fileMustExist: true });
+        const ro = new Database(require('./core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
         try { const r = ro.prepare('SELECT lane FROM queue_items WHERE label = ? ORDER BY id DESC LIMIT 1').get(dir); v = r ? r.lane : null; } finally { ro.close(); }
     } catch { v = null; }
     queueLaneCache.set(dir, { at: Date.now(), v });
@@ -2736,7 +2736,7 @@ function queueServer(dir) {
     let v = null;
     try {
         const Database = require('better-sqlite3');
-        const ro = new Database(require('./db').DB_PATH, { readonly: true, fileMustExist: true });
+        const ro = new Database(require('./core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
         try {
             const row = ro.prepare('SELECT lane, launch_cmd, outcome_json FROM queue_items WHERE label = ? ORDER BY id DESC LIMIT 1').get(dir);
             let cmd = null; try { cmd = JSON.parse(row && row.outcome_json || '{}').launch_expanded || null; } catch { cmd = null; }

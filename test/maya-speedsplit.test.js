@@ -21,10 +21,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const M = require('../lib/models');
-const C = require('../lib/codebench');
-const ID = require('../lib/configid');
-const A = require('../lib/annotations');
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
+const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
+const A = require('../plugins/bench/lib/annotations') /* TRANSITIONAL-BENCH */;
 
 const touch = (p, data = 'x') => { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, data); return p; };
 function tmpRoot(t, tag) {

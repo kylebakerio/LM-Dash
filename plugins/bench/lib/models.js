@@ -19,16 +19,16 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
-const pathsModel = require('./paths');   // ~ and ${ROOT} in dashboard.config.json paths
-const weightsId = require('./weightsid'); // content identity of a gguf (2026-10-15): which FILE a row ran on
-const tpsModel = require('./tps');         // per-run prefill / generation t/s from the request log (runSpeed, 2026-10-18)
-const strataLog = require('./stratalog'); // the same sums from a Strata engine's own log, for runs the request log missed (2026-10-22)
+const pathsModel = require('./core').lib('paths');   // ~ and ${ROOT} in dashboard.config.json paths
+const weightsId = require('./core').lib('weightsid'); // content identity of a gguf (2026-10-15): which FILE a row ran on
+const tpsModel = require('./core').lib('tps');         // per-run prefill / generation t/s from the request log (runSpeed, 2026-10-18)
+const strataLog = require('./core').lib('stratalog'); // the same sums from a Strata engine's own log, for runs the request log missed (2026-10-22)
 const composites = require('./composites'); // a composite's runs by bugs fixed (2026-11-25): the Leaderboard's credit for it
 // a context size in words, and a merged row's agent-window note: the one rule each, shared with every page (2026-10-25)
-const { ctxLabel, commonWindow } = require('../ui/shared/ctxlabel.js');
+const { ctxLabel, commonWindow } = require('./core').lib('ctxlabel');
 
-const ROOT_DIR = path.join(__dirname, '..', '..');
-const DASH_DIR = path.join(__dirname, '..');
+const ROOT_DIR = path.join(require('./core').ROOT_DIR);
+const DASH_DIR = path.join(require('./core').DASH_DIR);
 
 const DEFAULT_PATHS = {
     csv: path.join(ROOT_DIR, 'logs', 'benchmarks.csv'),
@@ -406,7 +406,7 @@ function strataConfigFacts(p) {
     const hit = strataFileCache.get(p);
     if (hit && hit.sig === sig) return hit;
     let facts = null;
-    try { const S = require('./strata'); facts = S.launchFacts(S.readConfig(p)); } catch { facts = null; }
+    try { const S = require('./core').lib('strata'); facts = S.launchFacts(S.readConfig(p)); } catch { facts = null; }
     const v = { sig, facts, mtimeMs };
     strataFileCache.set(p, v);
     return v;
@@ -523,7 +523,7 @@ function strataSnapFacts(srv, p) {
     const snap = launchSnapOf(srv, p);
     if (!snap) return null;
     let facts = null;
-    try { facts = require('./strata').launchFacts(snap.content); } catch { facts = null; }
+    try { facts = require('./core').lib('strata').launchFacts(snap.content); } catch { facts = null; }
     if (!facts) return null;
     return { facts, editedSince: !!(snap.sha256 && fileSha256(p) !== snap.sha256) };
 }
@@ -628,7 +628,7 @@ const mayaVal = (v) => (v && typeof v === 'object' ? JSON.stringify(v) : String(
 function mayaClassify(cfg) {
     const c = cfg || {};
     const rowParts = [], output = [], other = [], placement = [], speculative = [];
-    let ab = null; try { ab = require('./maya').ablationState(c); } catch { ab = null; }
+    let ab = null; try { ab = require('./core').lib('maya').ablationState(c); } catch { ab = null; }
     if (ab && ab.baseOn) rowParts.push('ablate');
     const effort = typeof c.reasoning_effort === 'string' ? c.reasoning_effort.trim().toLowerCase() : null;
     if (effort === 'none') rowParts.push('nothink'); else if (effort) output.push(`reasoning_effort=${effort}`);
@@ -667,7 +667,7 @@ function mayaVersionOf(dir) {
     const hit = mayaVersionCache.get(dir);
     if (hit && hit.sig === sig) return hit.version;
     let version = null;
-    try { version = require('./maya').versionOf(dir); } catch { version = null; }
+    try { version = require('./core').lib('maya').versionOf(dir); } catch { version = null; }
     mayaVersionCache.set(dir, { sig, version });
     return version;
 }
@@ -742,7 +742,7 @@ function mayaConfigRead(p) {
         const raw = fs.readFileSync(p);
         sha256 = crypto.createHash('sha256').update(raw).digest('hex');
         const cfg = JSON.parse(raw.toString('utf-8'));
-        const m = require('./maya').modelOf(cfg); model = m && m.name && m.quant ? m : null;
+        const m = require('./core').lib('maya').modelOf(cfg); model = m && m.name && m.quant ? m : null;
         cls = mayaClassify(cfg);
     } catch { model = null; cls = null; }
     const v = { sig, model, cls, mtimeMs, sha256 };
@@ -761,7 +761,7 @@ function mayaLaunch(queueCmd, srv = null) {
     const snap = launchSnapOf(srv, p);
     if (snap) {
         let model = null, cls = null;
-        try { const m = require('./maya').modelOf(snap.content); model = m && m.name && m.quant ? m : null; cls = mayaClassify(snap.content); } catch { model = null; cls = null; }
+        try { const m = require('./core').lib('maya').modelOf(snap.content); model = m && m.name && m.quant ? m : null; cls = mayaClassify(snap.content); } catch { model = null; cls = null; }
         if (model) {
             const file = mayaConfigRead(p);
             return { path: p, name, model, cls, mtimeMs: null, snapshot: true, sha256: snap.sha256,
@@ -820,7 +820,7 @@ function queueLaunchByBattery() {
     if (PATHS.codebenchRoot !== DEFAULT_PATHS.codebenchRoot) return out;
     try {
         const Database = require('better-sqlite3');
-        const ro = new Database(require('./db').DB_PATH, { readonly: true, fileMustExist: true });
+        const ro = new Database(require('./core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
         try {
             for (const r of ro.prepare('SELECT label, result_dir, launch_cmd, outcome_json, env_json FROM queue_items WHERE launch_cmd IS NOT NULL ORDER BY id').all()) {
                 let cmd = null; try { cmd = JSON.parse(r.outcome_json || '{}').launch_expanded || null; } catch { cmd = null; }
@@ -1581,16 +1581,16 @@ function readRequests() {
     const useDb = PATHS.csv === DEFAULT_PATHS.csv;
     // Ask the table whether it changed (count + highest id: 3 ms) before reading all of it (2026-10-06: the full
     // SELECT of 44k rows cost ~500 ms per index rebuild, only to find nothing new).
-    const stamp = useDb ? (() => { try { return require('./db').requestsStamp(); } catch { return null; } })() : null;
+    const stamp = useDb ? (() => { try { return require('./core').lib('db').requestsStamp(); } catch { return null; } })() : null;
     if (stamp && dbCache.rows.length && dbCache.n === stamp.n && dbCache.maxId === stamp.maxId) return dbCache.rows;
-    const dbRows = useDb ? (() => { try { return require('./db').readRequests(); } catch { return null; } })() : null;
+    const dbRows = useDb ? (() => { try { return require('./core').lib('db').readRequests(); } catch { return null; } })() : null;
     if (dbRows && dbRows.length) {
         if (dbCache.n === dbRows.length && dbCache.last === (dbRows[dbRows.length - 1] || {}).id) { if (stamp) dbCache.maxId = stamp.maxId; return dbCache.rows; }
         // What each request's own record says about its hardware (lib/runlabel.js names device ids from it, never
         // from the machine that reads the row): the `machines` row its machine_fp points at, and the device list
         // logged with it. Read with the rows, so the two never disagree about which requests exist.
-        const machines = (() => { try { return require('./db').readMachines(); } catch { return null; } })() || new Map();
-        const deviceNames = (() => { try { return require('./db').readRequestDeviceNames(); } catch { return null; } })() || new Map();
+        const machines = (() => { try { return require('./core').lib('db').readMachines(); } catch { return null; } })() || new Map();
+        const deviceNames = (() => { try { return require('./core').lib('db').readRequestDeviceNames(); } catch { return null; } })() || new Map();
         const rows = dbRows.map((r) => {
             const t = Date.parse(r.completed_at);
             const cfg = (() => { try { return JSON.parse(r.config_json || 'null') || {}; } catch { return {}; } })();
@@ -2476,7 +2476,7 @@ function annotationsSignature() { try { return require('./annotations').signatur
 // The request table's stamp as text ('-' when the database is not the request source, as in readRequests).
 function requestsSignature() {
     if (PATHS.csv !== DEFAULT_PATHS.csv) return '-';
-    try { const s = require('./db').requestsStamp(); return s ? `${s.n}:${s.maxId}` : '-'; } catch { return '-'; }
+    try { const s = require('./core').lib('db').requestsStamp(); return s ? `${s.n}:${s.maxId}` : '-'; } catch { return '-'; }
 }
 /**
  * What the catalog would be built from right now, for server4.js's prebuilt catalog answer (lib/catalogcache.js,

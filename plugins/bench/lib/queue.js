@@ -23,12 +23,12 @@ const HOME = os.homedir();
 const CB = process.env.CODEBENCH_ROOT || path.join(HOME, 'code', 'codebench');
 const QDIR = path.join(HOME, '.claude', 'jobs', 'a16f4bd9', 'tmp');
 const ENV_FILES = [path.join(CB, 'tools', 'queue-vars.env'), path.join(QDIR, 'flash-tuned.env')];
-const PROFILES = path.join(__dirname, '..', '..', 'logs', 'profiles.json');   // the dashboard's own store (server4.js PROFILES_FILE)
-const DASH_CONFIG = path.join(__dirname, '..', 'dashboard.config.json');
-const strata = require('./strata'); // bench profiles with engine=strata: resolve their queue-serve.sh launch command
-const recipes = require('./recipes'); // bench profiles on llama.cpp: the launch command and lane a profile stands for
-const pathsModel = require('./paths'); // ~ and ${ROOT} in config and profile paths
-const SCHEMA = path.join(__dirname, '..', 'db', 'schema.sql');
+const PROFILES = path.join(require('./core').ROOT_DIR, 'logs', 'profiles.json');   // the dashboard's own store (server4.js PROFILES_FILE)
+const DASH_CONFIG = path.join(require('./core').DASH_DIR, 'dashboard.config.json');
+const strata = require('./core').lib('strata'); // bench profiles with engine=strata: resolve their queue-serve.sh launch command
+const recipes = require('./core').lib('recipes'); // bench profiles on llama.cpp: the launch command and lane a profile stands for
+const pathsModel = require('./core').lib('paths'); // ~ and ${ROOT} in config and profile paths
+const SCHEMA = path.join(require('./core').DASH_DIR, 'db', 'schema.sql');
 // Planner rows and preset fills run without the offline docs (Kyle 2026-10-15): almost every hand-made item pins
 // CODEBENCH_DOCS=off, and L2+docs is a different test, so a planner leg that ran with docs neither compared with nor
 // filled the L2 cells it was planned for. Switching the whole bench to docs on is deferred, not dropped.
@@ -237,7 +237,7 @@ function laneClocks(rows, now = Date.now()) {
 }
 
 function createQueue(opts = {}) {
-    const dbPath = opts.dbPath || require('./db').DB_PATH;
+    const dbPath = opts.dbPath || require('./core').lib('db').DB_PATH;
     const profilesPath = opts.profilesPath || PROFILES;
     const configFile = opts.configFile || DASH_CONFIG;
     // dashboard.config.json as the presets need it: its path roots, its builds, and `queue` -- { envFiles, stockBuild,
@@ -292,7 +292,7 @@ function createQueue(opts = {}) {
     const identityLib = () => (opts.identity && typeof opts.identity === 'object' ? opts.identity : require('./configid'));
     // The catalog behind lib/configid is THIS machine's results: used only for the real queue database (a test queue on a
     // temp database keeps the old predicate unless it hands in its own identity lib).
-    const useIdentity = opts.identity !== undefined ? !!opts.identity : dbPath === require('./db').DB_PATH;
+    const useIdentity = opts.identity !== undefined ? !!opts.identity : dbPath === require('./core').lib('db').DB_PATH;
     /** An Auto queue config (settings.models entry) as an identity spec, or null. */
     function presetSpec(m) {
         if (!m || !useIdentity) return null;
@@ -852,7 +852,7 @@ function createQueue(opts = {}) {
                 // a Maya config (2026-11-21, lib/maya.js): its first .gguf is its refusal-direction file, and its server reports
                 // model_path "pack/full" for every Maya GLM model -- no file name tells its runs apart: no fallback predicate
                 // (the config identity, lib/configid.js, is what finds its rows)
-                let maya = false; try { maya = require('./maya').isMayaConfig(c.strataBase); } catch { maya = false; }
+                let maya = false; try { maya = require('./core').lib('maya').isMayaConfig(c.strataBase); } catch { maya = false; }
                 const dbLike = maya ? null : gguf ? `%/${path.basename(gguf)}` : (/iq3_xxs/i.test(name) || /iq3_xxs/i.test(c.strataBase || '') ? '%Flash-Next-GSQ-RCO-IQ3_XXS%' : '%coder-IQ1_M%');
                 out.push({
                     id: `profile:${name}`, label: name, source: 'profiles.json', lane: 'local-gpu', runner: 'opencode',
@@ -1193,7 +1193,7 @@ function handleApi(q, { method, path: p, query, body }, deps = {}) {
  * Pure: lanes as list() returns them, topology from lib/topology.js build().
  */
 function laneCardInfo(lanes, topology) {
-    const { laneCards } = require('./topology');
+    const { laneCards } = require('./core').lib('topology');
     return (lanes || []).map((l) => {
         let rt = {};
         try { rt = JSON.parse(l.runtime_json || '{}') || {}; } catch { rt = {}; }

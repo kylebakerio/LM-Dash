@@ -11,7 +11,7 @@ const fs = require('fs');
 // Before requiring sweep.js: its journal must not overwrite the dashboard's real sweep-state.json.
 const stateFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sweep-test-')), 'sweep-state.json');
 process.env.SWEEP_STATE_FILE = stateFile;
-const sweep = require('../lib/sweep');
+const sweep = require('../plugins/bench/lib/sweep') /* TRANSITIONAL-BENCH */;
 test.after(() => fs.rmSync(path.dirname(stateFile), { recursive: true, force: true }));
 
 test('repChatBody asks llama-server not to reuse the cached prompt', () => {

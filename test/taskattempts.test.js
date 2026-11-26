@@ -16,7 +16,7 @@ const result = (pl, status, extra = {}) => ({ task: 'fix-a', runner: 'opencode',
     score: { solved: status === 'pass', ...(extra.score || {}) } });
 
 function resultsRoot(t, files) {
-    const C = require('../lib/codebench');
+    const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'taskattempts-'));
     t.after(() => { fs.rmSync(root, { recursive: true, force: true }); C._resetForTests(); C.configure({}); });
     fs.mkdirSync(path.join(root, 'tasks', 'r', 'fix-a'), { recursive: true });

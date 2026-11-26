@@ -9,8 +9,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const M = require('../lib/models.js');
-const ID = require('../lib/configid.js');
+const M = require('../plugins/bench/lib/models.js') /* TRANSITIONAL-BENCH */;
+const ID = require('../plugins/bench/lib/configid.js') /* TRANSITIONAL-BENCH */;
 
 async function loadLb() {
     const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
@@ -168,7 +168,7 @@ test('claimedFor: an EARLIER running item of the same config holds its unfinishe
 });
 
 test('scoredIndex: a composite that FINISHED under any cap is scored for the 8 h composite config too; a TIMEOUT or a single-bug task is not (Kyle 2026-11-25)', (t) => {
-    const C = require('../lib/codebench.js');
+    const C = require('../plugins/bench/lib/codebench.js') /* TRANSITIONAL-BENCH */;
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cid-comp-'));
     t.after(() => { fs.rmSync(tmp, { recursive: true, force: true }); M.configure({}); C.configure({}); C._resetForTests(); });
     fs.mkdirSync(path.join(tmp, 'cb', 'results'), { recursive: true });

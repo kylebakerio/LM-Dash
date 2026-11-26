@@ -22,9 +22,9 @@ process.env.BENCH_DB = path.join(TMP, 'bench.sqlite');
 delete process.env.BENCH_DB_READONLY;
 test.after(() => { try { require('../lib/db').open().close(); } catch { /* never opened */ } fs.rmSync(TMP, { recursive: true, force: true }); });
 
-const R = require('../lib/runlabel.js');
-const M = require('../lib/models.js');
-const C = require('../lib/codebench.js');
+const R = require('../plugins/bench/lib/runlabel.js') /* TRANSITIONAL-BENCH */;
+const M = require('../plugins/bench/lib/models.js') /* TRANSITIONAL-BENCH */;
+const C = require('../plugins/bench/lib/codebench.js') /* TRANSITIONAL-BENCH */;
 
 // ---- the machines (table `machines`) ----
 const AMD_744C = 'Advanced Micro Devices, Inc. [AMD/ATI] Device 744c (rev c8)';   // how the harness records an RX 7900 XTX

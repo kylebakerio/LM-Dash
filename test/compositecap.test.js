@@ -59,7 +59,7 @@ const caseData = (fixedN) => ({ task: 'multi9', score: { fail_to_pass: { cases: 
 const readersFor = (results) => ({ readResult: (rp) => results.get(rp) || null, members: (t) => (t === 'multi9' ? MEMBERS9 : null) });
 
 test('official board: a composite attempt past 2 h under a longer cap counts by its own result; a single-bug one is still a fail at 2 h', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compositecap-'));
     const { db, run, results } = fixtureDb(dir);
     try {
@@ -78,7 +78,7 @@ test('official board: a composite attempt past 2 h under a longer cap counts by 
 });
 
 test('official board: an old-cap composite TIMEOUT re-stamped CAP_TOO_LOW (excluded) is no attempt; the next run takes its slot', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compositecap-'));
     const { db, run, results } = fixtureDb(dir);
     try {
@@ -93,7 +93,7 @@ const CLOUD_ENTRY = { set: 'official-v1', id: 'gemini4-carbon-high', label: 'Gem
     fresh_prefix: 'official-v1-agy-gemini4-carbon-high-', filter: { runner: 'agy', runner_model_like: ['gemini-4-carbon-high'] } };
 
 test('official board: a cloud entry (runner + runner model, no weights) counts its own plain runs only, with no speed', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compositecap-cloud-'));
     const { db, run, results } = fixtureDb(dir);
     try {
@@ -119,7 +119,7 @@ test('official board: a cloud entry (runner + runner model, no weights) counts i
 });
 
 test('official board: a local entry still counts only opencode runs (an agy run of the same weights filter never counts)', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compositecap-local-'));
     const { db, run, results } = fixtureDb(dir);
     try {
@@ -167,7 +167,7 @@ test('Leaderboard: a cloud official entry with no runs yet makes a cloud row (no
 
 // ---------------------------------------------------------------- lib/models.js, lib/queue.js, lib/autoqueue.js
 test('lib/models.js: agy\'s Gemini 4 ids are filed as their model, the effort from the id', () => {
-    const M = require('../lib/models');
+    const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
     for (const [id, key, display, effort] of [['gemini-4-carbon-high', 'cloud:google:gemini-4-carbon', 'Gemini 4 Carbon', 'high'],
         ['gemini-4-neon-xhigh', 'cloud:google:gemini-4-neon', 'Gemini 4 Neon', 'xhigh'], ['gemini-4-argon-low', 'cloud:google:gemini-4-argon', 'Gemini 4 Argon', 'low'],
         ['gemini-4-hydrogen-medium', 'cloud:google:gemini-4-hydrogen', 'Gemini 4 Hydrogen', 'medium']]) {
@@ -180,7 +180,7 @@ test('lib/models.js: agy\'s Gemini 4 ids are filed as their model, the effort fr
 });
 
 test('the queue accepts runner agy (a cloud item needs no launch); an unknown runner is still refused', () => {
-    const { createQueue } = require('../lib/queue');
+    const { createQueue } = require('../plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compositecap-queue-'));
     try {
         const q = createQueue({ dbPath: path.join(dir, 'bench.sqlite'), envFiles: [] });
@@ -195,12 +195,12 @@ test('the queue accepts runner agy (a cloud item needs no launch); an unknown ru
 });
 
 test('the floor queues composites at 8 h by default (Kyle 2026-11-25)', () => {
-    const A = require('../lib/autoqueue');
+    const A = require('../plugins/bench/lib/autoqueue') /* TRANSITIONAL-BENCH */;
     assert.equal(A.DEFAULT_SETTINGS.floor.compositeTimeoutS, 28800);
 });
 
 test('official board: a run of a system-prompt study item (CODEBENCH_SYSPROMPT) is never a plain attempt, even recorded at a plain level', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'compositecap-sysprompt-'));
     const { db, run, results } = fixtureDb(dir);
     try {

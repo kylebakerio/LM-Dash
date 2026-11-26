@@ -14,8 +14,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
-const M = require('../lib/models');
-const ID = require('../lib/configid');
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
 
 const lb = () => import('../ui/shared/leaderboard.js');
 const Q4 = '/m/Qwen3.8-27B-UD-Q4_K_XL.gguf';
@@ -25,7 +25,7 @@ const srv = () => ({ model_path: Q4, n_ctx: 131072, launch_command: LAUNCH, buil
 
 test('seq problem ids: T@L2+seq (bonus T@L2+seq+bonus, at L3 T@L3+seq); the variants after it are not part of it; every copy agrees', async () => {
     const L = await lb();
-    const LO = require('../lib/liveodds');
+    const LO = require('../plugins/bench/lib/liveodds') /* TRANSITIONAL-BENCH */;
     const cases = [['multi-x', 'L2+seq', 'multi-x@L2+seq'], ['multi-x', 'L2+seq+slim+taskdriver-v3.2', 'multi-x@L2+seq'], ['multi-x', 'L2+seq+docs+careful-tone', 'multi-x@L2+seq'],
         ['multi-x', 'L3+seq', 'multi-x@L3+seq'], ['multi-x+bonus', 'L2+seq', 'multi-x@L2+seq+bonus'], ['multi-x', 'L2+slim', 'multi-x'], ['multi-x', 'L2', 'multi-x'],
         ['multi-x', 'L3', 'multi-x@L3'], ['multi-x', null, 'multi-x'], ['multi-x-L3', 'L2+seq', 'multi-x-L3@L2+seq'], ['multi-x', 'L2+sequence', 'multi-x']];
@@ -155,7 +155,7 @@ test('a running sequential battery: its current task is on the problem T@L2+seq 
 });
 
 test('task page data (lib/codebench listTaskCases / listTaskRuns): T is the composite\'s runs only, T@L2+seq the sequential ones (per-case results kept)', (t) => {
-    const C = require('../lib/codebench');
+    const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'seqproblem-cases-'));
     t.after(() => { fs.rmSync(root, { recursive: true, force: true }); C._resetForTests(); C.configure({}); });
     fs.mkdirSync(path.join(root, 'tasks', 'multi', 'multi-x'), { recursive: true });
@@ -206,7 +206,7 @@ test('curated Leaderboard: a row holding T and T@L2+seq counts T only; the probl
 });
 
 test('official board (lib/officialboard): a sequential run is never an attempt of the composite (plain prompts only; pinned, it held before too)', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const Database = require('better-sqlite3');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seqproblem-official-'));
     try {
@@ -232,7 +232,7 @@ test('official board (lib/officialboard): a sequential run is never an attempt o
 });
 
 // ---------------------------------------------------------------- the lane floor and the queue
-const AQ = require('../lib/autoqueue.js');
+const AQ = require('../plugins/bench/lib/autoqueue.js') /* TRANSITIONAL-BENCH */;
 const LB = () => import(pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js')).href);
 
 test('floor: floorEnv drops CODEBENCH_SEQUENTIAL (a floor row is a plain run of its tasks)', () => {
@@ -275,7 +275,7 @@ test('floor: a sequential problem is never a gap or a repeat (an experiment is n
 });
 
 test('queue: a queued sequential item is not the plain config\'s in the planner\'s "still queued" list (env fallback, no identity)', () => {
-    const { createQueue } = require('../lib/queue.js');
+    const { createQueue } = require('../plugins/bench/lib/queue.js') /* TRANSITIONAL-BENCH */;
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'seqproblem-queue-'));
     try {
         fs.writeFileSync(path.join(tmp, 'vars.env'), 'STOCK=/bin/llama-server\n');

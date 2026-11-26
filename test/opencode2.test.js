@@ -6,8 +6,8 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createQueue } = require('../lib/queue.js');
-const CB = require('../lib/codebench.js');
+const { createQueue } = require('../plugins/bench/lib/queue.js') /* TRANSITIONAL-BENCH */;
+const CB = require('../plugins/bench/lib/codebench.js') /* TRANSITIONAL-BENCH */;
 
 test('opencode2 is a known runner', () => {
     assert.ok(CB.RUNNERS.includes('opencode2'));

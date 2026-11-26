@@ -231,7 +231,7 @@ test('curatedBoard: a model with an official entry shows THAT config, even when 
 });
 
 test('lib/officialboard: earliest 3 per problem, cap judged at 2 h, plain prompts, quality filter; fresh vs leveraged; speed from fresh runs only', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const Database = require('better-sqlite3');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'official-board-'));
     try {
@@ -329,7 +329,7 @@ test('route: #results/leaderboard is the Leaderboard (old #results/curated links
 });
 
 test('wiring: the catalog carries the board; the Results page links and draws the curated board (lab and public)', () => {
-    const models = fs.readFileSync(path.join(__dirname, '..', 'lib', 'models.js'), 'utf8');
+    const models = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'lib', 'models.js') /* TRANSITIONAL-BENCH */, 'utf8');
     assert.match(models, /officialboard'\)\.attach\(|require\('\.\/officialboard'\)/, 'listModels attaches officialBoard');
     const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf8');
     assert.match(page, /from '\.\.\/shared\/curated\.js'/);

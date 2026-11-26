@@ -13,7 +13,7 @@ const core = require('./lib/core');
 const HARD_BUSY_TTL_MS = 3000;
 
 exports.register = (ctx) => {
-    core.init(ctx.lib);
+    core.init(ctx.lib, ctx.coreDir);
     const { createQueueState } = require('./lib/queuestate');
     const cards = require('./lib/cardguard');
     const { createIdentity } = require('./lib/identity');

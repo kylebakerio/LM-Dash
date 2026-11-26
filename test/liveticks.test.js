@@ -37,7 +37,7 @@ test('browser: opens the stream with ticks, listens for every kind it applies, p
 });
 
 test('dash-cli and the sweep runner never ask for ticks (they read every data: line as state)', () => {
-    const cli = read('dash-cli/src/client.js'), sweep = read('lib/sweep.js');
+    const cli = read('dash-cli/src/client.js'), sweep = read('plugins/bench/lib/sweep.js') /* TRANSITIONAL-BENCH */;
     assert.ok(cli.includes("'/api/status'") && !/ticks=1/.test(cli));
     assert.ok(sweep.includes("path: '/api/status'") && !/ticks=1/.test(sweep));
 });

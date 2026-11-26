@@ -11,7 +11,7 @@ let uiDir = null;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'autoqueue-test-'));
 process.env.AUTOQUEUE_SETTINGS = path.join(TMP, 'autoqueue.json');
 process.env.AUTOQUEUE_BATCHES = path.join(TMP, 'autoqueue-batches.json');
-const AQ = require('../lib/autoqueue.js');
+const AQ = require('../plugins/bench/lib/autoqueue.js') /* TRANSITIONAL-BENCH */;
 test.after(() => { fs.rmSync(TMP, { recursive: true, force: true }); if (uiDir) fs.rmSync(uiDir, { recursive: true, force: true }); });
 
 // The browser modules import each other by relative path: load a copy of the ui/ tree as ESM.
@@ -428,7 +428,7 @@ test('autoqueue: "include re-runs" is off by default and saved as a boolean', ()
 
 test('autoqueue: enqueue (dry run and real) leaves out runs the config already scored, unless marked rerun', () => {
     const d = queueDir();
-    const { createQueue } = require('../lib/queue.js');
+    const { createQueue } = require('../plugins/bench/lib/queue.js') /* TRANSITIONAL-BENCH */;
     const q = createQueue({ dbPath: path.join(d, 'bench.sqlite') });
     const s = { ...settingsFor(d), models: AQ.DEFAULT_MODELS.map((m) => ({ ...m, weights: undefined })) };
     const ins = q.open().prepare('INSERT INTO runs (result_path, battery, task, status, excluded, model_path, n_ctx, timeout_s, runner, runner_model, effort, scaffold) VALUES (?,?,?,?,0,?,?,7200,?,?,?,?)');
@@ -460,7 +460,7 @@ test('autoqueue: enqueue (dry run and real) leaves out runs the config already s
 
 test('autoqueue: a confirmed enqueue INSERTS queue rows (no script, no process) and they count as pending', () => {
     const d = queueDir();
-    const { createQueue } = require('../lib/queue.js');
+    const { createQueue } = require('../plugins/bench/lib/queue.js') /* TRANSITIONAL-BENCH */;
     const q = createQueue({ dbPath: path.join(d, 'bench.sqlite') });
     const s = { ...settingsFor(d), models: AQ.DEFAULT_MODELS.map((m) => ({ ...m, weights: undefined })) };
     const batch = { strategy: 'greedy', legs: [{ model: 'q4', lane: 'local', runs: [{ task: 'a' }] }, { model: 'haiku-low-solo', lane: 'cloud', runs: [{ task: 'b' }] }] };

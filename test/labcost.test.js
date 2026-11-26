@@ -6,7 +6,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const L = require('../lib/labcost');
+const L = require('../plugins/bench/lib/labcost') /* TRANSITIONAL-BENCH */;
 
 const CFG = {
     asOf: '2026-11-19', currency: 'USD', electricityPerKwh: 0.15,

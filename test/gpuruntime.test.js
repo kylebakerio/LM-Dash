@@ -12,8 +12,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const C = require('../lib/codebench');
-const M = require('../lib/models');
+const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 
 const RT = { backend: 'rocm', label: 'rocm 10.1.0', rocm: '10.1.0', rocm_root: '/opt/rocm/core-10.1', hip: '7.16.26385',
     hipblaslt: '1.4.1', hipblaslt_table: '100401', process: 'strata', source: 'proc-maps' };

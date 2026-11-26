@@ -7,10 +7,10 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const model = require('../ui/livechat/model.js');
-const { createRelay } = require('../lib/livechat');
+const { createRelay } = require('../plugins/bench/lib/livechat') /* TRANSITIONAL-BENCH */;
 
 // The parser lives in the codebench checkout (the proxy runs from there); skip if it is absent.
-const parserPath = path.join(require('../lib/codebench').getConfig().root, 'tools', 'sse-delta.js');
+const parserPath = path.join(require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */.getConfig().root, 'tools', 'sse-delta.js');
 const haveParser = fs.existsSync(parserPath);
 const sse = haveParser ? require(parserPath) : null;
 const skipParser = haveParser ? false : `no codebench checkout at ${parserPath}`;

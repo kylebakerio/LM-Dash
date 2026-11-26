@@ -7,9 +7,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const R = require('../lib/runlabel.js');
-const C = require('../lib/codebench.js');
-const M = require('../lib/models.js');
+const R = require('../plugins/bench/lib/runlabel.js') /* TRANSITIONAL-BENCH */;
+const C = require('../plugins/bench/lib/codebench.js') /* TRANSITIONAL-BENCH */;
+const M = require('../plugins/bench/lib/models.js') /* TRANSITIONAL-BENCH */;
 
 // lib/runlabel.js names no card itself. These records come from the machine that had one RX 7900 XTX (ROCm) and one
 // RTX 3060 (CUDA) and predate `server.machine`, so the names are that machine's dashboard.config.json `deviceNames`.

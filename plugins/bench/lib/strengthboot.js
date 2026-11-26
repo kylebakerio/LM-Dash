@@ -34,8 +34,8 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const CACHE_FILE = process.env.STRENGTH_BOOT_FILE || path.join(__dirname, '..', '..', 'logs', 'strength-bootstrap.json');
-const UI_DIR = path.join(__dirname, '..', 'ui');
+const CACHE_FILE = process.env.STRENGTH_BOOT_FILE || path.join(require('./core').ROOT_DIR, 'logs', 'strength-bootstrap.json');
+const UI_DIR = path.join(require('./core').DASH_DIR, 'ui');
 const CHECK_MS = 60 * 1000;
 const MIN_GAP_MS = 30 * 60 * 1000;
 const FIRST_DELAY_MS = 3 * 60 * 1000;   // after a (re)start: the catalog's first build and the page loads come first
@@ -175,7 +175,7 @@ function createStrengthBoot({ catalog, onDone = null, file = CACHE_FILE, checkMs
         const t0 = now(), prev = loadCache(file);
         const env = { ...process.env, UV_THREADPOOL_SIZE: '1', ...(B ? { STRENGTH_BOOT_B: String(B) } : {}), ...(prev && prev.fp ? { STRENGTH_BOOT_PREV_FP: prev.fp } : {}),
             ...(prev && prev.leaderboard && prev.leaderboard.fp ? { LEADERBOARD_BOOT_PREV_FP: prev.leaderboard.fp } : {}) };
-        const opts = { stdio: ['pipe', 'pipe', 'pipe'], env, cwd: path.join(__dirname, '..') };
+        const opts = { stdio: ['pipe', 'pipe', 'pipe'], env, cwd: path.join(require('./core').DASH_DIR) };
         let c;
         try { c = command.cmd ? spawnFn(command.cmd, command.args, opts) : spawnFn(command.fallback.cmd, command.fallback.args, opts); }
         catch (err) { finish({ ok: false, error: err.message, wallMs: 0 }); return Promise.resolve(null); }

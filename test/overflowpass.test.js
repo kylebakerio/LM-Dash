@@ -13,9 +13,9 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const A = require('../lib/annotations');
-const M = require('../lib/models');
-const { sanitizeCatalog, sanitizePayload } = require('../lib/publicdata');
+const A = require('../plugins/bench/lib/annotations') /* TRANSITIONAL-BENCH */;
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const { sanitizeCatalog, sanitizePayload } = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
 
 const NOTE = 'passed after the conversation outgrew the context window (the agent compacted and carried on)';
 const OVF = ['context_overflow', 'run_terminated_early', 'compaction_thrash'];

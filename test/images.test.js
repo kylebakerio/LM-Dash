@@ -259,7 +259,7 @@ test('server4.js resolveLaunchCommand: a Strata config\'s `images` reaches resol
 
 // ---------------------------------------------------------------- the queue never gets pictures
 test('queue presets: a bench profile carrying images / mmprojEnabled gives the same launch as without (lib/queue.js)', (t) => {
-    const { createQueue } = require('../lib/queue');
+    const { createQueue } = require('../plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */;
     const f = strataFixture(t, { reader: true, projector: true });
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'images-queue-'));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

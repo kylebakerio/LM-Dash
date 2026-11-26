@@ -46,7 +46,7 @@ function fixture(withRunner) {
 }
 
 test('official board: variant rows and other harnesses never count; the plain runs after them do', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const { dir, db, run } = fixture(true);
     try {
         // the October variants come FIRST (earliest-3 rule): before the fix they were the entry's three attempts
@@ -67,7 +67,7 @@ test('official board: variant rows and other harnesses never count; the plain ru
 });
 
 test('official board: a runs table without a runner column still counts (env checks only)', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const { dir, db, run } = fixture(false);
     try {
         run('subcomp-q27-composites', { CODEBENCH_ROW_VARIANT: 'subagents' }, '2026-10-20T05:00:00Z');

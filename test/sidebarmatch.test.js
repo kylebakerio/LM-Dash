@@ -15,7 +15,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const lt = require('../lib/lanetps');
+const lt = require('../plugins/bench/lib/lanetps') /* TRANSITIONAL-BENCH */;
 
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 const script = read('script.js'), server = read('server4.js');
@@ -295,7 +295,7 @@ test('source: one rule, read everywhere -- no view re-judges a lane', () => {
     assert.match(server, /return \{ combined: false, at: now, lanes: \[\], totals: laneTps\.totalsOf\(\[\]\) \};/);
     assert.match(server, /shown: l\.shown \|\| laneTps\.shownRates\(l\),/);
     assert.match(server, /lastServerTelemetry = \{ t: Date\.now\(\), stats, lanes, totals: laneTps\.totalsOf\(lanes\),/);
-    assert.match(read('lib/lanetps.js'), /return \{ combined: list\.length >= 2, gen, prefill, genText: text\('gen'\), prefillText: text\('prefill'\), lanes: list, totals: totalsOf\(list\) \};/);
+    assert.match(read('plugins/bench/lib/lanetps.js') /* TRANSITIONAL-BENCH */, /return \{ combined: list\.length >= 2, gen, prefill, genText: text\('gen'\), prefillText: text\('prefill'\), lanes: list, totals: totalsOf\(list\) \};/);
 });
 
 test('source: with no lane busy, the sidebar and Monitor\'s Live Request card are written by the same handlers (managed / :8080 server)', () => {

@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const C = require('../lib/codebench');
+const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
 
 const ROOT = path.join(__dirname, 'fixtures', 'subagents');
 const DIR = 'sub-mock', TASK = 'two-explorers';

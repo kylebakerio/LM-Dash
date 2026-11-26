@@ -10,8 +10,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const M = require('../lib/models');
-const P = require('../lib/publicdata');
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const P = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
 
 function tasks(t) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-diag-'));
@@ -94,7 +94,7 @@ test('planner: a diagnostic task is never a candidate, even in a catalog that st
 });
 
 test('battery summary (lib/codebench.js): a diagnostic result is its own tally, not a pass, fail or scored task', (t) => {
-    const C = require('../lib/codebench');
+    const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
     const root = tasks(t);
     t.after(() => { C._resetForTests(); C.configure({}); });
     const bat = path.join(root, 'results', 'bat1'); fs.mkdirSync(bat, { recursive: true });

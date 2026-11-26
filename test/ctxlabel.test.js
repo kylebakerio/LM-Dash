@@ -12,8 +12,8 @@ const os = require('os');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const CL = require('../ui/shared/ctxlabel.js');
-const M = require('../lib/models');
-const A = require('../lib/annotations');
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const A = require('../plugins/bench/lib/annotations') /* TRANSITIONAL-BENCH */;
 
 const ui = (rel) => import(pathToFileURL(path.join(__dirname, '..', 'ui', rel)).href);
 
@@ -62,7 +62,7 @@ test('the places that printed 125k for 128000 now read 128k, and power-of-two co
     assert.match(M.configKey(M.parseFlags('/b/llama-server -m /m/x.gguf -c 128000')), /\b128k\b/);
     assert.match(M.configKey(M.parseFlags('/b/llama-server -m /m/x.gguf -c 98304')), /\b96k\b/);
     // lib/runlabel.js (the Live card's line)
-    const RL = require('../lib/runlabel');
+    const RL = require('../plugins/bench/lib/runlabel') /* TRANSITIONAL-BENCH */;
     assert.match(RL.describeRun({ runner: 'opencode' }, { model_path: '/m/Qwen3.8-27B-UD-Q2_K_XL.gguf', n_ctx: 128000 }).line, / · 128k ctx/);
     assert.match(RL.describeRun({ runner: 'opencode' }, { model_path: '/m/Qwen3.8-27B-UD-Q2_K_XL.gguf', n_ctx: 65536 }).line, / · 64k ctx/);
     // ui/benchmarks/util.js (the Live card's chip)

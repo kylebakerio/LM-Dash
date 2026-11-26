@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const M = require('../lib/models');
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 
 const UD_IQ4 = '/data/models/Qwen3.8-Flash-Next/UD-IQ4_XS/Qwen3.8-Flash-Next-UD-IQ4_XS-00001-of-00003.gguf';
 const UD_Q4KXL = '/data/models/Qwen3.8-Flash-Next/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf';
@@ -100,7 +100,7 @@ test('the engine part: only a Strata run of an Unsloth UD file; the Strata-only 
 });
 
 test('the planner and a running battery land on the same row as the stored results (configid.identityOfSpec / describeRunning)', (t) => {
-    const CI = require('../lib/configid');
+    const CI = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'speedneutral-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const eng = path.join(dir, 'Strata-0.1.44.1');
@@ -115,7 +115,7 @@ test('the planner and a running battery land on the same row as the stored resul
 });
 
 test('auto-queue: the Strata UD-IQ4_XS config targets its own row; a saved plain catalogKey (the llama.cpp row) is stale', () => {
-    const AQ = require('../lib/autoqueue');
+    const AQ = require('../plugins/bench/lib/autoqueue') /* TRANSITIONAL-BENCH */;
     const def = AQ.DEFAULT_MODELS.find((m) => m.id === 'fn-udiq4xs-strata-262k');
     assert.strictEqual(def.catalogKey, 'local:qwen3.8-flash-next:iq4-xs~strata');
     assert.strictEqual(AQ.DEFAULT_MODELS.find((m) => m.id === 'flash-iq4').catalogKey, 'local:qwen3.8-flash-next:iq4-xs', 'the llama.cpp entry keeps the plain row');

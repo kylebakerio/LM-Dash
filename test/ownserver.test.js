@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
-const lt = require('../lib/lanetps');
+const lt = require('../plugins/bench/lib/lanetps') /* TRANSITIONAL-BENCH */;
 const slotsModel = require('../lib/slots');
 
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');

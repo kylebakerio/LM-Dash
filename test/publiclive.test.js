@@ -9,9 +9,9 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { liveTally, liveItem, liveRunning, sanitizePayload, DROP_KEYS } = require('../lib/publicdata');
-const { createQueue } = require('../lib/queue.js');
-const { SOLVED, EXCLUDED } = require('../lib/codebench');
+const { liveTally, liveItem, liveRunning, sanitizePayload, DROP_KEYS } = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
+const { createQueue } = require('../plugins/bench/lib/queue.js') /* TRANSITIONAL-BENCH */;
+const { SOLVED, EXCLUDED } = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
 const S = require('../public/staticsite');
 const SM = require('../public/assets/static-mode.js');
 

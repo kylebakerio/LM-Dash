@@ -29,7 +29,7 @@ async function ui(rel) {
     return import(`file://${path.join(uiDir, 'ui', rel)}`);
 }
 test.after(() => { if (uiDir) fs.rmSync(uiDir, { recursive: true, force: true }); });
-const composites = () => require('../lib/composites');
+const composites = () => require('../plugins/bench/lib/composites') /* TRANSITIONAL-BENCH */;
 
 // an invented composite: 3 bugs, the third with two test files, in yaml.dump's block form (items at the key's own indent)
 const YAML = `id: demo-multi3
@@ -89,7 +89,7 @@ test('attemptBugs: a pass is every bug; any other run its own cases, never all; 
 
 // ---------------------------------------------------------------- lib/codebench.js + lib/models.js
 test('taskRow carries a composite\'s bugs from the configured root\'s task.yaml (counts only); a single-bug task has none', (t) => {
-    const C = require('../lib/codebench');
+    const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-composite-'));
     t.after(() => { fs.rmSync(root, { recursive: true, force: true }); C.configure({}); C._resetForTests(); });
     fs.mkdirSync(path.join(root, 'tasks', 'multi', 'demo-multi3'), { recursive: true });
@@ -109,7 +109,7 @@ const frow = (task, status, bugs, ended) => ({ dir: `b${ended}`, ended, invalid:
         assertions: null, progress: null, p2p: null, p2p_broken: null, anomalies: [], status_derived: false } });
 
 test('the fold: a composite cell\'s bugs over its scored runs, oldest first; credit / passes stay pass/fail; excluded runs are no attempt', () => {
-    const M = require('../lib/models');
+    const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
     const META = new Map([['demo-multi3', { id: 'demo-multi3', tier: null, sample_group: null }], ['demo-single', { id: 'demo-single', tier: null, sample_group: null }]]);
     const [s] = M.foldQualityRows([
         frow('demo-multi3', 'fail', { of: 3, fixed: 2 }, 3000),
@@ -215,7 +215,7 @@ const MEMBERS9 = Array.from({ length: 9 }, (_, i) => [`bug${i}`, [`t/b${i}.test.
 const caseData = (fixedN, extra = {}) => ({ task: 'multi9', score: { fail_to_pass: { cases: MEMBERS9.map(([, [f]], i) => ({ name: `${f} > works`, status: i < fixedN ? 'pass' : 'fail' })) } }, ...extra });
 
 test('official board: a composite attempt counts bugs fixed / bugs, past 2 h under a longer cap too (Kyle 11-25); a single-bug problem stays 1 / 0', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'official-composite-'));
     const { db, run, results } = fixtureDb(dir);
     try {
@@ -235,7 +235,7 @@ test('official board: a composite attempt counts bugs fixed / bugs, past 2 h und
 });
 
 test('official board: a composite attempt with no stored result counts by its status (pass = every bug, else 0)', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'official-composite-'));
     const { db, run } = fixtureDb(dir);
     try {
@@ -247,7 +247,7 @@ test('official board: a composite attempt with no stored result counts by its st
 });
 
 test('official board: a run whose recorded agent window is outside the entry\'s context never counts (window128); none recorded = the server\'s', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'official-window-'));
     const { db, run, results } = fixtureDb(dir);
     try {
@@ -264,7 +264,7 @@ test('official board: a run whose recorded agent window is outside the entry\'s 
 });
 
 test('official board: an Ornith-style run (a 128k window on a 262k server) still counts for an entry whose context range holds it', () => {
-    const OB = require('../lib/officialboard');
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'official-window-'));
     const { db, run, results } = fixtureDb(dir);
     try {
@@ -276,8 +276,8 @@ test('official board: an Ornith-style run (a 128k window on a 262k server) still
 });
 
 test('official board, default readers: the stored result and the task\'s members come from the configured codebench root', (t) => {
-    const C = require('../lib/codebench');
-    const OB = require('../lib/officialboard');
+    const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
+    const OB = require('../plugins/bench/lib/officialboard') /* TRANSITIONAL-BENCH */;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-official-'));
     t.after(() => { fs.rmSync(root, { recursive: true, force: true }); C.configure({}); C._resetForTests(); });
     fs.mkdirSync(path.join(root, 'tasks', 'multi', 'demo-multi3'), { recursive: true });

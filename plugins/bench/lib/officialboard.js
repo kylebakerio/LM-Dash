@@ -55,7 +55,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const FILE = process.env.OFFICIAL_BOARD_FILE || path.join(__dirname, '..', '..', 'logs', 'official-board.json');
+const FILE = process.env.OFFICIAL_BOARD_FILE || path.join(require('./core').ROOT_DIR, 'logs', 'official-board.json');
 const STATUSES = new Set(['draft', 'current', 'retired']);
 const SET_ID = /^[a-z0-9][a-z0-9_.-]{0,31}$/i;
 const str = (v, n = 400) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
@@ -267,7 +267,7 @@ function attach(catalog, file = FILE, db = null) {
     if (!b) return catalog;
     let own = null;
     try {
-        if (!db) { const Database = require('better-sqlite3'); own = new Database(require('./db').DB_PATH, { readonly: true, fileMustExist: true }); }
+        if (!db) { const Database = require('better-sqlite3'); own = new Database(require('./core').lib('db').DB_PATH, { readonly: true, fileMustExist: true }); }
         catalog.officialBoard = compute(b, db || own);
     } catch (err) {
         catalog.officialBoard = { current: b.current, sets: {}, entries: [], error: String(err && err.message || err) };

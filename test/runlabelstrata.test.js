@@ -3,7 +3,7 @@
 // saying "launch flags not recorded".
 const test = require('node:test');
 const assert = require('node:assert');
-const { describeRun } = require('../lib/runlabel');
+const { describeRun } = require('../plugins/bench/lib/runlabel') /* TRANSITIONAL-BENCH */;
 
 test('describeRun: a Strata server record carries its engine, a llama.cpp one does not', () => {
     const strata = describeRun({ runner: 'opencode' }, { model_path: '/data/models/x/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf', build_info: 'Strata 0.1.44.1', n_ctx: '262144' }, { detected: null });

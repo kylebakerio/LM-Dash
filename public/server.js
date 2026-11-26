@@ -38,11 +38,11 @@ let epoch = 0;   // bumped on every reload: every cached() value built by older 
 function loadShared() {
     const lib = path.join(DASH, 'lib') + path.sep;
     for (const k of Object.keys(require.cache)) if (k.startsWith(lib)) delete require.cache[k];
-    modelsModel = require(path.join(DASH, 'lib', 'models'));
+    modelsModel = require(path.join(DASH, 'plugins', 'bench', 'lib', 'models') /* TRANSITIONAL-BENCH */);
     modelScan = require(path.join(DASH, 'lib', 'modelscan'));
-    ({ sanitizeCatalog, sanitizePayload, liveRunning } = require(path.join(DASH, 'lib', 'publicdata')));
+    ({ sanitizeCatalog, sanitizePayload, liveRunning } = require(path.join(DASH, 'plugins', 'bench', 'lib', 'publicdata') /* TRANSITIONAL-BENCH */));
     codeStamp = require(path.join(DASH, 'lib', 'codestamp'));
-    strengthBoot = require(path.join(DASH, 'lib', 'strengthboot'));   // read-only here: the cache the dashboard writes
+    strengthBoot = require(path.join(DASH, 'plugins', 'bench', 'lib', 'strengthboot') /* TRANSITIONAL-BENCH */);   // read-only here: the cache the dashboard writes
     loadedStamp = codeStamp.LOADED;
 }
 loadShared();
@@ -189,7 +189,7 @@ const home = cached(180000, async () => {
     } catch (e) { console.warn('[public] home shortlist:', e.message); }
     try {
         const db = require(path.join(DASH, 'lib', 'db')).open();
-        const L = require(path.join(DASH, 'lib', 'labcost'));
+        const L = require(path.join(DASH, 'plugins', 'bench', 'lib', 'labcost') /* TRANSITIONAL-BENCH */);
         if (db) { const { items, runs } = L.readInputs(db); cost = L.summarize(items, runs, L.loadConfig()); }
     } catch (e) { console.warn('[public] lab cost:', e.message); }
     return JSON.stringify(sanitizePayload({ ...shortlist, generatedAt: cat.generatedAt || null, cost }));

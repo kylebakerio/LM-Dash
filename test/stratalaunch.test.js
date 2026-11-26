@@ -45,7 +45,7 @@ test('strata launchFacts: what a config file sets, no paths', () => {
 });
 
 test('models.strataLaunchInfo: the exact file the queue item named; engine from the result; null for llama.cpp', () => {
-    const M = require('../lib/models');
+    const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strata-launch-'));
     try {
         const base = path.join(dir, 'strata-ud-q4_k_xl-262k-int8-2xtx-pw2-kcopy-spec3-rb30-pdirect-iopf.json');

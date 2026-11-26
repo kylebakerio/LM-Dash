@@ -254,7 +254,7 @@ test('the Benchmarks board and both pickers fit the shown catalog, not the raw o
 test('real catalog: Benchmarks board rows, pickers and the Quality board agree with the Models page config for config', async (t) => {
     let M, cat, lb;
     try {
-        M = require(path.join(__dirname, '..', 'lib', 'models'));
+        M = require(path.join(__dirname, '..', 'plugins', 'bench', 'lib', 'models') /* TRANSITIONAL-BENCH */);
         cat = M.listModels(); lb = M.listLeaderboards();
     } catch (e) { t.skip('no lab catalog here: ' + e.message); return; }
     if (!cat || !Array.isArray(cat.models) || cat.models.length < 5) { t.skip('catalog too small'); return; }

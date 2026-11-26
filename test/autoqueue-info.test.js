@@ -13,7 +13,7 @@ const path = require('path');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aq-info-test-'));
 process.env.AUTOQUEUE_SETTINGS = path.join(TMP, 'autoqueue.json');
 process.env.AUTOQUEUE_BATCHES = path.join(TMP, 'autoqueue-batches.json');
-const AQ = require('../lib/autoqueue.js');
+const AQ = require('../plugins/bench/lib/autoqueue.js') /* TRANSITIONAL-BENCH */;
 let uiDir = null;
 test.after(() => { fs.rmSync(TMP, { recursive: true, force: true }); if (uiDir) fs.rmSync(uiDir, { recursive: true, force: true }); });
 

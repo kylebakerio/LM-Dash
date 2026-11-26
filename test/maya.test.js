@@ -25,8 +25,8 @@ const maya = require('../lib/maya');
 const strata = require('../lib/strata');
 const topology = require('../lib/topology');
 const launchGuard = require('../lib/launchguard');
-const M = require('../lib/models');
-const ID = require('../lib/configid');
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
 const LP = require('../ui/shared/launchprojection');
 
 const server = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
@@ -330,7 +330,7 @@ test('row identity: Strata launches keep their rows (stock, -esp, a copy) beside
 
 // ---------------------------------------------------------------- the queue
 test('queue presets: a bench profile on a Maya config queues its own launch, with no file-name predicate', (t) => {
-    const { createQueue } = require('../lib/queue');
+    const { createQueue } = require('../plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */;
     const root = tmpRoot(t, 'queue');
     const f = mayaFixture(t, root);
     const p = path.join(root, 'profiles.json');

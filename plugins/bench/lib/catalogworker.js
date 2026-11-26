@@ -17,7 +17,7 @@ const ROLE = 'models-catalog-build';
 
 if (!isMainThread && workerData && workerData.role === ROLE) {
     const modelsModel = require('./models');
-    const modelScan = require('./modelscan');
+    const modelScan = require('./core').lib('modelscan');
     const { packAll } = require('./catalogcache');
     const strengthBoot = require('./strengthboot');   // the cached strength bootstrap, carried by the catalog (2026-10-25)
     parentPort.on('message', async ({ id, roots }) => {

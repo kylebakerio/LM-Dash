@@ -21,10 +21,10 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const A = require('../lib/annotations');
-const M = require('../lib/models');
-const ID = require('../lib/configid');
-const { sanitizeCatalog } = require('../lib/publicdata');
+const A = require('../plugins/bench/lib/annotations') /* TRANSITIONAL-BENCH */;
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
+const { sanitizeCatalog } = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
 
 const ORN = '/m/Ornith-1.5-35B-Q4_K_M.gguf';
 const launch = (c) => `/b/llama-server -m ${ORN} -c ${c} -ngl 999 -fa on -np 1 --jinja --cache-type-k q8_0 --cache-type-v q8_0 -dev CUDA0,CUDA1`;

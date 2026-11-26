@@ -30,7 +30,7 @@ function readStdin() {
 
 /** The answer to one command (`input`: the parsed stdin). Exported for the tests; the CLI below reads stdin and prints it. */
 function answer(cmd, input = {}) {
-    const ID = require('../lib/configid');
+    const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
     if (cmd === 'batteries') {
         const idx = ID.scoredIndex();
         const out = {};

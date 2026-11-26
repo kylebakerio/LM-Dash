@@ -246,7 +246,7 @@ test('compare: Kyle\'s two rows (exact keys) group as on the Solve map, and a on
 });
 
 test('lib/models.js runSpeed: cloud, bonus and unplaceable runs; sumRunSpeed counts measured of local runs', () => {
-    const M = require('../lib/models');
+    const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
     const tpsLib = require('../lib/tps');
     const t0 = Date.parse('2026-10-17T06:00:00Z');
     const cmd = '/b/llama-server -m /m/x.gguf -c 65536';

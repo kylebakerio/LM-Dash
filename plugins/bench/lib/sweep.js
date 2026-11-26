@@ -29,7 +29,7 @@ const path = require('path');
 // restart and `--status` can still print it. Written via a temp file + rename
 // so a crash mid-write can't leave a truncated JSON behind.
 // SWEEP_STATE_FILE overrides it (tests point it at a temp file so they never clobber a real sweep's).
-const STATE_FILE = process.env.SWEEP_STATE_FILE || path.join(__dirname, '..', 'sweep-state.json');
+const STATE_FILE = process.env.SWEEP_STATE_FILE || path.join(require('./core').DASH_DIR, 'sweep-state.json');
 
 function persist() {
     if (!state) return;

@@ -15,7 +15,7 @@
 // as a full state envelope, and token deltas at up to 20 frames/s would be pure overhead for
 // every client not looking at the chat.
 const http = require('http');
-const model = require('../ui/livechat/model.js');
+const model = require(require('./core').coreFile('ui/livechat/model.js')) /* TRANSITIONAL-BENCH */;
 
 const DEFAULT_TAP_PORT = 18090;
 const RETRY_MS = 3000;

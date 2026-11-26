@@ -135,7 +135,7 @@ test('scan: symlinked directories are followed, symlink loops and missing roots 
 });
 
 test('fillDiskBytes: fills only local models with no size, by catalog key, without touching the input', () => {
-    const { canonicalModel } = require('../lib/models');
+    const { canonicalModel } = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
     const keyOf = (p) => canonicalModel(p).key;
     const catalog = { models: [
         { key: 'local:qwen3.8-flash-next:iq1-s', provider: 'local', diskBytes: null },
@@ -157,7 +157,7 @@ test('fillDiskBytes: fills only local models with no size, by catalog key, witho
 
 test('the picker\'s gguf key reads the part-1 path the scan lists, same as the catalog\'s', async () => {
     const { ggufModelKey } = await import('../ui/modelpicker/rank.js');
-    const { canonicalModel } = require('../lib/models');
+    const { canonicalModel } = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
     for (const p of ['/m/Qwen3.8-Flash-Next-UD-Q2_K_XL-00001-of-00003.gguf', '/data/models/Ornith-1.5-35B-A3B/Ornith-1.5-35B-Q4_K_M.gguf']) {
         assert.equal(ggufModelKey(p), canonicalModel(p).key, p);
     }

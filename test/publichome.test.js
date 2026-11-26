@@ -22,7 +22,7 @@ test.after(() => fs.rmSync(clone, { recursive: true, force: true }));
 fs.writeFileSync(path.join(postsDir, 'live-post.md'), '---\ntitle: "Live one"\ndate: "2026-10-01"\nsummary: "s"\ndraft: false\n---\n\nbody\n');
 
 const posts = require('../public/posts');
-const repo = require('../lib/postsrepo');
+const repo = require('../plugins/bench/lib/postsrepo') /* TRANSITIONAL-BENCH */;
 const D = posts.HOME_DEFAULT;
 
 const DOC = '---\ntitle: "A new headline <b>&</b> more"\nkicker: "new kicker"\nupdatedAt: 1791400000000\n---\n\nFirst **paragraph** with [a link](/results).\n\nSecond paragraph.\n';

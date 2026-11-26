@@ -12,9 +12,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { parseHTML } = require('linkedom');
-const M = require('../lib/models');
-const ID = require('../lib/configid');
-const P = require('../lib/publicdata');
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
+const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
+const P = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
 
 const lb = () => import('../ui/shared/leaderboard.js');
 const Q4 = '/m/Qwen3.8-27B-UD-Q4_K_XL.gguf';
@@ -204,7 +204,7 @@ test('strength fit over the catalog: T@L3 is its own item with its own points; t
 });
 
 test('per-case results (lib/codebench listTaskCases): T is its L2 results only, T@L3 its L3 ones', (t) => {
-    const C = require('../lib/codebench');
+    const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'promptlevel-cases-'));
     t.after(() => { fs.rmSync(root, { recursive: true, force: true }); C._resetForTests(); C.configure({}); });
     fs.mkdirSync(path.join(root, 'tasks', 'r', 'fix-a'), { recursive: true });

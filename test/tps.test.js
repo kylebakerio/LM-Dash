@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const tps = require('../lib/tps');
-const { createRelay } = require('../lib/livechat');
+const { createRelay } = require('../plugins/bench/lib/livechat') /* TRANSITIONAL-BENCH */;
 
 test('token-weighted, not a mean of per-request rates', () => {
     const acc = tps.fresh();

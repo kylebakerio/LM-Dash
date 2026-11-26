@@ -220,18 +220,18 @@ const projectionModel = require('./lib/projection');   // 2026-11-21: the launch
 const ModelName = require('./ui/shared/modelname.js'); // model display names (split suffix dropped), shared with the browser and dash-cli
 const modelScan = require('./lib/modelscan');     // GET /api/models: the gguf files under the model roots (split models once, at their total size)
 const webFetch = require('./lib/webfetch');
-const sweepModel = require('./lib/sweep');
-const suitesModel = require('./lib/suites');
-const codebenchModel = require('./lib/codebench'); // quality benchmarks: spawns ~/code/codebench, reads its results (plugin seam)
-const modelsModel = require('./lib/models');      // Models tab: one record per model, assembled from the CSV, llama-bench, the sweep, codebench and BEST-CONFIGS (read-only)
+const sweepModel = require('./plugins/bench/lib/sweep') /* TRANSITIONAL-BENCH */;
+const suitesModel = require('./plugins/bench/lib/suites') /* TRANSITIONAL-BENCH */;
+const codebenchModel = require('./plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */; // quality benchmarks: spawns ~/code/codebench, reads its results (plugin seam)
+const modelsModel = require('./plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;      // Models tab: one record per model, assembled from the CSV, llama-bench, the sweep, codebench and BEST-CONFIGS (read-only)
 // GET /api/models/catalog answers from this prebuilt buffer (lib/catalogcache.js, 2026-10-06): the bytes, their
 // brotli/gzip forms and an ETag, rebuilt only when lib/models.js catalogSignature() says an input changed.
 // `fresh`: a build this buffer will keep must not be older than the request table (the index's own 20 s memo could be).
 // Since 2026-10-21 the build runs on a worker thread (lib/catalogworker.js: the same listModels + disk sizes) and never
 // inside a request once there is an answer; `build` below is the same build on this thread, used only if the worker fails.
 // modelRoots() is a function declaration further down (hoisted), read per build.
-const catalogWorker = require('./lib/catalogworker').createCatalogWorker({ roots: () => modelRoots() });
-const modelsCatalog = require('./lib/catalogcache').createCatalogCache({
+const catalogWorker = require('./plugins/bench/lib/catalogworker') /* TRANSITIONAL-BENCH */.createCatalogWorker({ roots: () => modelRoots() });
+const modelsCatalog = require('./plugins/bench/lib/catalogcache') /* TRANSITIONAL-BENCH */.createCatalogCache({
     signature: () => modelsModel.catalogSignature(),
     buildPacked: () => catalogWorker.build(),
     onError: (err) => console.warn('/api/models/catalog: worker build failed, building on the server thread:', err.message),
@@ -243,12 +243,12 @@ const modelsCatalog = require('./lib/catalogcache').createCatalogCache({
         return strengthBootModel.attach(out);   // the cached strength bootstrap, as the worker's build carries it
     },
 });
-const { etagMatches } = require('./lib/catalogcache');
+const { etagMatches } = require('./plugins/bench/lib/catalogcache') /* TRANSITIONAL-BENCH */;
 // STRENGTH RANGES FROM A CLUSTER BOOTSTRAP (2026-10-25, Kyle: "Yes run the bootstrap"; lib/strengthboot.js): 200 refits of
 // the whole fit over resampled task groups, in a child process at nice 19 on its own timer (never per result), reading
 // the catalog this server already holds (peek: never a build). A new answer is cached in logs/strength-bootstrap.json
 // and the catalog is rebuilt so it carries it (`strengthBootstrap`; the pages apply it in ui/shared/leaderboard.js fitFor).
-const strengthBootModel = require('./lib/strengthboot');
+const strengthBootModel = require('./plugins/bench/lib/strengthboot') /* TRANSITIONAL-BENCH */;
 const strengthBoot = strengthBootModel.createStrengthBoot({
     catalog: () => { const e = modelsCatalog.peek(); return e ? { body: e.body, inputs: e.sig && e.sig.inputs } : null; },
     onDone: () => { modelsCatalog.rebuild().catch((err) => console.warn('catalog rebuild after the strength bootstrap failed:', err.message)); },
@@ -257,9 +257,9 @@ const strengthBoot = strengthBootModel.createStrengthBoot({
 const appAssets = require('./lib/assets').createAssets(__dirname);
 const ASSET_IMMUTABLE = require('./lib/assets').IMMUTABLE;
 const slotsModel = require('./lib/slots');        // live rates for a llama-server we did NOT launch, from its GET /slots
-const livechatModel = require('./lib/livechat');
+const livechatModel = require('./plugins/bench/lib/livechat') /* TRANSITIONAL-BENCH */;
 const telemetryHistory = require('./lib/telemetryhistory').createTelemetryHistory();   // every telemetry tick since start (GET /api/telemetry/range)
-const laneTps = require('./lib/lanetps');
+const laneTps = require('./plugins/bench/lib/lanetps') /* TRANSITIONAL-BENCH */;
 const laneProcs = require('./lib/laneprocs');
 const gpuSafety = require('./lib/gpusafety');   // 2026-10-17: what may touch the cards while the queue has work on them (no boot probe, guarded port cleanup)
 const topologyModel = require('./lib/topology');   // this machine's cards (identical ones told apart), profile availability
@@ -273,10 +273,10 @@ const reqSamples = require('./lib/reqsamples');   // every request's telemetry s
 const pluginsModel = require('./lib/plugins');   // 2026-11-25: optional plugins (docs/plugins.md); loaded in initServer
 let plugins = pluginsModel.createRegistry();     // empty until initServer has read dashboard.config.json `plugins`
 const gateModel = require('./lib/gate');          // the tunnel gate's login: a wrong password's answer (remoteAccess.failRedirect), the page's script
-const postsRepo = require('./lib/postsrepo');   // ai lab blog: the editor's read/write side (GitHub-backed), /posts   // ports held by each queue lane's process tree (lane engine discovery)   // combined live t/s across GPU lanes (GET /api/lanes/live, 2026-10-01)  // Bench -> Live's live chat: relays codebench's record-proxy --tap feed (dialled only while a client watches)
+const postsRepo = require('./plugins/bench/lib/postsrepo') /* TRANSITIONAL-BENCH */;   // ai lab blog: the editor's read/write side (GitHub-backed), /posts   // ports held by each queue lane's process tree (lane engine discovery)   // combined live t/s across GPU lanes (GET /api/lanes/live, 2026-10-01)  // Bench -> Live's live chat: relays codebench's record-proxy --tap feed (dialled only while a client watches)
 const tpsModel = require('./lib/tps');            // Bench -> Live: per-task prefill/gen t/s averages (token-weighted)
-const autoqueueModel = require('./lib/autoqueue'); // Bench -> codebench -> Auto queue: planner settings, dry-run / real enqueue of generated queue scripts
-const queueModel = require('./lib/queue').createQueue({ topology: () => currentTopology() }); autoqueueModel.setQueue(queueModel); // Bench -> codebench -> Queue: benchmark queue rows in bench.sqlite (run by codebench/tools/queue_runner.py); Auto queue enqueues into it
+const autoqueueModel = require('./plugins/bench/lib/autoqueue') /* TRANSITIONAL-BENCH */; // Bench -> codebench -> Auto queue: planner settings, dry-run / real enqueue of generated queue scripts
+const queueModel = require('./plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */.createQueue({ topology: () => currentTopology() }); autoqueueModel.setQueue(queueModel); // Bench -> codebench -> Queue: benchmark queue rows in bench.sqlite (run by codebench/tools/queue_runner.py); Auto queue enqueues into it
 // Auto queue continuous refill (lib/autoqueue.js refill, 2026-10-15): OFF unless logs/autoqueue.json says refill.enabled with
 // lanes listed; the timer only looks at the settings once a minute. The planner runs on the Models catalog's prebuilt answer.
 // The same timer runs the lane FLOOR (2026-10-21) when floor.enabled: every lane under floor.hours of work gets some.
@@ -295,7 +295,7 @@ codebenchModel.broadcast = (payload) => { const data = JSON.stringify({ state: s
 // list it is given comes from the CACHE only (cachedDetected): naming a recorded run must never spawn a binary --
 // the Models catalog describes every launch command in the request log, most of them of builds long gone.
 codebenchModel.setDeviceResolver((binary) => cachedDetected(binary)); // Live view: name device ids after the card they are on in THIS machine
-const applyRunLabelNames = () => require('./lib/runlabel').configure({ detected: (binary) => cachedDetected(binary), cardNames: dashboardConfig.deviceNames || null });
+const applyRunLabelNames = () => require('./plugins/bench/lib/runlabel') /* TRANSITIONAL-BENCH */.configure({ detected: (binary) => cachedDetected(binary), cardNames: dashboardConfig.deviceNames || null });
 sweepModel.port = PORT; // lib/sweep talks to this server over loopback
 const DASHBOARD_CONFIG_FILE = path.join(__dirname, 'dashboard.config.json');
 let dashboardConfig = { llamaServerBuilds: DEFAULT_LLAMA_SERVER_BUILDS, rpcWorkers: {} };
@@ -1258,8 +1258,8 @@ let lanesForMonitorLast = [];
 // failed / excluded / remaining). A separate top-level key on purpose: public/server.js copies it field by field
 // (lib/publicdata.js liveRunning), and a public process started before this existed ignores it. Kyle's note on the
 // item, the item's notes, its launch command and its paths are never read into this file (publicdata.liveItem).
-const publicData = require('./lib/publicdata');
-const publicLive = require('./lib/publiclive');
+const publicData = require('./plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
+const publicLive = require('./plugins/bench/lib/publiclive') /* TRANSITIONAL-BENCH */;
 const PUBLIC_LIVE_FILE = path.join(ROOT_DIR, 'logs', 'public-live.json');
 const PUBLIC_API_DIR = path.join(ROOT_DIR, 'logs', 'public-api');                  // public/live_server.py's LIVE_DIR
 const PUBLIC_DEPLOYED = path.join(__dirname, 'public', '.static-deployed.json');   // publish-static.js: the deployed snapshot
@@ -4648,7 +4648,7 @@ const server = http.createServer(async (req, res) => {
                             const r = battery ? queueModel.open().prepare("SELECT id FROM queue_items WHERE label=? OR result_dir LIKE ? ORDER BY id DESC LIMIT 1").get(battery, '%/' + battery) : null;
                             if (r) item = queueModel.get(r.id);
                         } catch { item = null; }
-                        return cbJson(200, require('./lib/liveodds').liveOdds({ battery, tasks, level: cbQ.get('level') || '' },
+                        return cbJson(200, require('./plugins/bench/lib/liveodds') /* TRANSITIONAL-BENCH */.liveOdds({ battery, tasks, level: cbQ.get('level') || '' },
                             { catalog, etag: aqCatalogMemo.etag, L, queue: queueModel, item }));
                     } catch (err) { console.error('[odds]', err.message); return cbJson(500, { error: err.message }); }
                 }
@@ -4697,11 +4697,11 @@ const server = http.createServer(async (req, res) => {
             const qu = new URL(req.url, 'http://x');
             let qBody = null;
             if (req.method === 'POST') { try { const raw = await parseBody(req); qBody = raw && String(raw).trim() ? JSON.parse(raw) : {}; } catch { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'Invalid JSON' })); } }
-            const out = require('./lib/queue').handleApi(queueModel, { method: req.method, path: qu.pathname, query: qu.searchParams, body: qBody }, { loadSettings: autoqueueModel.loadSettings });
+            const out = require('./plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */.handleApi(queueModel, { method: req.method, path: qu.pathname, query: qu.searchParams, body: qBody }, { loadSettings: autoqueueModel.loadSettings });
             // Each lane's cards on THIS machine (2026-10-12; lib/queue.js laneCardInfo): `card` { label, here, remote }
             // and `parked` (a paused lane with no runner, or one whose cards are not in this machine). Display only.
             if (out.code === 200 && out.body && Array.isArray(out.body.lanes)) {
-                try { out.body.lanes = require('./lib/queue').laneCardInfo(out.body.lanes, currentTopology()); out.body.machine = currentTopology().signature; } catch { /* the list as it was */ }
+                try { out.body.lanes = require('./plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */.laneCardInfo(out.body.lanes, currentTopology()); out.body.machine = currentTopology().signature; } catch { /* the list as it was */ }
             }
             res.writeHead(out.code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(out.body));
         }

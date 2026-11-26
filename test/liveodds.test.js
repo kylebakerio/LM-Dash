@@ -2,7 +2,7 @@
 // running config's predicted P(solve) at the ability of its Models-page row, found by battery dirs.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const O = require('../lib/liveodds');
+const O = require('../plugins/bench/lib/liveodds') /* TRANSITIONAL-BENCH */;
 
 const tk = (s) => ({ status: s ? 'pass' : 'fail', solved: !!s, excluded: false, credit: s, attempts: 1, passes: s });
 const sig = (z) => 1 / (1 + Math.exp(-z));

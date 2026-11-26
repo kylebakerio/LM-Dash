@@ -4,7 +4,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const zlib = require('zlib');
-const C = require('../lib/catalogcache');
+const C = require('../plugins/bench/lib/catalogcache') /* TRANSITIONAL-BENCH */;
 
 test('decide: no answer builds; a changed input serves the kept answer and rebuilds in the background; logged requests wait for the soft age', () => {
     const entry = { sig: { inputs: 'a', requests: '10:10' }, builtAt: 1000 };
@@ -145,13 +145,13 @@ test('cache: a failed build rejects and the next request tries again', async () 
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const W = require('../lib/catalogworker');
+const W = require('../plugins/bench/lib/catalogworker') /* TRANSITIONAL-BENCH */;
 
 function standIn(body) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catworker-'));
     const f = path.join(dir, 'w.js');
     fs.writeFileSync(f, `const { parentPort, workerData } = require('worker_threads');
-const { packAll } = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'catalogcache.js'))});
+const { packAll } = require(${JSON.stringify(path.join(__dirname, '..', 'plugins', 'bench', 'lib', 'catalogcache.js') /* TRANSITIONAL-BENCH */)});
 let n = 0;
 parentPort.on('message', async ({ id, roots }) => { n++; ${body} });`);
     return f;

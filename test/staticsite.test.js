@@ -281,7 +281,7 @@ test('leak gate: paths, private addresses, the host name, and dropped keys in da
     assert.deepEqual(what('data/x.json', '{"note":"the Password is"}'), ['the word "password"']);
     assert.deepEqual(what('v/a/ui/x.js', 'const prompt = j.prompt; // "prompt": shown in the lab only'), []);   // code may name a field; data may not carry it
     // the gate's key list is publicdata.js's own
-    assert.deepEqual([...S.LEAK_DATA_KEYS].sort(), [...require('../lib/publicdata').DROP_KEYS].sort());
+    assert.deepEqual([...S.LEAK_DATA_KEYS].sort(), [...require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */.DROP_KEYS].sort());
 });
 
 test('public/wrangler.jsonc: the project\'s Worker, the build as its assets served like Pages, and never a route or custom domain', () => {

@@ -11,8 +11,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const C = require('../lib/codebench');
-const M = require('../lib/models');
+const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
+const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 
 // an invented oracle: four cases the base fails and one it already passes
 const BASE = {

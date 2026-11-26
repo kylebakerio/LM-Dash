@@ -9,7 +9,7 @@ const os = require('os');
 const path = require('path');
 
 const W = require('../lib/weightsid.js');
-const M = require('../lib/models.js');
+const M = require('../plugins/bench/lib/models.js') /* TRANSITIONAL-BENCH */;
 
 const tmpdir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wid-'));
 const bytes = (n, f = (i) => i % 251) => { const b = Buffer.alloc(n); for (let i = 0; i < n; i++) b[i] = f(i); return b; };

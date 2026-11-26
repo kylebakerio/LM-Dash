@@ -212,7 +212,7 @@ test('strata availabilityArgs: a profile\'s gpu override is the card list the av
 });
 
 test('strata derived copies: the per-install name (<base>.<version>.dash.json) keys the same row variant as the base file', () => {
-    const M = require('../lib/models');
+    const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
     const run = { server: { model_path: '/x/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf' } };
     const v = (cmd) => JSON.stringify(M.strataVariant(run, cmd));
     const base = v('/h/Strata-0.1.43.1/queue-serve.sh /h/Strata-0.1.43.1/strata-iq3_xxs-2gpu-split27-trim-pw2.json');

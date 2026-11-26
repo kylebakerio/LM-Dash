@@ -104,7 +104,7 @@ async function build(opts) {
     const log = opts.quiet ? () => {} : (...x) => console.log(...x);
     const t0 = Date.now();
     const postsLib = require('./posts');
-    const { sanitizePayload } = require(path.join(DASH, 'lib', 'publicdata'));
+    const { sanitizePayload } = require(path.join(DASH, 'plugins', 'bench', 'lib', 'publicdata') /* TRANSITIONAL-BENCH */);
     const cfg = withLocalConfig(postsLib.siteConfig());
     const liveOrigin = String(opts.liveOrigin || cfg.liveOrigin || 'https://live.kylebaker.io').replace(/\/+$/, '');
     const analytics = opts.analytics !== false && !!cfg.gaMeasurementId;

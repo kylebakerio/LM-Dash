@@ -10,7 +10,7 @@ const os = require('os');
 const path = require('path');
 
 const loadLb = () => import('../ui/shared/leaderboard.js');
-const SB = require('../lib/strengthboot');
+const SB = require('../plugins/bench/lib/strengthboot') /* TRANSITIONAL-BENCH */;
 
 // ---- a small catalog: 8 models (one with two configs), 16 base tasks, some at L3, some with a +bonus test, a
 // -staletests twin and a sample group; outcomes from a 2PL world with a fixed pseudo-random stream

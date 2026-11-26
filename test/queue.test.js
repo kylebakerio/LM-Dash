@@ -9,7 +9,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createQueue, handleApi, parseEnvFile, expandPreview, buildHistory, historyKeys, estimateItem, laneClocks, META_MAX, LOCAL_ALL } = require('../lib/queue.js');
+const { createQueue, handleApi, parseEnvFile, expandPreview, buildHistory, historyKeys, estimateItem, laneClocks, META_MAX, LOCAL_ALL } = require('../plugins/bench/lib/queue.js') /* TRANSITIONAL-BENCH */;
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'queue-test-'));
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
@@ -665,7 +665,7 @@ test('queue: runningFor(battery) is the running item behind a battery -- by labe
 });
 
 test('laneCardInfo: lanes carry their cards on this machine; idle leftovers are parked', () => {
-    const { laneCardInfo } = require('../lib/queue');
+    const { laneCardInfo } = require('../plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */;
     const topo = require('../lib/topology');
     const XTX = 'AMD Radeon RX 7900 XTX';
     const det = (id, description, totalMib) => ({ id, description, totalMib, freeMib: totalMib });

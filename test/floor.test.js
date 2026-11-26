@@ -18,8 +18,8 @@ const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'floor-test-'));
 process.env.AUTOQUEUE_SETTINGS = path.join(TMP, 'autoqueue.json');
 process.env.AUTOQUEUE_BATCHES = path.join(TMP, 'batches.json');
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
-const AQ = require('../lib/autoqueue.js');
-const { createQueue } = require('../lib/queue.js');
+const AQ = require('../plugins/bench/lib/autoqueue.js') /* TRANSITIONAL-BENCH */;
+const { createQueue } = require('../plugins/bench/lib/queue.js') /* TRANSITIONAL-BENCH */;
 const LB = () => import(pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js')).href);
 
 // ---- stubs -------------------------------------------------------------------------------------------------------

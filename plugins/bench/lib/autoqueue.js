@@ -17,10 +17,10 @@ const os = require('os');
 const { execFileSync } = require('child_process');
 
 const HOME = os.homedir();
-const LOGS = path.join(__dirname, '..', '..', 'logs');   // beside the dashboard directory, as server4.js LOGS_DIR
+const LOGS = path.join(require('./core').ROOT_DIR, 'logs');   // beside the dashboard directory, as server4.js LOGS_DIR
 const SETTINGS_FILE = process.env.AUTOQUEUE_SETTINGS || path.join(LOGS, 'autoqueue.json');
 const BATCHES_FILE = process.env.AUTOQUEUE_BATCHES || path.join(LOGS, 'autoqueue-batches.json');
-const EXPERIMENTS_FILE = path.join(__dirname, '..', 'EXPERIMENTS.md');
+const EXPERIMENTS_FILE = path.join(require('./core').DASH_DIR, 'EXPERIMENTS.md');
 const DEFAULT_QUEUE_DIR = path.join(HOME, '.claude', 'jobs', 'a16f4bd9', 'tmp');
 const DRYRUN_DIR = path.join(LOGS, 'autoqueue-dryrun');
 // The queue (lib/queue.js createQueue()), set by server4.js. Null in tests unless a test injects one via deps.queue.
@@ -29,8 +29,8 @@ function setQueue(q) { QUEUE = q; }
 
 const HF27 = path.join(HOME, '.cache', 'huggingface', 'hub', 'models--unsloth--Qwen3.8-27B-GGUF', 'snapshots');
 const Q4 = `${HF27}/4ca720788d1e01f1bff70c033e0d0028fd02e502/Qwen3.8-27B-UD-Q4_K_XL.gguf`;
-const EXPM = path.join(__dirname, '..', '..', 'models');
-const DASH_DIR = path.join(__dirname, '..');
+const EXPM = path.join(require('./core').ROOT_DIR, 'models');
+const DASH_DIR = path.join(require('./core').DASH_DIR);
 const CODEBENCH = process.env.CODEBENCH_ROOT || path.join(HOME, 'code', 'codebench');
 // The launch variables a queue item may use ($STOCK, $D27MTP, $Q4 ...): the queue runner's own file. The generated
 // script defines the same names from it, so a previewed leg and a queued one expand to the same command.
@@ -845,7 +845,7 @@ function pendingRuns(settingsIn, deps = {}) {
 // (ui/shared/planner.js + ui/autoqueue/derive.js, imported as ES modules), on the same folded catalog, so the dry run and
 // the Auto queue page agree. Guards: paused lanes are skipped; cloud is never refilled (no cloud config gets candidates and
 // a cloud leg aborts the lane); insertBatch drops what the config already scored AND what is already queued at its identity.
-const UI_DIR = path.join(__dirname, '..', 'ui');
+const UI_DIR = path.join(require('./core').DASH_DIR, 'ui');
 let uiMods = null;
 function plannerModules() {
     if (!uiMods) {

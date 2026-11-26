@@ -11,8 +11,8 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const C = require('../lib/codebench.js');
-const M = require('../lib/models.js');
+const C = require('../plugins/bench/lib/codebench.js') /* TRANSITIONAL-BENCH */;
+const M = require('../plugins/bench/lib/models.js') /* TRANSITIONAL-BENCH */;
 
 const TDIR = path.join(__dirname, 'fixtures', 'codebench', 'transcripts');
 const PI = fs.readFileSync(path.join(TDIR, 'pi.jsonl'), 'utf-8');
