@@ -55,6 +55,7 @@ The core also passes the services a plugin may use on `ctx`, and decides this li
 | `parseBody(req, max?)` | a request's body as text (refused over `max` bytes) |
 | `topology(binary?)` | this machine's cards as lib/topology.js builds them (from the cached device listing of `binary`, else the fullest one) |
 | `modelRoots()` | the folders the dashboard scans for gguf files |
+| `sendJsonCompressed(req, res, obj, headers?)` | a JSON answer, brotli / gzip compressed when the client takes it |
 | `launchState()` | `{state, ownServer, pending, llamaBench}`: the dashboard's own server's state (`stopped`, `loading`, `ready`, ...), whether it runs one, a launch starting, a llama-bench run |
 
 ## Hooks

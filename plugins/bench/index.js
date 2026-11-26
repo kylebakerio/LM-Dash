@@ -7,7 +7,8 @@
 //   - the machine / build fingerprints of each request row, from codebench's harness (requests.identity)
 //   - the lab blog's editor (/posts, /api/posts/*), launch sweeps (/api/sweep/*) and the external suites (/api/suite/*)
 //   - the queue (/api/queue*) and the Auto queue (/api/autoqueue/*, its refill / floor timer)
-//   - the Models catalog's prebuilt answer, kept current, and the strength bootstrap that it carries
+//   - the Models tab and the boards (/api/models/catalog|running|leaderboards|tasks, /api/model): the catalog's
+//     prebuilt answer, kept current, and the strength bootstrap that it carries
 // Config (dashboard.config.json): bench.codebenchRoot (default $CODEBENCH_ROOT, else ~/code/codebench).
 const path = require('path');
 const os = require('os');
@@ -77,6 +78,7 @@ exports.register = (ctx) => {
     require('./routes/posts')(ctx);
     require('./routes/sweeps')(ctx);
     require('./routes/queue')(ctx, state);
+    require('./routes/models')(ctx, state);
 
     const identity = createIdentity({ harnessDir: () => process.env.CODEBENCH_HARNESS || path.join(codebenchRoot(), 'harness'), warn: ctx.log.warn });
     ctx.hook('requests.identity', (binary) => identity.forBinary(binary));

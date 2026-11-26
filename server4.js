@@ -222,9 +222,7 @@ const modelScan = require('./lib/modelscan');     // GET /api/models: the gguf f
 const webFetch = require('./lib/webfetch');
 const sweepModel = require('./plugins/bench/lib/sweep') /* TRANSITIONAL-BENCH */;
 const codebenchModel = require('./plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */; // quality benchmarks: spawns ~/code/codebench, reads its results (plugin seam)
-const modelsModel = require('./plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;      // Models tab: one record per model, assembled from the CSV, llama-bench, the sweep, codebench and BEST-CONFIGS (read-only)
 // The Models catalog's prebuilt answer and the strength bootstrap it carries: plugins/bench/lib/state.js (2026-11-26).
-const { etagMatches } = require('./plugins/bench/lib/catalogcache') /* TRANSITIONAL-BENCH */;
 // The page's own JS/CSS under /v/<hash>/..., immutable and never stale (lib/assets.js, 2026-10-06).
 const appAssets = require('./lib/assets').createAssets(__dirname);
 const ASSET_IMMUTABLE = require('./lib/assets').IMMUTABLE;
@@ -3560,108 +3558,8 @@ const server = http.createServer(async (req, res) => {
             return res.end(JSON.stringify(relayForBattery(bat).status()));
         }
 
-        // --- MODELS TAB (lib/models.js) ---
-        // NOTE the path: `/api/models` below is the long-standing gguf-file lister that the
-        // launch sidebar depends on, so the Models tab's catalogue lives at
-        // `/api/models/catalog` rather than taking that name away from it.
-        // Every one of these is read-only and wrapped: a bug in lib/models.js must come back
-        // as a 500 with a message, never as an exception inside the request handler.
-        else if (req.url === '/api/models/catalog' && req.method === 'GET') {
-            try {
-                const { entry, refresh } = await benchState.catalog().get();
-                // no-store, as before: the page keeps the ETag itself (ui/benchmarks/util.js catalogStore) and sends
-                // If-None-Match, so "do I already have this" never depends on a browser or proxy cache.
-                // X-Body-Length: the DECODED size, for the Results page's loading bar (ui/benchmarks/util.js createCatalogStore:
-                // a stream reader counts decoded bytes, so the brotli/gzip Content-Length would overshoot; 2026-10-22)
-                const head = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Vary: 'Accept-Encoding', ETag: entry.etag, 'X-Body-Length': String(entry.body.length) };
-                if (etagMatches(req.headers['if-none-match'], entry.etag)) { res.writeHead(304, head); res.end(); }
-                else {
-                    const accept = String(req.headers['accept-encoding'] || '');
-                    const enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null;
-                    res.writeHead(200, enc ? { ...head, 'Content-Encoding': enc } : head);
-                    res.end(enc ? entry[enc] : entry.body);
-                }
-                // A background rebuild (on the worker thread): after the response, and after the requests the page sent
-                // alongside it (/api/models/running, /api/model) have been answered.
-                if (refresh) setTimeout(refresh, 300);
-                return;
-            } catch (err) {
-                console.error('/api/models/catalog failed:', err);
-                res.writeHead(500, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ error: err.message }));
-            }
-        }
-        // Batteries running right now and the task each is on (the first planned task without a result file:
-        // a battery runs its list in order). The models chart outlines those cells (2026-09-30, Kyle), and dots the
-        // cells of the tasks still to come (`planned`, 2026-10-24).
-        else if (req.url === '/api/models/running' && req.method === 'GET') {
-            const out = [];
-            try {
-                for (const r of codebenchModel.scanBatteries()) {
-                    if (!r.adoptable) continue;
-                    const tasks = Array.isArray(r.battery && r.battery.tasks) ? r.battery.tasks : [];
-                    const task = tasks.find((t) => !fsSync.existsSync(path.join(r.path, `${t}.json`))) || null;
-                    // the rest of its list (2026-10-24, Kyle: "the solve maps should put blue dots inside every rectangle that is
-                    // planned in the current running queued set"): every other task with no result file yet, less the ones the
-                    // duplicate guard dropped (skipped-scored.jsonl: already scored at this config, so they will not run)
-                    let skipped = new Set();
-                    try { skipped = new Set(fsSync.readFileSync(path.join(r.path, 'skipped-scored.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l).task; } catch { return null; } })); } catch { /* none */ }
-                    const planned = task ? tasks.filter((t) => t !== task && !skipped.has(t) && !fsSync.existsSync(path.join(r.path, `${t}.json`))) : [];
-                    // which catalog row it belongs to, known from its launch even before a first result (lib/models.js describeRunning)
-                    let row = null; try { row = modelsModel.describeRunning(r, codebenchModel.queueServer(r.dir)); } catch (err) { console.error('describeRunning failed:', err.message); }
-                    out.push({ dir: r.dir, task, tasks: tasks.length, planned, runner: (r.battery && r.battery.runner) || null, model: (r.battery && r.battery.model) || null, state: r.state,
-                        modelKey: row ? row.modelKey : null, modelDisplay: row ? row.display : null, facets: row ? row.facets : null,
-                        // the prompt level it runs at: its current task is the problem `<task>@L3` on the grid (2026-10-17)
-                        level: row ? row.level || null : null });
-                }
-            } catch (err) { console.error('/api/models/running failed:', err); }
-            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-            return res.end(JSON.stringify({ running: out }));
-        }
-        else if (req.url === '/api/models/leaderboards' && req.method === 'GET') {
-            try {
-                const out = modelsModel.listLeaderboards();
-                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                return res.end(JSON.stringify(out));
-            } catch (err) {
-                console.error('/api/models/leaderboards failed:', err);
-                res.writeHead(500, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ error: err.message }));
-            }
-        }
-        else if (req.url === '/api/models/tasks' && req.method === 'GET') {
-            try {
-                const out = modelsModel.taskHistory();
-                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-                return res.end(JSON.stringify(out));
-            } catch (err) {
-                console.error('/api/models/tasks failed:', err);
-                res.writeHead(500, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ error: err.message }));
-            }
-        }
-        else if (req.url.startsWith('/api/model?') && req.method === 'GET') {
-            try {
-                const q = new URLSearchParams(req.url.slice(req.url.indexOf('?') + 1));
-                const key = q.get('key');
-                if (!key) {
-                    res.writeHead(400, { 'Content-Type': 'application/json' });
-                    return res.end(JSON.stringify({ error: 'key is required (see /api/models/catalog)' }));
-                }
-                // a row declared internal (dashboard.config.json `internalRowVariants`) is in no catalog and has no
-                // page; `&internal=1` is the lab's own way to open one
-                const out = modelsModel.getModel(key, { includeInternal: q.get('internal') === '1' });
-                if (!out) {
-                    res.writeHead(404, { 'Content-Type': 'application/json' });
-                    return res.end(JSON.stringify({ error: `no model with key ${key}` }));
-                }
-                return sendJsonCompressed(req, res, out);
-            } catch (err) {
-                console.error('/api/model failed:', err);
-                res.writeHead(500, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ error: err.message }));
-            }
-        }
+        // The Models tab and the boards (/api/models/catalog|running|leaderboards|tasks, /api/model) are the bench plugin's
+        // (plugins/bench/routes/models.js).
 
         // --- MODELS ---
         else if (req.url === '/api/models') {
@@ -5081,6 +4979,7 @@ async function initServer() {
             config: () => dashboardFile, db: () => benchDb.open(), logsDir: LOGS_DIR, port: PORT,
             parseBody: (req, max) => parseBody(req, max),
             topology: (binary) => currentTopology(binary || null), modelRoots: () => modelRoots(),
+            sendJsonCompressed: (req, res, obj, headers) => sendJsonCompressed(req, res, obj, headers),
             // what the dashboard is running: its own server's state, a launch starting, a llama-bench run
             launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending, llamaBench: !!benchRunning }),
         },
