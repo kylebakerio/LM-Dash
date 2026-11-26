@@ -9,6 +9,7 @@
 //   LLDash.lanes()               the latest lanes answer (GET /api/lanes/live's body, as the stream's lanes tick and the
 //                                server's phase edges bring it) with `at` (when the page got it), or null
 //   LLDash.onLanes(fn)           fn(answer) on each one, as it arrives
+//   LLDash.on(event, fn)         the page's own events (PAGE_EVENTS below)
 //
 // Each plugin tab is a route word (#<id>, #<id>/a/b -> {tab: id, path: ['a', 'b']}) unless its early script gives it its
 // own grammar first: Route.addTab(id, {parse, format, resolve, words}) (ui/shared/route.js).
@@ -17,6 +18,13 @@
     const tabs = doc ? [...doc.querySelectorAll('[data-plugin-tab]')].map((b) => b.getAttribute('data-plugin-tab')) : [];
     if (root.Route) for (const id of tabs) if (!root.Route.TABS.includes(id)) root.Route.addTab(id);
 
+    // The page's own events a plugin may follow (LLDash.on), told by script.js:
+    //   progress        {phase: 'prefill' | 'gen', text}: the dashboard's own server's request, in the words of the top strip
+    //   completion      the Monitor row of a finished request (the status stream's COMPLETION payload)
+    //   telemetry-rate  ms: the recording rate changed (the sidebar's rate switch)
+    //   omni-smoothing  on: the telemetry charts' smoothing switch changed
+    const PAGE_EVENTS = ['progress', 'completion', 'telemetry-rate', 'omni-smoothing'];
+    const pageFns = new Map(PAGE_EVENTS.map((e) => [e, []]));
     const streamFns = new Map();   // event name -> [listener]
     const lanesFns = [];
     let lanes = null;
@@ -47,6 +55,14 @@
         onStream,
         onTab,
         lanes: () => lanes,
+        on(event, fn) {
+            if (!pageFns.has(event) || typeof fn !== 'function') throw new Error(`LLDash.on(event, fn): event is one of ${PAGE_EVENTS.join(', ')}`);
+            pageFns.get(event).push(fn);
+        },
+        // the core's side (script.js): one of PAGE_EVENTS happened
+        _emit(event, value) {
+            for (const fn of pageFns.get(event) || []) { try { fn(value); } catch (err) { if (root.console) root.console.error(`page event ${event} handler failed`, err); } }
+        },
         onLanes(fn) { if (typeof fn === 'function') lanesFns.push(fn); },
         // the core's side (script.js): a lanes answer arrived
         _setLanes(answer) {

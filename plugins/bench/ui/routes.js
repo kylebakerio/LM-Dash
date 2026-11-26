@@ -2,6 +2,14 @@
 // before script.js reads the URL (ui/shared/route.js addTab; docs/plugins.md "The page"). A classic script: Node's
 // require() loads it after route.js in the tests.
 //
+//   #bench                                               Bench, on the sub-tab last used
+//   #bench/llama-bench  #bench/sweep  #bench/suites      its speed and public-suite sub-tabs
+//   #bench/codebench                                     codebench, on the view last used
+//   #bench/codebench/<view>                              runs (the battery list) | board | live | kickoff | queue | autoqueue | experiments
+//   #bench/codebench/runs/<battery>                      one battery's task rows
+//   #bench/codebench/live/<battery>                      Live following that battery (the lane switcher)
+//   #bench/codebench/live/<battery>/<task>               Live showing a finished task
+//   #livechat                                            old link (a top-level tab until 2026-09-25): Live with the chat on
 //   #results  #results/<key>[/<tab>]  #results/task/<id>  Results overview, a model's page (speed is the default tab), a task's page
 //   #results/leaderboard                                 the Leaderboard (2026-11-22 as the "curated board"; renamed 11-23):
 //                                                        one row per model, one config each; #results/curated still opens it
@@ -25,6 +33,44 @@
     const MODEL_VIEWS = ['speed', 'quality', 'history', 'tunings', 'sources'];
     const RESULTS = '#results';             // the Results tab's spelling in the URL (`models` inside the app)
 
+    // The Bench tab. Sub-tab id (bench.js setBenchSubtab, localStorage 'bench_subtab') -> its word in the URL.
+    const SUBS = { hw: 'llama-bench', server: 'sweep', suites: 'suites', codebench: 'codebench' };
+    const CB_VIEWS = ['runs', 'board', 'live', 'kickoff', 'queue', 'autoqueue', 'experiments'];
+    const subId = (word) => Object.keys(SUBS).find((id) => id === word || SUBS[id] === word) || null;
+    // the sub-tab and codebench view last used (resolve's defaults when the router passes none: the page's)
+    const lastUsed = () => { try { return { sub: root.localStorage.getItem('bench_subtab'), view: root.localStorage.getItem('codebench_view') }; } catch { return {}; } };
+    Route.addTab('bench', {
+        words: ['livechat'],
+        parse(seg) {
+            if (seg[0] === 'livechat') return { tab: 'bench', sub: 'codebench', view: 'live', chat: true };
+            const r = { tab: 'bench', sub: subId(seg[1]) };
+            if (r.sub !== 'codebench') return r;
+            r.view = CB_VIEWS.includes(seg[2]) ? seg[2] : null;
+            if ((r.view === 'runs' || r.view === 'live') && seg[3]) r.dir = dec(seg[3]);
+            if (r.view === 'live' && r.dir && seg[4]) r.task = dec(seg.slice(4).join('/'));
+            return r;
+        },
+        format(r) {
+            if (!SUBS[r.sub]) return '#bench';
+            let h = '#bench/' + SUBS[r.sub];
+            if (r.sub !== 'codebench' || !CB_VIEWS.includes(r.view)) return h;
+            h += '/' + r.view;
+            if ((r.view === 'runs' || r.view === 'live') && r.dir) h += '/' + enc(r.dir) + (r.view === 'live' && r.task ? '/' + enc(r.task) : '');
+            return h;
+        },
+        // Fill in what a short link leaves out: #bench -> the sub-tab last used, #bench/codebench -> the view last used
+        resolve(r, defaults) {
+            const d = defaults || lastUsed();
+            const out = { ...r };
+            if (!out.sub) out.sub = SUBS[d.sub] ? d.sub : 'hw';
+            if (out.sub === 'codebench' && !out.view) out.view = CB_VIEWS.includes(d.view) ? d.view : 'runs';   // a stale key must not blank the card
+            return out;
+        },
+    });
+    Route.SUBS = SUBS;
+    Route.CB_VIEWS = CB_VIEWS;
+
+    // The Results tab
     Route.addTab('models', {
         words: ['results'],                 // and the tab's id, the old spelling
         parse(seg) {

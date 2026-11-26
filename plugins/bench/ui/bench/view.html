@@ -1,0 +1,244 @@
+<!-- The Bench tab (the bench plugin's; moved from index.html 2026-11-26): llama-bench, the launch sweep, the public
+     suites and codebench (ui/benchmarks/index.js draws that card). ui/bench/bench.js drives the rest. -->
+<div id="bench-view" class="hidden flex-1 flex-col overflow-y-auto p-3 md:p-6 space-y-4">
+    <div class="flex flex-wrap items-end gap-3 shrink-0 pt-1">
+        <div>
+            <h2 class="text-[20px] font-semibold tracking-tight text-white">Bench</h2>
+            <div class="text-[12px] text-gray-500 mt-0.5">Hardware speed, launch sweeps, public suites and private quality runs</div>
+        </div>
+        <div class="seg-row ml-auto p-1 rounded-[11px] bg-gray-900 border border-gray-800">
+            <button type="button" id="bench-subtab-hw" class="seg-btn is-on"><span class="text-gray-500 font-normal">speed ·</span> llama-bench</button>
+            <button type="button" id="bench-subtab-server" class="seg-btn"><span class="text-gray-500 font-normal">speed ·</span> spec sweep</button>
+            <button type="button" id="bench-subtab-suites" class="seg-btn"><span class="text-gray-500 font-normal">quality ·</span> public suites</button>
+            <button type="button" id="bench-subtab-codebench" class="seg-btn"><span class="text-gray-500 font-normal">quality ·</span> codebench</button>
+        </div>
+    </div>
+    <!-- Quality benchmarks (codebench): Runs / Live / Kick off. Rendered by ui/benchmarks/index.js (ES module, loaded at the bottom of the page); lib/codebench.js + /api/codebench/* behind it. -->
+    <div id="bench-card-codebench" class="hidden bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3"><div class="text-xs text-gray-500">Loading ui/benchmarks…</div></div>
+    <!-- Public coding suites against the served model (lib/suites.js) -->
+    <div id="bench-card-suites" class="hidden bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3">
+        <div class="text-xs text-gray-400">Runs a public suite against whatever llama-server is serving right now (same <code>/v1</code> the chat uses; launch a model first). Public suites are in every model's training data — use them as a sanity baseline; <code>~/code/codebench</code> is the uncontaminated one.</div>
+        <div class="flex flex-wrap gap-2 items-end">
+            <label class="text-[10px] text-gray-400">Suite<br><select id="suite-id" class="bg-gray-950 border border-gray-700 rounded px-2 py-1 text-xs"></select></label>
+            <label class="text-[10px] text-gray-400">Dataset (EvalPlus)<br><select id="suite-dataset" class="bg-gray-950 border border-gray-700 rounded px-2 py-1 text-xs"><option>humaneval</option><option>mbpp</option></select></label>
+            <label class="text-[10px] text-gray-400">Model name sent<br><input id="suite-model" value="local" class="bg-gray-950 border border-gray-700 rounded px-2 py-1 text-xs w-32"></label>
+            <label class="text-[10px] text-gray-400">Aider: # tests (blank = all 225)<br><input id="suite-numtests" class="bg-gray-950 border border-gray-700 rounded px-2 py-1 text-xs w-24"></label>
+            <button type="button" id="suite-start" class="btn btn-primary">Run suite</button>
+            <button type="button" id="suite-stop" class="btn btn-danger">Stop</button>
+            <span id="suite-status" class="text-[10px] text-gray-500"></span>
+        </div>
+        <div id="suite-result" class="text-sm font-mono text-green-300"></div>
+        <!-- This sub-tab's OWN output. No other sub-tab's runs appear here. -->
+        <pre id="suite-log" class="text-[10px] font-mono text-gray-300 bg-gray-950 border border-gray-800 rounded p-2 max-h-[55vh] overflow-auto whitespace-pre-wrap"></pre>
+        <div class="border-t border-gray-800 pt-3">
+            <div class="card-title mb-3">Public-suite leaderboard</div>
+            <div id="suite-leaderboard"></div>
+        </div>
+    </div>
+    <div id="bench-card-hw" class="bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3">
+        <div class="flex justify-between items-center">
+            <h3 class="text-xs font-bold text-gray-400 uppercase tracking-wider">llama-bench <span class="text-indigo-400 cursor-help help-tip font-normal normal-case" title="Runs llama-bench from the selected build. The model server must be stopped first (the bench needs the VRAM). Depths (-d) test prompt/gen speed at context depth -- the key number for long-context tuning. NOTE: llama-bench measures raw decode with NO speculative decoding; its gen numbers are no-spec baselines.">?</span></h3>
+            <span id="bench-status" class="text-[10px] text-gray-500"></span>
+        </div>
+
+        <!-- Target: what runs where -->
+        <div class="border border-gray-800 rounded-lg p-3 space-y-2">
+            <div class="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Target</div>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-2">
+                <div>
+                    <label class="block text-[10px] text-gray-400 mb-1">Build</label>
+                    <select id="bench-build" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs"></select>
+                </div>
+                <div class="md:col-span-3">
+                    <label class="block text-[10px] text-gray-400 mb-1">Model</label>
+                    <select id="bench-model" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono"></select>
+                </div>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+                <div class="col-span-2">
+                    <label class="block text-[10px] text-gray-400 mb-1">Devices <span class="text-indigo-400 cursor-help help-tip" title="-dev -- which GPU(s) run the bench. Solo entries isolate one card; pair and triple entries (distinct physical cards) test the multi-GPU pipeline. RPC workers aren't offered -- the bench runner doesn't start them; pick Custom (and --rpc in extra args) for one that's already running.">?</span></label>
+                    <select id="bench-devices-select" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono"></select>
+                    <input type="text" id="bench-devices" placeholder="device ids from --list-devices, e.g. Vulkan0,Vulkan1" class="hidden mt-1 w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono">
+                </div>
+                <div>
+                    <label class="block text-[10px] text-gray-400 mb-1">Split mode</label>
+                    <select id="bench-sm" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs">
+                        <option value="">default (layer)</option>
+                        <option value="none">none</option>
+                        <option value="layer">layer</option>
+                        <option value="row">row</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-[10px] text-gray-400 mb-1">Tensor split <span class="text-indigo-400 cursor-help help-tip" title="-ts, e.g. 37/63. Blank = auto.">?</span></label>
+                    <input type="text" id="bench-ts" placeholder="auto" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono">
+                </div>
+            </div>
+        </div>
+
+        <!-- Params: how it runs -->
+        <div class="border border-gray-800 rounded-lg p-3 space-y-2">
+            <div class="text-[10px] font-semibold text-gray-500 uppercase tracking-wider">Params</div>
+            <div class="grid grid-cols-2 md:grid-cols-6 gap-2">
+                <div>
+                    <label class="block text-[10px] text-gray-400 mb-1">Prompt tok (-p)</label>
+                    <input type="text" id="bench-p" value="8192" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono">
+                </div>
+                <div>
+                    <label class="block text-[10px] text-gray-400 mb-1">Gen tok (-n)</label>
+                    <input type="text" id="bench-n" value="128" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono">
+                </div>
+                <div class="col-span-2">
+                    <label class="block text-[10px] text-gray-400 mb-1">Depths (-d) <span class="text-indigo-400 cursor-help help-tip" title="Comma-separated context depths to test at. Depth 0 = empty context; higher depths show the long-context decay that matters for your real workload.">?</span></label>
+                    <input type="text" id="bench-d" value="0,32768,98304" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono">
+                </div>
+                <div>
+                    <label class="block text-[10px] text-gray-400 mb-1">Reps (-r)</label>
+                    <input type="text" id="bench-r" placeholder="5" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono">
+                </div>
+                <div>
+                    <label class="block text-[10px] text-gray-400 mb-1">KV cache</label>
+                    <select id="bench-kv" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs">
+                        <option value="">f16</option>
+                        <option value="q8_0" selected>q8_0</option>
+                    </select>
+                </div>
+            </div>
+            <div class="flex gap-3 items-center">
+                <label class="flex items-center gap-1.5 text-[11px] text-gray-300"><input type="checkbox" id="bench-fa" checked class="accent-indigo-500 rounded">Flash attn</label>
+                <input type="text" id="bench-extra" placeholder="extra args, passed through verbatim" class="flex-1 bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono">
+            </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 items-center">
+            <button id="bench-run" class="btn" title="Runs the Target+Params form above ONCE, exactly as shown. Does not touch the queued rows.">Run form once</button>
+            <button id="bench-add-row-btn" class="btn" title="Snapshot the Target+Params fields above (including extra args) as a custom matrix row -- it runs with ITS OWN settings, not the recommended defaults.">+ Matrix row</button>
+            <button id="bench-auto-btn" class="btn" title="Generates the recommended comparison matrix from your detected builds and devices: solo runs per GPU (backend vs backend) and cross-GPU pairs, all with the recommended settings. Check the runs you want, pick a model, run them back to back.">Auto Matrix</button>
+            <button id="bench-stop-btn" class="btn btn-danger hidden">Stop</button>
+        </div>
+
+        <div id="bench-custom-list" class="space-y-1"></div>
+        <div>
+            <label class="block text-[10px] text-gray-400 mb-1">Manual run lines <span class="text-indigo-400 cursor-help" title="One llama-bench run per line: 'label :: -m <model-name-substring> <args...>'. The -m value is matched against your model list and replaced with the full path; everything else passes to llama-bench verbatim. Queue lines adds them to the custom rows above.">?</span></label>
+            <textarea id="bench-manual-lines" rows="3" placeholder="iso-a :: -m Qwen3.8-27B-UD -fa 1 -ctk q8_0 -ctv q8_0 -p 8192 -n 128 -d 0,32768 -dev Vulkan0/Vulkan1 -ts 50/50" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-[11px] font-mono"></textarea>
+            <button id="bench-queue-lines" class="btn btn-sm mt-1.5">Queue lines</button>
+        </div>
+        <button id="bench-run-queued" class="hidden btn btn-primary self-start" title="Runs the queued rows above, in order, server-side (each with its OWN saved settings -- the form above is not consulted).">Run queued rows</button>
+
+        <!-- Auto matrix: generated checklist of build+device combos -->
+        <div id="bench-auto-panel" class="hidden border border-indigo-900/50 rounded-lg p-3 space-y-2">
+            <div class="text-[10px] font-semibold text-indigo-300 uppercase tracking-wider">Auto Matrix <span class="text-gray-500 normal-case font-normal">-- recommended settings: -p 8192 -n 128 -d 0,32768,98304, FA on, KV q8_0. Solo runs need a model that fits ONE card.</span></div>
+            <div>
+                <label class="block text-[10px] text-gray-400 mb-1">Model for all runs</label>
+                <select id="bench-auto-model" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono"></select>
+            </div>
+            <div id="bench-auto-list" class="space-y-1 text-[11px] text-gray-300"></div>
+            <div class="flex flex-wrap gap-2 items-center">
+                <button id="bench-auto-run" class="btn btn-primary">Run Matrix</button>
+                <button id="bench-auto-resume" class="hidden btn !bg-amber-700/80 !border-amber-600/60 !text-white">Resume matrix</button>
+                <span id="bench-auto-status" class="text-[10px] text-gray-500"></span>
+            </div>
+        </div>
+    </div>
+    <!-- llama-bench's own leaderboard: only llama-bench measurements, one row per
+         (build, devices, KV, offload flags) AT A STATED CONTEXT. -->
+    <div id="bench-card-hw-board" class="bg-gray-900 border border-gray-800 rounded-xl p-4">
+        <div class="card-title mb-3">llama-bench leaderboard</div>
+        <div id="bench-leaderboard-hw"></div>
+    </div>
+    <div id="bench-card-sweep" class="bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3 hidden">
+        <div class="flex justify-between items-center">
+            <h3 class="text-xs font-bold text-gray-400 uppercase tracking-wider">Launch Sweep <span class="text-indigo-400 cursor-help help-tip font-normal normal-case" title="Benches the REAL llama-server including the speculative stack (llama-bench can't). Runs ANY number of queued configs sequentially. Configure the launch sidebar as usual, Add snapshots it as a row; Run launches each config, sends the test prompt, harvests the stats, stops, and moves on. Don't refresh the page mid-sweep -- the runner lives client-side.">?</span></h3>
+            <span id="ab-status" class="text-[10px] text-gray-500"></span>
+        </div>
+        <div id="ab-rows" class="space-y-1"></div>
+        <div id="ab-live" class="text-[11px] font-mono text-amber-300/90"></div>
+        <div>
+            <label class="block text-[10px] text-gray-400 mb-1">Manual run lines <span class="text-indigo-400 cursor-help" title="One llama-server launch per line: 'label :: -m <model-name-substring> <server args...>'. The -m value is matched against your model list; the rest is the exact launch command (binary prepended from the CUDA+Vulkan build). Queue lines adds sweep rows.">?</span></label>
+            <textarea id="ab-manual-lines" rows="3" placeholder="iso-mtp :: -m Qwen3.6-35B -c 32768 -ngl 999 --port 8080 -fa on --spec-type draft-mtp -np 1 -dev Vulkan2 --jinja" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-[11px] font-mono"></textarea>
+            <button id="ab-queue-lines" class="btn btn-sm mt-1.5">Queue lines</button>
+        </div>
+        <div class="flex flex-wrap gap-2">
+            <button id="ab-add-btn" class="btn" title="Snapshot the current launch-sidebar settings (including the raw command box) as an A/B row.">+ Add current launch config</button>
+            <button id="ab-run-btn" class="btn btn-primary">Run Sweep</button>
+            <button id="ab-clear-btn" class="btn">Clear</button>
+        </div>
+        <div>
+            <label class="block text-[10px] text-gray-400 mb-1 flex items-center justify-between">
+                <span>Test prompt <span class="text-indigo-400 cursor-help help-tip" title="Sent identically to every config. Use something representative of your real work -- ngram results especially depend on content (repetitive/code-heavy vs novel prose).">?</span></span>
+                <span id="ab-prompt-token-count" class="text-gray-500 normal-case">~0 tokens</span>
+            </label>
+            <textarea id="ab-prompt" rows="3" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono" placeholder="paste a representative task prompt here"></textarea>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-2">
+            <div>
+                <label class="block text-[10px] text-gray-400 mb-1">Gen tokens <span class="text-indigo-400 cursor-help help-tip" title="max_tokens per request -- fixed so every config generates comparable work.">?</span></label>
+                <input type="text" id="ab-gen-tokens" value="512" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono">
+            </div>
+            <div>
+                <label class="block text-[10px] text-gray-400 mb-1">Reps per config</label>
+                <input type="text" id="ab-reps" value="2" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono">
+            </div>
+            <div>
+                <label class="block text-[10px] text-gray-400 mb-1">Cool to &deg;C <span class="text-indigo-400 cursor-help help-tip" title="Before each config, idle until the GPU is at or below this temperature. Removes the thermal ramp that otherwise makes later rows in a sweep slower than earlier ones. CPU temp is recorded but not gated on -- it shares cooling with the dGPU and lags. Blank or 0 disables.">?</span></label>
+                <input type="text" id="ab-cool-temp" value="0" placeholder="0 = off" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono">
+            </div>
+            <div>
+                <label class="block text-[10px] text-gray-400 mb-1">Max cool (s) <span class="text-indigo-400 cursor-help help-tip" title="Give up waiting after this many seconds and run anyway (the row is still flagged if it was hot).">?</span></label>
+                <input type="text" id="ab-cool-max" value="300" class="w-full bg-gray-950 border border-gray-700 rounded-md px-2 py-1 text-xs font-mono">
+            </div>
+        </div>
+        <div id="ab-results-card" class="hidden overflow-x-auto">
+            <label class="flex items-center gap-1.5 text-[10px] text-gray-400 mb-1 cursor-pointer w-max">
+                <input type="checkbox" id="ab-collapse-reps" class="accent-indigo-500" checked>
+                collapse reps into per-config averages
+            </label>
+            <table class="w-full text-[11px]">
+                <thead><tr class="text-gray-500 border-b border-gray-800">
+                    <th class="text-left font-medium px-2 py-1">Config</th>
+                    <th class="text-right font-medium px-2 py-1">Prompt tok</th>
+                    <th class="text-right font-medium px-2 py-1">Prompt t/s</th>
+                    <th class="text-right font-medium px-2 py-1">Gen tok</th>
+                    <th class="text-right font-medium px-2 py-1">Gen t/s</th>
+                    <th class="text-right font-medium px-2 py-1">Draft acc</th>
+                    <th class="text-right font-medium px-2 py-1">Wall</th>
+                    <th class="text-right font-medium px-2 py-1">Thermal</th>
+                </tr></thead>
+                <tbody id="ab-results-body" class="text-gray-300"></tbody>
+            </table>
+        </div>
+    </div>
+    <!-- The sweep's own leaderboard: llama-server rows (the real speculative stack),
+         kept apart from llama-bench's no-spec numbers. -->
+    <div id="bench-card-sweep-board" class="hidden bg-gray-900 border border-gray-800 rounded-xl p-4">
+        <div class="card-title mb-3">Launch-sweep leaderboard</div>
+        <div id="bench-leaderboard-sweep"></div>
+    </div>
+
+    <!-- Telemetry + Output belong to the ACTIVE speed sub-tab only: they are hidden
+         for Suites and codebench (those cards carry their own output), and the Output
+         card keeps a SEPARATE pane per sub-tab so llama-bench never shows sweep runs
+         and vice versa. Each pane keeps its own buffer and its own scroll position. -->
+    <div id="bench-telemetry-card" class="bg-gray-900 border border-gray-800 rounded-xl p-4">
+        <div class="flex flex-wrap justify-between items-center gap-2 mb-2">
+            <h3 class="text-xs font-bold text-gray-400 uppercase tracking-wider">Run Telemetry <span id="bench-telemetry-scope" class="text-gray-600 normal-case font-normal"></span></h3>
+            <span class="text-[10px] text-gray-600">GPU/VRAM sampled during the run · Prefill/Gen token lines appear only for llama-server runs · <button id="bench-omni-reset" class="underline hover:text-gray-400">reset lines</button> · <label class="cursor-pointer"><input type="checkbox" class="omni-smooth-cb accent-indigo-500"> smooth</label></span>
+        </div>
+        <div class="h-48"><canvas id="benchOmniChart"></canvas></div>
+    </div>
+    <!-- No flex-1/min-h here: an explicit min-height overrides flex's
+         min-content sizing, pinning the card to available height while
+         its children spill past the bottom edge. Let it grow; the view
+         scrolls. -->
+    <div id="bench-output-card" class="bg-gray-900 border border-gray-800 rounded-xl p-4">
+        <div class="flex justify-between items-center mb-2">
+            <h3 class="text-xs font-bold text-gray-400 uppercase tracking-wider">Output <span id="bench-output-scope" class="text-gray-600 normal-case font-normal"></span></h3>
+            <div class="flex gap-2">
+                <button id="bench-restore-btn" class="btn btn-sm" title="Reload the full transcript from logs/bench-history.log (undo for Clear view). Both panes are refilled; each still shows only its own runs.">Restore from log</button>
+                <button id="bench-clear-btn" class="btn btn-sm" title="Clears the ACTIVE pane's view only. The permanent transcript in logs/bench-history.log is untouched -- Restore from log brings everything back.">Clear view</button>
+            </div>
+        </div>
+        <div id="bench-output" class="text-[11px] font-mono text-gray-300 overflow-x-auto overflow-y-auto max-h-[32rem] space-y-0.5"></div>
+        <div id="bench-output-server" class="hidden text-[11px] font-mono text-gray-300 overflow-x-auto overflow-y-auto max-h-[32rem] space-y-0.5"></div>
+    </div>
+</div>

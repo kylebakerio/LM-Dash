@@ -123,6 +123,7 @@ What a page script uses, on `window.LLDash` (ui/shared/lldash.js):
 | `LLDash.tabs` | the plugin tabs on this page, in nav order |
 | `LLDash.onTab(id, {show(route, info), hide()})` | the tab opens: `show` with its route, and again for each route while it is open (`info.prev`, `info.again`); another tab opens: `hide` |
 | `LLDash.onStream(name, fn(value, data))` | a named event on the status stream (`ctx.broadcastEvent(name, value)` on the server); kept across the page's reconnects |
+| `LLDash.on(event, fn)` | the page's own events: `progress` (`{phase: 'prefill' \| 'gen', text}`, the dashboard's own server's request in the top strip's words), `completion` (a finished request's Monitor row), `telemetry-rate` (the recording rate changed, in ms), `omni-smoothing` (the charts' smoothing switch) |
 | `LLDash.lanes()`, `LLDash.onLanes(fn)` | the latest lanes answer (`GET /api/lanes/live`'s body, as the stream's lanes tick and the server's phase edges bring it, with `at`), and each one as it arrives |
 | `Route.addTab(id, {parse, format, resolve, words})` | from an `early` script: the tab's own routes. Without it, `#<id>/a/b` is `{tab: id, path: ['a', 'b']}`. `parse(seg)` gets the hash split on `/` (undecoded), `format(route)` returns a `#...` hash, `resolve(route, defaults)` fills in what a short link leaves out, `words` are other words that open the tab (an old name). A grammar that throws gives the plain route. |
 

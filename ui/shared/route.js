@@ -8,15 +8,8 @@
 // behind the URL's back, so Back always lands on the view that was showing.
 //
 //   #interactive  #monitor  #history                     the Chat, Monitor and History tabs
-//   #bench                                               Bench, on the sub-tab last used
-//   #bench/llama-bench  #bench/sweep  #bench/suites      its speed and public-suite sub-tabs
-//   #bench/codebench                                     codebench, on the view last used
-//   #bench/codebench/<view>                              runs (the battery list) | board | live | kickoff | queue | autoqueue | experiments
-//   #bench/codebench/runs/<battery>                      one battery's task rows
-//   #bench/codebench/live/<battery>                      Live following that battery (the lane switcher)
-//   #bench/codebench/live/<battery>/<task>               Live showing a finished task
+//   #bench...  #livechat                                 the Bench tab: the bench plugin's (plugins/bench/ui/routes.js)
 //   #results...                                          the Results tab: the bench plugin's (plugins/bench/ui/routes.js)
-//   #livechat                                            old link (a top-level tab until 2026-09-25): Live with the chat on
 //   #<plugin tab>[/a/b...]                               a plugin's tab (2026-11-26, addTab): { tab, path: ['a', 'b'] }, or what
 //                                                        its own grammar makes of the words
 //
@@ -30,10 +23,7 @@
 (function (root) {
     'use strict';
 
-    const TABS = ['interactive', 'monitor', 'history', 'bench'];   // and each plugin tab (addTab): the Results tab is the bench plugin's
-    // Bench sub-tab id (script.js setBenchSubtab, localStorage 'bench_subtab') -> its word in the URL.
-    const SUBS = { hw: 'llama-bench', server: 'sweep', suites: 'suites', codebench: 'codebench' };
-    const CB_VIEWS = ['runs', 'board', 'live', 'kickoff', 'queue', 'autoqueue', 'experiments'];
+    const TABS = ['interactive', 'monitor', 'history'];   // and each plugin tab (addTab)
 
     const enc = encodeURIComponent;
     const dec = (s) => { try { return decodeURIComponent(s); } catch { return s; } };   // a hand-typed "%" must not throw
@@ -58,9 +48,8 @@
         const own = format({ tab: gid }).slice(1).split('/')[0];
         return own === m[1] ? prefix : '#' + own + m[2];
     }
-    const subId = (word) => Object.keys(SUBS).find((id) => id === word || SUBS[id] === word) || null;
 
-    /** '#bench/codebench/live/x' -> { tab, sub, view, dir, task } | { tab, model, view } | { tab, task } | { tab, compare: [a, b, ...] } | { tab }. Never throws. */
+    /** '#monitor' -> { tab }; a plugin tab's hash -> its grammar's route, or { tab, path }; anything else -> Chat. Never throws. */
     function parse(hash) {
         const seg = String(hash || '').replace(/^#/, '').split('/');
         const gid = grammarFor(seg[0]);
@@ -68,15 +57,6 @@
             const g = GRAMMARS[gid];
             if (g.parse) { try { const r = g.parse(seg); if (r && TABS.includes(r.tab)) return r; } catch { /* the plain route */ } }
             return { tab: gid, path: plainPath(seg) };
-        }
-        if (seg[0] === 'livechat') return { tab: 'bench', sub: 'codebench', view: 'live', chat: true };
-        if (seg[0] === 'bench') {
-            const r = { tab: 'bench', sub: subId(seg[1]) };
-            if (r.sub !== 'codebench') return r;
-            r.view = CB_VIEWS.includes(seg[2]) ? seg[2] : null;
-            if ((r.view === 'runs' || r.view === 'live') && seg[3]) r.dir = dec(seg[3]);
-            if (r.view === 'live' && r.dir && seg[4]) r.task = dec(seg.slice(4).join('/'));
-            return r;
         }
         return { tab: TABS.includes(seg[0]) ? seg[0] : 'interactive' };
     }
@@ -90,26 +70,13 @@
             const p = Array.isArray(r.path) ? r.path.filter((x) => x !== '' && x != null) : [];
             return '#' + r.tab + (p.length ? '/' + p.map((x) => enc(String(x))).join('/') : '');
         }
-        if (r.tab === 'bench') {
-            if (!SUBS[r.sub]) return '#bench';
-            let h = '#bench/' + SUBS[r.sub];
-            if (r.sub !== 'codebench' || !CB_VIEWS.includes(r.view)) return h;
-            h += '/' + r.view;
-            if ((r.view === 'runs' || r.view === 'live') && r.dir) h += '/' + enc(r.dir) + (r.view === 'live' && r.task ? '/' + enc(r.task) : '');
-            return h;
-        }
         return '#' + r.tab;
     }
 
-    /** Fill in what a short link leaves out: #bench -> the sub-tab last used, #bench/codebench -> the view last used. */
+    /** Fill in what a short link leaves out (a plugin tab's grammar: the Bench tab's sub-tab last used, say). */
     function resolve(r, defaults) {
         if (GRAMMARS[r.tab]) { const g = GRAMMARS[r.tab]; if (g.resolve) { try { return g.resolve(r, defaults) || r; } catch { return r; } } return r; }
-        if (r.tab !== 'bench') return r;
-        const d = defaults || {};
-        const out = { ...r };
-        if (!out.sub) out.sub = SUBS[d.sub] ? d.sub : 'hw';
-        if (out.sub === 'codebench' && !out.view) out.view = CB_VIEWS.includes(d.view) ? d.view : 'runs';   // a stale key must not blank the card
-        return out;
+        return r;
     }
 
     /**
@@ -271,7 +238,7 @@
         return { on, start, go, up, note, last, overlay: setOverlay, current: () => cur };
     }
 
-    const api = { TABS, SUBS, CB_VIEWS, parse, format, resolve, createRouter, addTab };
+    const api = { TABS, parse, format, resolve, createRouter, addTab };
     root.Route = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else if (root.history && root.location) root.Nav = createRouter(root);

@@ -90,6 +90,9 @@ test('the page loads the helper before script.js, and script.js routes its model
     const js = fs.readFileSync(path.join(__dirname, '..', 'script.js'), 'utf-8');
     // the display sites that drew a name from a file name themselves
     assert.ok(!/modelPath \|\| ''\)\.split\('\/'\)\.pop\(\)/.test(js), 'no model name taken straight from a path basename');
+    // the Bench tab's code left script.js for the bench plugin (2026-11-26): the same rule there
+    const bench = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'bench', 'bench.js'), 'utf-8');
+    assert.ok(!/modelPath \|\| ''\)\.split\('\/'\)\.pop\(\)/.test(bench), 'no model name taken straight from a path basename (Bench tab)');
     assert.ok(js.includes('MN.modelName(r.model)'), 'Monitor / History request rows');
     assert.ok(js.includes('MN.modelName(s.model)'), 'History session headers');
     assert.ok(js.includes('filter(isLaunchableModel)'), 'the model lists offer models only');
