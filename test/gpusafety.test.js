@@ -26,21 +26,7 @@ const PROCS = [
     P(2151039, 2151007, 'python3 monitor.py'),
 ];
 
-test('localQueueWork: a local lane counts when its runner has processes under it; idle runners and other machines\' lanes do not', () => {
-    const w = g.localQueueWork(PROCS);
-    assert.deepStrictEqual(w.map((x) => x.lane), ['local-gpu']);
-    assert.ok(w[0].pids.includes(3565398) && !w[0].pids.includes(332738), 'the engine counts, the runner itself does not');
-    assert.deepStrictEqual(g.localQueueWork(PROCS.filter((p) => p.ppid !== 332738 && p.ppid !== 3565284)), []);
-});
-
-test('hardBusyReason: running local items, queue runners with work, the battery lock, an unreadable queue', () => {
-    assert.strictEqual(g.hardBusyReason({}), null);
-    assert.match(g.hardBusyReason({ runningItems: [{ id: 1076, lane: 'local-gpu' }] }), /queue item 1076 is running on lane local-gpu/);
-    assert.strictEqual(g.hardBusyReason({ runningItems: [{ id: 1054, lane: 'laptop-4090' }, { id: 9, lane: 'cloud' }] }), null);
-    assert.match(g.hardBusyReason({ queueWork: g.localQueueWork(PROCS) }), /the local-gpu queue runner has work running/);
-    assert.match(g.hardBusyReason({ lockHeld: true }), /battery holds the model server/);
-    assert.match(g.hardBusyReason({ queueUnread: true }), /could not be read/);
-});
+// localQueueWork / hardBusyReason moved with their tests to plugins/bench (test/cardguard.test.js), 2026-11-26.
 
 test('portCleanupTargets: the queue\'s proxy on 8080 is never killed; an orphaned model server is; monitor.py only on 8081', () => {
     // today: 8080 is the local-gpu lane's record proxy

@@ -299,6 +299,9 @@ const applyRunLabelNames = () => require('./lib/runlabel').configure({ detected:
 sweepModel.port = PORT; // lib/sweep talks to this server over loopback
 const DASHBOARD_CONFIG_FILE = path.join(__dirname, 'dashboard.config.json');
 let dashboardConfig = { llamaServerBuilds: DEFAULT_LLAMA_SERVER_BUILDS, rpcWorkers: {} };
+// The file as written (2026-11-26): `plugins` and each plugin's own keys are read from it, not from dashboardConfig,
+// which keeps only the core's keys, checked.
+let dashboardFile = {};
 // The path roots of dashboard.config.json (lib/paths.js): `~`, `${NAME}` from `pathRoots` or the environment, and
 // `modelsRoot`. Every path the config or a profile gives THIS machine goes through expandPath; a path that starts
 // with "/" comes back as it went in. (rpcWorkers `binary` / `logFile` do not: they are paths on the worker.)
@@ -315,6 +318,7 @@ function isValidBuild(b) {
 async function loadDashboardConfig() {
     try {
         const parsed = JSON.parse(await fs.readFile(DASHBOARD_CONFIG_FILE, 'utf-8'));
+        dashboardFile = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
         pathCtx = pathsModel.context(parsed);
         let builds = null;
         if (Array.isArray(parsed.llamaServerBuilds)) {
@@ -354,6 +358,7 @@ async function loadDashboardConfig() {
         // missing/invalid config file -- keep the default
     }
     applyRunLabelNames();
+    plugins.call('config.loaded', dashboardFile);
 }
 
 // llama-server's listen address. Loopback by default: other machines reach it
@@ -572,45 +577,32 @@ function detectedFor(binary) {
     if (!hit && binary) deviceCache.touch(binary);
     return hit || null;
 }
-// Why a probe should not run now (null = the local cards are free): this dashboard's own server or benchmark, a
-// running queue item on a local lane, another server on the managed port, or a card that is visibly loaded -- the
-// last is what sees a sweep script or any other tool the dashboard did not start.
+// Why a probe should not run now (null = the local cards are free): this dashboard's own server or benchmark, work a
+// plugin holds the cards for (deviceProbe.busy: the bench plugin's running queue items), another server on the managed
+// port, or a card that is visibly loaded -- the last is what sees a sweep script or any other tool the dashboard did
+// not start.
 function localCardsBusy() {
-    let runningItems = [];
-    try { runningItems = Object.values(laneInfo().running || {}); } catch { runningItems = []; }
     // 2026-10-17: right after a start there are no readings yet, and the readings are what see work nothing here started
     if (!lastServerTelemetry) return 'no telemetry reading yet';
     // the last telemetry tick's readings of THIS machine's cards (already labelled; a worker's cards are not ours)
     const gpus = ((lastServerTelemetry && lastServerTelemetry.stats && lastServerTelemetry.stats.gpus) || []).filter((g) => g && (g.host || 'local') === 'local');
-    return deviceProbe.busyReason({ ownServer: !!llamaProcess, pending: !!launchPending, bench: !!benchProcess, external: externalSource, runningItems, gpus });
+    return deviceProbe.busyReason({ ownServer: !!llamaProcess, pending: !!launchPending, bench: !!benchProcess })
+        || plugins.call('deviceProbe.busy')
+        || deviceProbe.busyReason({ external: externalSource, gpus });
 }
 
-// The hard rule (lib/gpusafety.js): the queue has work on this machine's cards -- a running local-lane item in the
-// queue database, a local lane's runner with processes under it (from /proc: also a lane still loading its engine),
-// a battery holding the 8080 lock, or a queue database that could not be read. No probe runs then, "probe now"
-// included. Cached 3 s (the readers are telemetry ticks and device-table requests).
-let hardBusyCache = { at: 0, why: null };
+// The hard rule: a plugin says work it runs is on this machine's cards (deviceProbe.hardBusy; the bench plugin's queue
+// signals). No probe runs then, "probe now" included.
 function queueHardBusy() {
-    if (Date.now() - hardBusyCache.at < 3000) return hardBusyCache.why;
-    let why;
-    try {
-        const info = laneInfo();
-        let lockHeld = false;
-        try { lockHeld = require('child_process').spawnSync('flock', ['-n', '/tmp/codebench-lldash.lock', 'true'], { timeout: 2000 }).status === 1; } catch { lockHeld = false; }
-        why = gpuSafety.hardBusyReason({ runningItems: Object.values(info.running || {}), queueWork: gpuSafety.localQueueWork(laneProcs.readProcs()), lockHeld, queueUnread: info.ok === false });
-    } catch (err) {
-        why = `the queue state could not be read (${err.message})`;
-    }
-    hardBusyCache = { at: Date.now(), why };
-    return why;
+    return plugins.call('deviceProbe.hardBusy');
 }
 
 
-// Running queue items on a card this launch needs (lib/launchguard.js). [] when free or when the queue cannot be read.
+// Cards this launch needs that another workload holds (launch.busyCards: the bench plugin's running queue items;
+// lib/launchguard.js). [] when free.
 function launchConflicts(command, args, devices) {
-    const info = laneInfo();
     const topology = currentTopology(/(^|\/)llama-server$/.test(String(command || '')) ? command : null);
-    return launchGuard.conflicts(launchGuard.neededCards({ command, args, devices, topology }), launchGuard.busyCards(Object.values(info.running || {}), info.runtimes || {}, topology));
+    return launchGuard.conflicts(launchGuard.neededCards({ command, args, devices, topology }), plugins.call('launch.busyCards', topology));
 }
 function launchBusy(command, args, devices) {
     try { return launchConflicts(command, args, devices).map(({ cardKey, ...b }) => b); } catch { return []; }
@@ -5254,10 +5246,12 @@ async function initServer() {
     await loadDashboardConfig();
     // PLUGINS (2026-11-25): dashboard.config.json `plugins` and LLDASH_PLUGINS; one that fails is skipped (docs/plugins.md)
     plugins = pluginsModel.loadPlugins({
-        dirs: pluginsModel.pluginDirs({ config: dashboardConfig, baseDir: __dirname }),
-        services: { config: () => dashboardConfig, db: () => benchDb.open(), logsDir: LOGS_DIR, port: PORT },
+        dirs: pluginsModel.pluginDirs({ config: dashboardFile, baseDir: __dirname }),
+        services: { config: () => dashboardFile, db: () => benchDb.open(), logsDir: LOGS_DIR, port: PORT },
     });
     applyPluginTables();
+    benchDb.setIdentitySource((binary) => plugins.call('requests.identity', binary));   // a request row's machine / build
+    plugins.call('config.loaded', dashboardFile);
     // NO PROBE AT STARTUP (2026-10-17, lib/gpusafety.js). The listings of the last run come back from
     // logs/device-cache.json; a build without one is probed on demand (a device table, a launch), under the one rule
     // of lib/deviceprobe.js: never while the queue has work on the cards, and otherwise only when nothing is on them.
@@ -5323,7 +5317,7 @@ async function initServer() {
         // Timers first, so nothing fires while the processes die.
         try { if (telemetryLoopTimer) clearInterval(telemetryLoopTimer); } catch { }
         try { if (externalSlotsTimer) clearTimeout(externalSlotsTimer); } catch { }
-        try { plugins.stopTimers(); } catch { }
+        try { plugins.stopTimers(); plugins.runShutdown(); } catch { }
         try { requestSamplesStore.flush(); } catch { }   // the last FLUSH_MS of request series (a restart must not lose them)
         if (benchProcess) {
             try { benchProcess.kill(); } catch { }

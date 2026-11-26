@@ -42,7 +42,7 @@ nothing it registered is kept.
 | `ctx.tables(sql)` | Tables and indexes in the shared database. Only `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS` are accepted: a plugin never alters or drops a table, or touches existing rows. |
 | `ctx.configKeys([...])` | The `dashboard.config.json` keys it reads. |
 | `ctx.onShutdown(fn)` | What to stop when the dashboard shuts down (a child process it started, say). |
-| `ctx.lib(name)` | A core module: `db`, `paths`, `topology`, `devices`, `strata`, `maya`, `recipes`, `gguf`, `slots`, `tps`, `stratalog`, `weightsid`, `modelscan`, `launchguard`, `deviceprobe`, `telemetry`, `modelname`, `ctxlabel`. Any other name throws. |
+| `ctx.lib(name)` | A core module: `db`, `paths`, `topology`, `devices`, `strata`, `maya`, `recipes`, `gguf`, `slots`, `tps`, `stratalog`, `weightsid`, `modelscan`, `launchguard`, `deviceprobe`, `telemetry`, `procs` (the process table, listening ports, which card a process holds memory on), `modelname`, `ctxlabel`. Any other name throws. |
 
 The core also passes the services a plugin may use on `ctx`: `config()`, `db()`, `logsDir` and `port`, with more
 (telemetry readings, the launch state) as the plugin API grows. The core decides this list.

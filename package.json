@@ -5,7 +5,7 @@
   "main": "ecosystem.config.js",
   "scripts": {
     "build:css": "tailwindcss -i ./tailwind.src.css -o ./vendor/tailwind.css --minify",
-    "test": "node --test test/",
+    "test": "node --test test/ plugins/",
     "build:fonts": "node tools/build-fonts.js"
   },
   "keywords": [],
