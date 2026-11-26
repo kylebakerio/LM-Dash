@@ -167,6 +167,11 @@ export class McClient {
   }
 
   _handleFrame(frame) {
+    // A named event (`event: <name>`: a plugin's own, e.g. the bench plugin's `bench` / `codebench`) carries only part
+    // of the state envelope (no `external`), and is not this client's: read as a state message it would reset the
+    // external server on every one. Only unnamed (`message`) frames are state.
+    const named = frame.split('\n').find((l) => l.startsWith('event:'));
+    if (named && named.slice(6).trim() !== 'message') return;
     for (const line of frame.split('\n')) {
       if (line.startsWith(':')) continue; // heartbeat comment
       if (!line.startsWith('data:')) continue;

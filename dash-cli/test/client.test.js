@@ -22,6 +22,8 @@ test('SSE: parses data frames, ignores heartbeats, reconnects after drop', async
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     res.write(`data: ${JSON.stringify({ state: 'ready', model: `m${seq++}`, log: '' })}\n\n`);
     res.write(': ping\n\n'); // heartbeat comment -- must be ignored
+    // a plugin's named event (no `external` in its envelope) -- not a state message, must be ignored
+    res.write(`event: bench\ndata: ${JSON.stringify({ state: 'stopped', model: 'named', log: '', bench: { line: 'x' } })}\n\n`);
     res.write(`data: ${JSON.stringify({ state: 'ready', model: `m${seq++}`, log: 'GEN_PROGRESS:21.5:19.2:100' })}\n\n`);
     setTimeout(() => res.end(), 150); // drop the connection -> client must reconnect
   });
@@ -38,6 +40,7 @@ test('SSE: parses data frames, ignores heartbeats, reconnects after drop', async
   await waitFor(() => events.length >= 2, 3000, 'first-connection events');
   assert.equal(events[0].model, 'm0');
   assert.equal(events[1].log, 'GEN_PROGRESS:21.5:19.2:100');
+  assert.ok(!events.some((e) => e.model === 'named'), 'a named event is not a state message');
   assert.equal(connStates[0], 'connecting');
   assert.ok(connStates.includes('live'), 'reported live');
 
