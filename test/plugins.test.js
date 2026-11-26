@@ -24,13 +24,14 @@ test('discovery: config `plugins` (relative to the dashboard folder, ~ expanded)
 test('a plugin loads and registers routes, hooks, tabs, tables, timers and config keys', () => {
     const reg = load('hello');
     assert.deepEqual(reg.plugins.map((p) => [p.name, p.version]), [['hello', '1.2.0']]);
-    assert.equal(reg.routes.length, 2);
+    assert.equal(reg.routes.length, 3);
     assert.equal(reg.timers.length, 1);
     assert.equal(reg.tables[0].statements.length, 2);
     assert.deepEqual(reg.configKeys, [{ plugin: 'hello', key: 'hello' }]);
     const d = reg.describe();
     assert.equal(d.coreApi, CORE_API);
-    assert.deepEqual(d.tabs, [{ plugin: 'hello', id: 'hello', label: 'Hello', script: '/plugins/hello/tab.js', style: null }]);
+    assert.deepEqual(d.tabs, [{ plugin: 'hello', id: 'hello', label: 'Hello', order: 5 }]);
+    assert.deepEqual(d.pages, [{ plugin: 'hello' }]);
     assert.deepEqual(d.hooks['launch.busyCards'], ['hello']);
     assert.deepEqual(d.hooks['deviceProbe.hardBusy'], ['hello']);
     assert.deepEqual(Object.keys(d.hooks).sort(), Object.keys(HOOKS).sort());
@@ -106,7 +107,7 @@ test('routes: exact path with method, then prefix; anything else falls through t
 
 test("a plugin's files are served from its own folder only", () => {
     const reg = load('hello');
-    assert.equal(reg.staticFile('/plugins/hello/tab.js?v=2'), path.join(FIX, 'hello', 'tab.js'));
+    assert.equal(reg.staticFile('/plugins/hello/ui/hello/tab.js?v=2'), path.join(FIX, 'hello', 'ui', 'hello', 'tab.js'));
     assert.equal(reg.staticFile('/plugins/hello/..%2F..%2Fplugins.test.js'), null);
     assert.equal(reg.staticFile('/plugins/hello/../throws/index.js'), null);
     assert.equal(reg.staticFile('/plugins/nobody/x.js'), null);
@@ -122,4 +123,37 @@ test('when the server listens each onStart runs, then the timers start (unref-ed
     assert.equal(reg.running.length, 1);
     reg.stopTimers();
     assert.equal(reg.running.length, 0);
+});
+
+test('a tab: its nav button, view and page parts; its page files under a content hash, the rest plain', () => {
+    const reg = load('hello');
+    const parts = reg.pageParts();
+    assert.deepEqual(parts.nav.map((t) => [t.id, t.label, /<svg/.test(t.icon)]), [['hello', 'Hello', true]]);
+    assert.deepEqual(parts.views, [{ plugin: 'hello', id: 'hello', file: path.join(FIX, 'hello', 'ui', 'hello', 'view.html') }]);
+    const hashed = /^\/plugins\/hello\/v\/[0-9a-f]{12}\/ui\/hello\//;
+    for (const k of ['styles', 'early', 'scripts', 'modules']) assert.ok(parts[k].length && parts[k].every((u) => hashed.test(u)), `${k}: ${parts[k]}`);
+    // the tab's scripts first, then a page part's
+    assert.deepEqual(parts.scripts.map((u) => u.replace(hashed, '')), ['tab.js', 'page.js']);
+    assert.deepEqual(parts.early.map((u) => u.replace(hashed, '')), ['routes.js']);
+    // a module's relative import is under the same prefix: served from the bytes that were hashed, cacheable
+    const dep = parts.modules[0].replace('mod.js', 'dep.js');
+    const v = reg.versionedFile(dep);
+    assert.match(String(v.entry.body), /hi from a module/);
+    assert.equal(v.entry.type, 'application/javascript');
+    // under an old hash: the plain file
+    assert.deepEqual(reg.versionedFile('/plugins/hello/v/0123456789ab/ui/hello/dep.js'), { plain: '/plugins/hello/ui/hello/dep.js' });
+    assert.equal(reg.versionedFile('/plugins/nobody/v/0123456789ab/x.js'), null);
+    assert.equal(reg.url('hello', 'index.js'), '/plugins/hello/index.js', 'outside ui/<dir>/: plain');
+});
+
+test('a tab is refused for a bad id, a core id, a file outside the plugin or missing; two plugins never share a tab id', () => {
+    const reg = loadPlugins({ dirs: [], log: quiet });
+    const ctx = reg.contextFor({ name: 'p', dir: path.join(FIX, 'hello') });
+    assert.throws(() => ctx.tab({ id: 'Bad Id', label: 'x' }), /lowercase slug/);
+    assert.throws(() => ctx.tab({ id: 'monitor', label: 'x' }), /page's own/);
+    assert.throws(() => ctx.tab({ id: 'a', label: 'x', html: '../throws/index.js' }), /not a path inside/);
+    assert.throws(() => ctx.tab({ id: 'b', label: 'x', scripts: ['ui/hello/nope.js'] }), /does not exist/);
+    assert.throws(() => ctx.page({ modules: '/etc/passwd' }), /does not exist|not a path inside/);
+    ctx.tab({ id: 'c', label: 'x' });
+    assert.throws(() => ctx.tab({ id: 'c', label: 'y' }), /already registered/);
 });

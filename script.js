@@ -660,14 +660,13 @@ function connectSSE() {
     eventSource = new EventSource('/api/status?ticks=1');   // ?ticks=1: plus the sidebar's live numbers (LIVE TICKS below)
     eventSource.onmessage = handleSseMessage;
     for (const kind of Object.keys(TICK_APPLY)) eventSource.addEventListener(kind, (e) => onTick(kind, e));
-    eventSource.addEventListener('bench', onBenchEvent);   // the bench plugin's llama-bench transcript (TRANSITIONAL-BENCH)
+    // the plugins' named events (LLDash.onStream, ui/shared/lldash.js): every listener, on every new stream
+    if (window.LLDash) LLDash._bindStream(eventSource, () => { lastSseAt = Date.now(); });
 }
 // llama-bench's transcript (the bench plugin's `bench` event, plugins/bench/lib/llamabench.js): {line} per output line,
 // {done: <exit code> | 'signal' | 'error'} when a run ends. TRANSITIONAL-BENCH: goes with the Bench tab into the plugin.
-function onBenchEvent(e) {
-    let ev;
-    try { ev = JSON.parse(e.data).bench; } catch (err) { return; }
-    lastSseAt = Date.now();
+if (window.LLDash) LLDash.onStream('bench', (ev) => onBenchEvent(ev));
+function onBenchEvent(ev) {
     if (!ev) return;
     if (ev.done != null) {
         stopBenchProgress();
@@ -8239,6 +8238,45 @@ function setTabButtonActive(id, active) {
     el.classList.toggle('is-active', !!active);   // .nav-tab styles live in tailwind.src.css
     el.setAttribute('aria-selected', active ? 'true' : 'false');
 }
+// --- Plugin tabs (2026-11-26; ui/shared/lldash.js, lib/pluginpage.js) ---
+// A plugin's tab is a nav button and a view (#<id>-view) the server put in the page. Opening any tab hides the
+// plugins' views; a plugin tab's own handlers (LLDash.onTab) are told when it opens, of each route while it is open
+// (the router's handler below), and when another tab opens.
+const PLUGIN_TABS = (window.LLDash && LLDash.tabs) || [];
+let pluginTabOpen = null;
+function hidePluginViews(except) {
+    for (const id of PLUGIN_TABS) {
+        if (id === except) continue;
+        const v = document.getElementById(id + '-view');
+        if (v) { v.classList.add('hidden'); v.classList.remove('flex'); }
+        setTabButtonActive('tab-' + id, false);
+    }
+    if (pluginTabOpen && pluginTabOpen !== except) {
+        const was = pluginTabOpen;
+        pluginTabOpen = null;
+        const h = LLDash._tab(was);
+        if (h) { try { h.hide(); } catch (e) { console.error(`plugin tab ${was} failed to hide`, e); } }
+    }
+}
+function showPluginTab(id) {
+    isInteractiveModeActive = false; syncBootOverlay();
+    isMonitorModeActive = false;
+    isHistoryModeActive = false;
+    stopSessionOmniRefresh();
+    for (const t of ['tab-interactive', 'tab-monitor', 'tab-history', 'tab-bench']) setTabButtonActive(t, false);
+    hideModelsView();
+    document.getElementById('bench-view').classList.add('hidden');   // TRANSITIONAL-BENCH: the core's own Bench tab until it moves
+    document.getElementById('bench-view').classList.remove('flex');
+    if (typeof benchOmniPollTimer !== 'undefined' && benchOmniPollTimer) { benchOmniPollTimer.stop(); benchOmniPollTimer = null; }
+    for (const vid of ['monitor-view', 'history-view']) { const el = document.getElementById(vid); el.classList.add('hidden'); el.classList.remove('flex'); }
+    document.getElementById('chat-container').classList.add('hidden');
+    document.getElementById('chat-input-bar').classList.add('hidden');
+    hidePluginViews(id);
+    setTabButtonActive('tab-' + id, true);
+    const v = document.getElementById(id + '-view');
+    if (v) { v.classList.remove('hidden'); v.classList.add('flex'); }
+    pluginTabOpen = id;
+}
 // The Models tab's view is owned by ui/models/index.js (an ES module); script.js only has to
 // get it out of the way when another top-level tab is selected. One helper, called as a
 // one-liner from each of the four existing handlers, so adding a fifth tab stays cheap.
@@ -8248,6 +8286,7 @@ function hideModelsView() {
     setTabButtonActive('tab-models', false);
 }
 function showModelsTab() {
+    hidePluginViews();
     isInteractiveModeActive = false; syncBootOverlay();
     isMonitorModeActive = false;
     isHistoryModeActive = false;
@@ -8268,6 +8307,7 @@ function showModelsTab() {
     // ui/models/index.js has its own route handler for the data load.
 }
 function showInteractiveTab() {
+    hidePluginViews();
     isInteractiveModeActive = true; syncBootOverlay();
     isMonitorModeActive = false;
     isHistoryModeActive = false;
@@ -8287,6 +8327,7 @@ function showInteractiveTab() {
     document.getElementById('chat-input-bar').classList.remove('hidden');
 }
 function showMonitorTab() {
+    hidePluginViews();
     isInteractiveModeActive = false; syncBootOverlay();
     isMonitorModeActive = true;
     isHistoryModeActive = false;
@@ -8312,6 +8353,7 @@ function showMonitorTab() {
     startSessionOmniRefresh();
 }
 function showHistoryTab() {
+    hidePluginViews();
     isInteractiveModeActive = false; syncBootOverlay();
     isMonitorModeActive = false;
     isHistoryModeActive = true;
@@ -9058,6 +9100,7 @@ async function startBenchRun(body) {
 }
 
 async function showBenchTab() {
+    hidePluginViews();
     isInteractiveModeActive = false; syncBootOverlay();
     isMonitorModeActive = false;
     isHistoryModeActive = false;
@@ -10122,6 +10165,12 @@ for (const sub of Object.keys(Route.SUBS)) {
 }
 Nav.on((r, info) => {
     const was = info.prev ? info.prev.tab : 'interactive';   // index.html opens on Chat
+    if (PLUGIN_TABS.includes(r.tab)) {
+        if (r.tab !== was || info.again === 'tab') showPluginTab(r.tab);
+        const h = LLDash._tab(r.tab);
+        if (h) { try { h.show(r, info); } catch (e) { console.error(`plugin tab ${r.tab} failed to show`, e); } }
+        return;
+    }
     if (r.tab !== was || info.again === 'tab') TAB_SHOW[r.tab]();
     if (r.tab === 'bench' && (r.sub !== benchSubtab || info.again === 'sub')) setBenchSubtab(r.sub);
 });
@@ -10132,7 +10181,11 @@ Nav.on((r, info) => {
     new MutationObserver(() => Nav.overlay('expand', !modal.classList.contains('hidden'), closeExpandModal))
         .observe(modal, { attributes: true, attributeFilter: ['class'] });
 }
-Nav.start({
+// The router reads the URL once every script has run -- the plugins' tab scripts and ES modules too (DOMContentLoaded
+// follows deferred and module scripts), so a deep link into a plugin tab finds its handlers (2026-11-26).
+const startNav = () => Nav.start({
     defaults: () => { try { return { sub: localStorage.getItem('bench_subtab'), view: localStorage.getItem('codebench_view') }; } catch (e) { return null; } },
-    scroller: () => document.getElementById(TAB_SCROLLER[(Nav.current() || {}).tab] || ''),
+    scroller: () => { const t = (Nav.current() || {}).tab; return document.getElementById(TAB_SCROLLER[t] || (PLUGIN_TABS.includes(t) ? t + '-view' : '')); },
 });
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startNav, { once: true });
+else startNav();

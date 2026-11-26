@@ -10,6 +10,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <link rel="stylesheet" href="./vendor/fonts.css">
     <link rel="stylesheet" href="./vendor/tailwind.css">
+    <!-- plugin:styles -->
     <script src="./vendor/marked.min.js"></script>
     <script src="./vendor/chart.js"></script>
     <script src="./ui/shared/theme.js"></script> <!-- Chart.js defaults from the design tokens -->
@@ -687,6 +688,7 @@
                     <button type="button" id="tab-history" class="nav-tab"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/></svg>History</button>
                     <button type="button" id="tab-bench" class="nav-tab"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16.5h14M5.5 13.5V9M10 13.5V4.5M14.5 13.5v-6"/></svg>Bench</button>
                     <button type="button" id="tab-models" class="nav-tab"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5l6.5 3.75v7.5L10 17.5l-6.5-3.75v-7.5L10 2.5z"/><path d="M3.5 6.25L10 10l6.5-3.75M10 10v7.5"/></svg>Results</button>
+                    <!-- plugin:nav -->
                 </nav>
             </div>
             <a href="/posts" class="icon-btn" title="Posts for lab.kylebaker.io (the public site's blog editor)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 3.5l3 3L7 16H4v-3l9.5-9.5z"/><path d="M11.5 5.5l3 3"/></svg></a>
@@ -1134,6 +1136,9 @@
                 </div>
         </div>
 
+        <!-- the plugins' tab views (lib/pluginpage.js: each one's root is #<id>-view, shown and hidden like the views above) -->
+        <!-- plugin:views -->
+
         <div id="chat-container" class="flex-1 overflow-y-auto p-3 md:p-6 space-y-6 scroll-smooth">
             <div class="flex flex-col items-center justify-center h-full text-gray-600 text-sm" id="empty-state">
                 <svg class="w-12 h-12 mb-3 opacity-20" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>
@@ -1468,15 +1473,19 @@
     <script src="./ui/shared/poll.js"></script> <!-- every poll's rules: nothing while the page is hidden, never two at once (2026-10-22); before script.js, which reads globalThis.Poll -->
     <script src="./ui/shared/launchimages.js"></script> <!-- the launcher's Images row: what it shows, how a profile is saved (2026-11-13); before script.js, which reads globalThis.LaunchImages -->
     <script src="./ui/shared/launchprojection.js"></script> <!-- the launcher's Projection row (2026-11-21); before script.js, which reads globalThis.LaunchProjection -->
+    <script src="./ui/shared/lldash.js"></script> <!-- the page's plugin API (window.LLDash: plugin tabs, stream events; 2026-11-26); before the plugins' early scripts and script.js -->
+    <!-- plugin:early -->
     <script src="./script.js"></script>
     <script src="./ui/shared/sidegroups.js"></script> <!-- launch-sidebar group state + header summaries -->
     <!-- the live chat's reducer (window.LiveChatModel), shared with lib/livechat.js; ui/benchmarks/live.js mounts the chat -->
     <script src="./ui/livechat/model.js"></script>
+    <!-- plugin:scripts -->
     <script type="module" src="./ui/benchmarks/index.js"></script>
     <script type="module" src="./ui/models/index.js"></script>
     <script type="module" src="./ui/leaderboards/index.js"></script>
     <script type="module" src="./ui/modelpicker/index.js"></script>
     <script type="module" src="./ui/profilepicker/index.js"></script>
+    <!-- plugin:modules -->
 </body>
 </html>
 

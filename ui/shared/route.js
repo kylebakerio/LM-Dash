@@ -29,6 +29,8 @@
 //                                                        Inside the app the tab is still `models` (route.tab, the #tab-models
 //                                                        and #models-view elements): only what a reader sees was renamed.
 //   #livechat                                            old link (a top-level tab until 2026-09-25): Live with the chat on
+//   #<plugin tab>[/a/b...]                               a plugin's tab (2026-11-26, addTab): { tab, path: ['a', 'b'] }, or what
+//                                                        its own grammar makes of the words
 //
 // Push vs replace: opening a tab, sub-tab, view or page pushes. Filling in a default (#bench -> the sub-tab last
 // used) and recording what an entry is really showing (note) replace. Toggles, filters and sorts touch nothing.
@@ -50,11 +52,30 @@
 
     const enc = encodeURIComponent;
     const dec = (s) => { try { return decodeURIComponent(s); } catch { return s; } };   // a hand-typed "%" must not throw
+
+    // A plugin's tab (2026-11-26, docs/plugins.md "The page"): its id is a word of the URL. With no grammar the rest of
+    // the hash is its `path`; a grammar {parse(seg), format(r), resolve(r, defaults), words: [other words for the tab]}
+    // reads and writes its own routes (seg: the hash split on "/", undecoded, seg[0] the word that named the tab).
+    // A grammar that throws gives the tab's plain route.
+    const GRAMMARS = {};
+    function addTab(id, grammar) {
+        if (!/^[a-z][a-z0-9-]*$/.test(String(id))) throw new Error('Route.addTab: a tab id is a lowercase slug');
+        if (!TABS.includes(id)) TABS.push(id);
+        GRAMMARS[id] = grammar || {};
+    }
+    const grammarFor = (word) => Object.keys(GRAMMARS).find((id) => id === word || (GRAMMARS[id].words || []).includes(word)) || null;
+    const plainPath = (seg) => seg.slice(1).filter((x) => x !== '').map(dec);
     const subId = (word) => Object.keys(SUBS).find((id) => id === word || SUBS[id] === word) || null;
 
     /** '#bench/codebench/live/x' -> { tab, sub, view, dir, task } | { tab, model, view } | { tab, task } | { tab, compare: [a, b, ...] } | { tab }. Never throws. */
     function parse(hash) {
         const seg = String(hash || '').replace(/^#/, '').split('/');
+        const gid = grammarFor(seg[0]);
+        if (gid) {
+            const g = GRAMMARS[gid];
+            if (g.parse) { try { const r = g.parse(seg); if (r && TABS.includes(r.tab)) return r; } catch { /* the plain route */ } }
+            return { tab: gid, path: plainPath(seg) };
+        }
         if (seg[0] === 'livechat') return { tab: 'bench', sub: 'codebench', view: 'live', chat: true };
         if (seg[0] === 'bench') {
             const r = { tab: 'bench', sub: subId(seg[1]) };
@@ -91,6 +112,12 @@
     /** The one spelling of a route; two routes are the same view exactly when their format() is equal. */
     function format(r) {
         if (!r || !TABS.includes(r.tab)) return '#interactive';
+        if (GRAMMARS[r.tab]) {
+            const g = GRAMMARS[r.tab];
+            if (g.format) { try { const h = g.format(r); if (typeof h === 'string' && h.startsWith('#')) return h; } catch { /* the plain spelling */ } }
+            const p = Array.isArray(r.path) ? r.path.filter((x) => x !== '' && x != null) : [];
+            return '#' + r.tab + (p.length ? '/' + p.map((x) => enc(String(x))).join('/') : '');
+        }
         if (r.tab === 'bench') {
             if (!SUBS[r.sub]) return '#bench';
             let h = '#bench/' + SUBS[r.sub];
@@ -111,6 +138,7 @@
 
     /** Fill in what a short link leaves out: #bench -> the sub-tab last used, #bench/codebench -> the view last used. */
     function resolve(r, defaults) {
+        if (GRAMMARS[r.tab]) { const g = GRAMMARS[r.tab]; if (g.resolve) { try { return g.resolve(r, defaults) || r; } catch { return r; } } return r; }
         if (r.tab !== 'bench') return r;
         const d = defaults || {};
         const out = { ...r };
@@ -278,7 +306,7 @@
         return { on, start, go, up, note, last, overlay: setOverlay, current: () => cur };
     }
 
-    const api = { TABS, SUBS, CB_VIEWS, MODEL_VIEWS, parse, format, resolve, createRouter };
+    const api = { TABS, SUBS, CB_VIEWS, MODEL_VIEWS, parse, format, resolve, createRouter, addTab };
     root.Route = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else if (root.history && root.location) root.Nav = createRouter(root);

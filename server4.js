@@ -108,6 +108,7 @@ const webFetch = require('./lib/webfetch');
 // The Models catalog's prebuilt answer and the strength bootstrap it carries: plugins/bench/lib/state.js (2026-11-26).
 // The page's own JS/CSS under /v/<hash>/..., immutable and never stale (lib/assets.js, 2026-10-06).
 const appAssets = require('./lib/assets').createAssets(__dirname);
+const pluginPage = require('./lib/pluginpage');   // the page with its plugins' parts (2026-11-26)
 const ASSET_IMMUTABLE = require('./lib/assets').IMMUTABLE;
 const slotsModel = require('./lib/slots');        // live rates for a llama-server we did NOT launch, from its GET /slots
 const telemetryHistory = require('./lib/telemetryhistory').createTelemetryHistory();   // every telemetry tick since start (GET /api/telemetry/range)
@@ -2834,7 +2835,14 @@ const server = http.createServer(async (req, res) => {
         // --- PLUGINS (lib/plugins.js, docs/plugins.md, 2026-11-25): a plugin's own files, what is loaded, its routes.
         // Plugin routes are tried before the core's, so a plugin answers the URLs it registered.
         if (req.method === 'GET' && req.url.startsWith('/plugins/')) {
-            const file = plugins.staticFile(req.url);
+            // a page file under its content hash (/plugins/<name>/v/<hash>/ui/...): immutable while the hash is current,
+            // from the bytes that were hashed; under an old hash, the plain file, uncached
+            const v = plugins.versionedFile(req.url);
+            if (v && v.entry) {
+                return sendCompressed(req, res, v.entry.body, { 'Content-Type': v.entry.type, 'Cache-Control': ASSET_IMMUTABLE }, 1024,
+                    { br: () => v.assets.encoded(v.entry, 'br'), gzip: () => v.assets.encoded(v.entry, 'gzip') });
+            }
+            const file = plugins.staticFile(v && v.plain ? v.plain : req.url);
             if (!file) { res.writeHead(404); return res.end('Not found'); }
             return servePluginFile(req, res, file);
         }
@@ -2872,6 +2880,8 @@ const server = http.createServer(async (req, res) => {
             const versions = await Promise.all(matches.map(m => stamp(m[2])));
             let i = 0;
             content = content.replace(assetRe, (full, attr, url) => `${attr}="${url}?v=${versions[i++]}"`);
+            // the plugins' tabs, views, styles and scripts in place of index.html's plugin markers (lib/pluginpage.js)
+            content = pluginPage.compose(content, plugins.pageParts(), { readView: (f) => fsSync.readFileSync(f, 'utf-8'), warn: (m) => console.warn(m) });
             return sendCompressed(req, res, Buffer.from(content), { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
         }
 

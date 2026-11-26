@@ -37,7 +37,8 @@ nothing it registered is kept.
 | `ctx.route({method?, path \| prefix, handle(req, res)})` | An HTTP handler. Plugin routes are tried before the core's. `path` matches the URL without its query exactly; `prefix` matches its start. |
 | `ctx.timer(name, everyMs, fn)` | Periodic work, at least every second. It starts when the server listens and stops on shutdown. Errors are logged. |
 | `ctx.hook(name, fn)` | An answer to one of the core's questions (below). |
-| `ctx.tab({id, label, script, style?, order?})` | A page tab. The page loads `script` (a file in the plugin folder, served at `/plugins/<name>/...`). |
+| `ctx.tab({id, label, icon?, order?, html?, styles?, early?, scripts?, modules?})` | A page tab: a nav button, its view and what the page loads for it ([The page](#the-page)). |
+| `ctx.page({styles?, early?, scripts?, modules?})` | Scripts and styles the page loads without a tab of their own (an enhancement of the launcher, say). |
 | `ctx.cli({name, module})` | A dash-cli view or command, from a module in the plugin folder. |
 | `ctx.tables(sql)` | Tables and indexes in the shared database. Only `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS` are accepted: a plugin never alters or drops a table, or touches existing rows. |
 | `ctx.configKeys([...])` | The `dashboard.config.json` keys it reads. |
@@ -88,3 +89,41 @@ behaves as a dashboard without that feature.
 | `config.loaded` | after `dashboard.config.json` is read, with the config | nothing | told to every plugin |
 
 `GET /api/plugins` lists the loaded plugins, their tabs, CLI views and the hooks each one answers.
+
+## The page
+
+The server builds the page with each plugin's parts in it, so a dashboard without plugins serves the core's page
+alone, and a plugin's tab is there from the first paint (no second request, no flash).
+
+A tab (`ctx.tab`):
+
+- `id`: a lowercase slug, the word of the URL (`#<id>`) and the ids of its parts: the nav button `#tab-<id>` and the
+  view `#<id>-view`. `interactive`, `monitor` and `history` are the page's own.
+- `label`, `icon` (inline SVG markup, drawn before the label), `order` (smaller first, after the core's tabs).
+- `html`: a file holding the view's markup. Its root is `<div id="<id>-view" class="hidden ...">`, written with the
+  layout classes the view needs; markup without that root gets a plain one. The core shows the view (removing
+  `hidden`, adding `flex`) when the tab opens and hides it when another one does.
+
+Every file is a path inside the plugin's folder; a missing one refuses the tab. What the page loads, in this order:
+
+| Part | Loaded | For |
+|---|---|---|
+| `styles` | in the head | the tab's CSS |
+| `early` | classic scripts, after the core's shared ones (`Route`) and before `script.js` | the tab's route words: `Route.addTab` |
+| `scripts` | classic scripts, after `script.js` | code that reads the page's globals |
+| `modules` | ES modules, after the core's | most of a tab: modules import each other relatively |
+
+A plugin's `ui/<dir>/*.js` and `*.css` are served under a content hash (`/plugins/<name>/v/<hash>/ui/...`), cached for
+good and never stale, as the core's own files are; anything else in its folder is served uncached.
+
+What a page script uses, on `window.LLDash` (ui/shared/lldash.js):
+
+| Call | What it does |
+|---|---|
+| `LLDash.tabs` | the plugin tabs on this page, in nav order |
+| `LLDash.onTab(id, {show(route, info), hide()})` | the tab opens: `show` with its route, and again for each route while it is open (`info.prev`, `info.again`); another tab opens: `hide` |
+| `LLDash.onStream(name, fn(value, data))` | a named event on the status stream (`ctx.broadcastEvent(name, value)` on the server); kept across the page's reconnects |
+| `Route.addTab(id, {parse, format, resolve, words})` | from an `early` script: the tab's own routes. Without it, `#<id>/a/b` is `{tab: id, path: ['a', 'b']}`. `parse(seg)` gets the hash split on `/` (undecoded), `format(route)` returns a `#...` hash, `resolve(route, defaults)` fills in what a short link leaves out, `words` are other words that open the tab (an old name). A grammar that throws gives the plain route. |
+
+The router reads the URL after every script has run, so a deep link into a plugin's tab works from a cold load. A
+link into a tab whose plugin is not loaded opens Chat.
