@@ -9,7 +9,7 @@ const sig = (z) => 1 / (1 + Math.exp(-z));
 
 // six rows of rising ability over six tasks of rising difficulty, each row filed under one battery dir
 async function setup() {
-    const L = await import('../ui/shared/leaderboard.js');
+    const L = await import('../plugins/bench/ui/shared/leaderboard.js');
     const ids = ['t0', 't1', 't2', 't3', 't4', 't5'];
     const qAll = [0, 1, 2, 3, 4, 5].map((i) => ({ key: 'g' + i, label: 'Row ' + i, m: { key: 'm' + i, display: 'Model ' + i }, c: {},
         dirs: ['bat' + i], q: { scored: 6 }, tasks: Object.fromEntries(ids.map((t, j) => [t, tk(j <= i ? 1 : 0)])) }));

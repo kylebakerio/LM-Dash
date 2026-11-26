@@ -8,7 +8,7 @@ const { parseHTML } = require('linkedom');
 
 async function setup() {
     const { window, document } = parseHTML('<!doctype html><html><body><div id="root"></div></body></html>');
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     U.recordListeners(window);
     return { U, window, document, root: document.getElementById('root') };
 }

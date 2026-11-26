@@ -10,7 +10,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const P = () => import('../ui/models/prefill.js');
+const P = () => import('../plugins/bench/ui/models/prefill.js');
 
 // A localStorage stand-in; `broken` throws like a private-mode / blocked-storage browser.
 function memStore() {
@@ -139,7 +139,7 @@ async function loadCharts(t, { fine = true } = {}) {
     const { window, document } = parseHTML('<!doctype html><html><head></head><body><div id="lg"></div><canvas id="cv"></canvas></body></html>');
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-lines-'));
     t.after(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
-    fs.cpSync(path.join(__dirname, '..', 'ui'), path.join(tmp, 'ui'), { recursive: true });
+    require('./uicopy')(path.join(tmp, 'ui'), { recursive: true });
     fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ type: 'module' }));
     const had = { document: globalThis.document, window: globalThis.window, matchMedia: globalThis.matchMedia };
     globalThis.document = document;
@@ -294,7 +294,7 @@ test('install order: charts.js / prefill.js export what the old AND the new ui/m
         prefill: ['prefillSeries', 'lineIds', 'loadLineSel', 'saveLineSel', 'resolveLineSel', 'encodeLineSel', 'lineSelLabel'],
         charts: ['prefillVsContext', 'applyLineVisibility', 'linePicker', 'lineStyle'],
     };
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf-8');
     const named = (mod) => {
         const m = new RegExp(`import \\{([^}]*)\\} from '\\./${mod}\\.js'`).exec(src);
         return m ? m[1].split(',').map((x) => x.trim().split(/\s+as\s+/)[0]).filter(Boolean) : [];
@@ -302,7 +302,7 @@ test('install order: charts.js / prefill.js export what the old AND the new ui/m
     for (const n of [...oldNames.prefill, ...named('prefill')]) assert.equal(typeof Pm[n], 'function', `prefill.js exports ${n}`);
     for (const n of [...oldNames.charts, ...named('charts')]) assert.equal(typeof C[n], 'function', `charts.js exports ${n}`);
     // charts.js imports from prefill.js: prefill.js is saved FIRST (a new charts.js on the old prefill.js fails to load)
-    const csrc = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'charts.js'), 'utf-8');
+    const csrc = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'charts.js'), 'utf-8');
     const fromPrefill = (/import \{([^}]*)\} from '\.\/prefill\.js'/.exec(csrc) || [, ''])[1].split(',').map((x) => x.trim()).filter(Boolean);
     assert.ok(fromPrefill.includes('lineLook'));
     for (const n of fromPrefill) assert.equal(typeof Pm[n], 'function', `prefill.js exports ${n} (charts.js imports it)`);

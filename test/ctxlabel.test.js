@@ -15,7 +15,7 @@ const CL = require('../ui/shared/ctxlabel.js');
 const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 const A = require('../plugins/bench/lib/annotations') /* TRANSITIONAL-BENCH */;
 
-const ui = (rel) => import(pathToFileURL(path.join(__dirname, '..', 'ui', rel)).href);
+const ui = (rel) => import(pathToFileURL(path.join(__dirname, '..', 'plugins', 'bench', 'ui', rel)).href);
 
 // every n_ctx in codebench results/ on 2026-10-25, with what every page printed for it (Math.round(n / 1024) + 'k')
 const ON_RECORD = [32768, 65536, 81920, 98304, 122880, 131072, 196608, 229376, 262144, 524288, 1048576];
@@ -38,15 +38,16 @@ test('one copy: lib/models.js, util.js and the classic-script global are the sam
     assert.equal(U.commonWindow, CL.commonWindow);
 });
 
-test('no second copy: nothing under lib/ or ui/, script.js or the public server formats a context with n / 1024 itself', () => {
+test('no second copy: nothing under lib/ or ui/ (the bench plugin ones too), script.js or the public server formats a context with n / 1024 itself', () => {
     const root = path.join(__dirname, '..');
     // `${Math.round(x / 1024)}k`, Math.round(x / 1024) + 'k', `${esc(Math.round(x / 1024))}k`, x % 1024 === 0 ? `${x / 1024}k`
     const RE = /Math\.round\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?\/\s*1024\s*\)\)?\s*(?:\}k|\+\s*'k')|%\s*1024\s*===\s*0\s*\?\s*`\$\{[^}]*\/\s*1024\}k/;
     // not context sizes: the prefill charts' prompt-length axis ticks (ui/models/charts.js); and the rule itself
-    const ALLOWED = { 'ui/models/charts.js': 2, 'ui/shared/ctxlabel.js': 1 };
+    const ALLOWED = { 'plugins/bench/ui/models/charts.js': 2, 'ui/shared/ctxlabel.js': 1 };
     const files = [];
     const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.js$/.test(e.name)) files.push(p); } };
     walk(path.join(root, 'ui')); walk(path.join(root, 'lib'));
+    walk(path.join(root, 'plugins', 'bench', 'ui')); walk(path.join(root, 'plugins', 'bench', 'lib'));   // the bench plugin's page modules and libs (2026-11-26)
     for (const f of ['script.js', 'server4.js', 'public/server.js', 'public/staticsite.js']) files.push(path.join(root, f));
     const hits = {};
     for (const f of files) {

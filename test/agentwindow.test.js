@@ -174,7 +174,7 @@ test('catalog: the 128k-window runs are a config of their own (placement), one S
     assert.deepEqual([bat.get(DIRS.window128).n_ctx, bat.get(DIRS.window128).ctx_label, bat.get(DIRS.window128).agentWindow.serverLabel], [131072, '128k', '256k']);
     assert.deepEqual([bat.get(DIRS.real128).n_ctx, bat.get(DIRS.real128).agentWindow], [131072, undefined]);
     // the rows' words (ui/shared/leaderboard.js configText / ctxText)
-    const L = await import('../ui/shared/leaderboard.js');
+    const L = await import('../plugins/bench/ui/shared/leaderboard.js');
     assert.match(L.configText(m, real128), / · 128k ctx · /);
     assert.match(L.configText(m, w), / · 128k ctx \(agent window; 256k server\) · /);
     assert.match(L.configText(m, w, true), /128k ctx: agent window local-128k = 128000 tokens, compacting at 111616, on a server with n_ctx 262144 \(256k\), filed with the in-step 128k runs/);
@@ -203,7 +203,7 @@ test('catalog: the 128k-window runs are a config of their own (placement), one S
 
 test('server-side rows (the Benchmarks board): the 128k quality row pools both and reads plainly; a battery keeps its note', async (t) => {
     tree(t);
-    const L = await import('../ui/shared/leaderboard.js');
+    const L = await import('../plugins/bench/ui/shared/leaderboard.js');
     const q = M.listLeaderboards().quality.filter((x) => x.modelKey === KEY);
     assert.equal(q.length, 2, 'the 128k row (three batteries) and the real 262k row');
     const r128 = q.find((x) => x.dirs.includes(DIRS.window128));

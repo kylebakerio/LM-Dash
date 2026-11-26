@@ -18,7 +18,7 @@ test.after(() => { fs.rmSync(TMP, { recursive: true, force: true }); if (uiDir) 
 async function ui(rel) {
     if (!uiDir) {
         uiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-aq-'));
-        fs.cpSync(path.join(__dirname, '..', 'ui'), path.join(uiDir, 'ui'), { recursive: true });
+        require('./uicopy')(path.join(uiDir, 'ui'), { recursive: true });
         fs.writeFileSync(path.join(uiDir, 'package.json'), JSON.stringify({ type: 'module' }));
     }
     return import(`file://${path.join(uiDir, 'ui', rel)}`);

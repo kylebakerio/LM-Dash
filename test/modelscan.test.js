@@ -156,7 +156,7 @@ test('fillDiskBytes: fills only local models with no size, by catalog key, witho
 });
 
 test('the picker\'s gguf key reads the part-1 path the scan lists, same as the catalog\'s', async () => {
-    const { ggufModelKey } = await import('../ui/modelpicker/rank.js');
+    const { ggufModelKey } = await import('../plugins/bench/ui/modelpicker/rank.js');
     const { canonicalModel } = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
     for (const p of ['/m/Qwen3.8-Flash-Next-UD-Q2_K_XL-00001-of-00003.gguf', '/data/models/Ornith-1.5-35B-A3B/Ornith-1.5-35B-Q4_K_M.gguf']) {
         assert.equal(ggufModelKey(p), canonicalModel(p).key, p);

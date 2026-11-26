@@ -30,9 +30,9 @@ async function setup() {
         const own = server.reply && server.reply(url, body); if (own) return answer(200, own);   // a test's own answer (10-26)
         return answer(200, { meta: { item_id: body.id, question: body.question ?? null, user_note: body.user_note ?? '' } });
     };
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     U.recordListeners(window);
-    const { createQueueView } = await import('../ui/benchmarks/queue.js');
+    const { createQueueView } = await import('../plugins/bench/ui/benchmarks/queue.js');
     const root = document.getElementById('cb-view-queue');
     const view = createQueueView(root);
     await view.refresh(true);
@@ -72,7 +72,7 @@ test('queue view: every pending / running item shows its estimate, clock, questi
 
 test('queue view: an estimate reads as an estimate -- rounded hours, a quarter-hour clock, and what it was timed from in the tooltip', async (t) => {
     const { restore } = await setup(); t.after(restore);
-    const { fmtEst, fmtWhen, estHtml } = await import('../ui/benchmarks/queue.js');
+    const { fmtEst, fmtWhen, estHtml } = await import('../plugins/bench/ui/benchmarks/queue.js');
     assert.deepEqual([0.02, 0.5, 0.97, 2.46, 9.96, 42.3, null].map(fmtEst), ['under 5 min', '~30 min', '~1 h', '~2.5 h', '~10 h', '~42 h', '']);
     const now = Date.parse('2026-10-07T21:00:00Z');
     assert.match(fmtWhen('2026-10-08T05:07:00Z', now), /^\w{3} \d\d:(00|15|30|45)$/);
@@ -278,7 +278,7 @@ test('queue view (10-26): the header opens a lane into a scroll box of its own; 
     await view.refresh(true);
     assert.ok(root.querySelector('[data-lane-body="local-gpu"]').hasAttribute('hidden'));
     // a page opened afresh (a new view): every lane closed, whatever was open in another
-    const { createQueueView } = await import('../ui/benchmarks/queue.js');
+    const { createQueueView } = await import('../plugins/bench/ui/benchmarks/queue.js');
     const root2 = root.ownerDocument.createElement('div'); root2.id = 'cb-view-queue-2'; root.ownerDocument.body.appendChild(root2);
     const v2 = createQueueView(root2); await v2.refresh(true);
     assert.ok([...root2.querySelectorAll('[data-lane-body]')].every((b) => b.hasAttribute('hidden')));

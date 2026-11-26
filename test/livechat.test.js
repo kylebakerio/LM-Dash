@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
-const model = require('../ui/livechat/model.js');
+const model = require('../plugins/bench/ui/livechat/model.js');
 const { createRelay } = require('../plugins/bench/lib/livechat') /* TRANSITIONAL-BENCH */;
 
 // The parser lives in the codebench checkout (the proxy runs from there); skip if it is absent.

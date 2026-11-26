@@ -116,6 +116,13 @@ exports.register = (ctx) => {
     ctx.onStart(() => lanes.start());
     ctx.onShutdown(() => lanes.stop());
 
+    // The page's bench modules (plugins/bench/ui, moved from the core's ui/ 2026-11-26): the live chat's reducer
+    // (window.LiveChatModel, shared with lib/livechat.js), codebench's views, the Results tab, the suites' board, and the
+    // launcher's model and profile pickers (ranked by the Results catalog; without this plugin the launcher keeps its
+    // plain selects). TRANSITIONAL-BENCH: they still mount into the Bench and Results markup of the core's index.html.
+    ctx.page({ scripts: 'ui/livechat/model.js',
+               modules: ['ui/benchmarks/index.js', 'ui/models/index.js', 'ui/leaderboards/index.js', 'ui/modelpicker/index.js', 'ui/profilepicker/index.js'] });
+
     // Routes (moved from server4.js a cluster at a time)
     require('./routes/posts')(ctx);
     require('./routes/sweeps')(ctx, llamaBench);

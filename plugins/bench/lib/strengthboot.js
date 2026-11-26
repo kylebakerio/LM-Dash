@@ -35,7 +35,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 
 const CACHE_FILE = process.env.STRENGTH_BOOT_FILE || path.join(require('./core').ROOT_DIR, 'logs', 'strength-bootstrap.json');
-const UI_DIR = path.join(require('./core').DASH_DIR, 'ui');
+const UI_DIR = path.join(__dirname, '..', 'ui');   // the plugin's page modules
 const CHECK_MS = 60 * 1000;
 const MIN_GAP_MS = 30 * 60 * 1000;
 const FIRST_DELAY_MS = 3 * 60 * 1000;   // after a (re)start: the catalog's first build and the page loads come first

@@ -10,7 +10,7 @@ const path = require('path');
 const strata = require('../lib/strata');
 
 async function loadLb() {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
     const stub = 'data:text/javascript,' + encodeURIComponent(
         'export const esc=(s)=>String(s??"");export const fmtDur=(s)=>String(s);export const fmtN=(n)=>String(n);'
         + 'export const harnessLabel=(r)=>r||null;export const scaffoldBit=(r,s)=>s||null;'

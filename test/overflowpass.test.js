@@ -139,7 +139,7 @@ test('catalog: a passing run with context_overflow gets `overflowed` on its task
 
 // ---------------------------------------------------------------- display
 test('specialPassNotes / overflowChip: the dark green and its note for a passed cell with the mark; nothing otherwise', async () => {
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     assert.strictEqual(U.OVERFLOW_PASS_NOTE, NOTE);
     assert.deepStrictEqual(U.specialPassNotes({ status: 'pass', credit: 1, passes: 1, overflowed: { passed: 1 } }), [NOTE]);
     assert.deepStrictEqual(U.specialPassNotes({ status: 'pass', credit: 1, passes: 2, overflowed: { passed: 1 } }), [`${NOTE} (on 1 of its 2 passing runs)`]);
@@ -158,17 +158,17 @@ test('specialPassNotes / overflowChip: the dark green and its note for a passed 
     assert.strictEqual(U.overflowChip(null), '');
     assert.strictEqual(U.overflowChip({ passed: 0 }), '');
     // the Solve map decides its dark green (fill, hover text, light edge) from specialPassNotes alone
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'charts.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'charts.js'), 'utf-8');
     assert.match(src, /const notes = specialPassNotes\(t\);\n\s*if \(notes\.length\) return \{ c: SPECIAL_PASS_FILL/);
     assert.match(src, /const ans = specialPassNotes\(t\)\.length > 0;/);
     // the legend and "How to read this" name the condition
-    const idx = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf-8');
+    const idx = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf-8');
     assert.match(idx, /or it passed after the conversation outgrew the context window \(the agent compacted and carried on\)"><span class="legend-sw" style="background:\$\{SPECIAL_PASS_FILL\}/);
     assert.match(idx, /and then it passed, or it passed after the conversation outgrew the context window \(the agent compacted and carried on\)\. <b class="text-gray-300">Hatched mid gray/);
 });
 
 test('pooling: mergeTasks keeps the mark from any member whose passes count; diagnosticOf sums it', async () => {
-    const { mergeTasks, mergeOverflowed } = await import('../ui/shared/leaderboard.js');
+    const { mergeTasks, mergeOverflowed } = await import('../plugins/bench/ui/shared/leaderboard.js');
     const PASS = (extra = {}) => ({ status: 'pass', solved: true, excluded: false, credit: 1, attempts: 1, passes: 1, wall_s: 100, ...extra });
     // the mark on the member that is NOT the representative one (rep = the most attempts)
     const m = mergeTasks([{ t1: PASS({ attempts: 2, passes: 2 }) }, { t1: PASS({ overflowed: { passed: 1 } }) }]);
@@ -178,7 +178,7 @@ test('pooling: mergeTasks keeps the mark from any member whose passes count; dia
     assert.strictEqual('overflowed' in mergeTasks([{ t1: PASS({ attempts: 3, passes: 3, overflowed: null }) }, { t1: PASS() }]).t1, false, 'no stale key from the rep');
     assert.deepStrictEqual(mergeTasks([{ t1: PASS({ overflowed: { passed: 1 } }) }]).t1.overflowed, { passed: 1 }, 'one member: as it is');
     assert.strictEqual(mergeOverflowed([]), null);
-    const { diagnosticOf } = await import('../ui/models/task.js');
+    const { diagnosticOf } = await import('../plugins/bench/ui/models/task.js');
     const g = { members: [
         { c: { diagnostics: { 'demo-recall-probe': { status: 'pass', attempts: 1, passes: 1, wall_s: 1000, ran_at: 1, overflowed: { passed: 1 } } } } },
         { c: { diagnostics: { 'demo-recall-probe': { status: 'pass', attempts: 1, passes: 1, wall_s: 500, ran_at: 2 } } } }] };

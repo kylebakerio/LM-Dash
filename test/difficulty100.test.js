@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseHTML } = require('linkedom');
 
-const lb = () => import('../ui/shared/leaderboard.js');
+const lb = () => import('../plugins/bench/ui/shared/leaderboard.js');
 const tk = (s) => ({ status: s ? 'pass' : 'fail', solved: !!s, excluded: false, credit: s, attempts: 1, passes: s, wall_s: 60 });
 
 // six configs of rising ability over six tasks of rising difficulty (config i solves tasks below its rank)
@@ -47,7 +47,7 @@ test('task page: the difficulty card shows /100, the band, a marked bar and the 
     globalThis.document = document; globalThis.window = window;
     globalThis.fetch = async () => ({ ok: false, status: 404, json: async () => ({ error: 'no server here' }), text: async () => '' });
     t.after(() => { Object.assign(globalThis, had); });
-    const { renderTask, difficultyCard } = await import('../ui/models/task.js');
+    const { renderTask, difficultyCard } = await import('../plugins/bench/ui/models/task.js');
     const catalog = { taskTotal: 2, allTaskIds: ['fix-a', 'fix-b'], taskMeta: { 'fix-a': { repo: 'r', category: [] }, 'fix-b': { repo: 'r', category: [] } } };
     const gs = [{ key: 'g1', m: { key: 'm1', display: 'Model One' }, c: {}, members: [], dirs: ['d1'], tasks: { 'fix-a': tk(0), 'fix-b': tk(1) }, q: { attempted: 2 } }];
     const adj = { taskDifficulty: new Map([['fix-a', 2.79], ['fix-b', -1.05]]), taskDifficulty100: new Map([['fix-a', 70.2], ['fix-b', 12.4]]),

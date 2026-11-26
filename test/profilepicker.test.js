@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 // before its modules); requiring it here is that load.
 const V = require('../ui/topology/view.js');
 const topo = require('../lib/topology');
-const load = () => import('../ui/profilepicker/rows.js');
+const load = () => import('../plugins/bench/ui/profilepicker/rows.js');
 
 const XTX = { id: 'ROCm0', name: 'AMD Radeon RX 7900 XTX', share: 75 };
 const N3060 = { id: 'CUDA0', name: 'NVIDIA GeForce RTX 3060', share: 25 };
@@ -111,7 +111,7 @@ test('profileMatches: every word somewhere in name, model, ctx, KV, devices or "
 test('the profile picker module mounts only where the select exists and imports what it names', async () => {
     // No DOM here: importing it must not throw when document has no #load-profile-select.
     globalThis.document = { getElementById: () => null };
-    try { await import('../ui/profilepicker/index.js'); } finally { delete globalThis.document; }
+    try { await import('../plugins/bench/ui/profilepicker/index.js'); } finally { delete globalThis.document; }
 });
 
 // ---- how each profile fits THIS machine (/api/profiles `availability`, lib/topology.js) ----
@@ -210,7 +210,7 @@ test('picker modal: runnable profiles listed with where they run; unrunnable one
             : { error: 'no catalog in this test' };
         return { ok: true, status: 200, headers: { get: () => null }, json: async () => body };
     };
-    await import('../ui/profilepicker/index.js?dom');
+    await import('../plugins/bench/ui/profilepicker/index.js?dom');
     const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
     const open = async () => { document.getElementById('profile-picker-btn').dispatchEvent(new window.Event('click')); await settle(); };
     await open();

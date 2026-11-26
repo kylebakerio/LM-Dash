@@ -43,7 +43,7 @@ test('runDescriptor: the runtime is in no identity (quality, full)', () => {
 });
 
 test('configLine shows the label, with the install in its tooltip; nothing when absent', async () => {
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     const html = U.configLine(cfg, server({ gpu_runtime: RT }));
     assert.match(html, />rocm 10\.1\.0</);
     assert.match(html, /title="GPU runtime the server loaded \(proc-maps, process strata\) · ROCm 10\.1\.0 at \/opt\/rocm\/core-10\.1 · HIP 7\.16\.26385 · hipBLASLt 1\.4\.1 \(table 100401\)"/);

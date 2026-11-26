@@ -65,6 +65,8 @@ const liveApi = require('./liveapi');
 // ------------------------------------------------------------------ static allowlist
 // Exact files only (no directory serving): the site, the vendored libraries, and the Results-page modules.
 const SITE_ICONS = ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'];
+// a /ui/... file: the core's, or the bench plugin's page modules (TRANSITIONAL-BENCH, public/staticsite.js uiRel)
+const uiFile = (p) => path.join(DASH, require('./staticsite').uiRel(p));
 const STATIC = new Map([
     ['/assets/site.css', path.join(SITE, 'assets', 'site.css')],
     ['/assets/site.js', path.join(SITE, 'assets', 'site.js')],
@@ -74,9 +76,9 @@ const STATIC = new Map([
     ['/vendor/fonts.css', path.join(DASH, 'vendor', 'fonts.css')],
     ['/vendor/chart.js', path.join(DASH, 'vendor', 'chart.js')],
     ['/vendor/marked.min.js', path.join(DASH, 'vendor', 'marked.min.js')],
-    ...['ui/shared/theme.js', 'ui/shared/modelname.js', 'ui/shared/ctxlabel.js', 'ui/shared/poll.js', 'ui/shared/leaderboard.js', 'ui/shared/curated.js', 'ui/shared/todos.js', 'ui/shared/loadbar.js', 'ui/benchmarks/util.js', 'ui/benchmarks/transcript.js',
+    ...['ui/shared/theme.js', 'ui/shared/modelname.js', 'ui/shared/ctxlabel.js', 'ui/shared/poll.js', 'ui/shared/leaderboard.js', 'ui/shared/curated.js', 'ui/shared/todos.js', 'ui/shared/loadbar.js', 'ui/benchmarks/util.js', 'ui/benchmarks/coreglobals.js', 'ui/benchmarks/transcript.js',
         'ui/models/index.js', 'ui/models/charts.js', 'ui/models/detail.js', 'ui/models/task.js', 'ui/models/prefill.js']
-        .map((p) => ['/' + p, path.join(DASH, p)]),
+        .map((p) => ['/' + p, uiFile(p)]),
     // the KBIO icons (2026-10-22; the set and make.py are in experiment-1/favicon-kbio/): at the root, where browsers
     // look for /favicon.ico and /apple-touch-icon.png on their own; the files live in assets/
     ...SITE_ICONS.map((f) => ['/' + f, path.join(SITE, 'assets', f)]),
@@ -182,7 +184,7 @@ const home = cached(180000, async () => {
     const cat = JSON.parse(await catalog());
     let shortlist = { strongest: [], fastest: [] }, cost = null;
     try {
-        const H = await import(require('url').pathToFileURL(path.join(DASH, 'lib', 'homesummary.mjs')).href);
+        const H = await import(require('url').pathToFileURL(path.join(DASH, 'plugins', 'bench', 'lib', 'homesummary.mjs') /* TRANSITIONAL-BENCH */).href);
         let notes = [];
         try { notes = JSON.parse(fs.readFileSync(path.join(__dirname, 'home-notes.json'), 'utf8')).notes || []; } catch { notes = []; }
         shortlist = H.homeShortlist(cat, { notes });

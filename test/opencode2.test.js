@@ -31,7 +31,7 @@ test('the battery launcher accepts --runner opencode2', () => {
 });
 
 test('the harness label reads OpenCode 2', async () => {
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     assert.strictEqual(U.harnessLabel('opencode2', null), 'OpenCode 2');
     assert.strictEqual(U.harnessLabel('opencode', null), 'opencode');
 });

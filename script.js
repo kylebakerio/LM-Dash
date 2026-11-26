@@ -3005,10 +3005,10 @@ function clearLaneSum() {
 }
 /** One lanes answer, from the stream's `lanes` tick or the fallback poll below. */
 function applyLanesLive(j) {
-    // The latest answer, for the codebench Live view's "live" chip (ui/benchmarks/live.js reads it).
+    // The latest answer: the page's own (Monitor, the sidebar) and the plugins' (LLDash.lanes / onLanes: the bench
+    // plugin's codebench Live view, its chips and its prefill / generation strip, redrawn on arrival).
     window.__lanesLive = j ? { ...j, at: Date.now() } : null;
-    // ...and its prefill / generation strip, redrawn on arrival (2026-10-22: it waited for the view's own 1 s redraw).
-    try { window.dispatchEvent(new Event('laneslive')); } catch (e) { /* no listener: fine */ }
+    if (window.LLDash) LLDash._setLanes(window.__lanesLive);
     // A phase edge the server pushed between its 1 s ticks (server4.js lanesEdge) moves the NUMBERS at once, the
     // sidebar's and Monitor's cards together (2026-10-29: it used to move only the strip, so for up to a second the two
     // disagreed). The sidebar's series, chart and averages keep their 1 s cadence: only plain ticks add to them.

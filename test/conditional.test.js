@@ -38,7 +38,7 @@ let uiDir = null;
 async function ui(rel) {
     if (!uiDir) {
         uiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-cond-'));
-        fs.cpSync(path.join(__dirname, '..', 'ui'), path.join(uiDir, 'ui'), { recursive: true, filter: (s) => !/\.bak/.test(s) });
+        require('./uicopy')(path.join(uiDir, 'ui'), { recursive: true, filter: (s) => !/\.bak/.test(s) });
         fs.writeFileSync(path.join(uiDir, 'package.json'), JSON.stringify({ type: 'module' }));
         if (globalThis.window === undefined) globalThis.window = { addEventListener() {} };
     }
@@ -452,7 +452,7 @@ test('Solve map: a stamped conditional pass is a dark-green PASS cell (counted);
 });
 
 test('pages: the legend and "How to read this" say a conditional pass counts as a pass; every chip site shows the mark; the sub-tests view drops it', () => {
-    const rd = (rel) => fs.readFileSync(path.join(__dirname, '..', 'ui', rel), 'utf-8');
+    const rd = (rel) => fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', rel), 'utf-8');
     const idx = rd('models/index.js');
     assert.match(idx, /title="counts exactly as a pass, a conditional pass included \(the run failed and ended offering to fix something more, was answered &quot;Yes, please do so\.&quot; in a follow-up, and that follow-up passed\); the condition is on hover:/);
     assert.match(idx, /it counts exactly as a pass \(a <b class="text-gray-300">conditional pass<\/b> included: [^)]*\)/);

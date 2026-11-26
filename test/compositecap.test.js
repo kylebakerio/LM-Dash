@@ -21,7 +21,7 @@ const path = require('path');
 async function ui(rel) {
     const uiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'compositecap-ui-'));
     fs.writeFileSync(path.join(uiDir, 'package.json'), '{"type":"module"}');
-    fs.cpSync(path.join(__dirname, '..', 'ui'), path.join(uiDir, 'ui'), { recursive: true, filter: (s) => !/\.bak/.test(s) });
+    require('./uicopy')(path.join(uiDir, 'ui'), { recursive: true, filter: (s) => !/\.bak/.test(s) });
     return import(path.join(uiDir, rel));
 }
 

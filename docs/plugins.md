@@ -123,7 +123,15 @@ What a page script uses, on `window.LLDash` (ui/shared/lldash.js):
 | `LLDash.tabs` | the plugin tabs on this page, in nav order |
 | `LLDash.onTab(id, {show(route, info), hide()})` | the tab opens: `show` with its route, and again for each route while it is open (`info.prev`, `info.again`); another tab opens: `hide` |
 | `LLDash.onStream(name, fn(value, data))` | a named event on the status stream (`ctx.broadcastEvent(name, value)` on the server); kept across the page's reconnects |
+| `LLDash.lanes()`, `LLDash.onLanes(fn)` | the latest lanes answer (`GET /api/lanes/live`'s body, as the stream's lanes tick and the server's phase edges bring it, with `at`), and each one as it arrives |
 | `Route.addTab(id, {parse, format, resolve, words})` | from an `early` script: the tab's own routes. Without it, `#<id>/a/b` is `{tab: id, path: ['a', 'b']}`. `parse(seg)` gets the hash split on `/` (undecoded), `format(route)` returns a `#...` hash, `resolve(route, defaults)` fills in what a short link leaves out, `words` are other words that open the tab (an old name). A grammar that throws gives the plain route. |
 
 The router reads the URL after every script has run, so a deep link into a plugin's tab works from a cold load. A
 link into a tab whose plugin is not loaded opens Chat.
+
+The page's own globals a plugin's scripts may also use: `Route` and `Nav` (ui/shared/route.js: the routes and the
+page's router), `Poll` (ui/shared/poll.js: polls that stop while the page is hidden), `ModelName` and `CtxLabel` (a
+model's display name, a context size in words), and the vendored `Chart` (Chart.js) and `marked`. They are loaded
+before any plugin script. A plugin's ES module that reads them where they may not be loaded (the module imported
+under Node by a test or by the plugin's server code) loads them itself: the bench plugin's
+`ui/benchmarks/coreglobals.js` shows how.

@@ -8,7 +8,7 @@ const path = require('path');
 
 // the browser module, with its DOM-facing import stubbed (as test/models.test.js loads it)
 async function loadLb() {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
     const stub = 'data:text/javascript,' + encodeURIComponent(
         'export const esc=(s)=>String(s??"");export const fmtDur=(s)=>String(s);export const fmtN=(n)=>String(n);'
         + 'export const harnessLabel=(r)=>r||null;export const scaffoldBit=(r,s)=>s||null;'
@@ -55,7 +55,7 @@ test('the highlight is gold and needs no DOM to load', async () => {
     assert.strictEqual(lb.HIGHLIGHT, '#f5c542');
     assert.doesNotThrow(() => lb.ensureHighlightStyle(), 'a no-op without a document');
     // the search box no longer filters: the page module has no filtered model list left
-    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf-8');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf-8');
     assert.ok(!/visibleModels|Filter models/.test(page), 'ui/models/index.js still filters');
     assert.ok(page.includes('Highlight models…'));
 });

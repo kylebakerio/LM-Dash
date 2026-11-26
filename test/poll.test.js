@@ -122,6 +122,6 @@ test('stop() ends it for good and lets go of the document; a throwing run does n
 
 test('the classic script sets globalThis.Poll (what script.js reads) and ui/benchmarks/util.js re-exports it for the modules', async () => {
     assert.equal(typeof globalThis.Poll.every, 'function');
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     assert.equal(U.pollEvery, globalThis.Poll.every);
 });

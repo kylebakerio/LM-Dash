@@ -8,7 +8,7 @@ const path = require('path');
 
 // the browser module, with its DOM-facing import stubbed (as test/highlight.test.js loads it)
 async function loadLb() {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
     const stub = 'data:text/javascript,' + encodeURIComponent(
         'export const esc=(s)=>String(s??"");export const fmtDur=(s)=>String(s);export const fmtN=(n)=>String(n);'
         + 'export const harnessLabel=(r)=>r||null;export const scaffoldBit=(r,s)=>s||null;'
@@ -183,10 +183,10 @@ test('compare mode is wired: the page, the grid and the router agree on the name
     assert.strictEqual(lb.taskFamily('demo-widget-off-by-one'), 'demo');
     assert.strictEqual(lb.overlaps({ lo: 0.4, hi: 0.6 }, { lo: 0.55, hi: 0.7 }), true);
     assert.strictEqual(lb.overlaps({ lo: 0.4, hi: 0.5 }, { lo: 0.55, hi: 0.7 }), false);
-    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf-8');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf-8');
     assert.ok(/compareRows\(/.test(page), 'ui/models/index.js draws the compare page from compareRows');
     assert.ok(page.includes('data-compare-mode'), 'the Solve map has its Compare toggle');
-    const charts = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'charts.js'), 'utf-8');
+    const charts = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'charts.js'), 'utf-8');
     assert.ok(/opts\.tick/.test(charts), 'taskGrid draws the row checkboxes');
 });
 
@@ -240,7 +240,7 @@ test('compare: Kyle\'s two rows (exact keys) group as on the Solve map, and a on
     const tB2 = Object.fromEntries(Object.keys(tA).slice(0, 13).map((id) => [id, PASS()]));
     assert.strictEqual(compareRows(gA, { tasks: tB2 }).shared.thin, false);
     assert.strictEqual(compareRows(gA, { tasks: Object.fromEntries(Object.keys(tA).slice(0, COMPARE_MIN_SHARED - 1).map((id) => [id, PASS()])) }).shared.thin, true);
-    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf-8');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf-8');
     assert.ok(page.includes('sh.thin') && page.includes('data-thin-overlap'), 'the compare page says so');
     assert.ok(/speedOf\(x\.tasks\)/.test(page), 'the compare page shows each row\'s tg / pp');
 });
@@ -274,7 +274,7 @@ test('likeSegments: one ordered list for the like-for-like tiles and bar (A ahea
     assert.deepStrictEqual(segs.map((x) => x.color), ['#a', STATUS_COLOR.pass, '#747b8c', STATUS_COLOR.fail, '#b']);
     assert.ok(segs[0].sub.includes(`${sh.aOnly}`) && segs[4].sub.includes(`${sh.bOnly}`), 'a tile says how much of its lead is clean passes');
     assert.deepStrictEqual(segs.filter((x) => !x.core).map((x) => x.key), ['tied'], 'only "same partial credit" may drop out of the tiles, and only at 0');
-    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf-8');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf-8');
     assert.ok(/const SEGS = likeSegments\(/.test(page) && /segTiles\(SEGS\)/.test(page) && /segBar\(SEGS, sh\.n\)/.test(page),
         'the two-row page draws its tiles and its bar from the same list');
     assert.ok(!/tile\('both pass', sh\.bothPass/.test(page), 'no second, separately ordered set of tiles');
@@ -340,7 +340,7 @@ test('compareMany: three rows, every shared task in exactly one class; pairs mat
 });
 
 test('the compare page takes any number of rows: no cap on the ticks, every id routed', () => {
-    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf-8');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf-8');
     assert.ok(!/Compare \(\$\{n\}\/2\)/.test(page) && !/Two rows are already ticked/.test(page), 'the two-pick limit is gone');
     assert.ok(/comparePicks\.length >= 2\) openCompare\(comparePicks\.map/.test(page), 'Compare opens every ticked row');
     assert.ok(/if \(ids\.length > 2\) \{ drawCompareMany\(ids\)/.test(page), 'three or more rows: the side-by-side page');

@@ -36,7 +36,7 @@ let uiDir = null;
 async function ui(rel) {
     if (!uiDir) {
         uiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-mayasplit-'));
-        fs.cpSync(path.join(__dirname, '..', 'ui'), path.join(uiDir, 'ui'), { recursive: true, filter: (s) => !/\.bak/.test(s) });
+        require('./uicopy')(path.join(uiDir, 'ui'), { recursive: true, filter: (s) => !/\.bak/.test(s) });
         fs.writeFileSync(path.join(uiDir, 'package.json'), JSON.stringify({ type: 'module' }));
         if (globalThis.window === undefined) globalThis.window = { addEventListener() {} };
     }

@@ -648,7 +648,7 @@ test('parseBestConfigs: the last block wins only if it looks like launch flags',
 // lets the honest-numbers helpers be tested for real.
 
 async function loadLeaderboardModule() {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
     const stub = 'data:text/javascript,' + encodeURIComponent(
         'export const esc=(s)=>String(s??"");export const fmtDur=(s)=>String(s);export const fmtN=(n)=>String(n);'
         + 'export const harnessLabel=(r)=>r||null;export const scaffoldBit=(r,s)=>s||null;'
@@ -683,7 +683,7 @@ test('wilson: 11/12 and 10/11 overlap — the board must call them tied', async 
 async function loadPickerRank(t) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-picker-'));
     t.after(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
-    fs.cpSync(path.join(__dirname, '..', 'ui'), path.join(tmp, 'ui'), { recursive: true });
+    require('./uicopy')(path.join(tmp, 'ui'), { recursive: true });
     fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ type: 'module' }));
     const had = { document: globalThis.document, window: globalThis.window };
     globalThis.document = globalThis.document || { addEventListener() {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };
@@ -1057,7 +1057,7 @@ test('strengthRank: same printed low end -> the more-tested row first; a whole p
 // Models page's ladder, frontier and cost charts take their rows from the Rows switch (rowsPerModel), the ladder no longer
 // has its own pick (ladderPoints is the pickers'), and every strength order there goes through strengthRank.
 test('Models page: Speed x quality and the cost charts follow the Rows switch; one strength order', () => {
-    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf-8');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf-8');
     const body = (name) => { const i = page.indexOf(`const ${name} = () => {`); assert.ok(i >= 0, name); return page.slice(i, page.indexOf('\n        };', i)); };
     assert.ok(/rowsPerModel\(/.test(body('paintLadder')) && /ladderPointOf\(/.test(body('paintLadder')), 'the ladder: the switch\'s rows');
     assert.ok(!/ladderPoints\(/.test(page), 'no second pick on the page');
@@ -1115,7 +1115,7 @@ test('every Models-tab browser module evaluates without throwing', async (t) => 
     // these modules touch at load time, and import each entry point.
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-eval-'));
     t.after(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
-    fs.cpSync(path.join(__dirname, '..', 'ui'), path.join(tmp, 'ui'), { recursive: true });
+    require('./uicopy')(path.join(tmp, 'ui'), { recursive: true });
     fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ type: 'module' }));
 
     const listeners = [];
@@ -1161,6 +1161,7 @@ test('every arbitrary-value Tailwind class the UI uses actually exists in the CS
         }
     };
     walk(path.join(root, 'ui'));
+    walk(path.join(root, 'plugins', 'bench', 'ui'));   // the bench plugin's page modules use the same vendor CSS build (2026-11-26)
     const missing = [...used].filter((t) => !css.includes(t) && !css.includes(t.replace(/([[\]/.])/g, '\\$1')));
     assert.deepEqual(missing, [], `arbitrary-value classes with no CSS rule (add them to index.html): ${missing.join(', ')}`);
 });
@@ -1182,7 +1183,7 @@ test('every model detail page renders without throwing', async (t) => {
     globalThis.document = { getElementById: (id) => mk(id), querySelector: (s) => mk(s), querySelectorAll: () => [], createElement: () => mk('c') };
     globalThis.window = { addEventListener() {}, Chart: undefined };
     t.after(() => { delete globalThis.document; delete globalThis.window; });
-    const { renderDetail } = await import(`file://${path.join(__dirname, '..', 'ui', 'models', 'detail.js')}`);
+    const { renderDetail } = await import(`file://${path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'detail.js')}`);
     const withQuality = cat.models.filter((x) => x.counts.qualityTasks > 0);
     if (!withQuality.length) { t.skip('no codebench results on this machine'); return; }
     for (const x of withQuality) {

@@ -60,7 +60,7 @@ test('listTaskRuns: every run of the problem by dir + result file, its level onl
 });
 
 test('runsByGroup: a run goes to the row whose config ran the problem in its dir; oldest first; the rest in `none`', async () => {
-    const { runsByGroup } = await import('../ui/models/task.js');
+    const { runsByGroup } = await import('../plugins/bench/ui/models/task.js');
     const g = (key, members) => ({ key, members, dirs: members.flatMap((x) => x.c.dirs) });
     const groups = [
         g('g1', [{ c: { dirs: ['d1', 'shared'], tasks: { 'other-task': {} } } }]),
@@ -79,7 +79,7 @@ test('runsByGroup: a run goes to the row whose config ran the problem in its dir
 });
 
 test('rowChance: pSolve at the row\'s fitted ability; null without a Map fit, an ability or the problem', async () => {
-    const { rowChance, chanceTitle } = await import('../ui/models/task.js');
+    const { rowChance, chanceTitle } = await import('../plugins/bench/ui/models/task.js');
     const adj = new Map([['g1', { theta: 1.2, strength: 61.5, n: 40 }], ['g2', { theta: null }]]);
     adj.taskDifficulty = new Map([['fix-a', 0.4], ['fix-a@L3', 1.1]]); adj.meanB = 0.1; adj.taskDiscrimination = new Map([['fix-a@L3', 1.5]]);
     const sig = (z) => 1 / (1 + Math.exp(-z));
@@ -129,7 +129,7 @@ const serve = (runs) => async (url) => {
 
 test('task page: one line per run under its row, the row\'s chance on each, a click opens that run (dir + result file)', async (t) => {
     const document = page(t, serve(RUNS));
-    const { renderTask } = await import('../ui/models/task.js');
+    const { renderTask } = await import('../plugins/bench/ui/models/task.js');
     const { ctx, opened } = taskCtx();
     const root = document.getElementById('root');
     renderTask(root, ctx);
@@ -154,7 +154,7 @@ test('task page: a dashboard without the route says the list comes with a restar
     const reroute = (id) => (o) => ({ ...o, id, catalog: { taskTotal: 1, allTaskIds: [id], taskMeta: { [id]: { repo: 'r', category: [] } } },
         groups: o.groups.map((g) => ({ ...g, tasks: { [id]: g.tasks['fix-q'] }, members: g.members.map((x) => ({ ...x, c: { ...x.c, tasks: { [id]: {} } } })) })) });
     let document = page(t, async () => ({ ok: false, status: 404, json: async () => ({ error: 'unknown codebench route' }), text: async () => '' }));
-    const { renderTask } = await import('../ui/models/task.js');
+    const { renderTask } = await import('../plugins/bench/ui/models/task.js');
     let root = document.getElementById('root');
     renderTask(root, reroute('fix-r')(taskCtx().ctx));
     await tick();

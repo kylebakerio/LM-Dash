@@ -127,7 +127,7 @@ test('subagentStreamPath sits beside the transcript, inside subagents/ (never a 
 });
 
 test('transcript view: sub-agent events are drawn inline, indented and labelled "sub-agent N"; the task call names its sub-agent', async () => {
-    const T = await import('../ui/benchmarks/transcript.js');
+    const T = await import('../plugins/bench/ui/benchmarks/transcript.js');
     const t = C.getTranscript(DIR, TASK, { root: ROOT });
     const st = { dir: DIR, task: TASK };
     const html = T.renderStream(t.events, st);

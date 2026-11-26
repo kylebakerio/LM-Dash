@@ -15,7 +15,7 @@ async function load(t, { width = 1000, height = 160, dpr = 2 } = {}) {
     const { document } = parseHTML('<!doctype html><html><head></head><body><div id="box"><canvas id="cv"></canvas></div></body></html>');
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-grid-'));
     t.after(() => { fs.rmSync(tmp, { recursive: true, force: true }); });
-    fs.cpSync(path.join(__dirname, '..', 'ui'), path.join(tmp, 'ui'), { recursive: true, filter: (s) => !/\.bak/.test(s) });
+    require('./uicopy')(path.join(tmp, 'ui'), { recursive: true, filter: (s) => !/\.bak/.test(s) });
     fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ type: 'module' }));
     const keys = ['document', 'window', 'Path2D', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame'];
     const had = Object.fromEntries(keys.map((k) => [k, globalThis[k]]));

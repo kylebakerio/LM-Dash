@@ -214,7 +214,7 @@ test('live snapshot carries run_info, so SSE pushes and the /live poll agree', (
 });
 
 test('runInfoHtml: model display is the headline; nicknames are labelled as labels; unknowns say so', async () => {
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     const html = U.runInfoHtml(R.describeRun(Q2_CONFIG, Q2_SERVER), 'q2cq4-q8kv-xtx');
     assert.match(html, /text-lg[^>]*>Qwen3\.8-27B Q2_K_XL</);
     for (const s of ['64k ctx', 'KV q8_0', 'RX 7900 XTX only', 'MTP on', 'opencode', 'L2', 'Q2_K_XL']) assert.ok(html.includes(s), s);
@@ -227,7 +227,7 @@ test('runInfoHtml: model display is the headline; nicknames are labelled as labe
 });
 
 test('transcript tail: merged incrementally (the last entry re-read and replaced), bounded, and re-based when not contiguous', async () => {
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     const ev = (i, txt) => ({ kind: 'text', text: txt || `e${i}` });
     let t = { start: 10, events: [ev(10), ev(11), ev(12, 'partial')] };
     // poll from the last held entry (12): it grew, and 13-14 are new
@@ -244,7 +244,7 @@ test('transcript tail: merged incrementally (the last entry re-read and replaced
 });
 
 test('transcript tail: follows new entries while at the bottom, stays put once the reader scrolls up, starts at the bottom', async () => {
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     const box = (scrollTop, scrollHeight, clientHeight = 100) => ({ scrollTop, scrollHeight, clientHeight });
     assert.equal(U.isAtBottom(box(400, 500)), true);
     assert.equal(U.isAtBottom(box(120, 500)), false);
@@ -253,7 +253,7 @@ test('transcript tail: follows new entries while at the bottom, stays put once t
     el = box(120, 700); assert.equal(U.followScroll(el, false), false); assert.equal(el.scrollTop, 120);
     el = box(0, 700); U.followScroll(el, undefined); assert.equal(el.scrollTop, 600);   // a new box opens at the newest entry
     // and the live view marks both of its tail scrollers, with keys stable across redraws
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'benchmarks', 'live.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'benchmarks', 'live.js'), 'utf-8');
     assert.match(src, /data-key="tailbox:\$\{esc\(c\.task\)\}" data-follow/);
     assert.match(src, /data-key="tailpre:\$\{esc\(c\.task\)\}" data-follow/);
     assert.doesNotMatch(src, /evs\.slice\(\)\.reverse\(\)/);
@@ -287,7 +287,7 @@ test('prefillCurve: per launch config, most-used first; the all-config curve is 
 });
 
 test('prefillSeries: every model with data gets a line (no cap of 8), at its most-used config; "every config" splits them', async () => {
-    const P = await import('../ui/models/prefill.js');
+    const P = await import('../plugins/bench/ui/models/prefill.js');
     const mk = (i, n) => {
         const pts = [{ bucket: 1024, n, median: 900 - i, min: 1, max: 2 }, { bucket: 32768, n: 1, median: 400 - i, min: 1, max: 2 }];
         return { key: `local:m${i}:q4`, display: `Model ${i} Q4`, provider: 'local',
@@ -315,7 +315,7 @@ test('prefillSeries: every model with data gets a line (no cap of 8), at its mos
 });
 
 test('transcript tail: an empty poll that does not say the transcript shrank keeps what is held', async () => {
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     const held = { start: 3, events: [{ text: 'a' }, { text: 'b' }] };
     const t = U.mergeTailEvents(held, 4, { events: [], total: 5 });
     assert.deepEqual(t.events.map((e) => e.text), ['a', 'b']); assert.equal(t.start, 3);

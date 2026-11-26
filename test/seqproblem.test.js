@@ -17,7 +17,7 @@ const { pathToFileURL } = require('url');
 const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
 
-const lb = () => import('../ui/shared/leaderboard.js');
+const lb = () => import('../plugins/bench/ui/shared/leaderboard.js');
 const Q4 = '/m/Qwen3.8-27B-UD-Q4_K_XL.gguf';
 const LAUNCH = `/b/llama-server -m ${Q4} -c 131072 -ngl 999 -fa on -np 1 --jinja --spec-type draft-mtp,ngram-mod --cache-type-k q8_0 --cache-type-v q8_0 -dev ROCm0`;
 const cfg = (o = {}) => ({ runner: 'opencode', model: 'llama-local/qwen38-27b-q4-128k', prompt_level: 'L2', harness_mode: 'agentic', timeout_s: 7200, ...o });
@@ -182,7 +182,7 @@ test('task page data (lib/codebench listTaskCases / listTaskRuns): T is the comp
 // ---------------------------------------------------------------- boards
 test('curated Leaderboard: a row holding T and T@L2+seq counts T only; the problem total does not move; a seq-only config makes no row', async () => {
     if (globalThis.window === undefined) globalThis.window = { addEventListener() {} };
-    const { curatedBoard } = await import(pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', 'curated.js')).href);
+    const { curatedBoard } = await import(pathToFileURL(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'shared', 'curated.js')).href);
     const cell = (passes, attempts) => ({ status: passes ? 'pass' : 'fail', solved: passes > 0, excluded: false, attempts, passes, credit: passes / attempts, ran_at: 1790000000000 });
     const c = (tasks, key) => ({ key, facets: { harness: { prompt_level: 'L2', harness_mode: 'agentic', timeout_s: 7200 }, build: { build_info: 'b10499-6d0549831', dir: 'llama.cpp/build-all' }, output: ['--jinja'] },
         prompt_level: 'L2', prompt_levels: ['L2', 'L2+seq'], harness_mode: 'agentic', timeout_s: 7200, n_ctx: 131072, ctx_label: '128k', runner: 'opencode', dirs: ['b'],
@@ -233,7 +233,7 @@ test('official board (lib/officialboard): a sequential run is never an attempt o
 
 // ---------------------------------------------------------------- the lane floor and the queue
 const AQ = require('../plugins/bench/lib/autoqueue.js') /* TRANSITIONAL-BENCH */;
-const LB = () => import(pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js')).href);
+const LB = () => import(pathToFileURL(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'shared', 'leaderboard.js')).href);
 
 test('floor: floorEnv drops CODEBENCH_SEQUENTIAL (a floor row is a plain run of its tasks)', () => {
     const env = { CODEBENCH_DEVICES: 'ROCm1', CODEBENCH_SEQUENTIAL: '1', CODEBENCH_PROMPT_LEVEL: 'L3' };

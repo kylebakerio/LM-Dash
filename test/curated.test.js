@@ -16,7 +16,7 @@ let uiDir = null;
 async function ui(rel) {
     if (!uiDir) {
         uiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-curated-'));
-        fs.cpSync(path.join(__dirname, '..', 'ui'), path.join(uiDir, 'ui'), { recursive: true, filter: (s) => !/\.bak/.test(s) });
+        require('./uicopy')(path.join(uiDir, 'ui'), { recursive: true, filter: (s) => !/\.bak/.test(s) });
         fs.writeFileSync(path.join(uiDir, 'package.json'), JSON.stringify({ type: 'module' }));
         if (globalThis.window === undefined) globalThis.window = { addEventListener() {} };
     }
@@ -331,7 +331,7 @@ test('route: #results/leaderboard is the Leaderboard (old #results/curated links
 test('wiring: the catalog carries the board; the Results page links and draws the curated board (lab and public)', () => {
     const models = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'lib', 'models.js') /* TRANSITIONAL-BENCH */, 'utf8');
     assert.match(models, /officialboard'\)\.attach\(|require\('\.\/officialboard'\)/, 'listModels attaches officialBoard');
-    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf8');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf8');
     assert.match(page, /from '\.\.\/shared\/curated\.js'/);
     assert.match(page, /function openCurated\(/);
     assert.match(page, /id="mv-curated"/, 'the overview links to it');
@@ -369,7 +369,7 @@ test('phone width: each row is one compact block with the strength and its range
 });
 
 test('the Leaderboard page: both layouts drawn; no never-wrapping cell left uncapped (the tall-row cause at every width)', () => {
-    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf8');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf8');
     const draw = page.slice(page.indexOf('function drawCurated('), page.indexOf('function openTask('));
     assert.match(draw, /<style>\$\{CURATED_LAYOUT_CSS\}<\/style>/);
     assert.match(draw, /id="cu-board"/);
@@ -557,7 +557,7 @@ test('the words: what a number rests on, staleness, and the selection caveat', a
 });
 
 test('the Leaderboard page shows it: an "ahead of next" column from the catalog\'s bootstrap, the top row\'s chance of #1, the freshness note', () => {
-    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf8');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf8');
     const draw = page.slice(page.indexOf('function drawCurated('), page.indexOf('function openTask('));
     assert.match(draw, /const lbBoot = \(\(rawCatalog \|\| catalog\)\.strengthBootstrap \|\| \{\}\)\.leaderboard \|\| null;/);
     assert.match(draw, /curatedConfidence\(list, \{ boot: lbBoot \}\)/);
@@ -628,7 +628,7 @@ test('curatedBoard applies the catalog\'s Leaderboard bootstrap to the shown ran
     // a bootstrap run on a catalog that already carries one gives the same payload (the answer is never its own input)
     assert.deepEqual(C.curatedBootRun({ ...catalog, strengthBootstrap: { leaderboard: p } }, { B: 60, at: '2026-11-24T23:00:00.000Z' }), p);
     // the page: the cell's tooltip says where the range comes from
-    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf8');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf8');
     assert.match(page, /data-cu-strength\$\{r\.lo != null \? ` title="\$\{esc\(curatedRangeNote\(r\)\)\}"` : ''\}/);
     assert.match(page, /per end the wider of the fit's own range and how far the row moves/);
 });

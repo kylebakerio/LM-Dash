@@ -73,7 +73,7 @@ async function viewHarness() {
         const a = answers.length > 1 ? answers.shift() : answers[0];
         return { ok: true, status: 200, json: async () => a(url) };
     };
-    const T = await import('../ui/benchmarks/transcript.js');
+    const T = await import('../plugins/bench/ui/benchmarks/transcript.js');
     return { window, document, root: document.getElementById('root'), answers, T };
 }
 const page = (events, running) => () => ({ dir: DIR, task: TASK, runner: 'opencode', events, total: events.length, next_from: events.length, truncated: false, running,
@@ -112,7 +112,7 @@ test('REGRESSION: blocks the reader opened or closed stay that way when the stre
 });
 
 test('the running task\'s box opens what the live chat opens; a finished task keeps its compact defaults', async () => {
-    const T = await import('../ui/benchmarks/transcript.js');
+    const T = await import('../plugins/bench/ui/benchmarks/transcript.js');
     const { finished } = runningThenFinished();
     const doc = parseHTML('<!doctype html><html><body><div id="r"></div></body></html>').document;
     const draw = (live) => { const r = doc.getElementById('r'); r.innerHTML = T.renderStream(finished, { dir: 'd' + live, task: 't', live }); return r; };
@@ -127,7 +127,7 @@ test('the running task\'s box opens what the live chat opens; a finished task ke
 });
 
 test('the store: choices by key, applied to new nodes, and only the reader\'s clicks are recorded', async () => {
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     const { window, document } = parseHTML('<!doctype html><html><body><div id="h"><details data-key="a"><summary>s</summary>x</details></div></body></html>');
     Object.defineProperty(window.HTMLElement.prototype, 'open', { configurable: true,
         get() { return this.tagName === 'DETAILS' ? this.hasAttribute('open') : undefined; },
@@ -146,7 +146,7 @@ test('the store: choices by key, applied to new nodes, and only the reader\'s cl
 });
 
 test('the prefill / generation strip: one formatter over the lanes record, whichever engine it came from', async () => {
-    const { livePhase } = await import('../ui/benchmarks/util.js');
+    const { livePhase } = await import('../plugins/bench/ui/benchmarks/util.js');
     assert.equal(livePhase(null), null);
     assert.equal(livePhase({ phase: 'idle' }), null);
     // reading with the engine's own counters (Strata `metrics`, llama `slots`): a real fraction, a rate, time, what is left

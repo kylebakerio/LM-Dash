@@ -5,8 +5,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const loadUtil = () => import('../ui/benchmarks/util.js');
-const loadLb = () => import('../ui/shared/leaderboard.js');
+const loadUtil = () => import('../plugins/bench/ui/benchmarks/util.js');
+const loadLb = () => import('../plugins/bench/ui/shared/leaderboard.js');
 
 // a fetch that answers like server4.js's catalog route: 200 + ETag, or 304 to a matching If-None-Match
 function fakeServer() {

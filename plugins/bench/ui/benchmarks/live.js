@@ -313,14 +313,21 @@ export function createLiveView(root, opts) {
         try { if (chosen) localStorage.setItem('cb-live-battery', chosen); else localStorage.removeItem('cb-live-battery'); } catch { /* storage blocked: session-only choice */ }
         polling = false; poll();
     }
+    // The page's latest lanes answer (LLDash.lanes(): the status stream's lanes tick and the edges the server pushes),
+    // or this view's own fetch of it when the page has none fresh (ownLanes, below)
+    let ownLanes = null;
+    function lanesAnswer() {
+        const L = window.LLDash ? LLDash.lanes() : null;
+        return L && (!ownLanes || L.at >= ownLanes.at) ? L : ownLanes;
+    }
     // A lane's display name (2026-10-02, Kyle: the chips read "local-gpu" / "local-3060"): the card and engine the
     // lanes poll inferred from where the lane's processes hold VRAM ("XTX Strata", "3060 llama"; script.js
-    // pollLanesLive -> window.__lanesLive), else the lane id without its "local-" prefix ("3060", "XTX"). The id
+    // LLDash.lanes()), else the lane id without its "local-" prefix ("3060", "XTX"). The id
     // stays in the tooltip.
     function laneName(lane) {
         if (!lane) return '?';
         if (lane === 'cloud') return 'cloud';
-        const L = window.__lanesLive;
+        const L = lanesAnswer();
         const hit = L && Date.now() - L.at < 15000 ? (L.lanes || []).find((l) => l.lane === lane) : null;
         if (hit && hit.label && hit.label !== lane.replace(/^local-/, '')) return hit.label;
         const id = lane.replace(/^local-/, '');
@@ -365,8 +372,9 @@ export function createLiveView(root, opts) {
             const j = await api(chosen ? `/api/codebench/live?battery=${encodeURIComponent(chosen)}` : '/api/codebench/live');
             // Lane names for the "running now" chips (laneName): the sidebar's lanes poll pauses in a hidden tab and
             // only runs while a lane is busy, so fetch them here too when the switcher is showing and they are stale.
-            if ((j.batteries || []).length > 1 && !(window.__lanesLive && Date.now() - window.__lanesLive.at < 10000)) {
-                try { const L = await api('/api/lanes/live'); if (L && Array.isArray(L.lanes)) window.__lanesLive = { ...L, at: Date.now() }; } catch { /* names fall back to the lane id */ }
+            const known = lanesAnswer();
+            if ((j.batteries || []).length > 1 && !(known && Date.now() - known.at < 10000)) {
+                try { const L = await api('/api/lanes/live'); if (L && Array.isArray(L.lanes)) ownLanes = { ...L, at: Date.now() }; } catch { /* names fall back to the lane id */ }
             }
             if (j.error) setError(j); else {
                 await loadBaselines();
@@ -401,11 +409,11 @@ export function createLiveView(root, opts) {
     // What this battery's lane is doing right now (2026-10-01, Kyle: the chip "only ever shows live pp or idle").
     // It read the :8080 server's /slots status, which is one lane, and whose generation is invisible when the engine
     // is Strata behind the record proxy -- so a generating task showed its last prefill rate or idle. The lanes poll
-    // (script.js pollLanesLive -> window.__lanesLive) has every lane's phase and live rates; this battery's lane is
+    // (LLDash.lanes()) has every lane's phase and live rates; this battery's lane is
     // the one whose queue item is the battery. Falls back to the /slots status when no lane matches.
     // This battery's lane in the last lanes poll (fresh within 6 s), and how long ago the browser got it.
     function laneOf(name) {
-        const L = window.__lanesLive;
+        const L = lanesAnswer();
         if (!name || !L || !(Date.now() - L.at < 6000)) return null;
         const l = (L.lanes || []).find((x) => x.item === name);
         return l ? { l, sinceMs: Date.now() - L.at } : null;
@@ -431,11 +439,11 @@ export function createLiveView(root, opts) {
     phaseEl.className = 'lp-foot shrink-0';
     phaseEl.innerHTML = '<div class="lp-track"><div class="lp-fill"></div></div><div class="lp-text"><span class="lp-dot"></span><span class="lp-words"></span></div>';
     let phaseSeen = { at: null, read: null };   // this request's read, as watched: {at: when it was sent (browser clock), read}
-    // The strip follows each lanes answer as it arrives (script.js applyLanesLive -> 'laneslive': the 1 s tick, and the
+    // The strip follows each lanes answer as it arrives (LLDash.onLanes: the 1 s tick, and the
     // edges server4.js pushes the moment a lane's tap or engine changes phase), not only this view's 1 s redraw: that
     // wait was up to a second of the "second or two late" Kyle saw (2026-10-22). phaseArgs = the last render's call.
     let phaseArgs = null;
-    window.addEventListener('laneslive', () => { if (shown && phaseArgs && phaseArgs[0] && phaseArgs[0].isConnected) paintPhase(phaseArgs[0], phaseArgs[1]); });
+    if (window.LLDash) LLDash.onLanes(() => { if (shown && phaseArgs && phaseArgs[0] && phaseArgs[0].isConnected) paintPhase(phaseArgs[0], phaseArgs[1]); });
     function ensurePhaseStyle() {
         if (document.getElementById('lp-style')) return;
         const st = document.createElement('style');

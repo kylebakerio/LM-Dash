@@ -845,7 +845,7 @@ function pendingRuns(settingsIn, deps = {}) {
 // (ui/shared/planner.js + ui/autoqueue/derive.js, imported as ES modules), on the same folded catalog, so the dry run and
 // the Auto queue page agree. Guards: paused lanes are skipped; cloud is never refilled (no cloud config gets candidates and
 // a cloud leg aborts the lane); insertBatch drops what the config already scored AND what is already queued at its identity.
-const UI_DIR = path.join(require('./core').DASH_DIR, 'ui');
+const UI_DIR = path.join(__dirname, '..', 'ui');   // the plugin's page modules
 let uiMods = null;
 function plannerModules() {
     if (!uiMods) {

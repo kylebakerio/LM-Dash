@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const H = () => import('../lib/homesummary.mjs');
+const H = () => import('../plugins/bench/lib/homesummary.mjs');
 
 const HARNESS = { runner: 'opencode', runnerModel: null, effort: null, scaffold: null, prompt_level: 'L2', harness_mode: 'agentic', timeout_s: 7200 };
 const ids = Array.from({ length: 30 }, (_, i) => `t${String(i + 1).padStart(2, '0')}`);

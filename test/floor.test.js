@@ -20,7 +20,7 @@ process.env.AUTOQUEUE_BATCHES = path.join(TMP, 'batches.json');
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 const AQ = require('../plugins/bench/lib/autoqueue.js') /* TRANSITIONAL-BENCH */;
 const { createQueue } = require('../plugins/bench/lib/queue.js') /* TRANSITIONAL-BENCH */;
-const LB = () => import(pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js')).href);
+const LB = () => import(pathToFileURL(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'shared', 'leaderboard.js')).href);
 
 // ---- stubs -------------------------------------------------------------------------------------------------------
 const meta = { a: { repo: 'club-app' }, b: { repo: 'club-app' }, c: { repo: 'club-app' }, d: { repo: 'club-app' }, e: { repo: 'club-app' },

@@ -12,7 +12,7 @@ const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
 const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 
 async function loadLb() {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
     const stub = 'data:text/javascript,' + encodeURIComponent(
         'export const esc=(s)=>String(s??"");export const fmtDur=(s)=>String(s);export const fmtN=(n)=>String(n);'
         + 'export const harnessLabel=(r)=>r||null;export const scaffoldBit=(r,s)=>s||null;'
@@ -70,7 +70,7 @@ test('re-sent prompt: mergeTasks adds the re-sent passes over configs; the Solve
     // charts.js resentNote (the grid's tooltip), loaded as the browser loads it
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-resent-'));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-    fs.cpSync(path.join(__dirname, '..', 'ui'), path.join(tmp, 'ui'), { recursive: true });
+    require('./uicopy')(path.join(tmp, 'ui'), { recursive: true });
     fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ type: 'module' }));
     const had = globalThis.window;
     globalThis.window = globalThis.window || { addEventListener() {} };

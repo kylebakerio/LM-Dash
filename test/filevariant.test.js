@@ -10,7 +10,7 @@ const path = require('path');
 
 // the browser module, with its DOM-facing import stubbed (as test/tensorfold.test.js loads it)
 async function loadLb() {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
     const stub = 'data:text/javascript,' + encodeURIComponent(
         'export const esc=(s)=>String(s??"");export const fmtDur=(s)=>String(s);export const fmtN=(n)=>String(n);'
         + 'export const harnessLabel=(r)=>r||null;export const scaffoldBit=(r,s)=>s||null;'
@@ -208,14 +208,14 @@ test('the tensor fold and the file fold compose: one object per source catalog, 
 
 test('facetBar extras: a disabled chip is drawn inert and "default" leaves it alone', async () => {
     const L = await loadLb();
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
     assert.match(src, /x\.disabled && x\.disabled\(\) \? ' disabled' : ''/);
     assert.match(src, /if \(x && !\(x\.disabled && x\.disabled\(\)\)\) \{ x\.set/);
     assert.strictEqual(typeof L.facetBar, 'function');
 });
 
 test('the Models page wires both chips on the lab dashboard only, default merged, remembered per viewer', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf-8');
     assert.match(src, /fileVariantRows\(PUBLIC, \{ quality: storedRows\('models_f32ssm_quality'\), speed: storedRows\('models_f32ssm_speed'\) \}\)/);
     assert.match(src, /localStorage\.setItem\('models_f32ssm_' \+ which, v\)/);
     assert.match(src, /PUBLIC \? \[\] : \[tensorChip, fileChipQ\]/);

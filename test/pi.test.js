@@ -163,7 +163,7 @@ test('lib/models.js: pi + SoL-Pi is the same model (weights) as plain pi, but a 
 });
 
 test('UI helpers: harness labels, the update_plan checklist, and the then_run summary', async () => {
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     assert.equal(U.harnessLabel('pi', 'sol-pi'), 'pi + SoL-Pi');
     assert.equal(U.harnessLabel('pi', 'none'), 'pi');
     assert.equal(U.harnessLabel('pi', null), 'pi');
@@ -171,11 +171,11 @@ test('UI helpers: harness labels, the update_plan checklist, and the then_run su
     assert.equal(U.scaffoldBit('pi', 'sol-pi'), null); assert.equal(U.scaffoldBit('claude', 'solo'), 'solo');
     assert.match(U.configLine({ runner: 'pi', model: 'llama-local/q', scaffold: 'sol-pi' }, null), /pi \+ SoL-Pi/);
     assert.match(U.configLine({ runner: 'pi', model: 'llama-local/q', scaffold: 'none' }, null), />pi<\/b>/); assert.doesNotMatch(U.configLine({ runner: 'pi', model: 'llama-local/q', scaffold: 'none' }, null), />none</);
-    const T = await import('../ui/shared/todos.js');
+    const T = await import('../plugins/bench/ui/shared/todos.js');
     const td = T.parseTodos('update_plan', { steps: [{ id: '1', goal: 'Read', status: 'completed' }, { id: '2', goal: 'Fix', status: 'in_progress' }, { id: '3', goal: 'Test', status: 'pending' }] });
     assert.deepEqual(td.items.map((i) => [i.content, i.status]), [['Read', 'completed'], ['Fix', 'in_progress'], ['Test', 'pending']]);
     assert.equal(td.done, 1); assert.equal(td.total, 3); assert.equal(td.current.content, 'Fix');
-    const X = await import('../ui/benchmarks/transcript.js');
+    const X = await import('../plugins/bench/ui/benchmarks/transcript.js');
     assert.equal(X.toolSummary(JSON.stringify({ path: 'src/a.js', edits: [], then_run: { command: 'npm test' } })), 'src/a.js → then: npm test');
     assert.equal(X.toolSummary(JSON.stringify({ path: 'src/a.js' })), 'src/a.js');
 });

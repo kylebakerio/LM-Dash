@@ -23,7 +23,7 @@ let uiDir = null;
 async function ui(rel) {
     if (!uiDir) {
         uiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-unf-'));
-        fs.cpSync(path.join(__dirname, '..', 'ui'), path.join(uiDir, 'ui'), { recursive: true });
+        require('./uicopy')(path.join(uiDir, 'ui'), { recursive: true });
         fs.writeFileSync(path.join(uiDir, 'package.json'), JSON.stringify({ type: 'module' }));
         if (globalThis.window === undefined) globalThis.window = { addEventListener() {} };
     }
@@ -310,7 +310,7 @@ test('display: dark green for passes under special conditions (pass*, answered-t
     assert.deepStrictEqual(Ch.askTooltip({ capWall: 7195 }), ["   the run's wall clock: 2 h 00 min, at the time limit"]);
     assert.deepStrictEqual(Ch.askTooltip({}), []);
     // the grid: one dark green for every special pass, from specialPassNotes; the unfinished box from r.unfinished
-    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'charts.js'), 'utf-8');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'charts.js'), 'utf-8');
     assert.match(src, /const notes = specialPassNotes\(t\);\n\s*if \(notes\.length\) return \{ c: SPECIAL_PASS_FILL/);
     assert.match(src, /\.\.\.\(t\.status === 'pass\*' && !opts\.publicSite && Number\(t\.wall_s\) > 0 \? \{ capWall: /, 'no wall clock on the public site');
     assert.match(src, /const ans = specialPassNotes\(t\)\.length > 0;/, 'the light edge on every special pass, pass* included');
@@ -318,9 +318,9 @@ test('display: dark green for passes under special conditions (pass*, answered-t
     assert.doesNotMatch(src, /return t\.resent \? \{ c: OUTCOME\['pass\*'\]\.c/, 'the faded re-sent green is gone');
     assert.doesNotMatch(src, /rgba\(52,(201,138|211,153),0\.(45|55)\)/, 'the faded pass* green is gone');
     assert.match(src, /'pass\*': \{ c: SPECIAL_PASS_FILL, t: `pass\* — \$\{PASS_AT_CAP_NOTE\}` \}/);
-    const L = fs.readFileSync(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
+    const L = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'shared', 'leaderboard.js'), 'utf-8');
     assert.match(L, /'pass\*': '#166534'/, 'STATUS_COLOR pass*: dark green, not amber');
-    const idx = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf-8');
+    const idx = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf-8');
     assert.match(idx, /passed under special conditions<\/span>/);
     assert.doesNotMatch(idx, /pass at the time cap<\/span>|slate blue|faded green/);
     assert.match(idx, /publicSite: PUBLIC/);

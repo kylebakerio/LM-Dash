@@ -9,7 +9,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const loadLb = () => import('../ui/shared/leaderboard.js');
+const loadLb = () => import('../plugins/bench/ui/shared/leaderboard.js');
 const tk = (credit, attempts = 1) => ({ attempts, passes: credit * attempts, credit, excluded: false, solved: credit > 0, wall_s: 60, tokens_out: 1000 });
 const TASKS = Array.from({ length: 24 }, (_, i) => 't' + i);
 const rec = (skill, ids = TASKS) => Object.fromEntries(ids.map((t) => { const i = +t.slice(1); return [t, tk(i < skill ? 1 : (i * 7 + skill * 3) % 5 === 0 ? 1 : 0)]; }));

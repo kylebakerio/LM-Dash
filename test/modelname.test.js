@@ -63,7 +63,7 @@ test('modelFileKind: every .gguf on the rig classified', () => {
 
 test('one helper everywhere: the global, util.js re-exports and dash-cli are the same functions', async () => {
     assert.equal(globalThis.ModelName, MN, 'the classic script sets globalThis.ModelName under Node too');
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     assert.equal(U.modelName, MN.modelName);
     assert.equal(U.stripSplitIn, MN.stripSplitIn);
     const F = await import('../dash-cli/src/format.js');
@@ -77,7 +77,7 @@ test('one helper everywhere: the global, util.js re-exports and dash-cli are the
 });
 
 test('Bench config line shows a split model without its suffix (the Live view uses it too)', async () => {
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     const html = U.configLine({}, { model_path: SPLIT });
     assert.ok(html.includes('>Qwen3.8-Flash-Next-UD-Q2_K_XL.gguf<'), html);
     assert.ok(html.includes(`title="${SPLIT}"`), 'the full path stays in the tooltip');

@@ -12,7 +12,7 @@ import { Readable } from 'node:stream';
 import chalk from 'chalk';
 
 const require = createRequire(import.meta.url);
-export const M = require('../../ui/livechat/model.js');
+export const M = require('../../plugins/bench/ui/livechat/model.js') /* TRANSITIONAL-BENCH */;
 
 const RESULT_LINES = 8;
 const RESULT_LINE_CHARS = 160;

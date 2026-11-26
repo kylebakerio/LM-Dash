@@ -1,14 +1,12 @@
 // Small helpers shared by the Benchmarks (codebench) views. Plain ES module; its imports are the shared classic scripts below.
 // Model display names: the one helper (ui/shared/modelname.js, a classic script that sets
 // globalThis.ModelName), re-exported so the ES modules take it from here.
-import '../shared/modelname.js';
+import './coreglobals.js';   // the core's page helpers as globals: ModelName, Poll, CtxLabel (see that file)
 export const { modelName, stripSplitIn, modelFileKind } = globalThis.ModelName;
 // Every poll's rules (ui/shared/poll.js, 2026-10-22): nothing while the page is hidden, never two runs at once.
-import '../shared/poll.js';
 export const { every: pollEvery } = globalThis.Poll;
 // A context size in words and a merged row's agent-window note (ui/shared/ctxlabel.js, 2026-10-25): the one rule each,
 // shared with lib/models.js (the catalog's ctx_label) and the classic scripts.
-import '../shared/ctxlabel.js';
 export const { ctxLabel, commonWindow } = globalThis.CtxLabel;
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -445,7 +443,7 @@ export function createOpenChoices(cap = 5000) {
 // Kyle: "when doing prefill, there should be an animation showing prefill is happening, and stats on generation and on
 // prefill should be right there, inline." The numbers already exist for both engines in ONE shape: lib/lanetps.js
 // laneRates folds the lane's engine (llama-server GET /slots via lib/slots.js; Strata GET /metrics `live`) and its proxy
-// tap into one record per lane -- GET /api/lanes/live, polled by script.js into window.__lanesLive. This turns one such
+// tap into one record per lane -- GET /api/lanes/live, the page's LLDash.lanes(). This turns one such
 // record into what the box shows; live.js draws it. Nothing here knows which engine it was.
 //   l:       the lane record (phase, gen, prefill, prefillSrc, read, total, generated, reqAgeMs, firstTokenMs, last*)
 //   sinceMs: how long ago the browser got it (ages are added to it: no clock has to agree with the server's)

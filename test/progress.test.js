@@ -104,7 +104,7 @@ test('foldQualityRows: progressAll sums over scored runs, approximate if any run
 });
 
 test('mergeTasks: progressAll adds across configs', async () => {
-    const L = await import('../ui/shared/leaderboard.js');
+    const L = await import('../plugins/bench/ui/shared/leaderboard.js');
     const t = (count, of, regressions, approx) => ({ attempts: 1, passes: 0, credit: 0, progressAll: { count, of, regressions, runs: 1, approx } });
     const merged = L.mergeTasks([{ x: t(1, 4, 0, false) }, { x: t(2, 4, 1, true) }]);
     assert.deepEqual(merged.x.progressAll, { count: 3, of: 8, regressions: 1, runs: 2, approx: true });

@@ -145,7 +145,7 @@ test('getTranscript which=verify opens the verify transcript', (t) => {
 test('summarizeVerify (ui/benchmarks/experiments.js): rescued rate + Wilson, medians, cost per rescue', async (t) => {
     const { root } = fixture(t);
     C.configure({ root });
-    const X = await import('../ui/benchmarks/experiments.js');
+    const X = await import('../plugins/bench/ui/benchmarks/experiments.js');
     const s = X.summarizeVerify(C.listVerifyRuns(root));
     assert.equal(s.models.length, 1);
     const m = s.models[0];

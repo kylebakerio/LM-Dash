@@ -62,7 +62,7 @@ test('public catalog: the diagnostic flag passes the task-metadata whitelist', (
 });
 
 test('model page: a Diagnostic tasks card lists the results apart; task page: a config\'s diagnostic result for the task', async () => {
-    const { diagnosticsCard } = await import('../ui/models/detail.js');
+    const { diagnosticsCard } = await import('../plugins/bench/ui/models/detail.js');
     assert.equal(diagnosticsCard({ diagnostics: {} }), '');
     const html = diagnosticsCard({ diagnostics: { 'demo-recall-probe': { diagnostic: true, status: 'fail', attempts: 1, passes: 0, wall_s: 1200, ran_at: Date.UTC(2026, 9, 16) } } }, { openTask: () => {} });
     assert.match(html, /Diagnostic tasks/);
@@ -70,7 +70,7 @@ test('model page: a Diagnostic tasks card lists the results apart; task page: a 
     assert.match(html, /data-open-task="demo-recall-probe"/);
     assert.match(html, />0\/1</);
     assert.match(html, /2026-10-16/);
-    const { diagnosticOf } = await import('../ui/models/task.js');
+    const { diagnosticOf } = await import('../plugins/bench/ui/models/task.js');
     const g = { members: [
         { c: { diagnostics: { 'demo-recall-probe': { status: 'fail', attempts: 1, passes: 0, wall_s: 1000, ran_at: 1 } } } },
         { c: { diagnostics: { 'demo-recall-probe': { status: 'pass', attempts: 1, passes: 1, wall_s: 500, ran_at: 2 } } } },
@@ -82,7 +82,7 @@ test('model page: a Diagnostic tasks card lists the results apart; task page: a 
 });
 
 test('planner: a diagnostic task is never a candidate, even in a catalog that still lists it', async () => {
-    const { derive } = await import('../ui/autoqueue/derive.js');
+    const { derive } = await import('../plugins/bench/ui/autoqueue/derive.js');
     const tk = (solved) => ({ status: solved ? 'pass' : 'fail', solved, excluded: false, credit: solved ? 1 : 0, attempts: 1, passes: solved ? 1 : 0, wall_s: 300, ran_at: 1 });
     const cfg = (runnerModel, tasks) => ({ key: runnerModel, runnerModel, n_ctx: 131072, timeout_s: 7200, dirs: [runnerModel],
         facets: { weights: 'w', harness: { runnerModel }, context: { n_ctx: 131072 } }, agg: { attempted: Object.keys(tasks).length, scored: Object.keys(tasks).length }, tasks });

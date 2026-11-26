@@ -10,7 +10,7 @@ const path = require('path');
 const C = require('../plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */;
 const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 const P = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
-const loadLb = () => import('../ui/shared/leaderboard.js');
+const loadLb = () => import('../plugins/bench/ui/shared/leaderboard.js');
 
 const result = (task, status, extra, wall = 600) => ({
     task, runner: 'opencode', model: 'llama-local/x', status,

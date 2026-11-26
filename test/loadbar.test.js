@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { parseHTML } = require('linkedom');
-const load = () => import('../ui/shared/loadbar.js');
+const load = () => import('../plugins/bench/ui/shared/loadbar.js');
 
 test('the fraction counts finished steps whole, the running one only by what it measured, the rest nothing', async () => {
     const L = await load();
@@ -42,5 +42,5 @@ test('both sites use it: the public server serves the file, its static build lis
     assert.match(server, /'ui\/shared\/loadbar\.js'/);
     assert.ok(require('../public/staticsite').ASSET_FILES.some(([k]) => k === 'ui/shared/loadbar.js'));
     assert.match(fs.readFileSync(path.join(dash, 'public', 'assets', 'site.js'), 'utf8'), /from '\.\.\/ui\/shared\/loadbar\.js'/);
-    assert.match(fs.readFileSync(path.join(dash, 'ui', 'models', 'index.js'), 'utf8'), /from '\.\.\/shared\/loadbar\.js'/);
+    assert.match(fs.readFileSync(path.join(dash, 'plugins', 'bench', 'ui', 'models', 'index.js'), 'utf8'), /from '\.\.\/shared\/loadbar\.js'/);
 });

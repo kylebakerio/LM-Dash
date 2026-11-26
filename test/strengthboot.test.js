@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const loadLb = () => import('../ui/shared/leaderboard.js');
+const loadLb = () => import('../plugins/bench/ui/shared/leaderboard.js');
 const SB = require('../plugins/bench/lib/strengthboot') /* TRANSITIONAL-BENCH */;
 
 // ---- a small catalog: 8 models (one with two configs), 16 base tasks, some at L3, some with a +bonus test, a
@@ -243,7 +243,7 @@ test('itemP / pSolve: the one P(solve), the same number every reader computed be
     }
     assert.equal(L.pSolve(A, 0, 'no-such-task'), null);
     assert.equal(L.ITEM_MODEL, '2PL');
-    const P = await import('../ui/shared/planner.js');
+    const P = await import('../plugins/bench/ui/shared/planner.js');
     assert.equal(P.passProb({ theta: 0.4 }, { id: 't', b: -0.2, a: 1.3 }), 1 / (1 + Math.exp(-(1.3 * (0.4 - -0.2)))));
 });
 

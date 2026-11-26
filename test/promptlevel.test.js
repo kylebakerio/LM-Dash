@@ -16,7 +16,7 @@ const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
 const P = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
 
-const lb = () => import('../ui/shared/leaderboard.js');
+const lb = () => import('../plugins/bench/ui/shared/leaderboard.js');
 const Q4 = '/m/Qwen3.8-27B-UD-Q4_K_XL.gguf';
 const LAUNCH = `/b/llama-server -m ${Q4} -c 131072 -ngl 999 -fa on -np 1 --jinja --spec-type draft-mtp,ngram-mod --cache-type-k q8_0 --cache-type-v q8_0 -dev ROCm0`;
 const cfg = (o = {}) => ({ runner: 'opencode', model: 'llama-local/qwen38-27b-q4-128k', prompt_level: 'L2', harness_mode: 'agentic', timeout_s: 7200, ...o });
@@ -222,7 +222,7 @@ test('per-case results (lib/codebench listTaskCases): T is its L2 results only, 
 });
 
 test('planner (derive.js levelTasks): an L3 config reads its row\'s T@L3 problems as task T; an L2 one never sees them', async () => {
-    const { levelTasks } = await import('../ui/autoqueue/derive.js');
+    const { levelTasks } = await import('../plugins/bench/ui/autoqueue/derive.js');
     const r = (passes) => ({ attempts: 1, passes });
     const tasks = { a: r(1), 'a@L3': r(0), 'b+bonus': r(1), 'b@L3+bonus': r(0), 'multi-x-L3': r(1) };
     assert.deepEqual(Object.keys(levelTasks(tasks, 'L2').tasks).sort(), ['a', 'b+bonus', 'multi-x-L3']);
@@ -238,7 +238,7 @@ test('task page: T@L3 renders under T\'s name with its level and a link to T; T 
     globalThis.document = document; globalThis.window = window;
     globalThis.fetch = async () => ({ ok: false, status: 404, json: async () => ({ error: 'no server here' }), text: async () => '' });
     t.after(() => { Object.assign(globalThis, had); });
-    const { renderTask } = await import('../ui/models/task.js');
+    const { renderTask } = await import('../plugins/bench/ui/models/task.js');
     const tk = (credit) => ({ status: credit ? 'pass' : 'fail', solved: !!credit, excluded: false, credit, attempts: 1, passes: credit, wall_s: 100 });
     const catalog = { taskTotal: 5, allTaskIds: ['fix-a', 'fix-a2'], taskMeta: {
         'fix-a': { repo: 'r', tier: 't1', sample_group: 'grp', category: [] }, 'fix-a2': { repo: 'r', tier: 't2', sample_group: 'grp', category: [] },

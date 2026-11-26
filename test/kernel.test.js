@@ -54,7 +54,7 @@ test('runDescriptor: the kernel is a facet in no identity (quality, full)', () =
 });
 
 test('leaderboard: a kernel facet chip, off by default on both bars; on, it separates two kernels', async () => {
-    const L = await import('../ui/shared/leaderboard.js');
+    const L = await import('../plugins/bench/ui/shared/leaderboard.js');
     const f = L.FACETS.find((x) => x.id === 'kernel');
     assert.ok(f && f.label && f.private, 'kernel facet, private');
     assert.equal(L.FACET_DEFAULTS.quality.includes('kernel'), false);
@@ -69,7 +69,7 @@ test('leaderboard: a kernel facet chip, off by default on both bars; on, it sepa
 });
 
 test('configLine shows the kernel with its source; the server kernel only when it differs', async () => {
-    const U = await import('../ui/benchmarks/util.js');
+    const U = await import('../plugins/bench/ui/benchmarks/util.js');
     const same = U.configLine({ ...cfg, kernel: { kernel: D711, server_kernel: D711, source: 'boot-history' } }, server());
     assert.match(same, />kernel 7\.1\.1-76070101</);
     assert.match(same, /title="[^"]*boot-history[^"]*"/);

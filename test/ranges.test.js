@@ -9,7 +9,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const loadLb = () => import('../ui/shared/leaderboard.js');
+const loadLb = () => import('../plugins/bench/ui/shared/leaderboard.js');
 const sig = (z) => 1 / (1 + Math.exp(-z));
 const tk = (credit, attempts = 1) => ({ attempts, passes: credit * attempts, credit, excluded: false, solved: credit > 0, wall_s: 60, tokens_out: 1000 });
 const grp = (key, w, tasks, extra = {}) => ({ key, m: { key: w, weightsKey: w }, c: { n_ctx: 131072, facets: { harness: { runner: 'opencode' }, ...extra } }, tasks });

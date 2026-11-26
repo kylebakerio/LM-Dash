@@ -15,7 +15,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const UI = path.join(__dirname, '..', 'ui');
+const UI = path.join(__dirname, '..', 'plugins', 'bench', 'ui');
 
 // The ui tree as ES modules (a copy with package.json type:module, as test/models.test.js loads the picker), so
 // leaderboard.js, board.js and rank.js share ONE leaderboard.js instance -- the fit cache is per module instance.
@@ -24,7 +24,7 @@ async function load(t) {
     if (loaded) return loaded;
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-strength-'));
     process.on('exit', () => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* gone */ } });
-    fs.cpSync(UI, path.join(tmp, 'ui'), { recursive: true, filter: (src) => !/\.bak/.test(src) });
+    require('./uicopy')(path.join(tmp, 'ui'), { recursive: true, filter: (src) => !/\.bak/.test(src) });
     fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ type: 'module' }));
     globalThis.document = globalThis.document || { addEventListener() {}, getElementById: () => null, querySelector: () => null, querySelectorAll: () => [] };
     globalThis.window = globalThis.window || { addEventListener() {} };
