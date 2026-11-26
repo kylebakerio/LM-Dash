@@ -29,7 +29,8 @@ A plugin is a folder holding `plugin.json` and the module it names:
 - `coreApi`: the plugin API version it was written for. A plugin for another version is skipped.
 
 The module exports `register(ctx)`. Everything the plugin does goes through `ctx`. It never `require`s the core's
-files, and the core never `require`s the plugin's. If `register` throws, nothing it registered is kept.
+files by path, since it may live in any folder, and the core never `require`s the plugin's. If `register` throws,
+nothing it registered is kept.
 
 | `ctx` call | What it adds |
 |---|---|
@@ -40,21 +41,28 @@ files, and the core never `require`s the plugin's. If `register` throws, nothing
 | `ctx.cli({name, module})` | A dash-cli view or command, from a module in the plugin folder. |
 | `ctx.tables(sql)` | Tables and indexes in the shared database. Only `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS` are accepted: a plugin never alters or drops a table, or touches existing rows. |
 | `ctx.configKeys([...])` | The `dashboard.config.json` keys it reads. |
+| `ctx.onShutdown(fn)` | What to stop when the dashboard shuts down (a child process it started, say). |
+| `ctx.lib(name)` | A core module: `db`, `paths`, `topology`, `devices`, `strata`, `maya`, `recipes`, `gguf`, `slots`, `tps`, `stratalog`, `weightsid`, `modelscan`, `launchguard`, `deviceprobe`, `telemetry`, `modelname`, `ctxlabel`. Any other name throws. |
 
-The core also passes the services a plugin may use on `ctx`: the config, the database, the data folder, telemetry
-readings and the launch state. The core decides this list, and it grows with the plugin API version.
+The core also passes the services a plugin may use on `ctx`: `config()`, `db()`, `logsDir` and `port`, with more
+(telemetry readings, the launch state) as the plugin API grows. The core decides this list.
 
 ## Hooks
 
-These are the points where the core asks plugins. Each has a rule for combining several plugins' answers. With no
-plugin answering, the core behaves as a dashboard without that feature.
+These are the points where the core asks plugins. A hook answers **synchronously**, from what the plugin already
+holds: the core asks on hot paths (every telemetry tick, before every device probe and launch), so slow work (reading
+a database, polling a port) belongs in a timer that keeps the answer ready. An answer that is a promise is ignored,
+with one warning. Each hook has a rule for combining several plugins' answers. With no plugin answering, the core
+behaves as a dashboard without that feature.
 
-| Hook | Asked | Answer | Combined |
+| Hook | Asked, with | Answer | Combined |
 |---|---|---|---|
-| `monitor.lanes` | each telemetry tick | work running outside the dashboard (e.g. queue lanes) for the Monitor | concatenated |
-| `slots.liveState` | the `/slots` poll of a server the dashboard did not launch | what the plugin knows about that server's run, or `null` | the first answer |
-| `launch.busyCards` | before a launch, with the cards it needs | `[{card, reason}]` for cards another workload holds; any answer refuses the launch | concatenated |
-| `deviceProbe.locked` | before a `--list-devices` probe | `true` while the plugin holds the cards | any `true` |
-| `requests.fingerprint` | when a request row is written | `{machine, build}`, or `null` | the first answer |
+| `monitor.lanes` | each telemetry tick, with its readings | work running outside the dashboard (queue lanes), as lane records for the Monitor and the sidebar | concatenated |
+| `slots.finished` | a request finished on a server the dashboard did not launch, with `{finished, tapConnected}` | nothing | told to every plugin |
+| `launch.busyCards` | before a launch, with this machine's topology | `[{cardKey, ...}]`: cards another workload holds. A launch that needs one is refused unless forced | concatenated |
+| `deviceProbe.busy` | before a `--list-devices` probe | why the probe should wait, or `null`. An explicit refresh probes anyway | the first reason |
+| `deviceProbe.hardBusy` | before any probe, an explicit refresh included | why no probe may run at all, or `null` | the first reason |
+| `requests.identity` | when a request row is written, with the server binary | `{machine, build}` fingerprints for the row, or `null` | the first answer |
+| `config.loaded` | after `dashboard.config.json` is read, with the config | nothing | told to every plugin |
 
 `GET /api/plugins` lists the loaded plugins, their tabs, CLI views and the hooks each one answers.

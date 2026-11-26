@@ -3,11 +3,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
-const { CORE_API, HOOKS, pluginDirs, loadPlugins } = require('../lib/plugins');
+const { CORE_API, HOOKS, CORE_LIBS, coreLib, pluginDirs, loadPlugins } = require('../lib/plugins');
 
 const FIX = path.join(__dirname, 'fixtures', 'plugins');
 const quiet = { log() {}, warn() {} };
-const load = (...names) => loadPlugins({ dirs: names.map((n) => path.join(FIX, n)), log: quiet });
+const load = (...names) => loadPlugins({ dirs: names.map((n) => path.join(FIX, n)), log: quiet, services: { config: () => ({ helloBusy: true }) } });
 
 function fakeRes() {
     const r = { statusCode: 0, body: '' };
@@ -32,6 +32,7 @@ test('a plugin loads and registers routes, hooks, tabs, tables, timers and confi
     assert.equal(d.coreApi, CORE_API);
     assert.deepEqual(d.tabs, [{ plugin: 'hello', id: 'hello', label: 'Hello', script: '/plugins/hello/tab.js', style: null }]);
     assert.deepEqual(d.hooks['launch.busyCards'], ['hello']);
+    assert.deepEqual(d.hooks['deviceProbe.hardBusy'], ['hello']);
     assert.deepEqual(Object.keys(d.hooks).sort(), Object.keys(HOOKS).sort());
 });
 
@@ -47,22 +48,47 @@ test('a plugin for another API version, or one that breaks a rule while register
     assert.match(warns.join('\n'), /CREATE TABLE\/INDEX IF NOT EXISTS/);
 });
 
-test('hooks combine: concat for busy cards, any for the probe lock, null when nobody answers', async () => {
+test('hooks answer synchronously and combine: concat, first non-null, notify', () => {
     const reg = load('hello');
-    assert.deepEqual(await reg.call('launch.busyCards', ['GPU0', 'GPU1']), [{ card: 'GPU1', reason: 'hello holds it' }]);
-    assert.deepEqual(await reg.call('launch.busyCards', ['GPU0']), []);
-    assert.equal(await reg.call('deviceProbe.locked'), false);
-    assert.equal(await reg.call('slots.liveState', {}), null);
+    assert.deepEqual(reg.call('launch.busyCards', { cards: ['GPU0', 'GPU1'] }), [{ cardKey: 'GPU1', reason: 'hello holds it' }]);
+    assert.deepEqual(reg.call('launch.busyCards', { cards: ['GPU0'] }), []);
+    assert.equal(reg.call('deviceProbe.busy'), null);
+    assert.equal(reg.call('deviceProbe.hardBusy'), 'hello is probing');
+    assert.equal(reg.call('monitor.lanes', {}).length, 0);
+    const seen = require(path.join(FIX, 'hello', 'index.js')).seen;
+    seen.length = 0;
+    assert.equal(reg.call('config.loaded', { a: 1 }), undefined);
+    assert.deepEqual(seen, [{ a: 1 }]);
     assert.equal(reg.has('monitor.lanes'), false);
-    await assert.rejects(() => reg.call('no.such.hook'));
+    assert.throws(() => reg.call('no.such.hook'), /no hook named/);
 });
 
-test('a failing hook is logged and the other answers stand', async () => {
+test('a failing hook, or one that answers with a promise, is logged and the other answers stand', () => {
     const warns = [];
-    const reg = loadPlugins({ dirs: [path.join(FIX, 'hello')], log: { log() {}, warn: (m) => warns.push(m) } });
+    const reg = loadPlugins({ dirs: [path.join(FIX, 'hello')], log: { log() {}, warn: (m) => warns.push(m) }, services: { config: () => ({}) } });
     reg.hooks['launch.busyCards'].push({ plugin: 'broken', fn: () => { throw new Error('boom'); } });
-    assert.deepEqual(await reg.call('launch.busyCards', ['GPU1']), [{ card: 'GPU1', reason: 'hello holds it' }]);
+    reg.hooks['launch.busyCards'].push({ plugin: 'slow', fn: async () => [{ cardKey: 'GPU1', reason: 'late' }] });
+    assert.deepEqual(reg.call('launch.busyCards', { cards: ['GPU1'] }), [{ cardKey: 'GPU1', reason: 'hello holds it' }]);
+    reg.call('launch.busyCards', { cards: ['GPU1'] });
     assert.match(warns[0], /\[broken\] hook launch.busyCards failed: boom/);
+    assert.equal(warns.filter((w) => /\[slow\].*synchronously/.test(w)).length, 1, 'told once');
+});
+
+test('ctx.lib gives the listed core modules, and nothing else', () => {
+    assert.equal(require(path.join(FIX, 'hello', 'index.js')).topologyHasBuild, true);
+    assert.equal(coreLib('topology'), require('../lib/topology'));
+    assert.equal(coreLib('modelname'), require('../ui/shared/modelname.js'));
+    assert.throws(() => coreLib('../server4'), /no core module/);
+    assert.throws(() => coreLib('codebench'), /no core module/);
+    for (const f of Object.values(CORE_LIBS)) assert.ok(require('fs').existsSync(path.join(__dirname, '..', f)), f);
+});
+
+test('shutdown runs each plugin\'s onShutdown', () => {
+    const reg = load('hello');
+    const seen = require(path.join(FIX, 'hello', 'index.js')).seen;
+    seen.length = 0;
+    reg.runShutdown();
+    assert.deepEqual(seen, ['shutdown']);
 });
 
 test('routes: exact path with method, then prefix; anything else falls through to the core', async () => {
