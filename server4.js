@@ -223,35 +223,8 @@ const webFetch = require('./lib/webfetch');
 const sweepModel = require('./plugins/bench/lib/sweep') /* TRANSITIONAL-BENCH */;
 const codebenchModel = require('./plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */; // quality benchmarks: spawns ~/code/codebench, reads its results (plugin seam)
 const modelsModel = require('./plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;      // Models tab: one record per model, assembled from the CSV, llama-bench, the sweep, codebench and BEST-CONFIGS (read-only)
-// GET /api/models/catalog answers from this prebuilt buffer (lib/catalogcache.js, 2026-10-06): the bytes, their
-// brotli/gzip forms and an ETag, rebuilt only when lib/models.js catalogSignature() says an input changed.
-// `fresh`: a build this buffer will keep must not be older than the request table (the index's own 20 s memo could be).
-// Since 2026-10-21 the build runs on a worker thread (lib/catalogworker.js: the same listModels + disk sizes) and never
-// inside a request once there is an answer; `build` below is the same build on this thread, used only if the worker fails.
-// modelRoots() is a function declaration further down (hoisted), read per build.
-const catalogWorker = require('./plugins/bench/lib/catalogworker') /* TRANSITIONAL-BENCH */.createCatalogWorker({ roots: () => modelRoots() });
-const modelsCatalog = require('./plugins/bench/lib/catalogcache') /* TRANSITIONAL-BENCH */.createCatalogCache({
-    signature: () => modelsModel.catalogSignature(),
-    buildPacked: () => catalogWorker.build(),
-    onError: (err) => console.warn('/api/models/catalog: worker build failed, building on the server thread:', err.message),
-    build: async () => {
-        let out = modelsModel.listModels({ fresh: true });
-        // diskBytes for local models whose runs never recorded a model_path (lib/modelscan.js)
-        try { out = modelScan.fillDiskBytes(out, await modelScan.scanModelDirs(modelRoots()), (p) => modelsModel.canonicalModel(p).key); }
-        catch (err) { console.warn('/api/models/catalog: disk sizes from the model scan failed:', err.message); }
-        return strengthBootModel.attach(out);   // the cached strength bootstrap, as the worker's build carries it
-    },
-});
+// The Models catalog's prebuilt answer and the strength bootstrap it carries: plugins/bench/lib/state.js (2026-11-26).
 const { etagMatches } = require('./plugins/bench/lib/catalogcache') /* TRANSITIONAL-BENCH */;
-// STRENGTH RANGES FROM A CLUSTER BOOTSTRAP (2026-10-25, Kyle: "Yes run the bootstrap"; lib/strengthboot.js): 200 refits of
-// the whole fit over resampled task groups, in a child process at nice 19 on its own timer (never per result), reading
-// the catalog this server already holds (peek: never a build). A new answer is cached in logs/strength-bootstrap.json
-// and the catalog is rebuilt so it carries it (`strengthBootstrap`; the pages apply it in ui/shared/leaderboard.js fitFor).
-const strengthBootModel = require('./plugins/bench/lib/strengthboot') /* TRANSITIONAL-BENCH */;
-const strengthBoot = strengthBootModel.createStrengthBoot({
-    catalog: () => { const e = modelsCatalog.peek(); return e ? { body: e.body, inputs: e.sig && e.sig.inputs } : null; },
-    onDone: () => { modelsCatalog.rebuild().catch((err) => console.warn('catalog rebuild after the strength bootstrap failed:', err.message)); },
-});
 // The page's own JS/CSS under /v/<hash>/..., immutable and never stale (lib/assets.js, 2026-10-06).
 const appAssets = require('./lib/assets').createAssets(__dirname);
 const ASSET_IMMUTABLE = require('./lib/assets').IMMUTABLE;
@@ -274,17 +247,10 @@ let plugins = pluginsModel.createRegistry();     // empty until initServer has r
 const gateModel = require('./lib/gate');          // the tunnel gate's login: a wrong password's answer (remoteAccess.failRedirect), the page's script
 const tpsModel = require('./lib/tps');            // Bench -> Live: per-task prefill/gen t/s averages (token-weighted)
 const autoqueueModel = require('./plugins/bench/lib/autoqueue') /* TRANSITIONAL-BENCH */; // Bench -> codebench -> Auto queue: planner settings, dry-run / real enqueue of generated queue scripts
-const queueModel = require('./plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */.createQueue({ topology: () => currentTopology() }); autoqueueModel.setQueue(queueModel); // Bench -> codebench -> Queue: benchmark queue rows in bench.sqlite (run by codebench/tools/queue_runner.py); Auto queue enqueues into it
-// Auto queue continuous refill (lib/autoqueue.js refill, 2026-10-15): OFF unless logs/autoqueue.json says refill.enabled with
-// lanes listed; the timer only looks at the settings once a minute. The planner runs on the Models catalog's prebuilt answer.
-// The same timer runs the lane FLOOR (2026-10-21) when floor.enabled: every lane under floor.hours of work gets some.
-let aqCatalogMemo = { etag: null, obj: null };
-async function aqCatalog() {
-    const { entry } = await modelsCatalog.get();
-    if (aqCatalogMemo.etag !== entry.etag) aqCatalogMemo = { etag: entry.etag, obj: JSON.parse(entry.body.toString('utf-8')) };
-    return aqCatalogMemo.obj;
-}
-const aqRefillTimer = autoqueueModel.startRefillTimer({ catalog: aqCatalog });
+// The queue, the Models catalog and the Auto queue's refill timer are the bench plugin's (plugins/bench/lib/state.js);
+// the code here that still reads them shares its objects until it moves too.
+const benchState = require('./plugins/bench/lib/state') /* TRANSITIONAL-BENCH */;
+benchState.configure({ topology: () => currentTopology(), modelRoots: () => modelRoots() });
 const strataModel = require('./lib/strata'); // Strata engine (Qwen3.8-Flash-Next IQ3_XXS / coder IQ1_M): base configs + GUI-override merge, launched via queue-serve.sh
 const mayaModel = require('./lib/maya');     // 2026-11-21: Project Maya configs (dashboard.config.json mayaInstalls), launched on the Strata engine path
 codebenchModel.broadcast = (payload) => { const data = JSON.stringify({ state: serverState, model: currentModel, isRpc, log: '', error: '', loadStartTime, startedAt: serverStartedAt, finalLoadTime, launchCommand: currentLaunchCommand, launchConfig: currentLaunchConfig, codebench: JSON.parse(payload) }); for (const c of clients) { try { c.write(`event: codebench\ndata: ${data}\n\n`); } catch { /* reaped by the heartbeat */ } } }; // named SSE event (browser onmessage never sees it; lib/sweep.js skips non-`data:` frames) wrapped in the normal state envelope so dash-cli, which reads every data: line as state, is not blanked by it
@@ -1265,7 +1231,7 @@ const PUBLIC_DEPLOYED = path.join(__dirname, 'public', '.static-deployed.json');
 // catalog's own timers keep it current); parsed again only when its ETag moves.
 let publicNames = { etag: null, map: {} };
 function publicBatteryNames() {
-    const e = modelsCatalog.peek();
+    const e = benchState.catalog().peek();
     if (e && e.etag !== publicNames.etag) {
         try { publicNames = { etag: e.etag, map: publicLive.batteryModels(JSON.parse(e.body.toString('utf-8'))) }; } catch { /* keep the last map */ }
     }
@@ -1318,7 +1284,7 @@ setInterval(() => {
             const { progress, statuses } = publicBatteryProgress(r);
             running.push({ dir: r.dir, runner: b.runner || null, state: r.state, lane: laneOfBattery(r.dir), ...progress });
             let item = null;
-            try { item = queueModel.runningFor(r.dir); } catch { item = null; }   // a battery no queue item started: counts only
+            try { item = benchState.queue().runningFor(r.dir); } catch { item = null; }   // a battery no queue item started: counts only
             items[r.dir] = publicData.liveItem(item, publicData.liveTally(statuses, progress.tasks, { solved: codebenchModel.SOLVED, excluded: codebenchModel.EXCLUDED }));
         }
         const raw = { at: Date.now(), lanes, running, items };
@@ -3602,7 +3568,7 @@ const server = http.createServer(async (req, res) => {
         // as a 500 with a message, never as an exception inside the request handler.
         else if (req.url === '/api/models/catalog' && req.method === 'GET') {
             try {
-                const { entry, refresh } = await modelsCatalog.get();
+                const { entry, refresh } = await benchState.catalog().get();
                 // no-store, as before: the page keeps the ETag itself (ui/benchmarks/util.js catalogStore) and sends
                 // If-None-Match, so "do I already have this" never depends on a browser or proxy cache.
                 // X-Body-Length: the DECODED size, for the Results page's loading bar (ui/benchmarks/util.js createCatalogStore:
@@ -4546,7 +4512,7 @@ const server = http.createServer(async (req, res) => {
                     const l = codebenchModel.live({ battery: cbQ.get('battery') || undefined });   // ?battery=<dir>: live view's lane switcher
                     try { l.tps = codebenchTps(l); } catch (err) { console.error('[tps]', err.message); l.tps = null; }   // per-task t/s; SSE snapshots do not carry it
                     // the queue item running this battery: its question, Kyle's note and its own notes, for the top of the Live view
-                    try { l.queue_item = l.running && l.battery && l.battery.name ? queueModel.runningFor(l.battery.name) : null; } catch (err) { console.error('[queue item]', err.message); l.queue_item = null; }
+                    try { l.queue_item = l.running && l.battery && l.battery.name ? benchState.queue().runningFor(l.battery.name) : null; } catch (err) { console.error('[queue item]', err.message); l.queue_item = null; }
                     return cbJson(200, l);
                 }
                 // Live view: each task's /100 difficulty, strength points and this battery's config's predicted P(solve), from the
@@ -4555,14 +4521,14 @@ const server = http.createServer(async (req, res) => {
                     try {
                         const battery = String(cbQ.get('battery') || '');
                         const tasks = String(cbQ.get('tasks') || '').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 500);
-                        const [catalog, L] = await Promise.all([aqCatalog(), autoqueueModel.leaderboardModule()]);
+                        const [catalog, L] = await Promise.all([benchState.aqCatalog(), autoqueueModel.leaderboardModule()]);
                         let item = null;
                         try {
-                            const r = battery ? queueModel.open().prepare("SELECT id FROM queue_items WHERE label=? OR result_dir LIKE ? ORDER BY id DESC LIMIT 1").get(battery, '%/' + battery) : null;
-                            if (r) item = queueModel.get(r.id);
+                            const r = battery ? benchState.queue().open().prepare("SELECT id FROM queue_items WHERE label=? OR result_dir LIKE ? ORDER BY id DESC LIMIT 1").get(battery, '%/' + battery) : null;
+                            if (r) item = benchState.queue().get(r.id);
                         } catch { item = null; }
                         return cbJson(200, require('./plugins/bench/lib/liveodds') /* TRANSITIONAL-BENCH */.liveOdds({ battery, tasks, level: cbQ.get('level') || '' },
-                            { catalog, etag: aqCatalogMemo.etag, L, queue: queueModel, item }));
+                            { catalog, etag: benchState.aqCatalogEtag(), L, queue: benchState.queue(), item }));
                     } catch (err) { console.error('[odds]', err.message); return cbJson(500, { error: err.message }); }
                 }
                 if (cbPath === '/api/codebench/start' && req.method === 'POST') {
@@ -4605,56 +4571,7 @@ const server = http.createServer(async (req, res) => {
                 return cbJson(404, { error: 'unknown codebench route' });
             } catch (err) { return cbJson(400, { error: err.message }); }
         }
-        // --- QUEUE (lib/queue.js handleApi): the benchmark queue's rows -- list, edit, reorder, stop controls, lane pause ---
-        else if (req.url === '/api/queue' || req.url.startsWith('/api/queue/') || req.url.startsWith('/api/queue?')) {
-            const qu = new URL(req.url, 'http://x');
-            let qBody = null;
-            if (req.method === 'POST') { try { const raw = await parseBody(req); qBody = raw && String(raw).trim() ? JSON.parse(raw) : {}; } catch { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'Invalid JSON' })); } }
-            const out = require('./plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */.handleApi(queueModel, { method: req.method, path: qu.pathname, query: qu.searchParams, body: qBody }, { loadSettings: autoqueueModel.loadSettings });
-            // Each lane's cards on THIS machine (2026-10-12; lib/queue.js laneCardInfo): `card` { label, here, remote }
-            // and `parked` (a paused lane with no runner, or one whose cards are not in this machine). Display only.
-            if (out.code === 200 && out.body && Array.isArray(out.body.lanes)) {
-                try { out.body.lanes = require('./plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */.laneCardInfo(out.body.lanes, currentTopology()); out.body.machine = currentTopology().signature; } catch { /* the list as it was */ }
-            }
-            res.writeHead(out.code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(out.body));
-        }
-        // --- AUTO QUEUE (lib/autoqueue.js): settings file, live-queue state, enqueue (dry run unless confirmed) ---
-        else if (req.url.startsWith('/api/autoqueue/')) {
-            const aqPath = req.url.split('?')[0];
-            const aqJson = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify(obj)); };
-            try {
-                if (aqPath === '/api/autoqueue/settings' && req.method === 'GET') {
-                    const st = autoqueueModel.loadSettings();
-                    return aqJson(200, { settings: st, availability: autoqueueModel.availability(st), defaults: autoqueueModel.DEFAULT_SETTINGS, file: autoqueueModel.SETTINGS_FILE });
-                }
-                if (aqPath === '/api/autoqueue/settings' && (req.method === 'PUT' || req.method === 'POST')) {
-                    let body; try { body = JSON.parse(await parseBody(req)); } catch { return aqJson(400, { error: 'Invalid JSON' }); }
-                    const st = autoqueueModel.saveSettings(body);
-                    return aqJson(200, { ok: true, settings: st, availability: autoqueueModel.availability(st) });
-                }
-                if (aqPath === '/api/autoqueue/state' && req.method === 'GET') {
-                    const st = autoqueueModel.loadSettings();
-                    // promptTasks: the tasks an L3 (L1) focus config can run (those with a prompt at that level)
-                    return aqJson(200, { chain: autoqueueModel.detectChain(st.queue && st.queue.dir), pending: autoqueueModel.pendingRuns(st),
-                        batches: autoqueueModel.listBatches(), backlog: autoqueueModel.parseExperiments(), promptTasks: autoqueueModel.promptTasksFor(st),
-                        queueLanes: autoqueueModel.QUEUE_LANES, refillLast: aqRefillTimer.last(), floorLast: aqRefillTimer.lastFloor() });
-                }
-                // refill DRY RUN: what the continuous refill would insert on each lane right now (nothing is written)
-                if (aqPath === '/api/autoqueue/refill' && req.method === 'GET') {
-                    return aqJson(200, await autoqueueModel.refill({ dryRun: true }, { catalog: aqCatalog }));
-                }
-                // lane floor DRY RUN (2026-10-21): per lane, its queued hours and what the floor would release / insert now
-                if (aqPath === '/api/autoqueue/floor' && req.method === 'GET') {
-                    return aqJson(200, await autoqueueModel.floor({ dryRun: true }, { catalog: aqCatalog }));
-                }
-                if (aqPath === '/api/autoqueue/enqueue' && req.method === 'POST') {
-                    let body; try { body = JSON.parse(await parseBody(req)); } catch { return aqJson(400, { error: 'Invalid JSON' }); }
-                    // dry run unless the caller says otherwise AND confirms: the real path writes queueN.sh and starts it
-                    return aqJson(200, autoqueueModel.enqueue({ batch: body.batch, dryRun: body.dryRun !== false, confirm: body.confirm === true }));
-                }
-                return aqJson(404, { error: 'unknown autoqueue route' });
-            } catch (err) { return aqJson(400, { error: err.message }); }
-        }
+        // The queue (/api/queue*) and the Auto queue (/api/autoqueue/*) are the bench plugin's (plugins/bench/routes/queue.js).
         // ui/<module>/<file>.js|css -- ES modules under ui/ (the static handler above only serves root-level and vendor/ files)
         else if (req.method === 'GET' && /^\/ui\/[\w-]+\/[\w.-]+\.(js|css)$/.test(req.url.split('?')[0])) {
             const uiPath = req.url.split('?')[0]; const uiFile = path.join(__dirname, uiPath);
@@ -5163,6 +5080,7 @@ async function initServer() {
         services: {
             config: () => dashboardFile, db: () => benchDb.open(), logsDir: LOGS_DIR, port: PORT,
             parseBody: (req, max) => parseBody(req, max),
+            topology: (binary) => currentTopology(binary || null), modelRoots: () => modelRoots(),
             // what the dashboard is running: its own server's state, a launch starting, a llama-bench run
             launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending, llamaBench: !!benchRunning }),
         },
@@ -5288,14 +5206,8 @@ process.on('unhandledRejection', (reason) => {
         // ~220 ms of sync splitCsvLine on the 20 MB file; done here, off any request, the first
         // History open only reads the appended tail.
         setTimeout(() => { try { historyCsvIndex.refresh(); } catch { /* the route retries */ } }, 3000).unref();
-        // And the Models catalog (2026-10-06): its first build reads the request log and every battery (~2 s after
-        // a restart); done here, the first open of the Models tab answers from the buffer.
-        setTimeout(() => { modelsCatalog.rebuild().catch((err) => console.warn('catalog warm-up failed:', err.message)); }, 5000).unref();
-        // ... and kept current without anyone asking (2026-10-21): every 10 s, a background rebuild when a result landed
-        // (or the request log moved over a minute ago), so an open of the Models tab is served the newest buffer at once.
-        setInterval(() => { try { modelsCatalog.tick(); } catch (err) { console.warn('catalog tick failed:', err.message); } }, 10000).unref();
-        // the strength bootstrap's timer: first look 3 min after the start, then every minute (a run at most every 30)
-        strengthBoot.start();
+        // The Models catalog's warm-up and upkeep and the strength bootstrap's timer are the bench plugin's (its onStart
+        // and catalog-tick timer, started by plugins.startTimers above).
     });
 }
 

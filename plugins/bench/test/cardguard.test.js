@@ -58,7 +58,8 @@ function withPlugin(rows, fn) {
     const ctx = {
         name: 'bench', log: { info() {}, warn() {} }, config: () => ({}),
         lib: (n) => (n === 'db' ? { DB_PATH: dbPath } : core.checkout(n)),
-        hook: (n, f) => { hooks[n] = f; }, configKeys() {}, route() {}, timer() {}, tab() {}, cli() {}, tables() {}, onShutdown() {},
+        hook: (n, f) => { hooks[n] = f; }, configKeys() {}, route() {}, timer() {}, tab() {}, cli() {}, tables() {}, onStart() {}, onShutdown() {},
+        topology: () => ({ cards: [] }), modelRoots: () => [], parseBody: async () => '', launchState: () => ({ state: 'stopped' }),
     };
     delete require.cache[require.resolve('../index.js')];
     require('../index.js').register(ctx);

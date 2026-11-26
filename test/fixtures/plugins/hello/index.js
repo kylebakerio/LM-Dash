@@ -9,6 +9,7 @@ exports.register = (ctx) => {
     ctx.hook('deviceProbe.hardBusy', () => (ctx.config().helloBusy ? 'hello is probing' : null));
     ctx.hook('config.loaded', (cfg) => { seen.push(cfg); });
     ctx.onShutdown(() => { seen.push('shutdown'); });
+    ctx.onStart(() => { seen.push('start'); });
     exports.topologyHasBuild = typeof ctx.lib('topology').build === 'function';
     ctx.tab({ id: 'hello', label: 'Hello', script: 'tab.js', order: 5 });
     ctx.tables('CREATE TABLE IF NOT EXISTS hello_rows (id INTEGER PRIMARY KEY); CREATE INDEX IF NOT EXISTS hello_i ON hello_rows(id)');

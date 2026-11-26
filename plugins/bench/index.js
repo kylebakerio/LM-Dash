@@ -6,6 +6,8 @@
 //     (launch.busyCards)
 //   - the machine / build fingerprints of each request row, from codebench's harness (requests.identity)
 //   - the lab blog's editor (/posts, /api/posts/*), launch sweeps (/api/sweep/*) and the external suites (/api/suite/*)
+//   - the queue (/api/queue*) and the Auto queue (/api/autoqueue/*, its refill / floor timer)
+//   - the Models catalog's prebuilt answer, kept current, and the strength bootstrap that it carries
 // Config (dashboard.config.json): bench.codebenchRoot (default $CODEBENCH_ROOT, else ~/code/codebench).
 const path = require('path');
 const os = require('os');
@@ -55,9 +57,26 @@ exports.register = (ctx) => {
         return launchGuard.busyCards(Object.values(q.running || {}), q.runtimes || {}, topology);
     });
 
+    // The long-lived objects (the queue, the Models catalog, the strength bootstrap, the Auto queue's timer)
+    const state = require('./lib/state');
+    state.configure({ topology: () => ctx.topology(), modelRoots: () => ctx.modelRoots() });
+    ctx.onStart(() => {
+        state.refillTimer();   // the Auto queue's refill / floor (off unless logs/autoqueue.json enables them)
+        // the Models catalog's first build reads the request log and every battery (~2 s after a restart): done here, the
+        // first open of the Models tab answers from the buffer
+        setTimeout(() => { state.catalog().rebuild().catch((err) => ctx.log.warn('catalog warm-up failed:', err.message)); }, 5000).unref();
+        // the strength bootstrap's timer: first look 3 min after the start, then every minute (a run at most every 30)
+        state.strengthBoot().start();
+    });
+    // kept current without anyone asking (2026-10-21): every 10 s, a background rebuild when a result landed (or the
+    // request log moved over a minute ago), so an open of the Models tab is served the newest buffer at once
+    ctx.timer('catalog-tick', 10000, () => state.catalog().tick());
+    ctx.onShutdown(() => state.stop());
+
     // Routes (moved from server4.js a cluster at a time)
     require('./routes/posts')(ctx);
     require('./routes/sweeps')(ctx);
+    require('./routes/queue')(ctx, state);
 
     const identity = createIdentity({ harnessDir: () => process.env.CODEBENCH_HARNESS || path.join(codebenchRoot(), 'harness'), warn: ctx.log.warn });
     ctx.hook('requests.identity', (binary) => identity.forBinary(binary));

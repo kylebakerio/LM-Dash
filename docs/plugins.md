@@ -41,6 +41,7 @@ nothing it registered is kept.
 | `ctx.cli({name, module})` | A dash-cli view or command, from a module in the plugin folder. |
 | `ctx.tables(sql)` | Tables and indexes in the shared database. Only `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS` are accepted: a plugin never alters or drops a table, or touches existing rows. |
 | `ctx.configKeys([...])` | The `dashboard.config.json` keys it reads. |
+| `ctx.onStart(fn)` | What to start once the server listens (a first build, a background job's own timer). |
 | `ctx.onShutdown(fn)` | What to stop when the dashboard shuts down (a child process it started, say). |
 | `ctx.lib(name)` | A core module: `db`, `paths`, `topology`, `devices`, `strata`, `maya`, `recipes`, `gguf`, `slots`, `tps`, `stratalog`, `weightsid`, `modelscan`, `launchguard`, `deviceprobe`, `telemetry`, `procs` (the process table, listening ports, which card a process holds memory on), `modelname`, `ctxlabel`. Any other name throws. |
 
@@ -52,6 +53,8 @@ The core also passes the services a plugin may use on `ctx`, and decides this li
 | `db()` | the shared database (better-sqlite3), or `null` |
 | `logsDir`, `port`, `coreDir` | the dashboard's logs folder, its HTTP port, its folder |
 | `parseBody(req, max?)` | a request's body as text (refused over `max` bytes) |
+| `topology(binary?)` | this machine's cards as lib/topology.js builds them (from the cached device listing of `binary`, else the fullest one) |
+| `modelRoots()` | the folders the dashboard scans for gguf files |
 | `launchState()` | `{state, ownServer, pending, llamaBench}`: the dashboard's own server's state (`stopped`, `loading`, `ready`, ...), whether it runs one, a launch starting, a llama-bench run |
 
 ## Hooks

@@ -112,9 +112,12 @@ test("a plugin's files are served from its own folder only", () => {
     assert.equal(reg.staticFile('/api/status'), null);
 });
 
-test('timers start unref-ed and stop', () => {
+test('when the server listens each onStart runs, then the timers start (unref-ed); they stop', () => {
     const reg = load('hello');
+    const seen = require(path.join(FIX, 'hello', 'index.js')).seen;
+    seen.length = 0;
     reg.startTimers();
+    assert.deepEqual(seen, ['start']);
     assert.equal(reg.running.length, 1);
     reg.stopTimers();
     assert.equal(reg.running.length, 0);
