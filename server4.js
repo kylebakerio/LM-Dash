@@ -270,6 +270,8 @@ const profileFiles = require('./lib/profilefiles');   // 2026-11-11: a saved pro
 const launchEnvModel = require('./lib/launchenv');   // 2026-11-11: a dashboard launch's environment defaults (the queue's LLAMA_ARG_CTX_CHECKPOINTS=4)
 const reqTally = require('./lib/reqtally').createTally();   // what asks this server for what (GET /api/debug/requests, 2026-10-22)
 const reqSamples = require('./lib/reqsamples');   // every request's telemetry series, the queue lanes' too, kept in bench.sqlite (2026-10-22)
+const pluginsModel = require('./lib/plugins');   // 2026-11-25: optional plugins (docs/plugins.md); loaded in initServer
+let plugins = pluginsModel.createRegistry();     // empty until initServer has read dashboard.config.json `plugins`
 const gateModel = require('./lib/gate');          // the tunnel gate's login: a wrong password's answer (remoteAccess.failRedirect), the page's script
 const postsRepo = require('./lib/postsrepo');   // ai lab blog: the editor's read/write side (GitHub-backed), /posts   // ports held by each queue lane's process tree (lane engine discovery)   // combined live t/s across GPU lanes (GET /api/lanes/live, 2026-10-01)  // Bench -> Live's live chat: relays codebench's record-proxy --tap feed (dialled only while a client watches)
 const tpsModel = require('./lib/tps');            // Bench -> Live: per-task prefill/gen t/s averages (token-weighted)
@@ -3523,6 +3525,19 @@ const server = http.createServer(async (req, res) => {
             }
             if (/^\/(?:(?:vendor\/)?[\w.-]+|ui\/[\w-]+\/[\w.-]+)\.(?:js|css|map|ico|png|svg)$/.test(vm[2])) req.url = vm[2];   // only ever a static file
         }
+        // --- PLUGINS (lib/plugins.js, docs/plugins.md, 2026-11-25): a plugin's own files, what is loaded, its routes.
+        // Plugin routes are tried before the core's, so a plugin answers the URLs it registered.
+        if (req.method === 'GET' && req.url.startsWith('/plugins/')) {
+            const file = plugins.staticFile(req.url);
+            if (!file) { res.writeHead(404); return res.end('Not found'); }
+            return servePluginFile(req, res, file);
+        }
+        if (req.method === 'GET' && (req.url === '/api/plugins' || req.url.startsWith('/api/plugins?'))) {
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            return res.end(JSON.stringify(plugins.describe()));
+        }
+        if (plugins.routes.length && await plugins.route(req, res)) return;
+
         // --- UI ---
         if (req.url === '/' || req.url === '/index.html') {
             let content = await fs.readFile(path.join(__dirname, 'index.html'), 'utf-8');
@@ -5210,9 +5225,39 @@ const server = http.createServer(async (req, res) => {
     }
 });
 
+// A plugin's file (lib/plugins.js staticFile has already kept it inside the plugin's folder).
+const PLUGIN_FILE_TYPES = { '.js': 'application/javascript', '.mjs': 'application/javascript', '.css': 'text/css', '.json': 'application/json',
+                            '.map': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.html': 'text/html' };
+async function servePluginFile(req, res, file) {
+    let content;
+    try { content = await fs.readFile(file); } catch { res.writeHead(404); return res.end('Not found'); }
+    const headers = { 'Content-Type': PLUGIN_FILE_TYPES[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store' };
+    if (/\.(m?js|css|json|map|svg|html)$/.test(file)) return sendCompressed(req, res, content, headers);
+    res.writeHead(200, headers);
+    return res.end(content);
+}
+
+// The plugins' tables (ctx.tables: CREATE ... IF NOT EXISTS only), in the shared database. Best-effort, like lib/db.js.
+function applyPluginTables() {
+    if (!plugins.tables.length) return;
+    const db = benchDb.open();
+    if (!db) return;
+    for (const t of plugins.tables) {
+        for (const stmt of t.statements) {
+            try { db.exec(stmt); } catch (err) { console.warn(`[${t.plugin}] table statement failed: ${err.message}`); }
+        }
+    }
+}
+
 // --- SERVER INITIALIZATION ---
 async function initServer() {
     await loadDashboardConfig();
+    // PLUGINS (2026-11-25): dashboard.config.json `plugins` and LLDASH_PLUGINS; one that fails is skipped (docs/plugins.md)
+    plugins = pluginsModel.loadPlugins({
+        dirs: pluginsModel.pluginDirs({ config: dashboardConfig, baseDir: __dirname }),
+        services: { config: () => dashboardConfig, db: () => benchDb.open(), logsDir: LOGS_DIR, port: PORT },
+    });
+    applyPluginTables();
     // NO PROBE AT STARTUP (2026-10-17, lib/gpusafety.js). The listings of the last run come back from
     // logs/device-cache.json; a build without one is probed on demand (a device table, a launch), under the one rule
     // of lib/deviceprobe.js: never while the queue has work on the cards, and otherwise only when nothing is on them.
@@ -5278,6 +5323,7 @@ async function initServer() {
         // Timers first, so nothing fires while the processes die.
         try { if (telemetryLoopTimer) clearInterval(telemetryLoopTimer); } catch { }
         try { if (externalSlotsTimer) clearTimeout(externalSlotsTimer); } catch { }
+        try { plugins.stopTimers(); } catch { }
         try { requestSamplesStore.flush(); } catch { }   // the last FLUSH_MS of request series (a restart must not lose them)
         if (benchProcess) {
             try { benchProcess.kill(); } catch { }
@@ -5324,6 +5370,7 @@ process.on('unhandledRejection', (reason) => {
     try { const rec = require('./lib/codestamp').writeStamp(); console.log(`[codestamp] lib ${rec.stamp}`); } catch (e) { console.error('[codestamp] could not write the stamp:', e.message); }
     server.listen(PORT, LISTEN.host, () => {
         console.log(`\n🚀 LL-Dash running at: http://localhost:${PORT}` + (LISTEN.host ? ` (listening on ${LISTEN.host} only)` : ''));
+        plugins.startTimers();
         autoStartTunnel();
         // Pre-parse benchmarks.csv for the History chart (2026-10-01, Kyle): the one full parse is
         // ~220 ms of sync splitCsvLine on the 20 MB file; done here, off any request, the first
