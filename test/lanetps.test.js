@@ -4,7 +4,7 @@
 // (captured 2026-10-01 from 18090 / Strata and 18091 / llama-server), with time passed in.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const lt = require('../plugins/bench/lib/lanetps') /* TRANSITIONAL-BENCH */;
+const lt = require('../lib/lanetps');
 
 const T0 = 1790843000000;   // ms
 const req = (id, tMs, extra = {}) => ({ type: 'request', id, thread: 1, prefix: 0, delta: [], t: tMs / 1000, ...extra });

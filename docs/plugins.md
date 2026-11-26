@@ -43,7 +43,7 @@ nothing it registered is kept.
 | `ctx.configKeys([...])` | The `dashboard.config.json` keys it reads. |
 | `ctx.onStart(fn)` | What to start once the server listens (a first build, a background job's own timer). |
 | `ctx.onShutdown(fn)` | What to stop when the dashboard shuts down (a child process it started, say). |
-| `ctx.lib(name)` | A core module: `db`, `paths`, `topology`, `devices`, `strata`, `maya`, `recipes`, `gguf`, `slots`, `tps`, `stratalog`, `weightsid`, `modelscan`, `launchguard`, `deviceprobe`, `telemetry`, `procs` (the process table, listening ports, which card a process holds memory on), `modelname`, `ctxlabel`. Any other name throws. |
+| `ctx.lib(name)` | A core module: `db`, `paths`, `topology`, `devices`, `strata`, `maya`, `recipes`, `gguf`, `slots`, `tps`, `stratalog`, `weightsid`, `modelscan`, `launchguard`, `deviceprobe`, `telemetry`, `procs` (the process table, listening ports, which card a process holds memory on), `lanetps` (live rates of a server: tap meters, engine samples, how several servers' rates combine), `modelname`, `ctxlabel`. Any other name throws. |
 
 The core also passes the services a plugin may use on `ctx`, and decides this list:
 
