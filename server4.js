@@ -244,7 +244,6 @@ const pluginsModel = require('./lib/plugins');   // 2026-11-25: optional plugins
 let plugins = pluginsModel.createRegistry();     // empty until initServer has read dashboard.config.json `plugins`
 const gateModel = require('./lib/gate');          // the tunnel gate's login: a wrong password's answer (remoteAccess.failRedirect), the page's script
 const tpsModel = require('./lib/tps');            // Bench -> Live: per-task prefill/gen t/s averages (token-weighted)
-const autoqueueModel = require('./plugins/bench/lib/autoqueue') /* TRANSITIONAL-BENCH */; // Bench -> codebench -> Auto queue: planner settings, dry-run / real enqueue of generated queue scripts
 // The queue, the Models catalog and the Auto queue's refill timer are the bench plugin's (plugins/bench/lib/state.js);
 // the code here that still reads them shares its objects until it moves too.
 const benchState = require('./plugins/bench/lib/state') /* TRANSITIONAL-BENCH */;
@@ -4396,79 +4395,7 @@ const server = http.createServer(async (req, res) => {
         // top of a running model so it can't fight an interactive session.
         // Sweeps and the external suites (/api/sweep/*, /api/suite/*) are the bench plugin's (plugins/bench/routes/sweeps.js).
 
-        // --- CODEBENCH (quality benchmarks, lib/codebench.js) -- the Bench tab's "codebench" sub-tab ---
-        else if (req.url.startsWith('/api/codebench/') ) {
-            const cbUrl = new URL(req.url, 'http://x'); const cbQ = cbUrl.searchParams; const cbPath = cbUrl.pathname;
-            const cbJson = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(obj)); };
-            try {
-                if (cbPath === '/api/codebench/runs' && req.method === 'GET') return cbJson(200, { runs: codebenchModel.listRuns() });
-                if (cbPath === '/api/codebench/run' && req.method === 'GET') return cbJson(200, codebenchModel.getRun(cbQ.get('dir') || ''));
-                if (cbPath === '/api/codebench/result' && req.method === 'GET') return cbJson(200, codebenchModel.getResult(cbQ.get('dir') || '', cbQ.get('task') || ''));
-                if (cbPath === '/api/codebench/tasks' && req.method === 'GET') return cbJson(200, await codebenchModel.listTasks());
-                if (cbPath === '/api/codebench/models' && req.method === 'GET') return cbJson(200, { runner: cbQ.get('runner') || '', models: await codebenchModel.listModels(cbQ.get('runner') || '') });
-                if (cbPath === '/api/codebench/live' && req.method === 'GET') {
-                    const l = codebenchModel.live({ battery: cbQ.get('battery') || undefined });   // ?battery=<dir>: live view's lane switcher
-                    try { l.tps = codebenchTps(l); } catch (err) { console.error('[tps]', err.message); l.tps = null; }   // per-task t/s; SSE snapshots do not carry it
-                    // the queue item running this battery: its question, Kyle's note and its own notes, for the top of the Live view
-                    try { l.queue_item = l.running && l.battery && l.battery.name ? benchState.queue().runningFor(l.battery.name) : null; } catch (err) { console.error('[queue item]', err.message); l.queue_item = null; }
-                    return cbJson(200, l);
-                }
-                // Live view: each task's /100 difficulty, strength points and this battery's config's predicted P(solve), from the
-                // Models page's fit (lib/liveodds.js; Kyle 2026-10-24). ?battery=<dir>&level=<prompt level>&tasks=a,b,c
-                if (cbPath === '/api/codebench/odds' && req.method === 'GET') {
-                    try {
-                        const battery = String(cbQ.get('battery') || '');
-                        const tasks = String(cbQ.get('tasks') || '').split(',').map((t) => t.trim()).filter(Boolean).slice(0, 500);
-                        const [catalog, L] = await Promise.all([benchState.aqCatalog(), autoqueueModel.leaderboardModule()]);
-                        let item = null;
-                        try {
-                            const r = battery ? benchState.queue().open().prepare("SELECT id FROM queue_items WHERE label=? OR result_dir LIKE ? ORDER BY id DESC LIMIT 1").get(battery, '%/' + battery) : null;
-                            if (r) item = benchState.queue().get(r.id);
-                        } catch { item = null; }
-                        return cbJson(200, require('./plugins/bench/lib/liveodds') /* TRANSITIONAL-BENCH */.liveOdds({ battery, tasks, level: cbQ.get('level') || '' },
-                            { catalog, etag: benchState.aqCatalogEtag(), L, queue: benchState.queue(), item }));
-                    } catch (err) { console.error('[odds]', err.message); return cbJson(500, { error: err.message }); }
-                }
-                if (cbPath === '/api/codebench/start' && req.method === 'POST') {
-                    let body; try { body = JSON.parse(await parseBody(req)); } catch { return cbJson(400, { error: 'Invalid JSON' }); }
-                    try { return cbJson(200, codebenchModel.start(body)); } catch (err) { return cbJson(409, { error: err.message }); }
-                }
-                // --- ADDED 2026-09-22 (transcript viewer, task context panel, battery controls) ---
-                // One task's transcript as normalised events (lib/codebench.js parseTranscript):
-                // {task, runner, events[], stats, total, returned, truncated, next_from}. `from` is an
-                // event index so the Live view can poll only what it does not already have.
-                if (cbPath === '/api/codebench/transcript' && req.method === 'GET') return cbJson(200, codebenchModel.getTranscript(cbQ.get('dir') || '', cbQ.get('task') || '', { from: cbQ.get('from'), limit: cbQ.get('limit'), which: cbQ.get('which') }));
-                // Everything a reader needs to understand one task: `run.py --show <id> --json`
-                // (prompt levels, probes, the hidden tests' case titles, the expected failure modes).
-                if (cbPath === '/api/codebench/task' && req.method === 'GET') return cbJson(200, await codebenchModel.getTaskInfo(cbQ.get('id') || ''));
-                if (cbPath === '/api/codebench/cases' && req.method === 'GET') return cbJson(200, { task: cbQ.get('task') || '', results: codebenchModel.listTaskCases(cbQ.get('task') || '') });
-                // The task page's run list (2026-10-27): every run of one problem (`T`, `T@L3`, `T+bonus`) across the result dirs,
-                // each opening in Live by its dir + result file (lib/codebench.js listTaskRuns)
-                if (cbPath === '/api/codebench/attempts' && req.method === 'GET') return cbJson(200, { task: cbQ.get('task') || '', runs: codebenchModel.listTaskRuns(cbQ.get('task') || '') });
-                // Side experiments (Bench -> codebench -> Experiments): result JSONs carrying a verify-on-fail block. Never part of mainline scoring.
-                if (cbPath === '/api/codebench/experiments/verify' && req.method === 'GET') return cbJson(200, { rows: codebenchModel.listVerifyRuns() });
-                // Battery control per harness/CONTROL.md: the UI writes <out>/control.json, run.py
-                // polls it between tasks. Works for an adopted battery too -- the files are the contract.
-                if (cbPath === '/api/codebench/pause' && req.method === 'POST') return cbJson(200, codebenchModel.pause({ battery: cbQ.get('battery') || undefined }));
-                if (cbPath === '/api/codebench/resume' && req.method === 'POST') return cbJson(200, codebenchModel.resume({ battery: cbQ.get('battery') || undefined }));
-                if (cbPath === '/api/codebench/stop' && req.method === 'POST') {
-                    let sbody = {}; try { const raw = await parseBody(req); if (raw && String(raw).trim()) sbody = JSON.parse(raw); } catch { sbody = {}; }   // no body = the old call = stop after the current task
-                    return cbJson(200, codebenchModel.stop({ mode: sbody.mode, battery: sbody.battery || cbQ.get('battery') || undefined }));
-                }
-                // --- end of the 2026-09-22 additions ---
-                if (cbPath === '/api/codebench/stop' && req.method === 'POST') return cbJson(200, codebenchModel.stop());
-                // --- ADDED 2026-09-30 (Kyle: a finished task opens in the Live view, not a separate Transcript page) ---
-                // One finished task in the live snapshot's own shape (lib/codebench.js taskSnapshot: result JSON +
-                // transcript), so ui/benchmarks/live.js draws it with the running task's code. Read-only; `tps`
-                // as on /live (codebenchTps reads the snapshot's tasks + outDir the same way).
-                if (cbPath === '/api/codebench/task-snapshot' && req.method === 'GET') {
-                    const ts = codebenchModel.taskSnapshot(cbQ.get('battery') || cbQ.get('dir') || '', cbQ.get('task') || '');
-                    try { ts.tps = codebenchTps(ts); } catch (err) { console.error('[tps]', err.message); ts.tps = null; }
-                    return cbJson(200, ts);
-                }
-                return cbJson(404, { error: 'unknown codebench route' });
-            } catch (err) { return cbJson(400, { error: err.message }); }
-        }
+        // codebench (/api/codebench/*) is the bench plugin's (plugins/bench/routes/codebench.js).
         // The queue (/api/queue*) and the Auto queue (/api/autoqueue/*) are the bench plugin's (plugins/bench/routes/queue.js).
         // ui/<module>/<file>.js|css -- ES modules under ui/ (the static handler above only serves root-level and vendor/ files)
         else if (req.method === 'GET' && /^\/ui\/[\w-]+\/[\w.-]+\.(js|css)$/.test(req.url.split('?')[0])) {
@@ -4980,6 +4907,7 @@ async function initServer() {
             parseBody: (req, max) => parseBody(req, max),
             topology: (binary) => currentTopology(binary || null), modelRoots: () => modelRoots(),
             sendJsonCompressed: (req, res, obj, headers) => sendJsonCompressed(req, res, obj, headers),
+            codebenchTps: (l) => codebenchTps(l),   // TRANSITIONAL-BENCH: per-task t/s, until the lanes / live chat move
             // what the dashboard is running: its own server's state, a launch starting, a llama-bench run
             launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending, llamaBench: !!benchRunning }),
         },

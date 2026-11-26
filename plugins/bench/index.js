@@ -9,6 +9,7 @@
 //   - the queue (/api/queue*) and the Auto queue (/api/autoqueue/*, its refill / floor timer)
 //   - the Models tab and the boards (/api/models/catalog|running|leaderboards|tasks, /api/model): the catalog's
 //     prebuilt answer, kept current, and the strength bootstrap that it carries
+//   - codebench (/api/codebench/*): runs, the Live view, transcripts, task pages, battery controls
 // Config (dashboard.config.json): bench.codebenchRoot (default $CODEBENCH_ROOT, else ~/code/codebench).
 const path = require('path');
 const os = require('os');
@@ -79,6 +80,7 @@ exports.register = (ctx) => {
     require('./routes/sweeps')(ctx);
     require('./routes/queue')(ctx, state);
     require('./routes/models')(ctx, state);
+    require('./routes/codebench')(ctx, state);
 
     const identity = createIdentity({ harnessDir: () => process.env.CODEBENCH_HARNESS || path.join(codebenchRoot(), 'harness'), warn: ctx.log.warn });
     ctx.hook('requests.identity', (binary) => identity.forBinary(binary));
