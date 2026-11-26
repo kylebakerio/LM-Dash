@@ -44,8 +44,15 @@ nothing it registered is kept.
 | `ctx.onShutdown(fn)` | What to stop when the dashboard shuts down (a child process it started, say). |
 | `ctx.lib(name)` | A core module: `db`, `paths`, `topology`, `devices`, `strata`, `maya`, `recipes`, `gguf`, `slots`, `tps`, `stratalog`, `weightsid`, `modelscan`, `launchguard`, `deviceprobe`, `telemetry`, `procs` (the process table, listening ports, which card a process holds memory on), `modelname`, `ctxlabel`. Any other name throws. |
 
-The core also passes the services a plugin may use on `ctx`: `config()`, `db()`, `logsDir` and `port`, with more
-(telemetry readings, the launch state) as the plugin API grows. The core decides this list.
+The core also passes the services a plugin may use on `ctx`, and decides this list:
+
+| Service | What it is |
+|---|---|
+| `config()` | `dashboard.config.json` as written (a plugin reads its own keys from it) |
+| `db()` | the shared database (better-sqlite3), or `null` |
+| `logsDir`, `port`, `coreDir` | the dashboard's logs folder, its HTTP port, its folder |
+| `parseBody(req, max?)` | a request's body as text (refused over `max` bytes) |
+| `launchState()` | `{state, ownServer, pending, llamaBench}`: the dashboard's own server's state (`stopped`, `loading`, `ready`, ...), whether it runs one, a launch starting, a llama-bench run |
 
 ## Hooks
 

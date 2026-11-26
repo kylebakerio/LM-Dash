@@ -21,7 +21,7 @@ test('both sites carry the same five files, byte for byte the source set', () =>
 });
 
 test('every HTML entry point links them', async () => {
-    for (const page of ['index.html', path.join('ui', 'posts', 'index.html')]) {
+    for (const page of ['index.html', path.join('plugins', 'bench', 'ui', 'posts', 'index.html') /* TRANSITIONAL-BENCH */]) {
         const html = fs.readFileSync(path.join(DASH, page), 'utf8');
         for (const re of LINKS) assert.match(html, re, page);
     }

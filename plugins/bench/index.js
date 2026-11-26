@@ -5,6 +5,7 @@
 //     card (deviceProbe.busy / hardBusy), and a launch that needs a card a running item holds is refused
 //     (launch.busyCards)
 //   - the machine / build fingerprints of each request row, from codebench's harness (requests.identity)
+//   - the lab blog's editor (/posts, /api/posts/*), launch sweeps (/api/sweep/*) and the external suites (/api/suite/*)
 // Config (dashboard.config.json): bench.codebenchRoot (default $CODEBENCH_ROOT, else ~/code/codebench).
 const path = require('path');
 const os = require('os');
@@ -53,6 +54,10 @@ exports.register = (ctx) => {
         const q = queue.read();
         return launchGuard.busyCards(Object.values(q.running || {}), q.runtimes || {}, topology);
     });
+
+    // Routes (moved from server4.js a cluster at a time)
+    require('./routes/posts')(ctx);
+    require('./routes/sweeps')(ctx);
 
     const identity = createIdentity({ harnessDir: () => process.env.CODEBENCH_HARNESS || path.join(codebenchRoot(), 'harness'), warn: ctx.log.warn });
     ctx.hook('requests.identity', (binary) => identity.forBinary(binary));

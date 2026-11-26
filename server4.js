@@ -221,7 +221,6 @@ const ModelName = require('./ui/shared/modelname.js'); // model display names (s
 const modelScan = require('./lib/modelscan');     // GET /api/models: the gguf files under the model roots (split models once, at their total size)
 const webFetch = require('./lib/webfetch');
 const sweepModel = require('./plugins/bench/lib/sweep') /* TRANSITIONAL-BENCH */;
-const suitesModel = require('./plugins/bench/lib/suites') /* TRANSITIONAL-BENCH */;
 const codebenchModel = require('./plugins/bench/lib/codebench') /* TRANSITIONAL-BENCH */; // quality benchmarks: spawns ~/code/codebench, reads its results (plugin seam)
 const modelsModel = require('./plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;      // Models tab: one record per model, assembled from the CSV, llama-bench, the sweep, codebench and BEST-CONFIGS (read-only)
 // GET /api/models/catalog answers from this prebuilt buffer (lib/catalogcache.js, 2026-10-06): the bytes, their
@@ -273,7 +272,6 @@ const reqSamples = require('./lib/reqsamples');   // every request's telemetry s
 const pluginsModel = require('./lib/plugins');   // 2026-11-25: optional plugins (docs/plugins.md); loaded in initServer
 let plugins = pluginsModel.createRegistry();     // empty until initServer has read dashboard.config.json `plugins`
 const gateModel = require('./lib/gate');          // the tunnel gate's login: a wrong password's answer (remoteAccess.failRedirect), the page's script
-const postsRepo = require('./plugins/bench/lib/postsrepo') /* TRANSITIONAL-BENCH */;   // ai lab blog: the editor's read/write side (GitHub-backed), /posts   // ports held by each queue lane's process tree (lane engine discovery)   // combined live t/s across GPU lanes (GET /api/lanes/live, 2026-10-01)  // Bench -> Live's live chat: relays codebench's record-proxy --tap feed (dialled only while a client watches)
 const tpsModel = require('./lib/tps');            // Bench -> Live: per-task prefill/gen t/s averages (token-weighted)
 const autoqueueModel = require('./plugins/bench/lib/autoqueue') /* TRANSITIONAL-BENCH */; // Bench -> codebench -> Auto queue: planner settings, dry-run / real enqueue of generated queue scripts
 const queueModel = require('./plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */.createQueue({ topology: () => currentTopology() }); autoqueueModel.setQueue(queueModel); // Bench -> codebench -> Queue: benchmark queue rows in bench.sqlite (run by codebench/tools/queue_runner.py); Auto queue enqueues into it
@@ -3583,51 +3581,7 @@ const server = http.createServer(async (req, res) => {
             relayForBattery(bat).attach(req, res);
             return;
         }
-        // --- AI LAB POST EDITOR (2026-10-02) -- behind this dashboard's gate; the public site only ever reads published posts.
-        // GET /posts (the editor page), /api/posts/list, /api/posts/get?slug=, POST /api/posts/save, GET /posts/preview/<slug>.
-        // The home page's copy (pages/home.md in the same repo, 2026-10-07) goes through the same routes: `home` in the
-        // list, /api/posts/get?page=home, and `page: 'home'` in the body of save and preview.
-        else if ((req.url === '/posts' || req.url === '/posts/') && req.method === 'GET') {
-            try {
-                const html = await fs.readFile(path.join(__dirname, 'ui', 'posts', 'index.html'), 'utf-8');
-                res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-                return res.end(html);
-            } catch { res.writeHead(404); return res.end('editor missing'); }
-        }
-        else if (req.url === '/api/posts/list' && req.method === 'GET') {
-            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-            const home = await postsRepo.getHome();
-            return res.end(JSON.stringify({ repo: postsRepo.REPO, posts: await postsRepo.listAll(), home: { title: home.title, updatedAt: home.updatedAt, exists: home.exists, builtin: home.builtin } }));
-        }
-        else if (req.url.startsWith('/api/posts/get?') && req.method === 'GET') {
-            const getQ = new URLSearchParams(req.url.split('?')[1]);
-            const post = getQ.get('page') === 'home' ? await postsRepo.getHome() : await postsRepo.get(getQ.get('slug'));
-            res.writeHead(post ? 200 : 404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-            return res.end(JSON.stringify(post || { error: 'no such post' }));
-        }
-        else if (req.url === '/api/posts/save' && req.method === 'POST') {
-            let body; try { body = JSON.parse(await parseBody(req)); } catch { body = null; }
-            try {
-                if (!body) throw new Error('bad JSON');
-                const out = await postsRepo.save(body);
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify(out));
-            } catch (e) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ error: e.message }));
-            }
-        }
-        else if (req.url === '/api/posts/preview' && req.method === 'POST') {
-            // unsaved editor content, rendered as the public site will show it
-            let body; try { body = JSON.parse(await parseBody(req)); } catch { body = {}; }
-            if (body.page === 'home') {
-                res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-                return res.end(require('./public/posts').homePreviewHtml({ title: body.title, kicker: typeof body.kicker === 'string' ? body.kicker : '', body: body.body }));
-            }
-            const tags = Array.isArray(body.tags) ? body.tags : String(body.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
-            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-            return res.end(require('./public/posts').previewHtml({ slug: String(body.slug || ''), title: body.title || '(untitled)', date: body.date || '', tags, body: body.body || '', draft: body.draft !== false }));
-        }
+        // The lab blog's editor (GET /posts, /api/posts/*) is the bench plugin's (plugins/bench/routes/posts.js).
         // Combined live t/s across local GPU lanes (lanesLive above). 2026-10-01. Since 2026-10-22 the browser gets it
         // on its status stream (`event: lanes`) and asks here only while that stream is quiet.
         else if (req.url === '/api/lanes/live' && req.method === 'GET') {
@@ -4576,48 +4530,7 @@ const server = http.createServer(async (req, res) => {
         // over ssh and survives having no browser tab open at all. See
         // lib/sweep.js. Only one sweep at a time, and it refuses to start on
         // top of a running model so it can't fight an interactive session.
-        else if (req.url === '/api/sweep/start' && req.method === 'POST') {
-            let body;
-            try { body = JSON.parse(await parseBody(req, MAX_CHAT_BODY_SIZE)); }
-            catch { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'Invalid JSON' })); }
-            if (llamaProcess || launchPending) {
-                res.writeHead(409, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ error: 'a model is already running -- stop it first' }));
-            }
-            if (benchRunning) {
-                res.writeHead(409, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ error: 'llama-bench is running' }));
-            }
-            try {
-                const out = await sweepModel.start(body);
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ ok: true, ...out }));
-            } catch (err) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ error: err.message }));
-            }
-        }
-        else if (req.url === '/api/sweep/status' && req.method === 'GET') {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify(sweepModel.status()));
-        }
-        else if (req.url === '/api/sweep/stop' && req.method === 'POST') {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify(sweepModel.stop()));
-        }
-
-        // --- EXTERNAL SUITES (EvalPlus / Aider polyglot) -- the "Suites" bench tab ---
-        else if (req.url === '/api/suite/list' && req.method === 'GET') {
-            res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(suitesModel.list()));
-        }
-        else if (req.url === '/api/suite/start' && req.method === 'POST') {
-            let body; try { body = JSON.parse(await parseBody(req)); } catch { res.writeHead(400); return res.end(JSON.stringify({ error: 'Invalid JSON' })); }
-            if (serverState !== 'ready') { res.writeHead(409, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'no model running -- launch one first; suites use the served model' })); }
-            try { const out = suitesModel.start(body); res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true, ...out })); }
-            catch (err) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: err.message })); }
-        }
-        else if (req.url === '/api/suite/status' && req.method === 'GET') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(suitesModel.status())); }
-        else if (req.url === '/api/suite/stop' && req.method === 'POST') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(suitesModel.stop())); }
+        // Sweeps and the external suites (/api/sweep/*, /api/suite/*) are the bench plugin's (plugins/bench/routes/sweeps.js).
 
         // --- CODEBENCH (quality benchmarks, lib/codebench.js) -- the Bench tab's "codebench" sub-tab ---
         else if (req.url.startsWith('/api/codebench/') ) {
@@ -5247,7 +5160,12 @@ async function initServer() {
     // PLUGINS (2026-11-25): dashboard.config.json `plugins` and LLDASH_PLUGINS; one that fails is skipped (docs/plugins.md)
     plugins = pluginsModel.loadPlugins({
         dirs: pluginsModel.pluginDirs({ config: dashboardFile, baseDir: __dirname }),
-        services: { config: () => dashboardFile, db: () => benchDb.open(), logsDir: LOGS_DIR, port: PORT },
+        services: {
+            config: () => dashboardFile, db: () => benchDb.open(), logsDir: LOGS_DIR, port: PORT,
+            parseBody: (req, max) => parseBody(req, max),
+            // what the dashboard is running: its own server's state, a launch starting, a llama-bench run
+            launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending, llamaBench: !!benchRunning }),
+        },
     });
     applyPluginTables();
     benchDb.setIdentitySource((binary) => plugins.call('requests.identity', binary));   // a request row's machine / build
