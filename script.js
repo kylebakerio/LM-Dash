@@ -660,6 +660,24 @@ function connectSSE() {
     eventSource = new EventSource('/api/status?ticks=1');   // ?ticks=1: plus the sidebar's live numbers (LIVE TICKS below)
     eventSource.onmessage = handleSseMessage;
     for (const kind of Object.keys(TICK_APPLY)) eventSource.addEventListener(kind, (e) => onTick(kind, e));
+    eventSource.addEventListener('bench', onBenchEvent);   // the bench plugin's llama-bench transcript (TRANSITIONAL-BENCH)
+}
+// llama-bench's transcript (the bench plugin's `bench` event, plugins/bench/lib/llamabench.js): {line} per output line,
+// {done: <exit code> | 'signal' | 'error'} when a run ends. TRANSITIONAL-BENCH: goes with the Bench tab into the plugin.
+function onBenchEvent(e) {
+    let ev;
+    try { ev = JSON.parse(e.data).bench; } catch (err) { return; }
+    lastSseAt = Date.now();
+    if (!ev) return;
+    if (ev.done != null) {
+        stopBenchProgress();
+        setBenchRunningUI(false);
+        if (benchCurrentRunLabel) setBenchRowStatus(benchCurrentRunLabel, String(ev.done) === '0' ? 'done' : 'failed');
+        benchCurrentRunLabel = null;
+        renderBenchCustomRows();
+    } else if (typeof ev.line === 'string') {
+        appendBenchLine(ev.line);
+    }
 }
 // Watchdog: EventSource usually auto-reconnects, but a silently-dead stream
 // means Monitor stops adding rows with no visible symptom. The /api/status
@@ -847,18 +865,6 @@ function handleSseMessage(e) {
             // requests that never emit a PREFILL_PROGRESS/GEN_PROGRESS line, so
             // the Kill dialog's "is a turn running right now?" test needs it.
             if (parts[3] === '1') lastCtxBusyAt = Date.now();
-        }
-        else if (data.log.startsWith('BENCH_DONE:')) {
-            stopBenchProgress();
-            setBenchRunningUI(false);
-            if (benchCurrentRunLabel) {
-                setBenchRowStatus(benchCurrentRunLabel, data.log === 'BENCH_DONE:0' ? 'done' : 'failed');
-            }
-            benchCurrentRunLabel = null;
-            renderBenchCustomRows();
-        }
-        else if (data.log.startsWith('BENCH:')) {
-            appendBenchLine(data.log.slice('BENCH:'.length));
         }
     }
 
@@ -8461,7 +8467,7 @@ function setBenchRunningUI(running) {
 // interesting columns fit without sideways scrolling) and style the log lines
 // around them. Re-renders are debounced since lines stream in fast.
 // --- Bench output: one buffer and one pane PER SUB-TAB ---
-// Both producers stream into the same SSE `BENCH:` channel and the same on-disk transcript
+// Both producers stream into the same status-stream `bench` event and the same on-disk transcript
 // (logs/bench-history.log), so the split is done by BLOCK OWNER, not by line: the sweep writes
 // its notes under a `===== llama-server: <label> =====` header and llama-bench under
 // `===== llama-bench N/M: ... =====` (or a bare `$ ...llama-bench` line in old transcripts).

@@ -82,7 +82,6 @@ export function createAppStore() {
     live: { promptTps: null, genTps: null, genInst: null, ctxUsed: 0, ctxTotal: 0, active: false },
     completions: [], // newest last
     logTail: [],
-    benchTail: [],
   });
 
   const seenRunIds = new Set();
@@ -217,8 +216,6 @@ export function createAppStore() {
         store.setState((st) => ({
           live: { ...st.live, promptTps: null, genTps: null, genInst: null, active: false },
         }));
-      } else if (log.startsWith('BENCH:')) {
-        store.setState((st) => ({ benchTail: [...st.benchTail, log.slice('BENCH:'.length)].slice(-LOG_CAP) }));
       } else {
         store.setState((st) => ({ logTail: [...st.logTail, log].slice(-LOG_CAP) }));
       }

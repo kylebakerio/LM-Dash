@@ -233,10 +233,11 @@ function wrapperFixture(root, id, target) {
     return p;
 }
 function serverFns(builds) {
-    const code = ['toFiniteNumber', 'toNonEmptyString', 'buildSupportsFlag', 'tokenizeCommand', 'buildLlamaArgs', 'launchProjection', 'launchProjectionArgs']
+    const code = ['toFiniteNumber', 'toNonEmptyString', 'buildSupportsFlag', 'buildLlamaArgs', 'launchProjection', 'launchProjectionArgs']
         .map((n) => sliceFn(server, n)).join('\n') + '\nreturn { buildLlamaArgs, launchProjection };';
     const S = { cachedFlagReferenceByBuild: new Map(), getLlamaHost: () => '127.0.0.1', projectionModel: projection, strataModel: strata,
-        getLlamaServerBuilds: () => builds, getLlamaServerBinary: (id) => (builds.find((b) => b.id === id) || builds[0]).path };
+        getLlamaServerBuilds: () => builds, getLlamaServerBinary: (id) => (builds.find((b) => b.id === id) || builds[0]).path,
+        tokenizeCommand: require('../lib/cmdline').tokenizeCommand };
     return new Function('S', `with (S) { return (function () { ${code} })(); }`)(S);
 }
 const DEV = { mapModelPath: (p) => p, deviceArgs: ['-dev', 'ROCm0'] };

@@ -42,8 +42,8 @@ nothing it registered is kept.
 | `ctx.tables(sql)` | Tables and indexes in the shared database. Only `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS` are accepted: a plugin never alters or drops a table, or touches existing rows. |
 | `ctx.configKeys([...])` | The `dashboard.config.json` keys it reads. |
 | `ctx.onStart(fn)` | What to start once the server listens (a first build, a background job's own timer). |
-| `ctx.onShutdown(fn)` | What to stop when the dashboard shuts down (a child process it started, say). |
-| `ctx.lib(name)` | A core module: `db`, `paths`, `topology`, `devices`, `strata`, `maya`, `recipes`, `gguf`, `slots`, `tps`, `stratalog`, `weightsid`, `modelscan`, `launchguard`, `deviceprobe`, `telemetry`, `procs` (the process table, listening ports, which card a process holds memory on), `lanetps` (live rates of a server: tap meters, engine samples, how several servers' rates combine), `modelname`, `ctxlabel`. Any other name throws. |
+| `ctx.onShutdown(fn)` | What to stop when the dashboard shuts down (a child process it started, say). It runs once, on a signal or on any other exit, so it is synchronous: kill a child, don't wait for it. |
+| `ctx.lib(name)` | A core module: `db`, `paths`, `topology`, `devices`, `strata`, `maya`, `recipes`, `gguf`, `slots`, `tps`, `stratalog`, `weightsid`, `modelscan`, `launchguard`, `deviceprobe`, `telemetry`, `procs` (the process table, listening ports, which card a process holds memory on), `lanetps` (live rates of a server: tap meters, engine samples, how several servers' rates combine), `cmdline` (a command line split into arguments, quoted spans kept whole), `modelname`, `ctxlabel`. Any other name throws. |
 
 The core also passes the services a plugin may use on `ctx`, and decides this list:
 
@@ -56,7 +56,9 @@ The core also passes the services a plugin may use on `ctx`, and decides this li
 | `topology(binary?)` | this machine's cards as lib/topology.js builds them (from the cached device listing of `binary`, else the fullest one) |
 | `modelRoots()` | the folders the dashboard scans for gguf files |
 | `sendJsonCompressed(req, res, obj, headers?)` | a JSON answer, brotli / gzip compressed when the client takes it |
-| `launchState()` | `{state, ownServer, pending, llamaBench}`: the dashboard's own server's state (`stopped`, `loading`, `ready`, ...), whether it runs one, a launch starting, a llama-bench run |
+| `launchState()` | `{state, ownServer, pending}`: the dashboard's own server's state (`stopped`, `loading`, `ready`, ...), whether it runs one, a launch starting |
+| `serverBinary(build?)` | the llama-server binary of a configured build (`llamaServerBuilds`; the first one when `build` is unknown). Throws with none configured |
+| `recordSamples()` | holds the telemetry sampler on, so every tick is recorded as a request's series would be, until `stop()`: `{samples(), stop()}`. `samples()` is the series so far, `stop()` releases the hold and hands the series over (once). For work that runs on the cards without requests the dashboard sees (llama-bench) |
 | `telemetry()` | the last telemetry tick (`{t, stats, lanes, totals, live}`), or `null` |
 | `lanesChanged()` | a lane's phase just changed (a request sent, its first token, its end): the browsers get the lanes answer now, not on the next 1 s tick |
 | `broadcastLaneCompletion(row)` | one finished lane request as a Monitor row |

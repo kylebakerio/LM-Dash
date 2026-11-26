@@ -4,7 +4,7 @@
 const { json, bodyJson } = require('./http');
 const MAX_SWEEP_BODY = 100 * 1024 * 1024;   // a sweep plan carries whole launch configs (server4.js MAX_CHAT_BODY_SIZE)
 
-module.exports = function sweepRoutes(ctx) {
+module.exports = function sweepRoutes(ctx, llamaBench) {
     const sweepModel = require('../lib/sweep');
     const suitesModel = require('../lib/suites');
     const bad = (res) => json(res, 400, { error: 'Invalid JSON' });
@@ -14,7 +14,7 @@ module.exports = function sweepRoutes(ctx) {
         if (!body) return bad(res);
         const st = ctx.launchState();
         if (st.ownServer || st.pending) return json(res, 409, { error: 'a model is already running -- stop it first' });
-        if (st.llamaBench) return json(res, 409, { error: 'llama-bench is running' });
+        if (llamaBench && llamaBench.running()) return json(res, 409, { error: 'llama-bench is running' });
         try { return json(res, 200, { ok: true, ...(await sweepModel.start(body)) }); }
         catch (err) { return json(res, 400, { error: err.message }); }
     } });

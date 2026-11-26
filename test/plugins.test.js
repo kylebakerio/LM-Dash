@@ -83,10 +83,11 @@ test('ctx.lib gives the listed core modules, and nothing else', () => {
     for (const f of Object.values(CORE_LIBS)) assert.ok(require('fs').existsSync(path.join(__dirname, '..', f)), f);
 });
 
-test('shutdown runs each plugin\'s onShutdown', () => {
+test('shutdown runs each plugin\'s onShutdown, once (a signal, then the exit)', () => {
     const reg = load('hello');
     const seen = require(path.join(FIX, 'hello', 'index.js')).seen;
     seen.length = 0;
+    reg.runShutdown();
     reg.runShutdown();
     assert.deepEqual(seen, ['shutdown']);
 });

@@ -202,9 +202,10 @@ test('Strata resolveLaunch: `images` inside the overrides (a saved profile\'s co
 
 // ---------------------------------------------------------------- llama-server: buildLlamaArgs on / off
 function llamaArgsFn() {
-    const code = ['toFiniteNumber', 'toNonEmptyString', 'buildSupportsFlag', 'tokenizeCommand', 'buildLlamaArgs'].map((n) => sliceFn(server, n)).join('\n') + '\nreturn buildLlamaArgs;';
+    const code = ['toFiniteNumber', 'toNonEmptyString', 'buildSupportsFlag', 'buildLlamaArgs'].map((n) => sliceFn(server, n)).join('\n') + '\nreturn buildLlamaArgs;';
     // projectionModel (2026-11-21): buildLlamaArgs asks it whether the Projection switch is on (off here: nothing is added)
-    return (flagsByBuild = new Map()) => new Function('S', `with (S) { return (function () { ${code} })(); }`)({ cachedFlagReferenceByBuild: flagsByBuild, getLlamaHost: () => '127.0.0.1', projectionModel: require('../lib/projection') });
+    return (flagsByBuild = new Map()) => new Function('S', `with (S) { return (function () { ${code} })(); }`)({ cachedFlagReferenceByBuild: flagsByBuild, getLlamaHost: () => '127.0.0.1', projectionModel: require('../lib/projection'),
+        tokenizeCommand: require('../lib/cmdline').tokenizeCommand });
 }
 const DEV = { mapModelPath: (p) => p, deviceArgs: ['-dev', 'ROCm0'] };
 const LLAMA = { modelPath: '/m/Qwen3.8-27B-UD-Q4_K_XL.gguf', build: 'b', ctx: 131072, ngl: 999, fa: true, cacheK: 'q8_0', cacheV: 'q8_0',
@@ -241,8 +242,9 @@ test('server4.js resolveLaunchCommand: a Strata config\'s `images` reaches resol
         strataModel: { ...strata, resolveLaunch: (b, o, opt) => { calls.push(opt); return strata.resolveLaunch(b, o, { ...opt, outDir: f.out }); } },
         imagesModel: images, strataPlanDevices: () => [], buildSupportsFlag: () => true,
         mayaModel: require('../lib/maya'),   // 2026-11-21: launchImages answers a Maya config itself (lib/maya.js)
+        tokenizeCommand: require('../lib/cmdline').tokenizeCommand,
     };
-    const code = [sliceFn(server, 'tokenizeCommand'), sliceFn(server, 'resolveLaunchCommand'), sliceFn(server, 'launchImages'), 'return { resolveLaunchCommand, launchImages };'].join('\n');
+    const code = [sliceFn(server, 'resolveLaunchCommand'), sliceFn(server, 'launchImages'), 'return { resolveLaunchCommand, launchImages };'].join('\n');
     const fns = new Function('S', `with (S) { return (function () { ${code} })(); }`)(S);
     const off = fns.resolveLaunchCommand({ engine: 'strata', strataBase: f.basePath });
     assert.deepEqual([off.command, off.args], [path.join(f.dir, 'queue-serve.sh'), [f.basePath, '--port', '8080']]);

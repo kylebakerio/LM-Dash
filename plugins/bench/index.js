@@ -12,6 +12,8 @@
 //   - codebench (/api/codebench/*): runs, the Live view, transcripts, task pages, battery controls
 //   - the queue's lanes, live: Monitor / sidebar records (monitor.lanes), the live chat (/api/livechat*), per-task t/s,
 //     lane request series (telemetry.tick, slots.finished) and the public live snapshot
+//   - llama-bench (/api/bench/*): the Bench tab's hardware benchmarks, a run or a matrix, its transcript (the `bench`
+//     event) and the telemetry recorded while it runs (ctx.recordSamples)
 // Config (dashboard.config.json): bench.codebenchRoot (default $CODEBENCH_ROOT, else ~/code/codebench).
 const path = require('path');
 const os = require('os');
@@ -36,8 +38,19 @@ exports.register = (ctx) => {
     const queue = createQueueState({ dbPath: () => ctx.lib('db').DB_PATH });
     const runningItems = () => Object.values(queue.read().running || {});
 
-    // A probe waits while a queue item runs on a local lane (an explicit refresh probes anyway)
-    ctx.hook('deviceProbe.busy', () => deviceProbe.busyReason({ runningItems: runningItems() }));
+    // llama-bench (lib/llamabench.js): the Bench tab's hardware benchmarks, with the dashboard's telemetry sampler held on
+    // while a run is in flight; its child dies with the dashboard
+    const llamaBench = require('./lib/llamabench').createLlamaBench({
+        logsDir: ctx.logsDir, serverBinary: (build) => ctx.serverBinary(build), recordSamples: () => ctx.recordSamples(),
+        broadcast: (value) => ctx.broadcastEvent('bench', value), ownServer: () => !!ctx.launchState().ownServer,
+        tokenize: ctx.lib('cmdline').tokenizeCommand,
+    });
+    ctx.onStart(() => { llamaBench.reload().catch(() => {}); });
+    ctx.onShutdown(() => llamaBench.kill());
+
+    // A probe waits while a llama-bench run is in flight, or a queue item runs on a local lane (an explicit refresh
+    // probes anyway)
+    ctx.hook('deviceProbe.busy', () => deviceProbe.busyReason({ bench: llamaBench.running(), runningItems: runningItems() }));
 
     // No probe at all, "probe now" included: any of the queue's hard signals (lib/cardguard.js)
     let hard = { at: 0, why: null };
@@ -105,7 +118,8 @@ exports.register = (ctx) => {
 
     // Routes (moved from server4.js a cluster at a time)
     require('./routes/posts')(ctx);
-    require('./routes/sweeps')(ctx);
+    require('./routes/sweeps')(ctx, llamaBench);
+    require('./routes/llamabench')(ctx, llamaBench);
     require('./routes/queue')(ctx, state);
     require('./routes/models')(ctx, state);
     require('./routes/codebench')(ctx, state, lanes);

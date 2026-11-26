@@ -37,6 +37,7 @@ const ROOT_DIR = path.join(__dirname, '..');
 // Port and bind address (lib/listen.js, 2026-11-24): env LLDASH_PORT / LLDASH_HOST, else dashboard.config.json `port` /
 // `listenHost`, else 3000 on every interface. Read here, before the config loader runs, because PORT is used at load time.
 const { listenSettings, isModelLoadedLine } = require('./lib/listen');
+const { tokenizeCommand } = require('./lib/cmdline');
 const LISTEN = listenSettings(process.env, (() => { try { return JSON.parse(require('fs').readFileSync(path.join(__dirname, 'dashboard.config.json'), 'utf8')); } catch { return {}; } })());
 const PORT = LISTEN.port;
 const MAX_BODY_SIZE = 10 * 1024 * 1024; // 10MB payload limit to prevent OOM
@@ -76,124 +77,8 @@ let lastPrefillPoint = null;
 let lastSampleNetBytes = null;
 let lastSampleNetTime = null;
 
-// --- BENCH STATE (llama-bench runner, Bench tab) ---
-let benchQueue = [];        // server-side matrix queue (survives page closes)
-let benchQueueTotal = 0;
-let benchCurrentLabel = ''; // label of the run in flight (for reconnecting clients)
-function launchBenchProcess(cfg) {
-    const benchBin = getLlamaServerBinary(cfg.build).replace(/llama-server$/, 'llama-bench');
-    const args = ['-m', cfg.modelPath];
-    if (cfg.rawArgs) {
-        // manual run line: everything after the resolved -m, verbatim
-        // (tokenizeCommand so quoted spans stay single arguments)
-        args.push(...tokenizeCommand(String(cfg.rawArgs).trim()));
-        return spawnBench(benchBin, args);
-    }
-    if (cfg.fa != null) args.push('-fa', cfg.fa ? '1' : '0');
-    if (cfg.cacheK) args.push('-ctk', cfg.cacheK);
-    if (cfg.cacheV) args.push('-ctv', cfg.cacheV);
-    if (cfg.nPrompt != null && cfg.nPrompt !== '') args.push('-p', String(cfg.nPrompt));
-    if (cfg.nGen != null && cfg.nGen !== '') args.push('-n', String(cfg.nGen));
-    if (cfg.depths) args.push('-d', String(cfg.depths));
-    if (cfg.reps != null && cfg.reps !== '') args.push('-r', String(cfg.reps));
-    if (cfg.devices) args.push('-dev', String(cfg.devices));
-    if (cfg.splitMode) args.push('-sm', String(cfg.splitMode));
-    if (cfg.tensorSplit) args.push('-ts', String(cfg.tensorSplit));
-    if (cfg.extraArgs) args.push(...tokenizeCommand(String(cfg.extraArgs).trim()));
-    return spawnBench(benchBin, args);
-}
-function spawnBench(benchBin, args) {
-    benchRunning = true;
-    benchLastCommand = `${benchBin} ${args.join(' ')}`;
-    benchLog(`--- ${new Date().toLocaleString()} ---`);
-    benchLog(`$ ${benchLastCommand}`);
-    try {
-        benchProcess = spawn(benchBin, args);
-    } catch (err) {
-        benchRunning = false;
-        benchLog(`[bench] failed to spawn: ${err.message}`);
-        return err.message;
-    }
-    let benchLineBuf = '';
-    const onBenchData = (d) => {
-        benchLineBuf += d.toString();
-        const lines = benchLineBuf.split(/\r\n|\r|\n/);
-        benchLineBuf = lines.pop();
-        for (const line of lines) benchLog(line);
-    };
-    benchProcess.stdout.on('data', onBenchData);
-    benchProcess.stderr.on('data', onBenchData);
-    // One-shot: on a failed spawn BOTH 'error' and 'exit' fire, and running
-    // this twice would overwrite benchLastSamples with an empty buffer and
-    // advance the matrix queue by TWO runs.
-    let runFinished = false;
-    const finishRun = (logLine, doneTag) => {
-        if (runFinished) return;
-        runFinished = true;
-        benchRunning = false;
-        benchProcess = null;
-        benchLastSamples = takeRequestSamples();
-        benchLog(logLine);
-        broadcastState(doneTag);
-        maybeStartNextQueued();
-    };
-    benchProcess.on('error', (err) => finishRun(`[bench] error: ${err.message}`, 'BENCH_DONE:error'));
-    benchProcess.on('exit', (code, signal) => {
-        if (benchLineBuf) benchLog(benchLineBuf);
-        finishRun(`[bench] exited with ${signal ? `signal ${signal}` : `code ${code}`}`, `BENCH_DONE:${code ?? 'signal'}`);
-    });
-    return null;
-}
-function maybeStartNextQueued() {
-    try {
-        if (benchQueue.length === 0) { benchQueueTotal = 0; return; }
-        if (llamaProcess) {
-            benchLog('[matrix] a model was launched mid-matrix -- aborting remaining runs');
-            benchQueue = []; benchQueueTotal = 0;
-            return;
-        }
-        const next = benchQueue.shift();
-        const k = benchQueueTotal - benchQueue.length;
-        benchCurrentLabel = next.label || next.devices || 'run';
-        benchLog(`===== llama-bench ${k}/${benchQueueTotal}: ${benchCurrentLabel} =====`);
-        const err = launchBenchProcess(next);
-        if (err) maybeStartNextQueued();
-    } catch (err) {
-        // A malformed queued config (e.g. a build id that no longer exists in
-        // dashboard.config.json) throws inside launchBenchProcess -- and this
-        // fires from a process 'exit' handler, so an uncaught throw would take
-        // the whole dashboard down mid-matrix.
-        benchQueue = []; benchQueueTotal = 0;
-        benchLog(`[matrix] aborted: ${err.message}`);
-    }
-}
-
-let benchProcess = null;
-// Cumulative across runs (capped) -- the client renders this verbatim, so
-// switching tabs / refreshing restores the WHOLE session's results, not just
-// the current run. Every line is also appended to logs/bench-history.log,
-// which survives dashboard restarts (the last chunk is reloaded on boot).
-let benchOutput = [];
-const BENCH_OUTPUT_MAX_LINES = 4000;
-let benchRunning = false;
-let benchLastCommand = '';
-// Telemetry during bench runs: same 1s sampler the request path uses, driven
-// by an explicit timer (bench output goes quiet for minutes during deep
-// prefills, so the activity-timeout sampler would stop mid-test). Snapshot on
-// exit so the buffer can't bleed into the next real request's series.
-let benchSampleTimer = null;
-let benchLastSamples = [];
-let benchLogWriteChain = Promise.resolve();
-function benchLog(line) {
-    benchOutput.push(line);
-    if (benchOutput.length > BENCH_OUTPUT_MAX_LINES) benchOutput = benchOutput.slice(-3000);
-    broadcastState(`BENCH:${line}`);
-    // Serialized: parallel un-awaited appendFile calls can land OUT OF ORDER
-    // in the file, which corrupted block parsing after a restart reload.
-    benchLogWriteChain = benchLogWriteChain
-        .then(() => fs.appendFile(path.join(LOGS_DIR, 'bench-history.log'), line + '\n'))
-        .catch(() => {});
-}
+// The llama-bench runner (the Bench tab's hardware benchmarks, /api/bench/*) is the bench plugin's
+// (plugins/bench/lib/llamabench.js). While it runs it holds the telemetry sampler on (ctx.recordSamples).
 
 // --- LOCAL (NON-DOCKER) LAUNCH CONFIG ---
 // dashboard.config.json is user-editable and gitignored (see dashboard.config.example.json);
@@ -529,7 +414,7 @@ function localCardsBusy() {
     if (!lastServerTelemetry) return 'no telemetry reading yet';
     // the last telemetry tick's readings of THIS machine's cards (already labelled; a worker's cards are not ours)
     const gpus = ((lastServerTelemetry && lastServerTelemetry.stats && lastServerTelemetry.stats.gpus) || []).filter((g) => g && (g.host || 'local') === 'local');
-    return deviceProbe.busyReason({ ownServer: !!llamaProcess, pending: !!launchPending, bench: !!benchProcess })
+    return deviceProbe.busyReason({ ownServer: !!llamaProcess, pending: !!launchPending })
         || plugins.call('deviceProbe.busy')
         || deviceProbe.busyReason({ external: externalSource, gpus });
 }
@@ -1644,30 +1529,7 @@ function extractLastFlagValue(tokens, flag) {
     return undefined;
 }
 
-// Minimal shell-lite tokenizer for the raw-command box: splits on whitespace,
-// respecting single/double-quoted spans (no escape-sequence support -- good
-// enough for llama-server flags and JSON args like --chat-template-kwargs
-// '{"preserve_thinking": true}', which is the actual case this needs to handle).
-function tokenizeCommand(str) {
-    const tokens = [];
-    let current = '';
-    let quoteChar = null;
-    for (let i = 0; i < str.length; i++) {
-        const c = str[i];
-        if (quoteChar) {
-            if (c === quoteChar) quoteChar = null;
-            else current += c;
-        } else if (c === '"' || c === "'") {
-            quoteChar = c;
-        } else if (/\s/.test(c)) {
-            if (current.length > 0) { tokens.push(current); current = ''; }
-        } else {
-            current += c;
-        }
-    }
-    if (current.length > 0) tokens.push(current);
-    return tokens;
-}
+// tokenizeCommand: lib/cmdline.js (the raw-command box's shell-lite split; the bench plugin's llama-bench shares it).
 
 // --- SHARED PROCESS SPAWN + LIFECYCLE ---
 // Lines that mean the process is actually dying or unusable. Deliberately NOT
@@ -2269,6 +2131,19 @@ function rememberCompletedTaskId(taskId) {
 // already noted above.
 let activeRequestSamples = [];
 let lastActivityTimestamp = 0;
+// Holds on the sampler (ctx.recordSamples, 2026-11-26: the bench plugin's llama-bench runs, whose output goes quiet for
+// minutes during deep prefills, so the activity timeout would stop it mid-test): while one is held every telemetry tick
+// is recorded into activeRequestSamples, and stop() hands the series back (and resets it, so it cannot bleed into the
+// next real request's).
+const sampleHolds = new Set();
+function recordSamples() {
+    const hold = {};
+    sampleHolds.add(hold);
+    return {
+        samples: () => activeRequestSamples,
+        stop: () => (sampleHolds.delete(hold) ? takeRequestSamples() : []),
+    };
+}
 let telemetrySamplingTimer = null;
 const SAMPLE_INTERVAL_MS = 1000;
 const ACTIVITY_TIMEOUT_MS = 3000;
@@ -2401,7 +2276,7 @@ function startTelemetryLoop() {
         // window (VRAM climbing, power/temp ramp) is real signal, and skipping
         // it left a minutes-long hole at the head of every run's chart.
         const loading = serverState === 'starting' || serverState === 'loading';
-        const recording = benchRunning || loading || (Date.now() - lastActivityTimestamp < ACTIVITY_TIMEOUT_MS);
+        const recording = sampleHolds.size > 0 || loading || (Date.now() - lastActivityTimestamp < ACTIVITY_TIMEOUT_MS);
         if (recording) await takeOneTelemetrySample(stats);
     }, telemetryPollMs);
 }
@@ -3656,48 +3531,8 @@ const server = http.createServer(async (req, res) => {
             }
         }
 
-        // --- BENCH: run llama-bench from a configured build (Bench tab) ---
-        // Accepts a single config, or { queue: [cfg, ...] } -- the queue lives
-        // SERVER-side and chains run-to-run on process exit, so closing the
-        // browser tab no longer kills a matrix mid-flight.
-        else if (req.url === '/api/bench/start' && req.method === 'POST') {
-            let cfg;
-            try { cfg = JSON.parse(await parseBody(req)); } catch (e) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Invalid JSON' })); }
-            if (benchRunning) {
-                res.writeHead(409, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ error: 'A bench run is already in progress' }));
-            }
-            // llama-bench needs the VRAM the model server is holding; refuse
-            // rather than letting both fight over it and produce garbage numbers.
-            if (llamaProcess) {
-                res.writeHead(409, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ error: 'Stop the running model first -- llama-bench needs its VRAM for clean numbers' }));
-            }
-            if (Array.isArray(cfg.queue)) {
-                if (cfg.queue.length === 0 || cfg.queue.some(c => !c.modelPath)) {
-                    res.writeHead(400, { 'Content-Type': 'application/json' });
-                    return res.end(JSON.stringify({ error: 'queue must be non-empty configs with modelPath' }));
-                }
-                benchQueue = cfg.queue.slice(1);
-                benchQueueTotal = cfg.queue.length;
-                const first = cfg.queue[0];
-                benchCurrentLabel = first.label || first.devices || 'run';
-                benchLog(`===== llama-bench 1/${benchQueueTotal}: ${benchCurrentLabel} =====`);
-                const err = launchBenchProcess(first);
-                if (err) { res.writeHead(500, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: err })); }
-                res.writeHead(200, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ ok: true, queued: benchQueue.length, command: benchLastCommand }));
-            }
-            if (!cfg.modelPath) {
-                res.writeHead(400, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ error: 'modelPath is required' }));
-            }
-            benchQueue = []; benchQueueTotal = 0;
-            const err = launchBenchProcess(cfg);
-            if (err) { res.writeHead(500, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: err })); }
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ ok: true, command: benchLastCommand }));
-        }
+        // llama-bench (/api/bench/*: start, note, clear, restore, dequeue, stop, status) is the bench plugin's
+        // (plugins/bench/routes/llamabench.js).
         // GET /api/telemetry/range?from=<ms>&to=<ms>&max=<n>&field=<temp|pwr|util|vram|cpu|cpuTemp|net|tps>
         // (tps = two series: generation, id 'tps', and prefill readings, id 'prefill'):
         // recorded telemetry since this process started, for the full-screen telemetry charts' pannable window
@@ -3806,53 +3641,6 @@ const server = http.createServer(async (req, res) => {
             await saveProfilesDoc(doc);
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ ok: true, name }));
-        }
-        else if (req.url === '/api/bench/note' && req.method === 'POST') {
-            // Client-composed result blocks (e.g. Launch Sweep tables) appended
-            // into the same transcript/accordion/history file as bench runs.
-            let noteBody;
-            try { noteBody = JSON.parse(await parseBody(req)); } catch (e) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Invalid JSON' })); }
-            const noteLines = Array.isArray(noteBody.lines) ? noteBody.lines.slice(0, 200) : [];
-            for (const l of noteLines) benchLog(String(l).slice(0, 2000));
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ ok: true }));
-        }
-        else if (req.url === '/api/bench/clear' && req.method === 'POST') {
-            benchOutput = [];
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ ok: true }));
-        }
-        else if (req.url === '/api/bench/restore' && req.method === 'POST') {
-            // Undo for clear: reload the transcript tail from the disk log.
-            try {
-                const hist = await fs.readFile(path.join(LOGS_DIR, 'bench-history.log'), 'utf-8');
-                benchOutput = hist.split('\n').filter(l => l !== '').slice(-1500);
-            } catch { benchOutput = []; }
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ ok: true, output: benchOutput }));
-        }
-        else if (req.url === '/api/bench/dequeue' && req.method === 'POST') {
-            // Remove a not-yet-started run from the server-side matrix queue.
-            let dq;
-            try { dq = JSON.parse(await parseBody(req)); } catch (e) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Invalid JSON' })); }
-            const before = benchQueue.length;
-            benchQueue = benchQueue.filter(q => q.label !== dq.label);
-            if (benchQueue.length !== before) benchLog(`[matrix] dequeued: ${dq.label}`);
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ ok: true, removed: before - benchQueue.length, queueRemaining: benchQueue.length }));
-        }
-        else if (req.url === '/api/bench/stop' && req.method === 'POST') {
-            benchQueue = []; benchQueueTotal = 0; // stop also cancels queued matrix runs
-            if (benchProcess) benchProcess.kill('SIGTERM');
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ ok: true }));
-        }
-        else if (req.url === '/api/bench/status' && req.method === 'GET') {
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ running: benchRunning, command: benchLastCommand, output: benchOutput,
-                queueRemaining: benchQueue.length, queueTotal: benchQueueTotal,
-                currentLabel: benchRunning ? benchCurrentLabel : '',
-                samples: benchRunning ? activeRequestSamples : benchLastSamples }));
         }
 
         // --- HEADLESS LAUNCH SWEEP ---
@@ -4389,8 +4177,13 @@ async function initServer() {
             cachedDevices: (binary) => cachedDetected(binary), deviceNames: () => dashboardConfig.deviceNames || null,
             // calls back to this server over loopback (port + the internal session a request carries as mc_session)
             loopback: () => ({ port: PORT, session: INTERNAL_SESSION }),
-            // what the dashboard is running: its own server's state, a launch starting, a llama-bench run
-            launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending, llamaBench: !!benchRunning }),
+            // what the dashboard is running: its own server's state, a launch starting
+            launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending }),
+            // a configured build's llama-server binary (dashboard.config.json llamaServerBuilds; the first when `build`
+            // is unknown; throws with none configured)
+            serverBinary: (build) => getLlamaServerBinary(build),
+            // the telemetry sampler held on until stop(): {samples() (the series so far), stop() (the series, once)}
+            recordSamples: () => recordSamples(),
         },
     });
     applyPluginTables();
@@ -4424,13 +4217,6 @@ async function initServer() {
         } catch (err) { console.warn(`[startup] port ${port} cleanup skipped: ${err.message}`); }
     }
 
-    // Reload the tail of the bench transcript so a dashboard restart doesn't
-    // present an empty Bench tab (the full history lives in the file).
-    try {
-        const benchHist = await fs.readFile(path.join(LOGS_DIR, 'bench-history.log'), 'utf-8');
-        benchOutput = benchHist.split('\n').filter(l => l !== '').slice(-1500);
-    } catch { /* no history yet */ }
-
     // No more startup recovery scan for a leftover `master-node` Docker
     // container here -- the master never launches in Docker anymore, so the
     // only thing that scan could ever find post-refactor is a stale container
@@ -4463,9 +4249,6 @@ async function initServer() {
         try { if (externalSlotsTimer) clearTimeout(externalSlotsTimer); } catch { }
         try { plugins.stopTimers(); plugins.runShutdown(); } catch { }
         try { requestSamplesStore.flush(); } catch { }   // the last FLUSH_MS of request series (a restart must not lose them)
-        if (benchProcess) {
-            try { benchProcess.kill(); } catch { }
-        }
         if (llamaProcess) {
             try { llamaProcess.kill(); } catch { }
         }
@@ -4480,7 +4263,7 @@ async function initServer() {
     };
 
 process.on('exit', () => {
-    if (benchProcess) { try { benchProcess.kill(); } catch { } }
+    try { plugins.runShutdown(); } catch { }   // once: a plugin's children (llama-bench) die with the dashboard
     if (pythonProcess) { try { pythonProcess.kill(); } catch { } }
 });
 process.on('SIGINT', shutdownHandler);
