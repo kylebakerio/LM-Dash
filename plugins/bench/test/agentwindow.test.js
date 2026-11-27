@@ -228,7 +228,7 @@ test('identity: scored index and the duplicate guard key the 128k-window runs wi
     assert.equal(k(DIRS.window128).length, 1, 'the ABORTED row without a server record keys with its siblings');
     assert.deepEqual(k(DIRS.window128), k(DIRS.real128), 'the same schedule key as the real 128k row');
     assert.equal(ctxOf(k(DIRS.real262)[0]), 262144);
-    const CLI = need('tools/config-identity') /* TRANSITIONAL-BENCH: tools/config-identity.js moves into this plugin */;
+    const CLI = require('../tools/config-identity');
     const tasks = ['tk-1', 'tk-2', 'tk-3', 'tk-4'];
     const scored = (spec) => { const r = CLI.answer('check', { spec, tasks }); return [r.identity && r.identity.key, Object.keys(r.scored).sort()]; };
     // the in-battery guard (harness/config_identity.py Guard.from_env): the battery config carries agent_window

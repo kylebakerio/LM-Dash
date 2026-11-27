@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * The dashboard's config identity (lib/configid.js) for callers outside this process: tools/queue_runner.py,
- * harness/run.py (via harness/config_identity.py), sweeps/idle-guard.py, tools/tier-list.py. Read-only everywhere.
+ * The bench plugin's config identity (lib/configid.js) for callers outside the dashboard: codebench's
+ * tools/queue_runner.py, harness/run.py (via harness/config_identity.py) and tools/tier-list.py, sweeps/idle-guard.py.
+ * Read-only everywhere. Until 2026-11-26 it was the dashboard's tools/config-identity.js, which now forwards here
+ * (TRANSITIONAL-BENCH) for the callers that still name that path.
  *
  *   node tools/config-identity.js check  < {"spec": {...}, "tasks": [..], "self_item": id, "self_started": iso}
  *        -> {"identity": {...} | null, "scored": {task: [{status, dir}]}, "claimed": {task: {item, label}},
@@ -30,7 +32,7 @@ function readStdin() {
 
 /** The answer to one command (`input`: the parsed stdin). Exported for the tests; the CLI below reads stdin and prints it. */
 function answer(cmd, input = {}) {
-    const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
+    const ID = require('../lib/configid');
     if (cmd === 'batteries') {
         const idx = ID.scoredIndex();
         const out = {};
@@ -51,7 +53,7 @@ function answer(cmd, input = {}) {
         let claimed = {};
         try {
             const Database = require('better-sqlite3');
-            const db = new Database(require('../lib/db').DB_PATH, { readonly: true, fileMustExist: true });
+            const db = new Database(require('../lib/core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
             try { claimed = ID.claimedFor(identity, tasks, { db, selfItem: input.self_item ?? null, selfStarted: input.self_started || null }); } finally { db.close(); }
         } catch (e) { claimed = {}; }
         for (const t of Object.keys(scored)) delete claimed[t];
@@ -66,8 +68,11 @@ async function main() {
     return answer(cmd, input);
 }
 
-if (require.main === module) {
-    main().then((o) => { process.stdout.write(JSON.stringify(o) + '\n'); })
+/** The CLI: the answer to argv's command, printed as one JSON line. */
+function cli() {
+    return main().then((o) => { process.stdout.write(JSON.stringify(o) + '\n'); })
         .catch((e) => { process.stdout.write(JSON.stringify({ error: String(e && e.message || e) }) + '\n'); });
 }
-module.exports = { answer };
+
+if (require.main === module) cli();
+module.exports = { answer, cli };

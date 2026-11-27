@@ -209,7 +209,7 @@ test('asked but passed -> counts as pass: a pass / pass* that ended asking is in
     assert.ok(C.solvedRun(result('tk', 'pass')) && C.solvedRun(result('tk', 'pass*')) && !C.solvedRun(result('tk', 'fail')));
     // the duplicate guard: a passed cell is scored, not held for a continuation
     const spec = { dir: 'probe', config: { ...MANIFEST }, server: SERVER };
-    const out = need('tools/config-identity') /* TRANSITIONAL-BENCH: tools/config-identity.js moves into this plugin */.answer('check', { spec, tasks: ['tk-alpha', 'tk-gamma', 'tk-beta'] });
+    const out = require('../tools/config-identity').answer('check', { spec, tasks: ['tk-alpha', 'tk-gamma', 'tk-beta'] });
     assert.deepStrictEqual(Object.keys(out.scored).sort(), ['tk-alpha', 'tk-beta', 'tk-gamma']);
     assert.deepStrictEqual(Object.keys(out.unfinished || {}), []);
 });
@@ -331,7 +331,7 @@ test('config-identity check returns `unfinished`; unfinished rows are not in `sc
     const root = tree(t, { alpha: true, gamma: true, alphaSaved: true });
     catalogOf(t, root);
     const spec = { dir: 'probe', config: { ...MANIFEST }, server: SERVER };
-    const out = need('tools/config-identity') /* TRANSITIONAL-BENCH: tools/config-identity.js moves into this plugin */.answer('check', { spec, tasks: ['tk-alpha', 'tk-gamma', 'tk-beta', 'tk-zeta'] });
+    const out = require('../tools/config-identity').answer('check', { spec, tasks: ['tk-alpha', 'tk-gamma', 'tk-beta', 'tk-zeta'] });
     assert.ok(out.identity);
     assert.deepStrictEqual(Object.keys(out.scored).sort(), ['tk-beta']);
     assert.deepStrictEqual(Object.keys(out.unfinished).sort(), ['tk-alpha', 'tk-gamma']);
@@ -341,7 +341,7 @@ test('config-identity check returns `unfinished`; unfinished rows are not in `sc
     assert.ok(ID.awaitsContinuation(out.unfinished['tk-alpha'][0]));
     assert.ok(!ID.awaitsContinuation(out.unfinished['tk-gamma'][0]));
     assert.ok(!ID.awaitsContinuation({ session: 'saved', rebuildable: false }), 'saved but not rebuildable: fresh-eligible');
-    const bats = need('tools/config-identity') /* TRANSITIONAL-BENCH: tools/config-identity.js moves into this plugin */.answer('batteries');
+    const bats = require('../tools/config-identity').answer('batteries');
     assert.ok(bats.batteries['src-20261018'], 'the battery with scored rows is listed');
 });
 
