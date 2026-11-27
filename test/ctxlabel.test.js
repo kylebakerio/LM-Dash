@@ -47,6 +47,14 @@ test('no second copy: nothing under lib/ or ui/, script.js or server4.js formats
     assert.deepEqual(extra, [], 'a context formatted outside ui/shared/ctxlabel.js');
 });
 
+test('the launch panel\'s profile chips read it (ui/profilepicker/rows.js): 128000 is 128k, as power-of-two contexts read as before', async () => {
+    require('../ui/shared/modelname.js');   // rows.js reads names off the page's globals, as the page loads them
+    const R = await import(require('url').pathToFileURL(path.join(__dirname, '..', 'ui', 'profilepicker', 'rows.js')).href);
+    assert.equal(R.profileFacts('p', { config: { ctx: 128000 } }).ctxText, '128k');
+    assert.equal(R.profileFacts('p', { config: { ctx: 131072 } }).ctxText, '128k');
+    assert.equal(R.profileFacts('p', { config: { ctx: 229376 } }).ctxText, '224k');
+});
+
 test('the classic scripts read it from the global: index.html loads ctxlabel.js before script.js and the sidebar', () => {
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf-8');
     const at = (src) => html.indexOf(`<script src="./${src}"`);

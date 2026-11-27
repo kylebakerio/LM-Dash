@@ -1,16 +1,22 @@
 // The launch panel's profile picker, the DOM-free half: what each saved profile runs (model,
 // context, KV cache, devices, MTP), how it fits THIS machine, and the order the picker lists them
-// in. The model side reuses the model picker's own pieces (ggufModelKey -> the catalog, pickerRows
-// -> the Quality ladder's order), so a profile's model reads exactly as it does in the model picker.
+// in: by model, by name. A plugin may rank the models instead (2026-11-26: the bench plugin's
+// "best quality first", through LLDash.provide('profilepicker.rank')): it then says which model a
+// path is (keyOf) and each model's place, name and header (a `ranking`, below).
 //
+// Names and context sizes are the page's one rule: globalThis.ModelName and globalThis.CtxLabel
+// (ui/shared/modelname.js, ctxlabel.js: classic scripts the page loads before its modules).
 // Hardware (2026-10-12): nothing here names a card. A device is called what its stored name says
 // (shortened), and where a profile runs on this machine comes from the server's `availability`
 // (lib/topology.js) through ui/topology/view.js (globalThis.TopoView, a classic script loaded
 // before the modules): "2x RX 7900 XTX, 1:1", "Needs RTX 3060.". Without that (an older server)
 // every profile reads as runnable and is labelled from its own device names, as before.
 
-import { modelName, ctxLabel } from '../benchmarks/util.js';
-import { ggufModelKey } from '../modelpicker/rank.js';
+const modelName = (p, o) => globalThis.ModelName.modelName(p, o);
+const ctxLabel = (n) => globalThis.CtxLabel.ctxLabel(n);
+// Which model a path is, without a ranking: its file name (no split suffix, no .gguf), so the same weights reached through
+// two folders are one group.
+export const fileKey = (modelPath) => (modelPath ? 'file:' + modelName(modelPath, { ext: false }).toLowerCase() : null);
 
 // ---- one profile ----------------------------------------------------------------------
 // A profile's context in words: ctxLabel (ui/shared/ctxlabel.js via util.js), the rule every page and the catalog use
@@ -79,9 +85,10 @@ export function isArchived(entry) {
 
 /**
  * Everything a picker row shows about one saved profile. entry: the store's {config, savedAt, lastLoadedAt};
- * availability: /api/profiles `availability` (how each profile fits this machine), absent on an older server.
+ * availability: /api/profiles `availability` (how each profile fits this machine), absent on an older server;
+ * keyOf: which model a path is (a ranking's, else fileKey).
  */
-export function profileFacts(name, entry, availability) {
+export function profileFacts(name, entry, availability, keyOf = fileKey) {
     const e = entry && typeof entry === 'object' ? entry : {};
     const cfg = (e.config && typeof e.config === 'object') ? e.config : {};
     const isStrata = cfg.engine === 'strata';
@@ -110,7 +117,7 @@ export function profileFacts(name, entry, availability) {
     }
 
     const file = isStrata ? strataFile : (modelPath ? modelName(modelPath) : null);
-    const modelKey = isStrata ? (strataFile ? `strata:${strataFile}` : 'strata') : (modelPath ? ggufModelKey(modelPath) : null);
+    const modelKey = isStrata ? (strataFile ? `strata:${strataFile}` : 'strata') : (modelPath ? keyOf(modelPath) : null);
     // Where it runs: on THIS machine when the server says ("2x RX 7900 XTX, 1:1"), else the profile's own device
     // names with their shares; an engine without a device list shows what it needs instead.
     const own = devicesText(devices);
@@ -145,33 +152,28 @@ export function profileFacts(name, entry, availability) {
 /**
  * The picker's groups. names: the profile names the native select offers (the only ones a pick can
  * set); store: /api/profiles' `profiles` map (may be missing a name, or be {} when the fetch failed);
- * ranked: pickerRows() over one option per distinct modelPath ({value: modelPath}).
+ * ranking: a plugin's, or null -- {keyOf(modelPath) -> model key, models: Map(key -> {display?, rank?,
+ * order?, ...})}: `rank` the place shown (#1), `order` the sort within the ranked (lower first; rank
+ * when absent), anything else is the plugin's own (its group header reads it back).
  *
- * -> { groups, archived }. Each group is one model (by catalog key, so the same weights reached
- * through two paths are one group): {key, display, row (the picker row: point/model/thin or null),
- * rank (ladder place or null), profiles: [facts]}. Groups run best quality first (the ladder's
- * order), then the unbenchmarked models by name, then profiles with no model. Inside a group,
- * most recently used first, as the dropdown sorted them. Archived profiles are pulled out into
- * `archived` (same facts, most recent first) whatever their model. Profiles this machine cannot run
- * (availability status `unavailable`) are pulled out into `unavailable` the same way, so the groups
- * hold only what can be launched here; a profile that is both is listed as archived.
+ * -> { groups, archived, unavailable }. Each group is one model: {key, display, info (the ranking's
+ * entry or null), rank (or null), profiles: [facts]}. Ranked models first, in the ranking's order,
+ * then the other models by name, then profiles with no model. Inside a group, most recently used
+ * first, as the dropdown sorted them. Archived profiles are pulled out into `archived` (same facts,
+ * most recent first) whatever their model. Profiles this machine cannot run (availability status
+ * `unavailable`) are pulled out into `unavailable` the same way, so the groups hold only what can be
+ * launched here; a profile that is both is listed as archived.
  */
-export function profileGroups(names, store, ranked, availability) {
+export function profileGroups(names, store, ranking, availability) {
     const s = store || {};
-    const rowOf = new Map();   // model key -> picker row
-    const rated = (ranked && ranked.rated) || [], unrated = (ranked && ranked.unrated) || [];
-    const rankOf = new Map();
-    for (const r of rated) {
-        if (!rankOf.has(r.point.key)) rankOf.set(r.point.key, rankOf.size + 1);
-        if (!rowOf.has(r.key)) rowOf.set(r.key, r);
-    }
-    for (const r of unrated) if (!rowOf.has(r.key)) rowOf.set(r.key, r);
-    // every profile carries its model's display name: the catalog's, else the file name
+    const keyOf = ranking && typeof ranking.keyOf === 'function' ? ranking.keyOf : fileKey;
+    const models = (ranking && ranking.models) || new Map();
+    // every profile carries its model's display name: the ranking's, else the file name
     const facts = (names || []).map((n) => {
-        const f = profileFacts(n, s[n], availability);
-        const row = rowOf.get(f.modelKey || '') || null;
+        const f = profileFacts(n, s[n], availability, keyOf);
+        const info = models.get(f.modelKey || '') || null;
         const isStrata = f.engine === 'strata';
-        f.display = row && row.model ? row.model.display : (f.file ? (isStrata ? 'Strata ' + f.file.replace(/^strata-/, '') : modelName(f.modelPath, { ext: false })) : 'No model set');
+        f.display = info && info.display ? info.display : (f.file ? (isStrata ? 'Strata ' + f.file.replace(/^strata-/, '') : modelName(f.modelPath, { ext: false })) : 'No model set');
         return f;
     });
     const archived = facts.filter((f) => f.archived).sort((a, b) => b.lastUsed - a.lastUsed || a.name.localeCompare(b.name));
@@ -180,16 +182,17 @@ export function profileGroups(names, store, ranked, availability) {
     for (const f of facts.filter((x) => !x.archived && x.fit.runnable)) {
         const key = f.modelKey || '';
         if (!byKey.has(key)) {
-            const row = rowOf.get(key) || null;
-            byKey.set(key, { key, row, display: f.display, rank: row && row.point ? rankOf.get(row.point.key) ?? null : null, profiles: [] });
+            const info = models.get(key) || null;
+            byKey.set(key, { key, info, display: f.display, rank: info && info.rank != null ? info.rank : null, profiles: [] });
         }
         byKey.get(key).profiles.push(f);
     }
     const groups = [...byKey.values()];
     for (const g of groups) g.profiles.sort((a, b) => b.lastUsed - a.lastUsed || a.name.localeCompare(b.name));
-    const order = (g) => (g.rank != null ? 0 : g.key ? 1 : 2);
-    groups.sort((a, b) => order(a) - order(b)
-        || (a.rank != null && b.rank != null ? a.rank - b.rank || ((b.row.point.rate ?? -1) - (a.row.point.rate ?? -1)) : 0)
+    const tier = (g) => (g.rank != null ? 0 : g.key ? 1 : 2);
+    const place = (g) => (g.info && g.info.order != null ? g.info.order : g.rank);
+    groups.sort((a, b) => tier(a) - tier(b)
+        || (a.rank != null && b.rank != null ? place(a) - place(b) : 0)
         || a.display.localeCompare(b.display, undefined, { numeric: true, sensitivity: 'base' }));
     return { groups, archived, unavailable };
 }

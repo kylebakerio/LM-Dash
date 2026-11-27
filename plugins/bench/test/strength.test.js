@@ -241,7 +241,7 @@ test('the Benchmarks board and both pickers fit the shown catalog, not the raw o
     assert.match(board, /const shown = c\.catalog \? overviewCatalog\(c\.catalog, v\) : null;/);
     assert.match(board, /strengthByDir\(shown\.models \|\| \[\], v\.keepQ, v\.keepT\)/);
     assert.ok(!/strengthByDir\(c\.catalog\.models/.test(board));
-    for (const f of ['modelpicker/index.js', 'profilepicker/index.js']) {
+    for (const f of ['modelpicker/index.js', 'profilepicker/rank.js']) {   // the profile picker's ranking (the picker itself is the core's since 2026-11-26)
         const src = fs.readFileSync(path.join(UI, f), 'utf-8');
         assert.match(src, /const v = overviewView\(\), shown = overviewCatalog\(catalog, v\);/, f);
         assert.match(src, /fitFor\(shown\.models, v\.keepQ, v\.keepT\)/, f);

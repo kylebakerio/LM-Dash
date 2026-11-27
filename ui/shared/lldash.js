@@ -10,6 +10,8 @@
 //                                server's phase edges bring it) with `at` (when the page got it), or null
 //   LLDash.onLanes(fn)           fn(answer) on each one, as it arrives
 //   LLDash.on(event, fn)         the page's own events (PAGE_EVENTS below)
+//   LLDash.provide(name, value)  what a plugin adds to a core feature, by the feature's name (PROVIDED below); the core
+//   LLDash.provider(name)        asks for it when it needs it, so the plugin's script may load after the core's
 //
 // Each plugin tab is a route word (#<id>, #<id>/a/b -> {tab: id, path: ['a', 'b']}) unless its early script gives it its
 // own grammar first: Route.addTab(id, {parse, format, resolve, words}) (ui/shared/route.js).
@@ -24,6 +26,10 @@
     //   telemetry-rate  ms: the recording rate changed (the sidebar's rate switch)
     //   omni-smoothing  on: the telemetry charts' smoothing switch changed
     const PAGE_EVENTS = ['progress', 'completion', 'telemetry-rate', 'omni-smoothing'];
+    // The core features a plugin can add to (2026-11-26):
+    //   profilepicker.rank   the launcher's profile picker ranks its models (ui/profilepicker/index.js says what it takes)
+    const PROVIDED = ['profilepicker.rank'];
+    const providers = new Map();
     const pageFns = new Map(PAGE_EVENTS.map((e) => [e, []]));
     const streamFns = new Map();   // event name -> [listener]
     const lanesFns = [];
@@ -64,6 +70,11 @@
             for (const fn of pageFns.get(event) || []) { try { fn(value); } catch (err) { if (root.console) root.console.error(`page event ${event} handler failed`, err); } }
         },
         onLanes(fn) { if (typeof fn === 'function') lanesFns.push(fn); },
+        provide(name, value) {
+            if (!PROVIDED.includes(name)) throw new Error(`LLDash.provide(name, value): name is one of ${PROVIDED.join(', ')}`);
+            providers.set(name, value);
+        },
+        provider(name) { return providers.get(name) || null; },
         // the core's side (script.js): a lanes answer arrived
         _setLanes(answer) {
             lanes = answer || null;

@@ -160,8 +160,9 @@ server4.js               the backend: HTTP + SSE on :3000, launches and supervis
 monitor.py               telemetry helper on 127.0.0.1:8081 (nvidia-smi, amdgpu_top,
                          hwmon, /proc; RPC workers over ssh)
 index.html, script.js    the main page (no build step)
-ui/                      page modules: topology/, shared/ (the router, the page API
-                         plugins use, model names, context labels, polls, theme)
+ui/                      page modules: topology/, profilepicker/ (the launcher's saved
+                         profiles and how each fits this machine), shared/ (the router,
+                         the page API plugins use, model names, context labels, polls, theme)
 lib/                     server modules (most are pure and unit-tested), e.g.
   plugins.js, pluginpage.js, assets.js   plugin loader; its page parts; hashed files
   devices.js               ordered device list and RPC workers
@@ -189,7 +190,8 @@ plugins/bench/           the bench plugin (docs/plugins.md): benchmarks, the Ben
                            suites.js, llamabench.js, publicdata.js, publiclive.js,
                            postsrepo.js, ...
   ui/                      models/ (Results), benchmarks/, leaderboards/, livechat/,
-                           autoqueue/, modelpicker/, profilepicker/, posts/, shared/
+                           autoqueue/, modelpicker/, profilepicker/ (its ranking for the
+                           core's picker), posts/, shared/
   public/                  public site: server.js, build-static.js, publish-static.js,
                            preview-static.js, live_server.py, posts.js, staticsite.js
   tools/                   config-identity.js (the config identity codebench asks)

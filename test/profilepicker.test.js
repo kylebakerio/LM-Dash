@@ -1,14 +1,17 @@
 'use strict';
 // ui/profilepicker/rows.js: what the launch panel's profile picker shows about each saved profile
-// (model, ctx, KV, devices, MTP) and the order it lists them in (by model, best quality first).
+// (model, ctx, KV, devices, MTP), how it fits this machine, and the order it lists them in (by model; by name, or as a
+// plugin ranks them -- the bench plugin's ranking is its own test, plugins/bench/test/profilerank.test.js). The core's
+// again since 2026-11-26.
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
 const assert = require('node:assert/strict');
 
-// rows.js reads the hardware wording off globalThis.TopoView (ui/topology/view.js, a classic script the page loads
-// before its modules); requiring it here is that load.
-const V = need('ui/topology/view.js');
-const topo = need('lib/topology');
+// rows.js reads the hardware wording off globalThis.TopoView (ui/topology/view.js) and names and context sizes off
+// globalThis.ModelName / CtxLabel: classic scripts the page loads before its modules; requiring them here is that load.
+const V = require('../ui/topology/view.js');
+require('../ui/shared/modelname.js');
+require('../ui/shared/ctxlabel.js');
+const topo = require('../lib/topology');
 const load = () => import('../ui/profilepicker/rows.js');
 
 const XTX = { id: 'ROCm0', name: 'AMD Radeon RX 7900 XTX', share: 75 };
@@ -25,7 +28,8 @@ test('profileFacts: ctx, KV, devices (named cards, ids, RPC workers, legacy fiel
     assert.equal(f.ctxText, '224k'); assert.equal(f.kv, 'f16');
     assert.equal(f.devicesText, 'RX 7900 XTX 75 · RTX 3060 25'); assert.equal(f.rpc, false);
     assert.equal(f.mtp, true); assert.equal(f.draftN, 2); assert.equal(f.lastUsed, 5);
-    assert.equal(f.modelKey, 'local:qwen3.8-27b:q4-k-xl');
+    assert.equal(f.modelKey, 'file:qwen3.8-27b-ud-q4_k_xl', 'without a ranking, a model is its file name');
+    assert.equal(R.profileFacts('x', { config: { modelPath: Q4 } }, null, (p) => `k:${p.length}`).modelKey, `k:${Q4.length}`, 'a ranking\'s keyOf names it');
     assert.equal(f.file, 'Qwen3.8-27B-UD-Q4_K_XL.gguf');
     // split-model file names drop the -00001-of-00003 (the shared modelname helper)
     assert.equal(R.profileFacts('f', { config: { modelPath: FLASH } }).file, 'Qwen3.8-Flash-Next-UD-Q2_K_XL.gguf');
@@ -68,7 +72,7 @@ test('profileFacts: ctx, KV, devices (named cards, ids, RPC workers, legacy fiel
     assert.equal(e.ctxText, null); assert.equal(e.kv, null); assert.equal(e.devicesText, null); assert.equal(e.modelKey, null);
 });
 
-test('profileGroups: grouped by model (same weights through two paths = one group), models best quality first, most recent first inside', async () => {
+test('profileGroups: grouped by model (same weights through two folders = one group), by name, most recent first inside', async () => {
     const R = await load();
     const store = {
         'q4-a': { config: { modelPath: Q4 }, savedAt: 10, lastLoadedAt: 100 },
@@ -81,24 +85,23 @@ test('profileGroups: grouped by model (same weights through two paths = one grou
         'nomodel': { config: {} },
     };
     const names = ['q4-a', 'q4-b', 'q6', 'swift', 'flash', 'old-q4', 'old-flash', 'nomodel', 'not-in-store'];
-    // ranked as pickerRows() gives it: Q6 above Q4; Swift and Flash not benchmarked
-    const row = (key, display, y, rate) => ({ key, option: { value: key }, model: { key, display }, point: y == null ? null : { key, y, rate, n: 40 } });
-    const ranked = {
-        rated: [row('local:qwen3.8-27b:q6-k-xl', 'Qwen3.8-27B Q6_K_XL', 0.8, 0.85), row('local:qwen3.8-27b:q4-k-xl', 'Qwen3.8-27B Q4_K_XL', 0.7, 0.75)],
-        unrated: [row('local:swift-qwen3.8-27b:q4-k-l', 'Swift-Qwen3.8-27B Q4_K_L', null)],
-    };
-    const { groups, archived } = R.profileGroups(names, store, ranked);
-    assert.deepEqual(groups.map((g) => g.display), ['Qwen3.8-27B Q6_K_XL', 'Qwen3.8-27B Q4_K_XL', 'Qwen3.8-Flash-Next-UD-Q2_K_XL', 'Swift-Qwen3.8-27B Q4_K_L', 'No model set']);
-    assert.deepEqual(groups.map((g) => g.rank), [1, 2, null, null, null]);
-    assert.deepEqual(groups[1].profiles.map((f) => f.name), ['q4-b', 'q4-a']);   // 200 (saved) beats 100 (loaded)
+    // no ranking (the core alone): one group per model file, by name; no model last
+    const { groups, archived } = R.profileGroups(names, store, null);
+    assert.deepEqual(groups.map((g) => g.display), ['Qwen3.8-27B-UD-Q4_K_XL', 'Qwen3.8-27B-UD-Q6_K_XL', 'Qwen3.8-Flash-Next-UD-Q2_K_XL', 'Swift-Qwen3.8-27B-Q4_K_L', 'No model set']);
+    assert.ok(groups.every((g) => g.rank == null && g.info == null));
+    assert.deepEqual(groups[0].profiles.map((f) => f.name), ['q4-b', 'q4-a'], 'two folders, one file: one group; 200 (saved) beats 100 (loaded)');
     assert.deepEqual(groups[4].profiles.map((f) => f.name), ['nomodel', 'not-in-store']);
     // archived / obsolete: pulled out whatever their model, still carrying the model's name
     assert.deepEqual(archived.map((f) => f.name), ['old-flash', 'old-q4']);
-    assert.equal(archived[1].display, 'Qwen3.8-27B Q4_K_XL');
-    // no quality data at all (catalog failed): still grouped, by name
-    const bare = R.profileGroups(['q6', 'q4-a', 'swift'], store, null);
-    assert.deepEqual(bare.groups.map((g) => g.display), ['Qwen3.8-27B-UD-Q4_K_XL', 'Qwen3.8-27B-UD-Q6_K_XL', 'Swift-Qwen3.8-27B-Q4_K_L']);
-    assert.ok(bare.groups.every((g) => g.rank == null));
+    assert.equal(archived[1].display, 'Qwen3.8-27B-UD-Q4_K_XL');
+    // a plugin's ranking: its keys and names, ranked models first in its order (`order` over `rank`), then the rest by name
+    const keyOf = (p) => (/Q6_K_XL/.test(p) ? 'q6' : /Q4_K_XL/.test(p) ? 'q4' : /Swift/.test(p) ? 'swift' : 'other:' + p);
+    const models = new Map([['q6', { display: 'Qwen3.8-27B Q6_K_XL', rank: 1, order: 1 }], ['q4', { display: 'Qwen3.8-27B Q4_K_XL', rank: 1, order: 0 }], ['swift', { display: 'Swift-Qwen3.8-27B Q4_K_L', rank: null }]]);
+    const ranked = R.profileGroups(names, store, { keyOf, models });
+    assert.deepEqual(ranked.groups.map((g) => g.display), ['Qwen3.8-27B Q4_K_XL', 'Qwen3.8-27B Q6_K_XL', 'Qwen3.8-Flash-Next-UD-Q2_K_XL', 'Swift-Qwen3.8-27B Q4_K_L', 'No model set']);
+    assert.deepEqual(ranked.groups.map((g) => g.rank), [1, 1, null, null, null]);
+    assert.equal(ranked.groups[0].info, models.get('q4'), 'the ranking\'s own entry rides on the group, for its header');
+    assert.equal(ranked.archived.find((f) => f.name === 'old-q4').display, 'Qwen3.8-27B Q4_K_XL');
 });
 
 test('profileMatches: every word somewhere in name, model, ctx, KV, devices or "mtp"', async () => {

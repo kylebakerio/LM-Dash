@@ -1,11 +1,14 @@
-// The launch panel's saved-profile picker, the model picker's twin (ui/modelpicker/index.js). The
-// native <select id="load-profile-select"> stays in the DOM: script.js fills it (renderSavedConfigs),
-// reads it (delete, save) and listens to its 'change' (loadLaunchProfile: the form, devices, raw
-// command). It is hidden and a button stands in its place. The button opens a modal listing every
-// profile the select offers, grouped by model, the models best quality first (the Models page's
-// Quality ladder, via the model picker's own ranking), each profile with its context, KV cache,
-// devices and MTP. Picking a row sets the select's value and fires the same 'change' the dropdown
-// fires, so loading a profile behaves exactly as before.
+// The launch panel's saved-profile picker. The native <select id="load-profile-select"> stays in the
+// DOM: script.js fills it (renderSavedConfigs), reads it (delete, save) and listens to its 'change'
+// (loadLaunchProfile: the form, devices, raw command). It is hidden and a button stands in its place.
+// The button opens a modal listing every profile the select offers, grouped by model, the models by
+// name, each profile with its context, KV cache, devices and MTP. Picking a row sets the select's
+// value and fires the same 'change' the dropdown fires, so loading a profile behaves exactly as before.
+//
+// A plugin may rank the models (2026-11-26; the bench plugin: best quality first, as its model picker
+// ranks them): LLDash.provide('profilepicker.rank', {subtitle, note, keyOf(path), load() -> Promise of
+// rank(paths) -> {models, error}, head(group) -> {badge, bits}}). The picker asks for it each time it
+// opens, so the plugin's module may load after this one. Without it, nothing here is about benchmarks.
 //
 // Each row also says how the profile fits THIS machine (/api/profiles `availability`, lib/topology.js): where it
 // runs ("2x RX 7900 XTX, 1:1"), a marker when its device ids were re-pointed or another card stands in, and the
@@ -13,10 +16,11 @@
 //
 // Read-only: it GETs /api/profiles for the details and never writes the store.
 
-import { esc, catalogStore } from '../benchmarks/util.js';
-import { fitFor, ladderPoints, overviewView, overviewCatalog, overviewRowKey } from '../shared/leaderboard.js';
-import { pickerRows, speedAt32k, THIN_TASKS, THIN_WIDTH } from '../modelpicker/rank.js';
 import { profileGroups, profileMatches, isArchived } from './rows.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// the ranking a plugin provides, or null (asked at each open)
+const rankProvider = () => (globalThis.LLDash && typeof globalThis.LLDash.provider === 'function' ? globalThis.LLDash.provider('profilepicker.rank') : null);
 
 const select = document.getElementById('load-profile-select');
 if (select) mount(select);
@@ -46,15 +50,6 @@ function mount(sel) {
 }
 
 // ------------------------------------------------------------ data
-// The same catalog and fit the model picker ranks with (its facet chips and ladder rate).
-// The page's one catalog (ui/benchmarks/util.js catalogStore, 2026-10-06): shared with the Models tab, so opening this
-// picker after it costs no request inside the minute, and one "still current?" request (a 304) after that.
-const CATALOG_TTL = 60 * 1000;
-function loadCatalog() {
-    return catalogStore.load({ maxAgeMs: CATALOG_TTL }).then((r) => (r.error ? { error: r.error } : r.catalog));
-}
-// One quality measure everywhere (2026-09-29): strength /100 -- the fit's rate (ui/shared/leaderboard.js).
-const ladderHow = () => 'adjusted';
 // -> { profiles, availability, topology }. `availability` / `topology` are absent on an older server: then every
 // profile is listed as runnable and nothing is said about the machine.
 // `failed`: the request did not answer -- there are then NO details, which is not the same as "no model set".
@@ -63,22 +58,7 @@ function loadStore() {
         .then((d) => ({ profiles: (d && d.profiles) || {}, availability: (d && d.availability) || null, topology: (d && d.topology) || null, failed: false }))
         .catch(() => ({ profiles: null, availability: null, topology: null, failed: true }));
 }
-// One picker option per distinct model path the profiles use, ranked like the model picker ranks.
-function rankModels(paths, catalog) {
-    const options = [...new Set(paths.filter(Boolean))].map((p) => ({ value: p, text: p }));
-    if (!catalog || catalog.error) return { ...pickerRows(options, [], []), how: ladderHow(), error: catalog && catalog.error };
-    // The Models page's own fit object: the catalog as that page shows it (tensor-split rows and f32ssm copies folded, by
-    // its switches) on its chart chips (leaderboard.js overviewView, 2026-10-14). The raw catalog was another fit: a
-    // folded model's number differed from the page's (IQ2_XS-mtp 37 here, 59 there) and its copies were rows of their own.
-    const v = overviewView(), shown = overviewCatalog(catalog, v);
-    const fit = fitFor(shown.models, v.keepQ, v.keepT);
-    return { ...pickerRows(options, ladderPoints(fit, fit.qAll, { how: ladderHow(), cost: 'time' }), shown.models, { rowKeyOf: (k) => overviewRowKey(shown, k) }), how: ladderHow() };
-}
-
 // ------------------------------------------------------------ formatting
-const pct = (v) => (v == null ? '—' : `${Math.round(v * 100)}%`);
-const tps = (v) => (v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1));
-const fmtRel = (v) => `${v < 1 ? v.toFixed(2) : v.toFixed(1)}×`;
 function ago(ms) {
     if (!ms) return null;
     const s = (Date.now() - ms) / 1000;
@@ -107,7 +87,7 @@ function createPicker(sel, onClose) {
         <div class="p-3 border-b border-gray-800 space-y-2">
           <div class="flex items-center gap-2">
             <div class="text-sm font-semibold text-gray-100">Load a saved profile</div>
-            <div class="text-[10px] text-gray-500">grouped by model · best quality first</div>
+            <div data-pp-sub class="text-[10px] text-gray-500">grouped by model · by name</div>
             <button type="button" data-pp-close class="ml-auto px-2 text-gray-500 hover:text-gray-200" aria-label="close">✕</button>
           </div>
           <input data-pp-search type="text" placeholder="filter profiles… (name, model, 128k, q8_0, a card name, rpc, mtp)" autocomplete="off" spellcheck="false"
@@ -119,7 +99,8 @@ function createPicker(sel, onClose) {
     document.body.appendChild(root);
     const input = root.querySelector('[data-pp-search]');
     const list = root.querySelector('[data-pp-list]');
-    let store = null, ranked = null, error = null, loading = false;
+    let store = null, ranking = null, error = null, loading = false;
+    let provider = null;   // the plugin ranking asked for at this open, or null
     let storeFailed = false;   // /api/profiles did not answer: names only, and it says so
     let availability = null, topology = null;   // this machine, from the same /api/profiles response
     let visible = [], active = 0, showArchived = false, showUnavailable = false;
@@ -128,18 +109,11 @@ function createPicker(sel, onClose) {
     const badge = (t, cls, { style = '', title = '' } = {}) => `<span class="px-1 rounded text-[9px] shrink-0 ${cls}"${style ? ` style="${style}"` : ''}${title ? ` title="${esc(title)}"` : ''}>${t}</span>`;
 
     const groupHead = (g) => {
-        const r = g.row, p = r && r.point;
-        const bits = [];
-        if (p) {
-            const sc = (v) => (v == null ? '—' : String(Math.round(v * 100)));
-            bits.push(`<span class="font-mono text-gray-100" title="strength /100: difficulty-weighted points over the whole corpus, the expected score at the ability its results give it">${sc(p.y)}<span class="text-gray-500">/100</span></span>`);
-            bits.push(`<span class="${r.thin ? 'text-amber-300' : ''}">95% ${sc(p.lo)}–${sc(p.hi)}${p.coverage != null ? ` · ${Math.round(p.coverage * 100)}% tested` : ''} · ${p.n} tasks</span>`);
-            if (p.relTime != null) bits.push(`<span title="relative solve time (the Models page's time index): 2× = twice as long as a typical config on the same task">${fmtRel(p.relTime)} time</span>`);
-        } else if (g.key) bits.push('<span class="text-gray-600">not benchmarked</span>');
-        const s = r && r.model ? speedAt32k(r.model) : null;
-        if (s) bits.push(`<span class="text-gray-500" title="median t/s at ~32k context depth, fastest launch config for each (at least 3 samples)">pp ${s.prefill ? tps(s.prefill.tps) : '—'} · tg ${s.gen ? tps(s.gen.tps) : '—'} t/s @32k</span>`);
-        const thin = r && r.thin ? badge('thin', '', { style: 'background:rgba(120,53,15,0.6);color:#fde68a',
-            title: `thin record: under ${THIN_TASKS} tasks or an interval wider than ${Math.round(THIN_WIDTH * 100)} points, so its place could move a lot with more runs` }) : '';
+        // what the ranking plugin says about this model (its numbers, a badge), when one ranked them
+        let extra = null;
+        if (ranking && provider && typeof provider.head === 'function') { try { extra = provider.head(g) || null; } catch { extra = null; } }
+        const bits = (extra && Array.isArray(extra.bits)) ? extra.bits : [];
+        const thin = (extra && extra.badge) || '';
         return `<div class="sticky top-0 z-10 px-3 py-1.5 bg-gray-950 border-b border-gray-800">
           <div class="flex items-center gap-2 min-w-0">
             ${g.rank != null ? `<span class="text-[10px] text-gray-500 font-mono shrink-0">#${g.rank}</span>` : ''}
@@ -201,7 +175,7 @@ function createPicker(sel, onClose) {
             mark(false);
             return;
         }
-        const { groups, archived, unavailable } = profileGroups(names(), store || {}, ranked, availability);
+        const { groups, archived, unavailable } = profileGroups(names(), store || {}, ranking, availability);
         const shownGroups = groups.map((g) => ({ ...g, profiles: g.profiles.filter((f) => profileMatches(f, q)) })).filter((g) => g.profiles.length);
         const arch = archived.filter((f) => profileMatches(f, q));
         const archOpen = showArchived || (!!q && arch.length > 0);
@@ -211,7 +185,7 @@ function createPicker(sel, onClose) {
         visible = [];
         let html = (loading ? '<div class="px-3 py-2 text-[10px] text-gray-500">Loading profile details…</div>' : '')
             + (storeFailed ? '<div class="px-3 py-2 text-[10px] text-amber-300">Could not refresh the profile details (the dashboard did not answer); these are from the last time it did.</div>' : '')
-            + (error ? `<div class="px-3 py-2 text-[10px] text-amber-300">No quality data (${esc(error)}); models are listed by name.</div>` : '');
+            + (error ? `<div class="px-3 py-2 text-[10px] text-amber-300">The models could not be ranked (${esc(error)}); they are listed by name.</div>` : '');
         for (const g of shownGroups) {
             html += groupHead(g);
             for (const f of g.profiles) { html += rowHtml(f, visible.length, false); visible.push(f); }
@@ -228,7 +202,7 @@ function createPicker(sel, onClose) {
         list.innerHTML = html;
         if (active >= visible.length) active = Math.max(0, visible.length - 1);
         const note = root.querySelector('[data-pp-note]');
-        if (note) note.innerHTML = `Models ordered as the Models page's Quality ladder is set (by strength /100), unbenchmarked models after; inside a model, most recently used first. `
+        if (note) note.innerHTML = (ranking && provider && provider.note ? `${provider.note} ` : 'Models by name; inside a model, most recently used first. ')
             + 'Picking a profile loads it into the launch form, as the dropdown did. ↑↓ move · Enter loads · Esc closes.'
             + (topology && topology.signature ? ` <span class="text-gray-600" title="This machine, as detected. Each profile shows where it would run here.">This machine: <span class="font-mono">${esc(topology.signature)}</span>.</span>` : '');
         mark(false);
@@ -268,9 +242,16 @@ function createPicker(sel, onClose) {
         root.classList.remove('hidden');
         document.body.style.overflow = 'hidden';
         loading = true; error = null;
+        provider = rankProvider();
+        const sub = root.querySelector('[data-pp-sub]');
+        if (sub) sub.textContent = `grouped by model · ${provider && provider.subtitle ? provider.subtitle : 'by name'}`;
         paint(); focusCurrent();
         input.focus();
-        Promise.all([loadStore(), loadCatalog()]).then(([doc, cat]) => {
+        // the plugin's data loads beside the profiles; it resolves to rank(paths), or fails to "listed by name"
+        const ranker = provider && typeof provider.load === 'function'
+            ? Promise.resolve().then(() => provider.load()).catch((e) => ({ error: String((e && e.message) || e) }))
+            : Promise.resolve(null);
+        Promise.all([loadStore(), ranker]).then(([doc, rank]) => {
             storeFailed = !!doc.failed;
             if (doc.failed) { loading = false; if (!root.classList.contains('hidden')) paint(); return; }   // keep what an earlier open loaded, if anything
             const st = doc.profiles;
@@ -280,7 +261,15 @@ function createPicker(sel, onClose) {
             // an archived current profile opens the archived section, so its highlight is on screen
             if (st[sel.value] && isArchived(st[sel.value])) showArchived = true;
             const paths = names().map((n) => { const c = (st[n] && st[n].config) || {}; return c.modelPath || c.model || ''; });
-            try { ranked = rankModels(paths, cat); error = ranked.error || null; } catch (e) { ranked = null; error = String((e && e.message) || e); }
+            ranking = null;
+            if (rank && rank.error) error = rank.error;
+            else if (typeof rank === 'function') {
+                try {
+                    const r = rank(paths) || {};
+                    ranking = { keyOf: provider.keyOf, models: r.models || new Map() };
+                    error = r.error || null;
+                } catch (e) { ranking = null; error = String((e && e.message) || e); }
+            }
             loading = false;
             if (root.classList.contains('hidden')) return;
             const keep = visible[active] && visible[active].name;

@@ -1,7 +1,7 @@
 'use strict';
 // The core's page modules against the static Tailwind build (moved here from test/models.test.js when that file went to
-// the bench plugin, 2026-11-26). A guard: no core module under ui/ uses an arbitrary-value class today -- they were all
-// the bench plugin's, and its own test checks them (against this same build and index.html's hand-written block).
+// the bench plugin, 2026-11-26): the core's modules (the profile picker's, today) and each plugin's, in its own test,
+// against this same build and index.html's hand-written block.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');

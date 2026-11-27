@@ -66,11 +66,7 @@ test('the places that printed 125k for 128000 now read 128k, and power-of-two co
     assert.match(L.strataLaunchText({ config: 'x.json', facts: { ctx: 128000 } }, true, 262144), /128k max context/);
     assert.equal(L.ctxText({ n_ctx: 128000 }, 'row'), '128k ctx', 'a catalog from before 10-25 (no ctx_label): the same rule');
     assert.equal(L.ctxText({ n_ctx: 229376 }, 'short'), '224k');
-    // ui/profilepicker/rows.js (the launch panel's profile chips)
-    const R = await ui('profilepicker/rows.js');
-    assert.equal(R.profileFacts('p', { config: { ctx: 128000 } }).ctxText, '128k');
-    assert.equal(R.profileFacts('p', { config: { ctx: 131072 } }).ctxText, '128k');
-    assert.equal(R.profileFacts('p', { config: { ctx: 229376 } }).ctxText, '224k');
+    // (the launch panel's profile chips are the core's: test/ctxlabel.test.js)
 });
 
 test('the public site serves the core\'s ctxlabel.js (util.js imports it): both allowlists', () => {

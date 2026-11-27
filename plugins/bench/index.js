@@ -129,7 +129,7 @@ exports.register = (ctx) => {
     ctx.tab({ id: 'bench', label: 'Bench', order: 10, icon: ui('ui/bench/icon.svg'), html: 'ui/bench/view.html',
               early: 'ui/routes.js', scripts: 'ui/bench/bench.js', modules: ['ui/benchmarks/index.js', 'ui/leaderboards/index.js'] });
     ctx.tab({ id: 'models', label: 'Results', order: 20, icon: ui('ui/models/icon.svg'), html: 'ui/models/view.html', modules: 'ui/models/index.js' });
-    ctx.page({ scripts: ['ui/livechat/model.js', 'ui/bench/postslink.js'], modules: ['ui/modelpicker/index.js', 'ui/profilepicker/index.js'] });
+    ctx.page({ scripts: ['ui/livechat/model.js', 'ui/bench/postslink.js'], modules: ['ui/modelpicker/index.js', 'ui/profilepicker/rank.js'] });
 
     // Routes (moved from server4.js a cluster at a time)
     require('./routes/posts')(ctx);
