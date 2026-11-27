@@ -27,6 +27,8 @@ A plugin is a folder holding `plugin.json` and the module it names:
 
 - `name`: a lowercase slug, unique among the loaded plugins.
 - `coreApi`: the plugin API version it was written for. A plugin for another version is skipped.
+- `cli` (optional): its dash-cli commands, `{"<command>": {"module": "cli/x.mjs", "description": "..."}}`
+  ([dash-cli commands](#dash-cli-commands)).
 
 The module exports `register(ctx)`. Everything the plugin does goes through `ctx`. It never `require`s the core's
 files by path, since it may live in any folder, and the core never `require`s the plugin's. If `register` throws,
@@ -39,7 +41,6 @@ nothing it registered is kept.
 | `ctx.hook(name, fn)` | An answer to one of the core's questions (below). |
 | `ctx.tab({id, label, icon?, order?, html?, styles?, early?, scripts?, modules?})` | A page tab: a nav button, its view and what the page loads for it ([The page](#the-page)). |
 | `ctx.page({styles?, early?, scripts?, modules?})` | Scripts and styles the page loads without a tab of their own (an enhancement of the launcher, say). |
-| `ctx.cli({name, module})` | A dash-cli view or command, from a module in the plugin folder. |
 | `ctx.tables(sql)` | Tables and indexes in the shared database. Only `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS` are accepted: a plugin never alters or drops a table, or touches existing rows. |
 | `ctx.configKeys([...])` | The `dashboard.config.json` keys it reads. |
 | `ctx.onStart(fn)` | What to start once the server listens (a first build, a background job's own timer). |
@@ -136,6 +137,25 @@ model's display name, a context size in words), and the vendored `Chart` (Chart.
 before any plugin script. A plugin's ES module that reads them where they may not be loaded (the module imported
 under Node by a test or by the plugin's server code) loads them itself: the bench plugin's
 `ui/benchmarks/coreglobals.js` shows how.
+
+## dash-cli commands
+
+A plugin's terminal commands are declared in its `plugin.json`, not registered: dash-cli decides what a command line is
+before it talks to any server, and works offline. It finds the plugins as the dashboard does (`dashboard.config.json`
+`plugins` and `LLDASH_PLUGINS`, relative to the LL-Dash checkout: `$LLDASH_DIR`, else the one dash-cli sits in), reads
+their manifests, and lists their commands beside its own (`llama-cli help`). A command named like one of dash-cli's own
+(`models`, `profile`, `tunnel`, `start`, `stop`, `help`) is left out, and so is one another plugin took first. The
+server checks the same entries when it loads the plugin, and `GET /api/plugins` lists them.
+
+```json
+"cli": { "livechat": { "module": "cli/livechat.mjs", "description": "Stream the running benchmark's conversation" } }
+```
+
+The module is an ES module, loaded from the plugin's folder on this machine only when its command runs. It exports
+`run({server, token, out, err, fetch, chalk})`: the dashboard's URL and the tunnel-gate password from `--server` /
+`--token` (else `MC_SERVER` / `MC_TOKEN`, else dash-cli's config), the output streams, `fetch`, and dash-cli's `chalk`.
+It imports none of dash-cli's packages or files, which would not resolve from the plugin's folder. dash-cli never runs
+code a server sends: on a machine without the plugin, its commands are unknown commands.
 
 ## Testing one
 

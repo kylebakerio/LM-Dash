@@ -1,18 +1,18 @@
-// `llama-cli livechat`: the running benchmark's conversation, printed as it streams.
+// `llama-cli livechat`: the running benchmark's conversation, printed as it streams. The bench plugin's dash-cli
+// command (plugin.json `cli`; dash-cli's before 2026-11-26): dash-cli imports this file and calls run(), passing what
+// it needs -- chalk, the server and token, the output -- so it imports nothing of dash-cli's.
 //
-// Reads GET /api/livechat (the dashboard's relay of codebench's proxy tap, see
-// ../../lib/livechat.js) and prints append-only, like `tail -f`: new messages when the agent
-// sends a request (user text, tool results, truncated), then the model's reply token by token:
-// reasoning dim, answer plain, tool calls yellow once their arguments are complete, and a grey
-// footer with finish reason / tokens / speed. The same reducer as the browser
-// (../../ui/livechat/model.js, a CommonJS file) keeps the state; createPrinter() below turns
-// its change records into text and is pure, so it is unit-tested (test/livechat.test.js).
+// Reads GET /api/livechat (this plugin's relay of codebench's proxy tap, see ../lib/livechat.js) and prints
+// append-only, like `tail -f`: new messages when the agent sends a request (user text, tool results, truncated), then
+// the model's reply token by token: reasoning dim, answer plain, tool calls yellow once their arguments are complete,
+// and a grey footer with finish reason / tokens / speed. The same reducer as the browser (../ui/livechat/model.js, a
+// CommonJS file) keeps the state; createPrinter() below turns its change records into text and is pure, so it is
+// unit-tested (test/livechat-cli.test.js).
 import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
-import chalk from 'chalk';
 
 const require = createRequire(import.meta.url);
-export const M = require('../../plugins/bench/ui/livechat/model.js') /* TRANSITIONAL-BENCH */;
+export const M = require('../ui/livechat/model.js');
 
 const RESULT_LINES = 8;
 const RESULT_LINE_CHARS = 160;
@@ -44,8 +44,8 @@ export function footer(r) {
 }
 
 // Returns print(state, change) -> string: what to append to the terminal for one reducer step.
-// `c` is a chalk instance (pass `new Chalk({ level: 0 })` for plain text in tests).
-export function createPrinter(c = chalk) {
+// `c` is a chalk instance, dash-cli's (the tests pass a stand-in that colours nothing).
+export function createPrinter(c) {
   let thread = null;
   let printedTo = 0;          // absolute index of the next message not printed yet
   let streamedIndex = null;   // message index of the response whose tokens we printed live
@@ -130,13 +130,13 @@ export function createPrinter(c = chalk) {
 
 // Connects and prints until interrupted. Reconnects with backoff; the server sends a snapshot
 // on every (re)connect, so the printer is rebuilt to redraw from it.
-export async function runLivechat({ baseUrl, token, out = process.stdout, fetchImpl = globalThis.fetch }) {
+export async function runLivechat({ baseUrl, token, chalk, out = process.stdout, fetchImpl = globalThis.fetch }) {
   const url = String(baseUrl).replace(/\/+$/, '') + '/api/livechat';
   const headers = { Accept: 'text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
   let backoff = 1000;
   for (;;) {
     const state = M.fresh();
-    const print = createPrinter();
+    const print = createPrinter(chalk);
     try {
       const res = await fetchImpl(url, { headers });
       if (res.status === 401) throw Object.assign(new Error('authentication required (--token or MC_TOKEN)'), { fatal: true });
@@ -166,4 +166,9 @@ export async function runLivechat({ baseUrl, token, out = process.stdout, fetchI
     await new Promise((r) => setTimeout(r, backoff));
     backoff = Math.min(backoff * 2, 15000);
   }
+}
+
+/** dash-cli's entry (plugin.json `cli`): {server, token, out, chalk, fetch} come from dash-cli. */
+export function run({ server, token, out = process.stdout, chalk, fetch = globalThis.fetch }) {
+  return runLivechat({ baseUrl: server, token, chalk, out, fetchImpl: fetch });
 }

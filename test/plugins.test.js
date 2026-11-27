@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
-const { CORE_API, HOOKS, CORE_LIBS, coreLib, pluginDirs, loadPlugins } = require('../lib/plugins');
+const { CORE_API, HOOKS, CORE_LIBS, coreLib, pluginDirs, loadPlugins, cliOf, cliCommands } = require('../lib/plugins');
 
 const FIX = path.join(__dirname, 'fixtures', 'plugins');
 const quiet = { log() {}, warn() {} };
@@ -32,6 +32,7 @@ test('a plugin loads and registers routes, hooks, tabs, tables, timers and confi
     assert.equal(d.coreApi, CORE_API);
     assert.deepEqual(d.tabs, [{ plugin: 'hello', id: 'hello', label: 'Hello', order: 5 }]);
     assert.deepEqual(d.pages, [{ plugin: 'hello' }]);
+    assert.deepEqual(d.cli, [{ plugin: 'hello', name: 'hi', description: 'say hi to the server' }], 'plugin.json `cli`');
     assert.deepEqual(d.hooks['launch.busyCards'], ['hello']);
     assert.deepEqual(d.hooks['deviceProbe.hardBusy'], ['hello']);
     assert.deepEqual(Object.keys(d.hooks).sort(), Object.keys(HOOKS).sort());
@@ -156,4 +157,37 @@ test('a tab is refused for a bad id, a core id, a file outside the plugin or mis
     assert.throws(() => ctx.page({ modules: '/etc/passwd' }), /does not exist|not a path inside/);
     ctx.tab({ id: 'c', label: 'x' });
     assert.throws(() => ctx.tab({ id: 'c', label: 'y' }), /already registered/);
+});
+
+// dash-cli commands are declared in plugin.json `cli` (2026-11-26): dash-cli reads the manifests (cliCommands) with the
+// folders the server loads, and never runs register(); the server checks the same entries when it loads the plugin.
+test('cli: plugin.json declares the dash-cli commands; cliCommands lists them without loading the plugin', () => {
+    const fs = require('fs'), os = require('os');
+    const cmds = cliCommands({ dirs: [path.join(FIX, 'hello'), path.join(FIX, 'old-api'), path.join(FIX, 'missing')], log: quiet });
+    assert.deepEqual(cmds, [{ plugin: 'hello', name: 'hi', description: 'say hi to the server', module: path.join(FIX, 'hello', 'cli', 'hi.mjs') }]);
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-cli-'));
+    // listing a plugin's commands runs none of its code
+    fs.writeFileSync(path.join(d, 'index.js'), 'globalThis.__cliPluginLoaded = true; exports.register = () => {};');
+    fs.writeFileSync(path.join(d, 'plugin.json'), JSON.stringify({ name: 'quiet', coreApi: CORE_API, main: 'index.js', cli: { q: { module: 'index.js' } } }));
+    assert.deepEqual(cliCommands({ dirs: [d], log: quiet }).map((c) => c.name), ['q']);
+    assert.equal(globalThis.__cliPluginLoaded, undefined, 'the plugin module was not loaded');
+    const bad = (cli) => { fs.writeFileSync(path.join(d, 'plugin.json'), JSON.stringify({ name: 'bad', coreApi: CORE_API, main: 'index.js', cli })); return d; };
+    fs.writeFileSync(path.join(d, 'index.js'), 'exports.register = () => {};');
+    assert.throws(() => cliOf({ name: 'bad', cli: { x: { module: '../hello/cli/hi.mjs' } } }, bad()), /not a path inside the plugin/);
+    assert.throws(() => cliOf({ name: 'bad', cli: { x: { module: 'cli/none.mjs' } } }, bad()), /does not exist/);
+    assert.throws(() => cliOf({ name: 'bad', cli: { 'Two words': { module: 'index.js' } } }, bad()), /not a lowercase word/);
+    assert.throws(() => cliOf({ name: 'bad', cli: ['x'] }, bad()), /must be an object/);
+    // a plugin whose `cli` the server cannot use is skipped whole, as a bad registration is
+    const warns = [];
+    const reg = loadPlugins({ dirs: [bad({ x: { module: 'nope.mjs' } }), path.join(FIX, 'hello')], log: { log() {}, warn: (m) => warns.push(m) } });
+    assert.deepEqual(reg.plugins.map((p) => p.name), ['hello']);
+    assert.match(warns.join('\n'), /CLI command x: nope\.mjs does not exist/);
+    // two plugins with one command: the first keeps it
+    const twin = fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-cli-twin-'));
+    fs.mkdirSync(path.join(twin, 'cli')); fs.writeFileSync(path.join(twin, 'cli', 'hi.mjs'), 'export function run() {}');
+    fs.writeFileSync(path.join(twin, 'plugin.json'), JSON.stringify({ name: 'twin', coreApi: CORE_API, main: 'index.js', cli: { hi: { module: 'cli/hi.mjs' } } }));
+    const w2 = [];
+    assert.deepEqual(cliCommands({ dirs: [path.join(FIX, 'hello'), twin], log: { warn: (m) => w2.push(m) } }).map((c) => c.plugin), ['hello']);
+    assert.match(w2.join('\n'), /twin: CLI command hi is another plugin's/);
+    fs.rmSync(d, { recursive: true }); fs.rmSync(twin, { recursive: true });
 });

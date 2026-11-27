@@ -13,6 +13,8 @@ import { isStrataConfig, profileModelLabel, profileListRows } from './src/launch
 import { normalizeTopology } from './src/topology.js';
 import { portFromCommand, modelName, isLaunchableModel } from './src/format.js';
 import { startProfile, stopServer } from './src/startstop.js';
+import { pluginCommands, runCommand, BUILTIN } from './src/plugincli.js';
+import chalk from 'chalk';
 
 // The TUI runs in the terminal's alternate screen buffer (like vim/btop) --
 // the mouse-click feature (src/mouse.js) needs the app to own a fixed,
@@ -211,22 +213,27 @@ profileCmd
     }
   });
 
-// livechat -- the running benchmark's conversation (codebench proxy tap), printed as it streams.
-program
-  .command('livechat')
-  .description("Stream the running benchmark's agent/model conversation (needs codebench's record-proxy --tap)")
-  .option('-s, --server <url>', 'Dashboard URL', null)
-  .option('--token <pw>', 'Tunnel-gate password', null)
-  .action(async (opts) => {
-    const cfg = await loadConfig();
-    const { runLivechat } = await import('./src/livechat.js');
-    try {
-      await runLivechat({ baseUrl: opts.server || process.env.MC_SERVER || cfg.server, token: opts.token || tokenFrom(process.argv) || cfg.token || null });
-    } catch (err) {
-      console.error(`Failed: ${err.message}`);
-      process.exit(1);
-    }
-  });
+// Plugin commands (plugin.json `cli`): the bench plugin's `livechat` -- the running benchmark's conversation, printed as
+// it streams -- and any other installed plugin's. Each is loaded from its plugin's folder when it runs (src/plugincli.js).
+const pluginWarnings = [];
+const PLUGIN_COMMANDS = pluginCommands({ warnings: pluginWarnings });
+for (const c of PLUGIN_COMMANDS) {
+  program
+    .command(c.name)
+    .description(`${c.description || `the ${c.plugin} plugin's command`} (plugin: ${c.plugin})`)
+    .option('-s, --server <url>', 'Dashboard URL', null)
+    .option('--token <pw>', 'Tunnel-gate password', null)
+    .action(async (opts) => {
+      const cfg = await loadConfig();
+      try {
+        await runCommand(c, { server: opts.server || process.env.MC_SERVER || cfg.server, token: opts.token || tokenFrom(process.argv) || cfg.token || null,
+          out: process.stdout, err: process.stderr, fetch: globalThis.fetch, chalk });
+      } catch (err) {
+        console.error(`Failed: ${err.message}`);
+        process.exit(1);
+      }
+    });
+}
 
 // tunnel -- inspect/stop the Cloudflare quick tunnel from a REMOTE machine.
 // This is the escape hatch: if you start the tunnel and then can't reach the
@@ -318,10 +325,18 @@ program
     }
   });
 
-// Known subcommands; anything else is the TUI (so `llama-cli --server ...`
-// reaches the TUI instead of erroring as an unknown commander option).
-const KNOWN_SUBCOMMANDS = new Set(['models', 'profile', 'tunnel', 'livechat', 'start', 'stop']);
+// Known subcommands (dash-cli's and the plugins'); an option is the TUI (so `llama-cli --server ...` reaches the TUI
+// instead of erroring as an unknown commander option), and any other word is an unknown command.
+const KNOWN_SUBCOMMANDS = new Set([...BUILTIN, ...PLUGIN_COMMANDS.map((c) => c.name)]);
 const sub = process.argv[2];
+const COMMAND_LIST = [...KNOWN_SUBCOMMANDS].filter((n) => n !== 'help').join(', ');
+
+if (sub && !sub.startsWith('-') && !KNOWN_SUBCOMMANDS.has(sub)) {
+  console.error(`llama-cli: unknown command '${sub}'. Commands: ${COMMAND_LIST}.`
+    + (PLUGIN_COMMANDS.length ? '' : ' Plugins add more (e.g. the bench plugin\'s livechat); none with commands is installed here.'));
+  for (const w of pluginWarnings) console.error(`  ${w}`);
+  process.exit(1);
+}
 
 function flagServer() {
   for (let i = 2; i < process.argv.length; i++) {
@@ -334,7 +349,7 @@ function flagServer() {
 
 if (!KNOWN_SUBCOMMANDS.has(sub)) {
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    console.error('llama-cli (TUI) requires a terminal. Use a subcommand (models, profile, start, stop, tunnel, livechat) for non-interactive use.');
+    console.error(`llama-cli (TUI) requires a terminal. Use a subcommand (${COMMAND_LIST}) for non-interactive use.`);
     process.exit(1);
   }
 

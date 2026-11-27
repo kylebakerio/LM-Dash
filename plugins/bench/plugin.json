@@ -3,5 +3,11 @@
     "version": "0.1.0",
     "coreApi": 1,
     "main": "index.js",
-    "description": "Benchmarks for LL-Dash: the codebench queue and its lanes, results, leaderboards, launch sweeps, suites and the lab site"
+    "description": "Benchmarks for LL-Dash: the codebench queue and its lanes, results, leaderboards, launch sweeps, suites and the lab site",
+    "cli": {
+        "livechat": {
+            "module": "cli/livechat.mjs",
+            "description": "Stream the running benchmark's agent/model conversation (needs codebench's record-proxy --tap)"
+        }
+    }
 }

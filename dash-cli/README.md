@@ -36,8 +36,12 @@ node cli.js profile delete <name>
 node cli.js tunnel status          # is the remote tunnel up? what's the URL?
 node cli.js tunnel stop            # tear it down (also drops the password gate)
 node cli.js livechat               # stream the running benchmark's agent/model
-                                   # conversation (codebench record-proxy tap)
+                                   # conversation (codebench record-proxy tap):
+                                   # the bench plugin's command, so only where it is installed
 ```
+
+Plugins add commands of their own (their `plugin.json` `cli`; docs/plugins.md "dash-cli commands"): `node cli.js help`
+lists the ones installed on this machine.
 
 All subcommands accept `--server <url>` (or `-s`) and `--token <password>`
 (or `MC_TOKEN` env var) for reaching a gated dashboard through a tunnel

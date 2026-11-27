@@ -1,9 +1,13 @@
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
-import { Chalk } from 'chalk';
-import { M, createPrinter, footer } from '../src/livechat.js';
+'use strict';
+// `llama-cli livechat`'s printer (cli/livechat.mjs, this plugin's dash-cli command; dash-cli's own test until
+// 2026-11-26). The module gets dash-cli's chalk passed in; here a stand-in that colours nothing, as chalk at level 0.
+const { test, before } = require('node:test');
+const assert = require('node:assert/strict');
 
-const plain = new Chalk({ level: 0 });
+// callable, and every property is itself: plain.gray('x'), plain.cyan.bold('x') -> 'x'
+const plain = new Proxy(function (...a) { return a.join(' '); }, { get: (t, k) => (k === 'prototype' ? t.prototype : plain) });
+let M, createPrinter, footer;
+before(async () => ({ M, createPrinter, footer } = await import('../cli/livechat.mjs')));
 
 function run(events) {
   const s = M.fresh();
