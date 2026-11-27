@@ -5,7 +5,7 @@
   "main": "ecosystem.config.js",
   "scripts": {
     "build:css": "tailwindcss -i ./tailwind.src.css -o ./vendor/tailwind.css --minify",
-    "test": "node --test test/*.test.js plugins/*/test/*.test.js",
+    "test": "LLDASH_DIR=\"$(pwd)\" node --test test/*.test.js plugins/*/test/*.test.js",
     "build:fonts": "node tools/build-fonts.js"
   },
   "keywords": [],

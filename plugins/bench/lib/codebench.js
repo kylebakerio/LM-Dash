@@ -1017,7 +1017,7 @@ function listTaskRuns(task, root) {
 // On a scored `fail` the harness resumes the agent's session with one more user turn ("Can you
 // verify your work...?"), re-scores, and records the outcome under `verify` ONLY. It is a side
 // experiment: nothing in the mainline (deriveStatus, taskRow, summarize, lib/models.js folds,
-// leaderboards) may read it -- a rescue here is never a pass there. test/codebench.test.js pins that.
+// leaderboards) may read it -- a rescue here is never a pass there. test/experiments.test.js pins that.
 function verifyTranscriptPath(d, dirPath) {
     const v = d && d.verify; if (!v || typeof v !== 'object') return null;
     const cands = [];

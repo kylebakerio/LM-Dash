@@ -1144,7 +1144,9 @@ test('every arbitrary-value Tailwind class this plugin\'s page modules use exist
     // thought to check the stylesheet. index.html carries a hand-written block for these; this
     // test is what keeps it in sync with the markup. This plugin's page modules use the core's build (test/tailwind.test.js
     // checks the core's own modules).
-    const root = dash();   // the core's vendor CSS build and index.html
+    // TRANSITIONAL-BENCH: this plugin's arbitrary-value classes are styled by the core's vendor build and index.html's
+    // hand-written block; they become the plugin's own stylesheet (ctx.tab styles)
+    const root = dash();
     const css = fs.readFileSync(path.join(root, 'vendor', 'tailwind.css'), 'utf-8')
         + fs.readFileSync(path.join(root, 'index.html'), 'utf-8');
     const used = new Set();
