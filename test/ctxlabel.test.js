@@ -28,7 +28,7 @@ test('one copy: the classic-script global is the same function', () => {
     assert.equal(globalThis.CtxLabel.ctxLabel, CL.ctxLabel);
 });
 
-test('no second copy: nothing under lib/ or ui/, script.js, server4.js or the public server formats a context with n / 1024 itself', () => {
+test('no second copy: nothing under lib/ or ui/, script.js or server4.js formats a context with n / 1024 itself', () => {
     const root = path.join(__dirname, '..');
     // `${Math.round(x / 1024)}k`, Math.round(x / 1024) + 'k', `${esc(Math.round(x / 1024))}k`, x % 1024 === 0 ? `${x / 1024}k`
     const RE = /Math\.round\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?\/\s*1024\s*\)\)?\s*(?:\}k|\+\s*'k')|%\s*1024\s*===\s*0\s*\?\s*`\$\{[^}]*\/\s*1024\}k/;
@@ -37,7 +37,7 @@ test('no second copy: nothing under lib/ or ui/, script.js, server4.js or the pu
     const files = [];
     const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.js$/.test(e.name)) files.push(p); } };
     walk(path.join(root, 'ui')); walk(path.join(root, 'lib'));
-    for (const f of ['script.js', 'server4.js', 'public/server.js', 'public/staticsite.js']) files.push(path.join(root, f));
+    for (const f of ['script.js', 'server4.js']) files.push(path.join(root, f));
     const hits = {};
     for (const f of files) {
         const rel = path.relative(root, f).split(path.sep).join('/');
@@ -53,10 +53,7 @@ test('the classic scripts read it from the global: index.html loads ctxlabel.js 
     assert.ok(at('ui/shared/ctxlabel.js') > 0);
     assert.ok(at('ui/shared/ctxlabel.js') < at('script.js'));
     assert.ok(at('ui/shared/ctxlabel.js') < at('ui/shared/sidegroups.js'));
-    // ...and the public site serves it (util.js imports it): both allowlists
-    const S = require('../public/staticsite');
-    assert.ok(S.ASSET_FILES.some(([k]) => k === 'ui/shared/ctxlabel.js'));
-    assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'server.js'), 'utf-8'), /'ui\/shared\/ctxlabel\.js'/);
+    // (the bench plugin's public site serves it too: its own test)
 });
 
 // ---------------------------------------------------------------- a merged row's agent-window note

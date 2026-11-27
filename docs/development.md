@@ -67,7 +67,7 @@ npm run build:css     # regenerates vendor/tailwind.css
 npm run build:fonts   # regenerates vendor/fonts.css (Inter + JetBrains Mono, inlined)
 ```
 
-- **Scanned files:** `index.html`, `script.js`, `ui/**` and `public/**`.
+- **Scanned files:** `index.html`, `script.js`, `ui/**`, and the plugins' `ui/**` and `public/**`.
 - **Theming:**
   - `tailwind.config.js` remaps the `gray`/`indigo` palettes and the font
     stacks.
@@ -155,15 +155,15 @@ on the model's port.
 
 ```
 server4.js               the backend: HTTP + SSE on :3000, launches and supervises
-                         llama-server / Strata, parses logs, records requests, runs
-                         llama-bench, RPC workers over SSH, tunnel and gate
+                         llama-server / Strata, parses logs, records requests, loads
+                         plugins, RPC workers over SSH, tunnel and gate
 monitor.py               telemetry helper on 127.0.0.1:8081 (nvidia-smi, amdgpu_top,
                          hwmon, /proc; RPC workers over ssh)
 index.html, script.js    the main page (no build step)
-ui/                      page modules: models/ (Results), benchmarks/, leaderboards/,
-                         livechat/, autoqueue/, modelpicker/, profilepicker/, posts/,
-                         topology/, shared/
+ui/                      page modules: topology/, shared/ (the router, the page API
+                         plugins use, model names, context labels, polls, theme)
 lib/                     server modules (most are pure and unit-tested), e.g.
+  plugins.js, pluginpage.js, assets.js   plugin loader; its page parts; hashed files
   devices.js               ordered device list and RPC workers
   topology.js              physical-card model of the machine; profile fit; launch gate
   deviceprobe.js           when --list-devices may run; device-list cache
@@ -171,25 +171,32 @@ lib/                     server modules (most are pure and unit-tested), e.g.
   launchguard.js           busy-card check for /api/start
   paths.js                 ~ and ${NAME} path expansion
   modelscan.js, mmproj.js  GGUF discovery and mmproj pairing
-  models.js                the Results catalog (catalogcache.js / catalogworker.js keep it prebuilt)
   weightsid.js             GGUF content fingerprints
   db.js, history.js        SQLite access; CSV + SQLite history merge
   reqsamples.js            per-request telemetry series
   telemetry.js, telemetryhistory.js   readings -> devices; 6 h telemetry ring buffer
   slots.js, tps.js         live rates from /slots and other sources
   strata.js, stratalog.js  Strata configs/overrides; Strata log parsing
-  sweep.js, suites.js      headless launch sweep; public suites
+  codestamp.js             the shared code's stamp the public site follows
   webfetch.js              the web_fetch tool
   gate.js                  tunnel login responses
-  publicdata.js, publiclive.js   what the public site may show; its live files
-  postsrepo.js             posts editor (git + gh)
-  ... plus modules for the optional benchmark integration
 db/schema.sql            SQLite schema
 dash-cli/                terminal client (its own package.json and tests)
-public/                  public site: server.js, build-static.js, publish-static.js,
-                         preview-static.js, live_server.py, posts.js, staticsite.js
+plugins/bench/           the bench plugin (docs/plugins.md): benchmarks, the Bench and
+                         Results tabs, the queue, the posts editor, the public site
+  lib/                     models.js (the Results catalog; catalogcache.js /
+                           catalogworker.js keep it prebuilt), queue.js, sweep.js,
+                           suites.js, llamabench.js, publicdata.js, publiclive.js,
+                           postsrepo.js, ...
+  ui/                      models/ (Results), benchmarks/, leaderboards/, livechat/,
+                           autoqueue/, modelpicker/, profilepicker/, posts/, shared/
+  public/                  public site: server.js, build-static.js, publish-static.js,
+                           preview-static.js, live_server.py, posts.js, staticsite.js
+  tools/                   config-identity.js (the config identity codebench asks)
+  test/, docs/             its tests (npm test runs them) and docs/public-site.md
 bench-tools/             sweep-submit.py (headless sweep client), depth_sweep.py
-tools/                   migrate-profile-paths.js, weights-registry.js, build-fonts.js
+tools/                   migrate-profile-paths.js, weights-registry.js, build-fonts.js;
+                         config-identity.js forwards to the bench plugin's
 test/                    node:test unit tests and fixtures
 vendor/                  Chart.js, marked, prebuilt Tailwind CSS, inlined fonts
 ecosystem.config.js      pm2 apps

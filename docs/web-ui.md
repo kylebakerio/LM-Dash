@@ -162,5 +162,5 @@ can pan. The poll rate is 0.5, 1 or 2 s.
 ## Posts editor
 
 The pencil icon opens `/posts`. It edits the markdown posts and the home-page
-text of the [public results site](public-site.md#posts). It sits behind the
+text of the [public results site](../plugins/bench/docs/public-site.md#posts). It sits behind the
 same password gate as the rest of the dashboard.

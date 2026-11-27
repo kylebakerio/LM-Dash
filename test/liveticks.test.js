@@ -41,10 +41,9 @@ test('dash-cli never asks for ticks (it reads every data: line as state)', () =>
     assert.ok(cli.includes("'/api/status'") && !/ticks=1/.test(cli));
 });
 
-test('index.html loads ui/shared/poll.js before script.js; the public site serves it (util.js imports it)', () => {
+test('index.html loads ui/shared/poll.js before script.js', () => {
     const html = read('index.html');
     const at = (s) => html.indexOf(s);
     assert.ok(at('src="./ui/shared/poll.js"') > 0 && at('src="./ui/shared/poll.js"') < at('src="./script.js"'));
-    assert.match(read('public/server.js'), /'ui\/shared\/poll\.js'/);
-    assert.match(read('public/staticsite.js'), /'ui\/shared\/poll\.js'/);
+    // (the bench plugin's public site serves it too: its own test)
 });

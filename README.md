@@ -212,8 +212,8 @@ Split GGUFs appear as one entry, and mmproj files are paired with their models.
 | 8080 | `llama-server` (default). A `--port` in the command overrides it. | `127.0.0.1`, unless `llamaHost` is set |
 | 8081 | `monitor.py` telemetry | `127.0.0.1` (`MONITOR_BIND` overrides) |
 | 50052 | RPC worker (`ggml-rpc-server`) on the worker; also each worker's local forward port | the worker's loopback (`link: "ssh"`) or all interfaces (`link: "direct"`) |
-| 3100 | Public site (`public/server.js`, optional) | all interfaces (`PUBLIC_HOST`) |
-| 3101 | Public live API (`public/live_server.py`, optional) | `127.0.0.1` |
+| 3100 | Public site (`plugins/bench/public/server.js`, optional) | all interfaces (`PUBLIC_HOST`) |
+| 3101 | Public live API (`plugins/bench/public/live_server.py`, optional) | `127.0.0.1` |
 
 Strata servers default to port 8095. Whenever the model server runs on a port
 other than 8080, the dashboard forwards `127.0.0.1:8080` to it, for clients
@@ -226,8 +226,8 @@ that are hard-wired to 8080.
 | App | Script | What |
 |---|---|---|
 | `dashboard` | `server4.js` | The dashboard. Start this one. |
-| `public` | `public/server.js` | The optional public results site (port 3100) |
-| `live` | `public/live_server.py` | The optional live API for the static public site (port 3101) |
+| `public` | `plugins/bench/public/server.js` | The optional public results site (port 3100) |
+| `live` | `plugins/bench/public/live_server.py` | The optional live API for the static public site (port 3101) |
 
 ```bash
 pm2 start ecosystem.config.js --only dashboard   # a plain `pm2 start ecosystem.config.js` starts all three
@@ -356,11 +356,12 @@ is restricted:
 server4.js               backend: HTTP + SSE on :3000; launches and supervises model servers
 monitor.py               telemetry helper on 127.0.0.1:8081
 index.html, script.js    the main page (no build step)
-ui/                      page modules (Results, Bench views, pickers, posts editor, shared helpers)
+ui/                      page modules (the router, the page API plugins use, shared helpers)
 lib/                     server modules, most pure and unit-tested
 db/schema.sql            SQLite schema
 dash-cli/                terminal client
-public/                  public results site and its static build
+plugins/bench/           the bench plugin: benchmarks, Bench and Results tabs, queue, posts editor,
+                         the public results site and its static build
 bench-tools/, tools/     sweep client, depth sweep, profile and weights utilities
 test/                    node:test unit tests
 vendor/                  Chart.js, marked, prebuilt Tailwind CSS, inlined fonts
@@ -377,7 +378,7 @@ vendor/                  Chart.js, marked, prebuilt Tailwind CSS, inlined fonts
 | [docs/benchmarking.md](docs/benchmarking.md) | `llama-bench`, launch sweeps, public suites, and the optional benchmark integration |
 | [docs/building-benchmark-tasks.md](docs/building-benchmark-tasks.md) | Building and maintaining tasks for a private coding benchmark: prompts, hidden tests, validation, reading early passes and fails, keeping it private |
 | [docs/terminal-client.md](docs/terminal-client.md) | `dash-cli` overview ([dash-cli/README.md](dash-cli/README.md) is the full manual) |
-| [docs/public-site.md](docs/public-site.md) | The public results site, its static build and posts |
+| [plugins/bench/docs/public-site.md](plugins/bench/docs/public-site.md) | The public results site, its static build and posts |
 | [docs/development.md](docs/development.md) | Tests, how this public repo is kept apart from private benchmark material, CSS and fonts, offline use, tools, HTTP API overview, project layout |
 | [API.md](API.md) | The HTTP and SSE contract |
 | [TOPOLOGY.md](TOPOLOGY.md) | Hardware model, profile portability, run labels, full configuration reference |

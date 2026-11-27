@@ -1,5 +1,8 @@
 # lab.kylebaker.io as a static site with a live lab behind it
 
+> Since 2026-11-26 this folder is the bench plugin's: `plugins/bench/public/` in the LL-Dash checkout. The paths and
+> commands below are relative to `plugins/bench/` (run them from there), and "the dashboard dir" is the checkout.
+
 2026-10-06. Target host: **Cloudflare** (Kyle's decision; DNS and the tunnel are already on Cloudflare): since
 2026-10-22 a **Worker with static assets**, not Pages (see below). Status: **built and verified on wrangler's local
 asset server (`wrangler dev`); the dashboard writes the live files; nothing created on Cloudflare, nothing deployed.**

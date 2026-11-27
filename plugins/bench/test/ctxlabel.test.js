@@ -30,7 +30,7 @@ test('one copy: lib/models.js and util.js hand out the core\'s ctxLabel and comm
     assert.equal(U.commonWindow, CL.commonWindow);
 });
 
-test('no second copy: nothing under the plugin\'s lib/ or ui/ formats a context with n / 1024 itself', () => {
+test('no second copy: nothing under the plugin\'s lib/ or ui/, or its public server, formats a context with n / 1024 itself', () => {
     const root = path.join(__dirname, '..');
     // the same patterns as the core's test
     const RE = /Math\.round\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*?\/\s*1024\s*\)\)?\s*(?:\}k|\+\s*'k')|%\s*1024\s*===\s*0\s*\?\s*`\$\{[^}]*\/\s*1024\}k/;
@@ -39,6 +39,7 @@ test('no second copy: nothing under the plugin\'s lib/ or ui/ formats a context 
     const files = [];
     const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (/\.js$/.test(e.name)) files.push(p); } };
     walk(path.join(root, 'ui')); walk(path.join(root, 'lib'));
+    for (const f of ['public/server.js', 'public/staticsite.js']) files.push(path.join(root, f));
     const hits = {};
     for (const f of files) {
         const rel = path.relative(root, f).split(path.sep).join('/');
@@ -70,6 +71,12 @@ test('the places that printed 125k for 128000 now read 128k, and power-of-two co
     assert.equal(R.profileFacts('p', { config: { ctx: 128000 } }).ctxText, '128k');
     assert.equal(R.profileFacts('p', { config: { ctx: 131072 } }).ctxText, '128k');
     assert.equal(R.profileFacts('p', { config: { ctx: 229376 } }).ctxText, '224k');
+});
+
+test('the public site serves the core\'s ctxlabel.js (util.js imports it): both allowlists', () => {
+    const S = require('../public/staticsite');
+    assert.ok(S.ASSET_FILES.some(([k]) => k === 'ui/shared/ctxlabel.js'));
+    assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'server.js'), 'utf-8'), /'ui\/shared\/ctxlabel\.js'/);
 });
 
 // ---------------------------------------------------------------- a merged row's agent-window note

@@ -18,7 +18,6 @@
 //    "already ran" index and the public figures are identical to the same tree whose follow-ups sit under a name that is
 //    no conditional.
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -308,7 +307,7 @@ test('STAMPED: a conditional pass COUNTS -- x/y, credit, the battery tally and t
     // public: counts only, no reply text, no verdict text
     const pub = JSON.stringify(sanitizeCatalog(s.cat));
     assert.ok(!/SECRET-OFFER|Yes, please do so|conditional-verdict|code review/.test(pub), 'no offer, reply or verdict text in the public data');
-    const S = need('public/staticsite') /* TRANSITIONAL-BENCH: public/ moves into this plugin */;
+    const S = require('../public/staticsite');
     assert.deepStrictEqual(S.leakScan('data/catalog.json', pub).filter((h) => /dropped key/.test(h.what)), []);
 });
 
@@ -317,7 +316,7 @@ test('public: the counts survive the scrub, and nothing the leak gate forbids ap
     const pub = sanitizeCatalog(cat);
     const p = pub.models.find((x) => x.key === KEY);
     assert.deepStrictEqual(p.tasks['tk-cond'].conditional, { passed: 1, failed: 0, pending: 1 });
-    const S = need('public/staticsite') /* TRANSITIONAL-BENCH: public/ moves into this plugin */;
+    const S = require('../public/staticsite');
     const s = JSON.stringify(pub);
     assert.deepStrictEqual(S.leakScan('data/catalog.json', s).filter((h) => /dropped key/.test(h.what)), []);
     assert.ok(!/SECRET-OFFER|Yes, please do so/.test(s), 'no offer text and no reply in the public data');

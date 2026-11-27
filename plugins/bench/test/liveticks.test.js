@@ -10,3 +10,9 @@ test('the sweep runner never asks for ticks (it reads every data: line as state)
     const sweep = fs.readFileSync(path.join(__dirname, '..', 'lib', 'sweep.js'), 'utf8');
     assert.ok(sweep.includes("path: '/api/status'") && !/ticks=1/.test(sweep));
 });
+
+test('the public site serves the core\'s ui/shared/poll.js (util.js imports it)', () => {
+    const read = (f) => fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8');
+    assert.match(read('server.js'), /'ui\/shared\/poll\.js'/);
+    assert.match(read('staticsite.js'), /'ui\/shared\/poll\.js'/);
+});

@@ -10,8 +10,8 @@ const os = require('os');
 const path = require('path');
 const net = require('net');
 const { spawn, spawnSync } = require('child_process');
-const PL = require('../plugins/bench/lib/publiclive') /* TRANSITIONAL-BENCH */;
-const { liveRunning, sanitizePayload } = require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */;
+const PL = require('../lib/publiclive');
+const { liveRunning, sanitizePayload } = require('../lib/publicdata');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'publicliveapi-test-'));
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));

@@ -20,9 +20,10 @@ const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
 
-const DASH = path.join(__dirname, '..');                 // the dashboard dir (libraries, vendor/, ui/)
+const DASH = require('../lib/core').DASH_DIR;            // the LL-Dash checkout (its lib/, vendor/, ui/shared helpers)
+const PLUGIN = path.join(__dirname, '..');               // the bench plugin (its lib/ and page modules)
 const ROOT = path.join(DASH, '..');                      // experiment-1 (logs/)
-const SITE = __dirname;                                  // public/ (index.html, assets/)
+const SITE = __dirname;                                  // this folder (assets/)
 const PORT = Number(process.env.PUBLIC_PORT) || 3100;
 const HOST = process.env.PUBLIC_HOST || '0.0.0.0';
 const POSTS_DIR = process.env.POSTS_DIR || path.join(os.homedir(), 'code', 'ai-lab-posts', 'posts');
@@ -37,15 +38,15 @@ let modelsModel, modelScan, sanitizeCatalog, sanitizePayload, liveRunning, codeS
 let loadedStamps = null;   // {<folder>: stamp} for every folder of shared code loaded here (lib/codestamp.js stampsOf)
 let epoch = 0;   // bumped on every reload: every cached() value built by older code is rebuilt on its next use
 // the shared code's folders: the core's lib/ and the bench plugin's (models, publicdata, strengthboot, labcost)
-const SHARED_DIRS = [path.join(DASH, 'lib'), path.join(DASH, 'plugins', 'bench', 'lib') /* TRANSITIONAL-BENCH */];
+const SHARED_DIRS = [path.join(DASH, 'lib'), path.join(PLUGIN, 'lib')];
 function loadShared() {
     const dirs = SHARED_DIRS.map((d) => { try { return fs.realpathSync(d) + path.sep; } catch { return d + path.sep; } });
     for (const k of Object.keys(require.cache)) if (dirs.some((d) => k.startsWith(d))) delete require.cache[k];
-    modelsModel = require(path.join(DASH, 'plugins', 'bench', 'lib', 'models') /* TRANSITIONAL-BENCH */);
+    modelsModel = require(path.join(PLUGIN, 'lib', 'models'));
     modelScan = require(path.join(DASH, 'lib', 'modelscan'));
-    ({ sanitizeCatalog, sanitizePayload, liveRunning } = require(path.join(DASH, 'plugins', 'bench', 'lib', 'publicdata') /* TRANSITIONAL-BENCH */));
+    ({ sanitizeCatalog, sanitizePayload, liveRunning } = require(path.join(PLUGIN, 'lib', 'publicdata')));
     codeStamp = require(path.join(DASH, 'lib', 'codestamp'));
-    strengthBoot = require(path.join(DASH, 'plugins', 'bench', 'lib', 'strengthboot') /* TRANSITIONAL-BENCH */);   // read-only here: the cache the dashboard writes
+    strengthBoot = require(path.join(PLUGIN, 'lib', 'strengthboot'));   // read-only here: the cache the dashboard writes
     loadedStamp = codeStamp.LOADED;
     loadedStamps = codeStamp.stampsOf(SHARED_DIRS);
 }
@@ -68,8 +69,8 @@ const liveApi = require('./liveapi');
 // ------------------------------------------------------------------ static allowlist
 // Exact files only (no directory serving): the site, the vendored libraries, and the Results-page modules.
 const SITE_ICONS = ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'];
-// a /ui/... file: the core's, or the bench plugin's page modules (TRANSITIONAL-BENCH, public/staticsite.js uiRel)
-const uiFile = (p) => path.join(DASH, require('./staticsite').uiRel(p));
+// a /ui/... file: this plugin's page modules, or one of the core's helpers they import (staticsite.js uiFile)
+const uiFile = (p) => require('./staticsite').uiFile(p);
 const STATIC = new Map([
     ['/assets/site.css', path.join(SITE, 'assets', 'site.css')],
     ['/assets/site.js', path.join(SITE, 'assets', 'site.js')],
@@ -187,14 +188,14 @@ const home = cached(180000, async () => {
     const cat = JSON.parse(await catalog());
     let shortlist = { strongest: [], fastest: [] }, cost = null;
     try {
-        const H = await import(require('url').pathToFileURL(path.join(DASH, 'plugins', 'bench', 'lib', 'homesummary.mjs') /* TRANSITIONAL-BENCH */).href);
+        const H = await import(require('url').pathToFileURL(path.join(PLUGIN, 'lib', 'homesummary.mjs')).href);
         let notes = [];
         try { notes = JSON.parse(fs.readFileSync(path.join(__dirname, 'home-notes.json'), 'utf8')).notes || []; } catch { notes = []; }
         shortlist = H.homeShortlist(cat, { notes });
     } catch (e) { console.warn('[public] home shortlist:', e.message); }
     try {
         const db = require(path.join(DASH, 'lib', 'db')).open();
-        const L = require(path.join(DASH, 'plugins', 'bench', 'lib', 'labcost') /* TRANSITIONAL-BENCH */);
+        const L = require(path.join(PLUGIN, 'lib', 'labcost'));
         if (db) { const { items, runs } = L.readInputs(db); cost = L.summarize(items, runs, L.loadConfig()); }
     } catch (e) { console.warn('[public] lab cost:', e.message); }
     return JSON.stringify(sanitizePayload({ ...shortlist, generatedAt: cat.generatedAt || null, cost }));

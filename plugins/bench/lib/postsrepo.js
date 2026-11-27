@@ -13,7 +13,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
-const { parseFrontMatter, parseHome, HOME_DEFAULT } = require(require('./core').coreFile('public/posts')) /* TRANSITIONAL-BENCH */;
+const { parseFrontMatter, parseHome, HOME_DEFAULT } = require('../public/posts');
 
 const REPO = process.env.POSTS_REPO || 'kylebakerio/ai-lab-posts';
 const CLONE = process.env.POSTS_CLONE || path.join(os.homedir(), 'code', 'ai-lab-posts');

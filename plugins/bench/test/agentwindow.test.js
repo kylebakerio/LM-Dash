@@ -17,7 +17,6 @@
 //  - ui/shared/leaderboard.js ctxText: a config's words ("128k ctx (agent window; 256k server)"); a row pooling runs with
 //    and without a window reads plainly "128k ctx" (commonWindow).
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -198,7 +197,7 @@ test('catalog: the 128k-window runs are a config of their own (placement), one S
     // public: the note survives the scrub, and the leak gate finds nothing
     const pub = sanitizeCatalog(cat).models.find((x) => x.key === KEY);
     assert.deepEqual(pub.configs.find((c) => c.dirs.includes(DIRS.window128)).agentWindow, w.agentWindow);
-    const S = need('public/staticsite') /* TRANSITIONAL-BENCH: public/ moves into this plugin */;
+    const S = require('../public/staticsite');
     assert.deepEqual(S.leakScan('data/catalog.json', JSON.stringify(sanitizeCatalog(cat))).filter((h) => /dropped key/.test(h.what)), []);
 });
 

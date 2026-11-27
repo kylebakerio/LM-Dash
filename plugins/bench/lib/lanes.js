@@ -406,7 +406,7 @@ function createLanes(ctx, state) {
     // excluded / remaining); the item's notes, launch command and paths are never read into this file.
     const PUBLIC_LIVE_FILE = path.join(core.ROOT_DIR, 'logs', 'public-live.json');
     const PUBLIC_API_DIR = path.join(core.ROOT_DIR, 'logs', 'public-api');                  // public/live_server.py's LIVE_DIR
-    const PUBLIC_DEPLOYED = path.join(core.DASH_DIR, 'public', '.static-deployed.json');   // publish-static.js: the deployed snapshot
+    const PUBLIC_DEPLOYED = path.join(__dirname, '..', 'public', '.static-deployed.json');   // publish-static.js: the deployed snapshot
     // battery dir -> model display name, from the Models catalog's prebuilt answer: peek() never starts a build.
     let publicNames = { etag: null, map: {} };
     function publicBatteryNames() {

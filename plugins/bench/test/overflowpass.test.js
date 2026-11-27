@@ -9,7 +9,6 @@
 //  - ui/benchmarks/util.js specialPassNotes (the Solve map's fill, hover and edge) and overflowChip (the tables);
 //  - ui/shared/leaderboard.js mergeTasks pools it; ui/models/task.js diagnosticOf sums it.
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -134,7 +133,7 @@ test('catalog: a passing run with context_overflow gets `overflowed` on its task
     assert.deepStrictEqual(p.tasks['tk-ovpass'].overflowed, { passed: 1 });
     assert.deepStrictEqual(p.configs[0].tasks['tk-ovpass'].overflowed, { passed: 1 });
     assert.deepStrictEqual(sanitizePayload({ overflowed: { passed: 2 } }), { overflowed: { passed: 2 } });
-    const S = need('public/staticsite') /* TRANSITIONAL-BENCH: public/ moves into this plugin */;
+    const S = require('../public/staticsite');
     assert.deepStrictEqual(S.leakScan('data/catalog.json', JSON.stringify(pub)).filter((h) => /dropped key/.test(h.what)), []);
 });
 

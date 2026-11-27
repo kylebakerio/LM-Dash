@@ -3,7 +3,6 @@
 // that goes for both ai and lab subdomain pages"): the bar moves only on real events, the public site and the module
 // draw the same steps, and the public site serves (and its static build carries) the file.
 const test = require('node:test');
-const { dash, need } = require('./dash');   // the LL-Dash checkout under test
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -38,10 +37,9 @@ test('a panel updates in place: start() finishes the earlier steps, set() change
 });
 
 test('both sites use it: the public server serves the file, its static build lists it, site.js and the module import it', () => {
-    // TRANSITIONAL-BENCH: public/ moves into this plugin
-    const server = fs.readFileSync(dash('public', 'server.js'), 'utf8');
+    const server = fs.readFileSync(path.join(__dirname, '..', 'public', 'server.js'), 'utf8');
     assert.match(server, /'ui\/shared\/loadbar\.js'/);
-    assert.ok(need('public/staticsite') /* TRANSITIONAL-BENCH: public/ moves into this plugin */.ASSET_FILES.some(([k]) => k === 'ui/shared/loadbar.js'));
-    assert.match(fs.readFileSync(dash('public', 'assets', 'site.js'), 'utf8'), /from '\.\.\/ui\/shared\/loadbar\.js'/);
+    assert.ok(require('../public/staticsite').ASSET_FILES.some(([k]) => k === 'ui/shared/loadbar.js'));
+    assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'assets', 'site.js'), 'utf8'), /from '\.\.\/ui\/shared\/loadbar\.js'/);
     assert.match(fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf8'), /from '\.\.\/shared\/loadbar\.js'/);
 });

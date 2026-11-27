@@ -211,15 +211,14 @@ test('module imports are checked against the files in the build', () => {
 });
 
 test('the real asset list: covers everything server.js serves, and every import resolves', () => {
-    const dash = path.join(__dirname, '..');
-    const server = fs.readFileSync(path.join(dash, 'public', 'server.js'), 'utf8');
+    const server = fs.readFileSync(path.join(__dirname, '..', 'public', 'server.js'), 'utf8');
     const block = server.slice(server.indexOf('const STATIC = new Map(['), server.indexOf(']);', server.indexOf('const STATIC = new Map([')));
     const served = [...block.matchAll(/'\/?((?:assets|vendor|ui)\/[\w./-]+\.(?:js|css))'/g)].map((m) => m[1]);
     assert.ok(served.length >= 19, 'could not read the STATIC map out of server.js');
     const have = new Set(S.ASSET_FILES.map(([k]) => k));
     for (const f of served) assert.ok(have.has(f), `server.js serves ${f}; add it to ASSET_FILES in public/staticsite.js`);
     const sources = {};
-    for (const [k, rel] of S.ASSET_FILES) { assert.ok(fs.existsSync(path.join(dash, rel)), `${rel} is missing`); if (k.endsWith('.js')) sources[k] = fs.readFileSync(path.join(dash, rel), 'utf8'); }
+    for (const [k, file] of S.ASSET_FILES) { assert.ok(fs.existsSync(file), `${file} is missing`); if (k.endsWith('.js')) sources[k] = fs.readFileSync(file, 'utf8'); }
     assert.deepEqual(S.missingImports(sources), []);
 });
 
@@ -281,7 +280,7 @@ test('leak gate: paths, private addresses, the host name, and dropped keys in da
     assert.deepEqual(what('data/x.json', '{"note":"the Password is"}'), ['the word "password"']);
     assert.deepEqual(what('v/a/ui/x.js', 'const prompt = j.prompt; // "prompt": shown in the lab only'), []);   // code may name a field; data may not carry it
     // the gate's key list is publicdata.js's own
-    assert.deepEqual([...S.LEAK_DATA_KEYS].sort(), [...require('../plugins/bench/lib/publicdata') /* TRANSITIONAL-BENCH */.DROP_KEYS].sort());
+    assert.deepEqual([...S.LEAK_DATA_KEYS].sort(), [...require('../lib/publicdata').DROP_KEYS].sort());
 });
 
 test('public/wrangler.jsonc: the project\'s Worker, the build as its assets served like Pages, and never a route or custom domain', () => {

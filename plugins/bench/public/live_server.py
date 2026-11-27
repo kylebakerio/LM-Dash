@@ -7,7 +7,9 @@
 # Env: LIVE_PORT (3101), LIVE_DIR (experiment-1/logs/public-api), LIVE_STALE_S (30), LIVE_CORS_ORIGINS (comma separated).
 import http.server, os, time
 
-DIR = os.environ.get('LIVE_DIR') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'logs', 'public-api')
+# the LL-Dash checkout: $LLDASH_DIR, else the one this plugin sits in (plugins/bench/public/ inside it), as lib/core.js has it
+DASH = os.environ.get('LLDASH_DIR') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..')
+DIR = os.environ.get('LIVE_DIR') or os.path.join(DASH, '..', 'logs', 'public-api')
 ROUTES = {'/api/stats': 'stats.json', '/api/live': 'live.json', '/api/models/running': 'running.json'}
 ORIGINS = set((os.environ.get('LIVE_CORS_ORIGINS') or 'https://lab.kylebaker.io').split(','))
 STALE_S = float(os.environ.get('LIVE_STALE_S') or 30)

@@ -148,6 +148,5 @@ plugin sits in). So the same tests run from a copy of the plugin anywhere:
 LLDASH_DIR=~/code/LL-Dash NODE_PATH=~/code/LL-Dash/node_modules node --test test/*.test.js
 ```
 
-`NODE_PATH` lends the plugin the core's npm packages until it carries its own. The core's tests load no plugin (the
-public site's still do, until it moves into the bench plugin); the router's run on a copy of a deep tab's route words,
-`test/fixtures/routes-deep.js`.
+`NODE_PATH` lends the plugin the core's npm packages until it carries its own. The core's tests load no plugin: the
+router's run on a copy of a deep tab's route words, `test/fixtures/routes-deep.js`.

@@ -5,12 +5,11 @@
 // the same routes: `home` in the list, /api/posts/get?page=home, and `page: 'home'` in the body of save and preview.
 const fs = require('fs/promises');
 const path = require('path');
-const core = require('../lib/core');
 const { json, html, bodyJson } = require('./http');
 
 module.exports = function postsRoutes(ctx) {
     const postsRepo = require('../lib/postsrepo');
-    const render = () => require(core.coreFile('public/posts')) /* TRANSITIONAL-BENCH */;
+    const render = () => require('../public/posts');
     const noStore = { 'Cache-Control': 'no-store' };
 
     const editor = async (req, res) => {

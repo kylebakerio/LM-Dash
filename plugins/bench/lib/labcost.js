@@ -20,7 +20,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const CONFIG_FILE = path.join(require('./core').DASH_DIR, 'public', 'labcost.config.json');
+const CONFIG_FILE = path.join(__dirname, '..', 'public', 'labcost.config.json');
 const HOUR_MS = 3600 * 1000;
 
 function loadConfig(file = CONFIG_FILE) { return JSON.parse(fs.readFileSync(file, 'utf8')); }

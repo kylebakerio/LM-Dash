@@ -16,24 +16,25 @@ const sha1 = (x) => crypto.createHash('sha1').update(x).digest('hex');
 
 // ------------------------------------------------------------------ assets
 // The files a page may load. Mirrors the STATIC map in server.js (test/staticsite.test.js fails if server.js
-// gains a file this list lacks) plus the static-only pieces. key = the URL path the server uses, value = the
-// path relative to the dashboard dir.
+// gains a file this list lacks) plus the static-only pieces. key = the URL path the server uses, value = the file.
 const STATIC_ONLY = ['assets/static-mode.js', 'assets/static.css'];
-// TRANSITIONAL-BENCH: the Results page's modules are the bench plugin's (plugins/bench/ui) since 2026-11-26. The site
-// keeps serving them at /ui/... -- their imports of each other and of the core's helpers (/ui/shared/modelname.js ...)
-// are relative -- from the plugin's folder.
-const PLUGIN_UI = /^ui\/(benchmarks|models|leaderboards|autoqueue|livechat|modelpicker|profilepicker)\/|^ui\/shared\/(leaderboard|curated|planner|todos|loadbar)\.js$/;
-const uiRel = (f) => (PLUGIN_UI.test(f) ? `plugins/bench/${f}` : f);
+// The site is the bench plugin's (since 2026-11-26), and so are the Results page's modules it serves at /ui/... (their
+// imports of each other are relative). They also import a few of the core's page helpers, which the site serves beside
+// them from the LL-Dash checkout, as it serves the core's vendor/ files.
+const PLUGIN = path.join(__dirname, '..');
+const DASH = () => require('../lib/core').DASH_DIR;
+const CORE_UI = /^ui\/shared\/(theme|modelname|ctxlabel|poll)\.js$/;
+const uiFile = (f) => path.join(CORE_UI.test(f) ? DASH() : PLUGIN, f);
 const ASSET_FILES = [
-    ...['site.css', 'site.js', 'live.js', 'ga.js'].map((f) => [`assets/${f}`, `public/assets/${f}`]),
-    ...STATIC_ONLY.map((f) => [f, `public/${f}`]),
-    ...['tailwind.css', 'fonts.css', 'chart.js', 'marked.min.js'].map((f) => [`vendor/${f}`, `vendor/${f}`]),
+    ...['site.css', 'site.js', 'live.js', 'ga.js'].map((f) => [`assets/${f}`, path.join(__dirname, 'assets', f)]),
+    ...STATIC_ONLY.map((f) => [f, path.join(__dirname, f)]),
+    ...['tailwind.css', 'fonts.css', 'chart.js', 'marked.min.js'].map((f) => [`vendor/${f}`, path.join(DASH(), 'vendor', f)]),
     ...['ui/shared/theme.js', 'ui/shared/modelname.js', 'ui/shared/ctxlabel.js', 'ui/shared/poll.js', 'ui/shared/leaderboard.js', 'ui/shared/curated.js', 'ui/shared/todos.js', 'ui/shared/loadbar.js', 'ui/benchmarks/util.js', 'ui/benchmarks/coreglobals.js', 'ui/benchmarks/transcript.js',
-        'ui/models/index.js', 'ui/models/charts.js', 'ui/models/detail.js', 'ui/models/task.js', 'ui/models/prefill.js'].map((f) => [f, uiRel(f)]),
+        'ui/models/index.js', 'ui/models/charts.js', 'ui/models/detail.js', 'ui/models/task.js', 'ui/models/prefill.js'].map((f) => [f, uiFile(f)]),
 ];
 // The site's icons (2026-10-22): written at the build's ROOT, unversioned, where browsers look for them (server.js
-// serves the same files at the same paths). [output name, path relative to the dashboard dir]
-const ICON_FILES = ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'].map((f) => [f, `public/assets/${f}`]);
+// serves the same files at the same paths). [output name, the file]
+const ICON_FILES = ['favicon.ico', 'favicon.svg', 'apple-touch-icon.png', 'icon-192.png', 'icon-512.png'].map((f) => [f, path.join(__dirname, 'assets', f)]);
 
 /** One hash over every asset's path and CONTENT (the server hashes mtimes; a build must be reproducible). */
 function assetHash(files) {   // files: [[urlPath, Buffer|string]]
@@ -447,7 +448,7 @@ function leakScan(name, text, { isData = /\.json$/.test(name) } = {}) {
 }
 
 module.exports = {
-    uiRel,
+    uiFile,
     ASSET_FILES, ICON_FILES, STATIC_ONLY, SECTIONS, assetHash, versionHtml, relativeImports, missingImports, publishedOnly, routeFiles, redirectRules, headerRules, csp,
     netlifyToml, redirectsFile, headersFile, pagesLimitProblems, PAGES_LIMITS, ruleMatches, resolveRequest, headersFor, staticPage, referencedImages, statsFromCatalog, modelFile, liveRecord, snapshotManifest, contentHash,
     deployDecision, deployCommand, pickNode, draftLeaks, leakScan, LEAK_DATA_KEYS, NO_CACHE, IMMUTABLE, sha1,

@@ -11,7 +11,7 @@ fs.writeFileSync(path.join(dir, 'live-post.md'), '---\ntitle: "Live one"\ndate: 
 fs.writeFileSync(path.join(dir, 'secret-draft.md'), '---\ntitle: "SECRET DRAFT"\ndate: "2026-10-02"\ndraft: true\n---\n\nsecret body\n');
 fs.writeFileSync(path.join(dir, 'no-flag.md'), '---\ntitle: "NO FLAG"\ndate: "2026-10-02"\n---\n\nunflagged body\n');
 const posts = require('../public/posts');
-const { serialize } = require('../plugins/bench/lib/postsrepo') /* TRANSITIONAL-BENCH */;
+const { serialize } = require('../lib/postsrepo');
 
 test('public posts: only draft:false posts are listed, routed and in the feed', async () => {
     const idx = await posts.index();

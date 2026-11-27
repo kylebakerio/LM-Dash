@@ -19,9 +19,9 @@ function checkout(name) { return require(path.join(fallbackDir(), 'lib', 'plugin
 function lib(name) { return (libFn || checkout)(name); }
 module.exports = {
     init, lib, checkout,
-    // TRANSITIONAL-BENCH: the dashboard folder (dashboard.config.json, ui/, public/) and the folder above it (logs/,
-    // models/), as the moved files read them before 2026-11-26 (path.join(__dirname, '..') was lib/'s parent)
+    // TRANSITIONAL-BENCH: the dashboard folder (dashboard.config.json, ui/, vendor/) and the folder above it (logs/,
+    // models/), as the moved files read them before 2026-11-26 (path.join(__dirname, '..') was lib/'s parent), until
+    // this plugin has data folders of its own
     get DASH_DIR() { return coreDir || fallbackDir(); },
     get ROOT_DIR() { return path.join(coreDir || fallbackDir(), '..'); },
-    coreFile: (rel) => path.join(coreDir || fallbackDir(), rel),   // TRANSITIONAL-BENCH: a core file the bench UI still shares
 };

@@ -9,7 +9,6 @@
 //  - tools/config-identity.js check returns `unfinished`; the planner and the queue guard hold a task whose saved session
 //    waits for a continuation, and free one whose session is pruned.
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
@@ -258,7 +257,7 @@ test('public data: counts and category notes only -- no question, no note, no hi
     const p = JSON.parse(pub).models.find((m) => m.key === KEY);
     assert.deepStrictEqual(p.tasks['tk-delta'].answered, { passed: 1, failed: 0, compacted: 0 });
     assert.deepStrictEqual(p.configs[0].unfinished['tk-gamma'], { n: 1, compacted: 1, saved: 0, pruned: 1, unknown: 0 });
-    const S = need('public/staticsite') /* TRANSITIONAL-BENCH: public/ moves into this plugin */;
+    const S = require('../public/staticsite');
     assert.deepStrictEqual(S.leakScan('data/catalog.json', pub).filter((h) => /dropped key/.test(h.what)), []);
     const U = await ui('benchmarks/util.js');
     assert.strictEqual(U.answeredCategory({ passed: 1, compacted: 1 }), 'passed after the original prompt was re-supplied (asked after compaction)');

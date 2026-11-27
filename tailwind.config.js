@@ -10,7 +10,9 @@
 // border, 600 disabled, 500 muted text, 400 secondary, 300-100 primary.
 module.exports = {
   darkMode: 'class',
-  content: ['./index.html', './script.js', './ui/**/*.{js,html}', './public/**/*.{js,html}'],
+  // the core's page and the plugins' (the bench plugin's page modules and public site use this build: TRANSITIONAL-BENCH,
+  // until it ships its own stylesheet)
+  content: ['./index.html', './script.js', './ui/**/*.{js,html}', './plugins/*/ui/**/*.{js,html}', './plugins/*/public/**/*.{js,html}'],
   theme: {
     extend: {
       colors: {

@@ -37,7 +37,7 @@ const S = require('./staticsite');
 
 const STATE = path.join(__dirname, '.static-deployed.json');
 const WRANGLER_CONFIG = path.join(__dirname, 'wrangler.jsonc');
-const DASH = path.join(__dirname, '..');
+const DASH = require('../lib/core').DASH_DIR;   // the LL-Dash checkout: the working folder of the node it starts
 
 function nvmNodes() {
     const dir = path.join(os.homedir(), '.nvm', 'versions', 'node');

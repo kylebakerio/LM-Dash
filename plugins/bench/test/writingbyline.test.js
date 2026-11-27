@@ -49,7 +49,7 @@ test('byline: the editor preview shows the same line (by the slug it sends; a ne
     assert.match(posts.previewHtml({ slug: 'live-post', title: 't', date: '2026-10-01', tags: [], body: 'b', draft: true }), CLAUDE);
     assert.match(posts.previewHtml({ slug: 'what-this-is', title: 't', date: '2026-10-01', tags: [], body: 'b', draft: true }), KYLE);
     assert.match(posts.previewHtml({ title: 't', date: '', tags: [], body: 'b', draft: true }), CLAUDE);
-    assert.match(read('plugins/bench/routes/posts.js') /* TRANSITIONAL-BENCH */, /previewHtml\(\{ slug: String\(body\.slug \|\| ''\),/, 'the editor passes its slug to the preview');
+    assert.match(read('routes/posts.js'), /previewHtml\(\{ slug: String\(body\.slug \|\| ''\),/, 'the editor passes its slug to the preview');
 });
 
 test('byline: the post list marks Kyle\'s own post (byKyle), and only that one', async () => {

@@ -608,12 +608,12 @@ removed is listed first, so the rest can be read as what is left.
   `iq3_xxs`) that are this lab's models.
 - `server4.js` `modelRoots`: `/data/models` is always scanned (harmless where
   it does not exist).
-- `lib/suites.js`, `lib/codebench.js`, `lib/postsrepo.js`, `public/`: defaults
+- `lib/suites.js`, `lib/codebench.js`, `lib/postsrepo.js`, `public/` (the bench plugin's): defaults
   under `~/code/...` (each has an environment override).
 - `bench-tools/depth_sweep.py`: a hardcoded `-dev CUDA0,Vulkan2`.
 - The public site's home text is a document (`pages/home.md` in the posts
   repository, edited in the dashboard) with a built-in fallback
-  (`public/posts.js` `HOME_DEFAULT`). It states the hardware in words and has
+  (`plugins/bench/public/posts.js` `HOME_DEFAULT`). It states the hardware in words and has
   to be edited when the hardware changes: the public process holds no device
   list and never probes.
 - Comments throughout name the cards of the day; they are history, not logic.

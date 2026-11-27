@@ -27,7 +27,6 @@ const os = require('os');
 const S = require('./staticsite');
 
 const SITE = __dirname;
-const DASH = path.join(SITE, '..');
 
 function parseArgs(argv) {
     const a = { out: path.join(SITE, 'dist-static'), source: process.env.STATIC_SOURCE || `http://127.0.0.1:${process.env.PUBLIC_PORT || 3100}`, liveOrigin: process.env.STATIC_LIVE_ORIGIN || null, quiet: false };
@@ -104,7 +103,7 @@ async function build(opts) {
     const log = opts.quiet ? () => {} : (...x) => console.log(...x);
     const t0 = Date.now();
     const postsLib = require('./posts');
-    const { sanitizePayload } = require(path.join(DASH, 'plugins', 'bench', 'lib', 'publicdata') /* TRANSITIONAL-BENCH */);
+    const { sanitizePayload } = require(path.join(SITE, '..', 'lib', 'publicdata'));
     const cfg = withLocalConfig(postsLib.siteConfig());
     const liveOrigin = String(opts.liveOrigin || cfg.liveOrigin || 'https://live.kylebaker.io').replace(/\/+$/, '');
     const analytics = opts.analytics !== false && !!cfg.gaMeasurementId;
@@ -114,12 +113,12 @@ async function build(opts) {
 
     // ---- assets, under one content hash
     const assets = [];
-    for (const [urlPath, rel] of S.ASSET_FILES) assets.push([urlPath, await fsp.readFile(path.join(DASH, rel))]);
+    for (const [urlPath, file] of S.ASSET_FILES) assets.push([urlPath, await fsp.readFile(file)]);
     const missing = S.missingImports(Object.fromEntries(assets.filter(([k]) => k.endsWith('.js')).map(([k, b]) => [k, b.toString('utf8')])));
     if (missing.length) throw new Error('imports that are not in the build:\n' + missing.map((m) => `  ${m.from} imports ${m.spec} (${m.target})`).join('\n'));
     const hash = S.assetHash(assets);
     for (const [urlPath, body] of assets) put(`v/${hash}/${urlPath}`, body);
-    for (const [name, rel] of S.ICON_FILES) put(name, await fsp.readFile(path.join(DASH, rel)));   // the icons, at the root
+    for (const [name, file] of S.ICON_FILES) put(name, await fsp.readFile(file));   // the icons, at the root
 
     // ---- posts: published only, checked two ways
     const every = await allPosts(postsLib, postsDir);

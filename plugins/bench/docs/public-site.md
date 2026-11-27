@@ -1,12 +1,13 @@
 # Public results site (`public/`)
 
 This is an optional, separate process that publishes the model catalog and
-results, read-only.
+results, read-only. It is the bench plugin's: paths here are inside
+`plugins/bench/`.
 
 - It never calls the dashboard. It builds what it needs from the same
   libraries, opening the SQLite database read-only.
 - It runs under pm2 as `public` (see the
-  [README](../README.md#under-pm2)).
+  [README](../../../README.md#under-pm2)).
 
 ## The server
 
@@ -36,6 +37,7 @@ The site can also be built into static files and served from a CDN. Pages then
 render from a data snapshot, and can optionally probe a small live API.
 
 ```bash
+cd plugins/bench   # from the dashboard folder
 node public/build-static.js            # -> public/dist-static/ (reads the running public server, :3100)
 node public/preview-static.js          # local preview on :4173
 node public/publish-static.js --dry-run
@@ -79,6 +81,6 @@ repository.
 - **Home page.** The home-page text is `pages/home.md`.
 - **What gets published.** Only posts with `draft: false`.
 - **Editing.** Use the dashboard's `/posts` editor (see
-  [web-ui.md](web-ui.md#posts-editor)). Each save commits one file through
+  [web-ui.md](../../../docs/web-ui.md#posts-editor)). Each save commits one file through
   `gh api`, so no GitHub token passes through Node.
 - **Syncing.** The public server pulls the clone every few minutes.
