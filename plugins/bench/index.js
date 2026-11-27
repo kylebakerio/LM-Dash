@@ -124,6 +124,11 @@ exports.register = (ctx) => {
         idleMs: () => (Number(settings().takeoverIdleMinutes) > 0 ? Number(settings().takeoverIdleMinutes) : 30) * 60 * 1000,
     });
     ctx.onShutdown(() => takeover.stop());
+    // the dashboard's own engine holds its cards for the runners (queue_lanes row `chat`, lib/takeover.js createChatHold)
+    const chatHold = takeoverModel.createChatHold(state.queue(), { log: (m) => console.warn(m) });
+    ctx.hook('launch.started', (info) => chatHold.started(info));
+    ctx.hook('launch.stopped', () => chatHold.stopped());
+    ctx.onStart(() => chatHold.clearStale(!!(ctx.launchState && ctx.launchState().ownServer)));
     ctx.hook('launch.lanes', () => { try { return takeover.records(); } catch (err) { console.warn(`[takeover] ${err.message}`); return []; } });
     ctx.hook('telemetry.tick', (args) => lanes.telemetryTick(args));
     ctx.hook('slots.finished', (args) => lanes.slotsFinished(args));

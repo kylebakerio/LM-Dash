@@ -1902,6 +1902,7 @@ function spawnLlamaProcess(command, args, { cwd, onErrorCleanup, env } = {}) {
             isRpc = false;
             currentLaunchConfig = null;
             broadcastState('', launchFailureMsg);
+            launchStopped();
         }
     });
 
@@ -1912,6 +1913,7 @@ function spawnLlamaProcess(command, args, { cwd, onErrorCleanup, env } = {}) {
             serverState = 'stopped';
             currentLaunchConfig = null;
             broadcastState('', 'Failed to start process: ' + err.message);
+            launchStopped();
         }
     });
 
@@ -2819,6 +2821,29 @@ function detachEngine(owner) {
     currentVision = null;
     broadcastState();
     return true;
+}
+
+// The cards our own engine holds, told to the plugins (2026-11-27, ai-31: a Chat launch on a card a queue lane may use
+// next was invisible to the queue's runners, which gate only on queue items and held cards). launch.started gets
+// the physical ids of the cards it runs on (topology: a Vulkan id is the same card as its ROCm id; the runners name
+// cards ROCm<n> / CUDA<n>); launch.stopped when it has exited. The bench plugin holds them for its runners.
+function launchCardIds(command, args, devices) {
+    try {
+        const topo = currentTopology(/(^|\/)llama-server$/.test(String(command || '')) ? command : null);
+        const keys = launchGuard.neededCards({ command, args, devices, topology: topo });
+        const ids = keys.map((k) => {
+            const c = (topo.cards || []).find((x) => x.key === k);
+            return c ? (c.ids.find((i) => /^(ROCm|CUDA)\d+$/.test(i)) || c.ids[0]) : null;
+        }).filter(Boolean);
+        return [...new Set(ids)];
+    } catch { return []; }
+}
+function launchStarted(command, args, devices, config) {
+    try { plugins.call('launch.started', { devices: launchCardIds(command, args, devices), port: portFromLaunchCommand(), engine: (config && config.engine) || null, command: formatCommand(command, args) }); }
+    catch (err) { console.warn(`launch.started: ${err.message}`); }
+}
+function launchStopped() {
+    try { plugins.call('launch.stopped', {}); } catch (err) { console.warn(`launch.stopped: ${err.message}`); }
 }
 
 // starting -> ready: the engine's "model loaded" line, or (an engine that prints none: hipfire's shim) its /health
@@ -4103,8 +4128,9 @@ const server = http.createServer(async (req, res) => {
                 if (busyPid) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: `this hipfire install is already serving (pid ${busyPid}, a queue lane?): one hipfire serve per install` }));
                 if (extractLastFlagValue(args, '--port') == null) {
                     let p = null;
-                    for (let c = 8180; c <= 8199 && p == null; c++) if (await tcpPortFree(c)) p = c;
-                    if (p == null) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'ports 8180-8199 are all in use: name a --port in the command' }));
+                    // the shim serves on --port and runs hipfire itself on --port + 1000 (ai-31, 11-27): both free
+                    for (let c = 8180; c <= 8199 && p == null; c++) if (await tcpPortFree(c) && await tcpPortFree(c + 1000)) p = c;
+                    if (p == null) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'ports 8180-8199 (and 9180-9199 for hipfire itself) are all in use: name a --port in the command' }));
                     args = [...args, '--port', String(p)];
                 }
                 // its name is the hipfire tag (the weights path is a hipfire directory, not a model's name)
@@ -4214,6 +4240,7 @@ const server = http.createServer(async (req, res) => {
             try {
                 llamaProcess = spawnLlamaProcess(command, args, { cwd: ROOT_DIR, env: launchExtraEnv });
                 llamaProcessGeneration++;
+                launchStarted(command, args, (plan && plan.devices) || config.devices || null, config);
             } catch (err) {
                 // Synchronous spawn failure (e.g. non-string command) -- reset
                 // the state just set above so the dashboard doesn't sit in

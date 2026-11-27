@@ -524,4 +524,25 @@ function createTakeover(deps) {
     return { records, plan, start, launch, attach, free, giveBack, checkIdle, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
 }
 
-module.exports = { createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };
+// ------------------------------------------------------------------ the dashboard's own engine holds its cards too
+// (2026-11-27, ai-31: "a NON-takeover dashboard launch on a card a lane may use later is not covered by the runner's
+// held_devices gating"). While the dashboard's own engine runs, queue_lanes row `chat` is paused and holds its cards
+// (the core's launch.started: physical ids, ROCm<n> / CUDA<n>), so no lane starts an item on them; launch.stopped lets
+// them go. clearStale() at start: a hold left by a dashboard that died with its engine.
+const CHAT_LANE = 'chat';
+function createChatHold(queue, { log = () => {} } = {}) {
+    return {
+        started({ devices } = {}) {
+            const ids = (Array.isArray(devices) ? devices : []).map(String).filter((d) => /^[\w.:-]{1,64}$/.test(d));
+            if (!ids.length) return false;
+            try { queue.holdLane(CHAT_LANE, ids, { actor: CHAT_LANE, note: "the dashboard's own engine (Chat)" }); return true; }
+            catch (err) { log(`[chat-hold] ${err.message}`); return false; }
+        },
+        stopped() {
+            try { return queue.releaseLane(CHAT_LANE, { actor: CHAT_LANE }).ok; } catch (err) { log(`[chat-hold] ${err.message}`); return false; }
+        },
+        clearStale(ownServer) { return ownServer ? false : this.stopped(); },
+    };
+}
+
+module.exports = { createChatHold, CHAT_LANE, createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };

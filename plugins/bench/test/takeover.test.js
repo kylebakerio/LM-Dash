@@ -335,3 +335,25 @@ test('reuse: idle for 30 minutes in Chat -> Chat lets go of it and the lane gets
     assert.strictEqual(w.tk.state().lanes['local-rocm1'], undefined);
     assert.strictEqual(w.q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'the lane has its card back');
 });
+
+test('the dashboard\'s own engine holds its cards for the runners while it runs, and lets go when it stops', () => {
+    const dir = path.join(TMP, `w${++n}`); fs.mkdirSync(dir);
+    const q = createQueue({ dbPath: path.join(dir, 'bench.sqlite'), envFiles: [] });
+    const h = T.createChatHold(q);
+    assert.strictEqual(h.started({ devices: [] }), false, 'no known cards: nothing held');
+    assert.strictEqual(h.started({ devices: ['ROCm1'] }), true);
+    let chat = q.lanes().find((l) => l.lane === 'chat');
+    assert.strictEqual(chat.paused, 1);
+    assert.strictEqual(chat.paused_by, 'chat');
+    assert.deepStrictEqual(chat.held, ['ROCm1']);
+    assert.strictEqual(h.stopped(), true);
+    chat = q.lanes().find((l) => l.lane === 'chat');
+    assert.strictEqual(chat.paused, 0);
+    assert.deepStrictEqual(chat.held, []);
+    // a hold left by a dashboard that died with its engine is cleared at start -- not while an engine of ours runs
+    h.started({ devices: ['ROCm0'] });
+    assert.strictEqual(h.clearStale(true), false);
+    assert.deepStrictEqual(q.lanes().find((l) => l.lane === 'chat').held, ['ROCm0']);
+    assert.strictEqual(h.clearStale(false), true);
+    assert.deepStrictEqual(q.lanes().find((l) => l.lane === 'chat').held, []);
+});
