@@ -130,6 +130,7 @@ const deviceProbe = require('./lib/deviceprobe');  // when a --list-devices prob
 const launchGuard = require('./lib/launchguard');   // which running queue items sit on a card a launch needs
 const profileFiles = require('./lib/profilefiles');   // 2026-11-11: a saved profile whose model / Strata weights are gone reads unavailable
 const visionModel = require('./lib/vision');
+const hipfireModel = require('./lib/hipfire');   // 2026-11-27: hipfire as a Chat engine (through its OpenAI shim)
 const launchEnvModel = require('./lib/launchenv');   // 2026-11-11: a dashboard launch's environment defaults (the queue's LLAMA_ARG_CTX_CHECKPOINTS=4)
 const reqTally = require('./lib/reqtally').createTally();   // what asks this server for what (GET /api/debug/requests, 2026-10-22)
 const reqSamples = require('./lib/reqsamples');   // every request's telemetry series, the queue lanes' too, kept in bench.sqlite (2026-10-22)
@@ -908,6 +909,9 @@ ${gateModel.GATE_PAGE_SCRIPT}
 // The KBIO favicon set (experiment-1/favicon-kbio/, copied into this dir): served by the static route below, and
 // reachable before the gate's password.
 const SITE_ICONS = new Set(['/favicon.ico', '/favicon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png']);
+// What a locked browser may also fetch (2026-11-27): the web app manifest, so the dashboard installs as an app (a PWA)
+// from its tunnel address. It names the app and its icons; nothing of the dashboard's state.
+const SITE_SHELL = new Set([...SITE_ICONS, '/manifest.webmanifest']);
 function tunnelGateResponse(req, res) {
     // Browsers hitting a page get the gate form; API/SSE clients get 401 JSON
     // (the CLI turns it into a password prompt). No dashboard bytes either way.
@@ -1620,13 +1624,7 @@ function spawnLlamaProcess(command, args, { cwd, onErrorCleanup, env } = {}) {
                     currentLaunchConfig.port = parseInt(m[1], 10);
                 }
                 console.log("MODEL LOADED! READY!");
-                serverState = 'ready';
-                if (loadStartTime > 0) {
-                    finalLoadTime = ((Date.now() - loadStartTime) / 1000).toFixed(1);
-                    loadStartTime = 0;
-                }
-                broadcastState();
-                refreshVisionFromProps();
+                becomeReady();
             }
             else if (line.includes('launch_slot_:') && line.includes('processing task')) {
                 // Unconditional per-request start signal -- unlike the progress
@@ -2823,6 +2821,35 @@ function detachEngine(owner) {
     return true;
 }
 
+// starting -> ready: the engine's "model loaded" line, or (an engine that prints none: hipfire's shim) its /health
+function becomeReady() {
+    if (serverState !== 'starting') return;
+    serverState = 'ready';
+    if (loadStartTime > 0) {
+        finalLoadTime = ((Date.now() - loadStartTime) / 1000).toFixed(1);
+        loadStartTime = 0;
+    }
+    broadcastState();
+    refreshVisionFromProps();
+}
+// Ready by GET /health = 200 on the launch's own port (2026-11-27): for an engine whose log has no "model loaded" line.
+// Only for such a launch -- another server answering on the port must not make ours look ready -- and only while this
+// launch (its generation) is the one starting.
+let llamaProcessGeneration = 0;
+function watchHealthUntilReady(generation) {
+    const tick = () => {
+        if (generation !== llamaProcessGeneration || serverState !== 'starting' || !llamaProcess) return;
+        const req = http.get({ host: '127.0.0.1', port: portFromLaunchCommand(), path: '/health', timeout: 1500 }, (res) => {
+            res.resume();
+            if (res.statusCode === 200 && generation === llamaProcessGeneration) { console.log('[start] /health 200: ready'); becomeReady(); }
+            else setTimeout(tick, 2000).unref();
+        });
+        req.on('timeout', () => req.destroy());
+        req.on('error', () => setTimeout(tick, 2000).unref());
+    };
+    setTimeout(tick, 2000).unref();
+}
+
 // Whether a TCP port on loopback can be bound right now (the launch's port choice above)
 function tcpPortFree(port) {
     return new Promise((resolve) => {
@@ -2927,7 +2954,7 @@ const server = http.createServer(async (req, res) => {
         }
         // The site's icons (2026-10-22) are the one other thing a locked browser may fetch: the gate page names them,
         // and a browser asks for /favicon.ico on its own. The same five images the public site serves; nothing else.
-        if (!tunnelAuthenticated(req) && !(req.method === 'GET' && SITE_ICONS.has(req.url.split('?')[0]))) return tunnelGateResponse(req, res);
+        if (!tunnelAuthenticated(req) && !(req.method === 'GET' && SITE_SHELL.has(req.url.split('?')[0]))) return tunnelGateResponse(req, res);
     }
 
     try {
@@ -3017,6 +3044,20 @@ const server = http.createServer(async (req, res) => {
         // The lab blog's editor (GET /posts, /api/posts/*) is the bench plugin's (plugins/bench/routes/posts.js).
         // Combined live t/s across local GPU lanes (lanesLive above). 2026-10-01. Since 2026-10-22 the browser gets it
         // on its status stream (`event: lanes`) and asks here only while that stream is quiet.
+        // hipfire as a Chat engine (lib/hipfire.js, 2026-11-27): its installs (dashboard.config.json hipfireInstalls) with
+        // their models and whether one already serves, the cards it can run on, and the launch command for a pick
+        else if (req.url === '/api/hipfire/installs' && req.method === 'GET') {
+            const devices = (cachedDetected(null) || []).map((d) => d.id).filter((id) => /^(ROCm|CUDA)\d+$/.test(id));
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            return res.end(JSON.stringify({ installs: hipfireModel.installs(dashboardFile, expandPath), devices }));
+        }
+        else if (req.url === '/api/hipfire/preview' && req.method === 'POST') {
+            let b; try { b = JSON.parse(await parseBody(req)); } catch { res.writeHead(400); return res.end(JSON.stringify({ error: 'Invalid JSON' })); }
+            const inst = hipfireModel.installs(dashboardFile, expandPath).find((i) => i.home === expandPath(String(b.home || '')));
+            const c = hipfireModel.command(inst, b);
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            return res.end(JSON.stringify(c.argv ? { command: formatCommand(c.argv[0], c.argv.slice(1)) } : { error: c.error }));
+        }
         // The engines other work is running that Chat could take over (the launch.lanes hook, 2026-11-27): the Chat tab's
         // list (ui/laneengines/). Each record's actions are the plugin's to answer.
         else if (req.url === '/api/launch/lanes' && req.method === 'GET') {
@@ -3052,6 +3093,16 @@ const server = http.createServer(async (req, res) => {
 
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify(uniqueModels));
+        }
+
+        // The web app manifest (2026-11-27): the dashboard installs as an app from a browser (Chrome / Edge "Install",
+        // Safari "Add to Dock" / "Add to Home Screen")
+        else if (req.url.split('?')[0] === '/manifest.webmanifest' && req.method === 'GET') {
+            try {
+                const body = await fs.readFile(path.join(__dirname, 'manifest.webmanifest'));
+                res.writeHead(200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'public, max-age=3600' });
+                return res.end(body);
+            } catch { res.writeHead(404); return res.end('Not found'); }
         }
 
         // Strip the ?v=<mtime> cache-busting stamp the html handler adds before
@@ -4043,6 +4094,22 @@ const server = http.createServer(async (req, res) => {
             } catch (err) {
                 return res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: err.message }));
             }
+            // hipfire (lib/hipfire.js): never from a home already serving (its serve.pid is the home's: a queue lane's
+            // hipfire would lose it), always on a port of its own (the shim requires one; never 8080), no 8080 bridge, and
+            // ready when the shim's /health says so (it prints no llama.cpp "model loaded" line)
+            const hipHome = hipfireModel.homeOf([command, ...args]);
+            if (hipHome) {
+                const busyPid = hipfireModel.servingPid(hipHome);
+                if (busyPid) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: `this hipfire install is already serving (pid ${busyPid}, a queue lane?): one hipfire serve per install` }));
+                if (extractLastFlagValue(args, '--port') == null) {
+                    let p = null;
+                    for (let c = 8180; c <= 8199 && p == null; c++) if (await tcpPortFree(c)) p = c;
+                    if (p == null) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'ports 8180-8199 are all in use: name a --port in the command' }));
+                    args = [...args, '--port', String(p)];
+                }
+                // its name is the hipfire tag (the weights path is a hipfire directory, not a model's name)
+                config = { ...config, engine: 'hipfire', model: extractLastFlagValue(args, '--tag') || config.model, port: toFiniteNumber(extractLastFlagValue(args, '--port')), loopback: false, readyBy: 'health' };
+            }
             // Never 8080 when it is taken (2026-11-27): a llama-server launch that names no port would take llama.cpp's
             // default 8080, which a queue lane's record-proxy (local-gpu) holds while it runs -- the launch failed to bind,
             // and Chat's take-over of a lane's card made that the usual case. It gets a free port in 8180-8199 instead,
@@ -4143,8 +4210,10 @@ const server = http.createServer(async (req, res) => {
             console.log('LAUNCHING:', currentLaunchCommand);
             broadcastState('', 'LAUNCH CMD: ' + currentLaunchCommand);   // shows in chat as an "error"-style banner
 
+            if (config.readyBy === 'health') watchHealthUntilReady(llamaProcessGeneration + 1);
             try {
                 llamaProcess = spawnLlamaProcess(command, args, { cwd: ROOT_DIR, env: launchExtraEnv });
+                llamaProcessGeneration++;
             } catch (err) {
                 // Synchronous spawn failure (e.g. non-string command) -- reset
                 // the state just set above so the dashboard doesn't sit in

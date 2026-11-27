@@ -31,6 +31,18 @@ test('every HTML entry point links them', () => {
 test('the dashboard answers a plain /favicon.ico before its gate', () => {
     const server = fs.readFileSync(path.join(DASH, 'server4.js'), 'utf8');
     assert.match(server, /const SITE_ICONS = new Set\(\['\/favicon\.ico', '\/favicon\.svg', '\/apple-touch-icon\.png', '\/icon-192\.png', '\/icon-512\.png'\]\)/);
-    assert.match(server, /!tunnelAuthenticated\(req\) && !\(req\.method === 'GET' && SITE_ICONS\.has\(req\.url\.split\('\?'\)\[0\]\)\)/);
+    // (2026-11-27) the gate lets the icons and the web app manifest through: SITE_SHELL
+    assert.match(server, /const SITE_SHELL = new Set\(\[\.\.\.SITE_ICONS, '\/manifest\.webmanifest'\]\)/);
+    assert.match(server, /!tunnelAuthenticated\(req\) && !\(req\.method === 'GET' && SITE_SHELL\.has\(req\.url\.split\('\?'\)\[0\]\)\)/);
     for (const f of ICONS) assert.match(`/${f}`, /^\/(?:vendor\/)?[\w.-]+\.(js|css|map|ico|png|svg)$/, `${f}: the dashboard's static route serves it`);
+});
+
+test('installable as an app: a manifest with a name, a standalone display and 192 / 512 icons, linked from the page', () => {
+    const m = JSON.parse(fs.readFileSync(path.join(DASH, 'manifest.webmanifest'), 'utf8'));
+    assert.strictEqual(m.display, 'standalone');
+    assert.ok(m.name && m.short_name && m.start_url === '/');
+    const sizes = m.icons.map((i) => i.sizes);
+    assert.ok(sizes.includes('192x192') && sizes.includes('512x512'));
+    for (const i of m.icons) assert.ok(fs.existsSync(path.join(DASH, i.src.slice(1))), i.src);
+    assert.match(fs.readFileSync(path.join(DASH, 'index.html'), 'utf8'), /<link rel="manifest" href="\/manifest\.webmanifest">/);
 });

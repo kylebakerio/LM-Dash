@@ -8,6 +8,13 @@
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <!-- installable as an app (2026-11-27): the manifest names it and its icons; standalone, dark -->
+    <link rel="manifest" href="/manifest.webmanifest">
+    <meta name="theme-color" content="#0a0a0f">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="LL-Dash">
     <link rel="stylesheet" href="./vendor/fonts.css">
     <link rel="stylesheet" href="./vendor/tailwind.css">
     <!-- plugin:styles -->
@@ -167,6 +174,7 @@
                 <select id="engine-select" class="field flex-1 min-w-0">
                     <option value="llama-server">llama-server (GGUF)</option>
                     <option value="strata">Strata · Maya (config-file engines)</option>
+                    <option value="hipfire">hipfire (MQ models)</option>
                 </select>
             </div>
             <!-- Loads a saved profile (model, launch mode, devices, every field, the raw command)
@@ -408,6 +416,41 @@
             </div>
         </details>
 
+        <!-- hipfire (2026-11-27, lib/hipfire.js): an install (dashboard.config.json hipfireInstalls), one of its models.toml
+             tags, the card and its options; the launch is the OpenAI shim the queue serves hipfire through -->
+        <details class="side-group hidden" data-key="hipfire" id="group-hipfire" open>
+            <summary>hipfire</summary>
+            <div class="side-body">
+                <div>
+                    <label class="field-label" for="hipfire-install">Install</label>
+                    <select id="hipfire-install" class="field font-mono"><option value="">loading…</option></select>
+                    <div id="hipfire-install-info" class="mt-1 text-xs text-gray-500 leading-snug"></div>
+                </div>
+                <div>
+                    <label class="field-label" for="hipfire-model">Model</label>
+                    <select id="hipfire-model" class="field font-mono"></select>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="field-label" for="hipfire-device">Card</label>
+                        <select id="hipfire-device" class="field font-mono"></select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="hipfire-ctx">Context</label>
+                        <input type="number" id="hipfire-ctx" value="131072" min="512" step="1024" class="field font-mono">
+                    </div>
+                    <div>
+                        <label class="field-label" for="hipfire-spec">Speculation</label>
+                        <select id="hipfire-spec" class="field font-mono"><option value="mtp">MTP</option><option value="">off</option></select>
+                    </div>
+                    <div>
+                        <label class="field-label" for="hipfire-kv">KV cache</label>
+                        <select id="hipfire-kv" class="field font-mono"><option value="q8">q8</option><option value="">hipfire's default</option></select>
+                    </div>
+                </div>
+            </div>
+        </details>
+
         <details class="side-group" data-key="runtime" id="group-runtime" open>
             <summary>Runtime <span class="side-hint" data-hint="runtime"></span></summary>
             <div class="side-body">
@@ -522,7 +565,7 @@
             </div>
         </details>
 
-        <details class="side-group" data-key="sampling">
+        <details class="side-group" data-key="sampling" id="group-sampling">
             <summary>Sampling <span class="side-hint" data-hint="sampling"></span></summary>
             <div class="side-body">
                 <div class="grid grid-cols-2 gap-3">

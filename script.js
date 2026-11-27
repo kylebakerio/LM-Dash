@@ -1129,6 +1129,7 @@ async function applyConfigToUI(config, loadOpts) {
     // No model dropdown, build or device table to restore -- switch the panel over and
     // regenerate the queue-serve.sh preview.
     if (config.engine === 'strata') { applyStrataProfileToUI(config); return; }
+    if (config.engine === 'hipfire') { applyHipfireProfileToUI(config); return; }
     const engineEl = document.getElementById('engine-select');
     if (engineEl && engineEl.value !== 'llama-server') {
         engineEl.value = 'llama-server';
@@ -1398,21 +1399,78 @@ function showStrataBase() {
     }
 }
 
+// --- hipfire engine (2026-11-27, lib/hipfire.js) ----------------------------
+// Kyle: "youre telling me we ont have the ability to launch hipfire...? ... that should be fixed". The panel picks an
+// install (dashboard.config.json hipfireInstalls), one of its models.toml tags, the card, the context and the shim's
+// spec / KV options; /api/hipfire/preview turns them into the shim's command for the raw box.
+let hipfireCatalog = { installs: [], devices: [] };
+let hipfirePending = null;   // a profile's picks, held until the options exist
+const hipfireVal = (id) => document.getElementById(id)?.value ?? '';
+function hipfireFromUI() {
+    return { home: hipfireVal('hipfire-install'), tag: hipfireVal('hipfire-model'), device: hipfireVal('hipfire-device'),
+        ctx: Number(hipfireVal('hipfire-ctx')) || null, spec: hipfireVal('hipfire-spec') || null, kv: hipfireVal('hipfire-kv') || null };
+}
+function fillSelect(id, items, keep) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const prev = keep ?? el.value;
+    el.innerHTML = items.map((o) => `<option value="${escapeHtml(o.value)}"${o.disabled ? ' disabled' : ''}>${escapeHtml(o.label)}</option>`).join('');
+    if (items.some((o) => o.value === prev && !o.disabled)) el.value = prev;
+}
+function renderHipfireModels(keep) {
+    const inst = hipfireCatalog.installs.find((i) => i.home === hipfireVal('hipfire-install'));
+    fillSelect('hipfire-model', (inst ? inst.models : []).map((m) => ({ value: m.tag, label: m.ok ? m.tag : `${m.tag} -- weights not found`, disabled: !m.ok })), keep);
+    const info = document.getElementById('hipfire-install-info');
+    if (info) info.textContent = !inst ? 'No hipfire install is configured (dashboard.config.json "hipfireInstalls").'
+        : inst.serving ? `Serving already (pid ${inst.serving}, a queue lane?): one hipfire serve per install -- take that lane over from Chat to use it.`
+        : inst.problems.length ? inst.problems.join('; ') : `${inst.home}`;
+}
+async function loadHipfire() {
+    try {
+        hipfireCatalog = await (await fetch('/api/hipfire/installs', { cache: 'no-store' })).json();
+    } catch { hipfireCatalog = { installs: [], devices: [] }; }
+    const p = hipfirePending || {};
+    fillSelect('hipfire-install', hipfireCatalog.installs.map((i) => ({ value: i.home, label: i.label + (i.serving ? ' (serving)' : '') })), p.home);
+    fillSelect('hipfire-device', (hipfireCatalog.devices || []).map((d) => ({ value: d, label: d })), p.device);
+    renderHipfireModels(p.tag);
+    if (hipfirePending) {
+        const set = (id, v) => { const e = document.getElementById(id); if (e && v !== undefined && v !== null) e.value = v; };
+        set('hipfire-ctx', p.ctx); set('hipfire-spec', p.spec || ''); set('hipfire-kv', p.kv || '');
+        hipfirePending = null;
+    }
+    refreshCommandPreview();
+}
+function applyHipfireProfileToUI(config) {
+    const el = document.getElementById('engine-select');
+    hipfirePending = config.hipfire || {};
+    if (el && el.value !== 'hipfire') { el.value = 'hipfire'; setEngine('hipfire'); } else loadHipfire();
+}
+document.getElementById('hipfire-install')?.addEventListener('change', () => { renderHipfireModels(); refreshCommandPreview(); });
+['hipfire-model', 'hipfire-device', 'hipfire-ctx', 'hipfire-spec', 'hipfire-kv'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', refreshCommandPreview);
+});
+
 // Swap the launch panel between the two engines: hide the fields the other one doesn't
 // use (model/build/devices for strata; the strata group + llama-only samplers for
 // llama-server) and regenerate the command preview.
 function setEngine(engine) {
     const strata = engine === 'strata';
+    const hipfire = engine === 'hipfire';   // 2026-11-27: the third engine (its own panel; the llama form is not used)
+    const other = strata || hipfire;
     setImagesOff();   // per launch (2026-11-13): another engine is another launch
     const show = (id, on) => { const el = document.getElementById(id); if (el) el.classList.toggle('hidden', !on); };
-    show('llama-model-row', !strata);
-    show('llama-compute-box', !strata);
-    show('group-runtime', !strata);
-    show('group-spec', !strata);
-    show('group-templates', !strata);
-    show('llama-extra-args', !strata);
+    show('llama-model-row', !other);
+    show('llama-compute-box', !other);
+    show('group-runtime', !other);
+    show('group-spec', !other);
+    show('group-templates', !other);
+    show('llama-extra-args', !other);
     show('group-strata', strata);
-    document.querySelectorAll('.llama-sampler').forEach(el => el.classList.toggle('hidden', strata));
+    show('group-hipfire', hipfire);
+    show('group-sampling', !hipfire);   // the shim applies the model card's sampling; nothing here would reach it
+    if (hipfire) loadHipfire();
+    document.querySelectorAll('.llama-sampler').forEach(el => el.classList.toggle('hidden', other));
     renderDeviceSplitSummary();
     refreshCommandPreview();
 }
@@ -1512,6 +1570,8 @@ function applyStrataProfileToUI(config) {
 // used to seed the raw-command box's content, NOT as the thing actually sent
 // to run the server (see the rawCommand branch in server4.js /api/start).
 function buildConfigFromUI() {
+    // hipfire (2026-11-27): the picks; the command is the preview's (the raw box), /api/start knows it by its shim
+    if (currentEngine() === 'hipfire') return { engine: 'hipfire', hipfire: hipfireFromUI() };
     // Strata engine: a different shape entirely -- no model path, build or devices. The base
     // config file plus optional overrides (the shared Sampling group's temp/top-k/top-p feed
     // its sampling block). /api/strata/preview turns this into the queue-serve.sh command.
@@ -1814,7 +1874,7 @@ function refreshCommandPreview() {
     // The selected build's devices are still being detected: the table holds the PREVIOUS build's ids, and a command
     // built from them is not this build's (seen 2026-10-12: `-dev 'Vulkan0,Vulkan1'` previewed for a ROCm profile).
     // Nothing is previewed until detection answers; detectDevices() calls back here when it has.
-    if (devicePendingReason()) {
+    if (currentEngine() !== 'hipfire' && devicePendingReason()) {
         const box = document.getElementById('raw-launch-command');
         const statusEl = document.getElementById('raw-command-status');
         if (box && document.activeElement !== box) box.value = '';
@@ -1833,7 +1893,11 @@ function refreshCommandPreview() {
         const statusEl = document.getElementById('raw-command-status');
         try {
             let data;
-            if (currentEngine() === 'strata') {
+            if (currentEngine() === 'hipfire') {
+                // hipfire: the shim's command for the picked install, model and card (lib/hipfire.js)
+                const res = await fetch('/api/hipfire/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(hipfireFromUI()) });
+                data = await res.json();
+            } else if (currentEngine() === 'strata') {
                 // Strata: merge the base config + overrides server-side (lib/strata.js) and
                 // get back the queue-serve.sh command. No device warnings apply.
                 const res = await fetch('/api/strata/preview', {
