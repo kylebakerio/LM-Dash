@@ -6,7 +6,17 @@ __pycache__/
 sweep-state.json
 *.bak-*
 
-# static build of the public site and its deploy state (the site's own repo since 2026-11-27; these old paths stay ignored)
+# static build of the public site and its deploy state (the site's own repo since 2026-11-27). The old paths stay ignored
+# while a checkout still holds what was left there from before (dist-static, node_modules, the deploy state, and
+# site.config.local.json: the workers.dev subdomain, built from the account e-mail): delete those, then these lines.
+plugins/bench/public/dist-static/
+plugins/bench/public/dist-static.tmp-*/
+plugins/bench/public/dist-static.old-*/
+plugins/bench/public/.static-deployed.json
+plugins/bench/public/.netlify/
+plugins/bench/public/.wrangler/
+plugins/bench/public/staged-*/
+plugins/bench/public/site.config.local.json
 # ... where they were until the site moved into the bench plugin (2026-11-26), until an install has moved them
 public/dist-static/
 public/dist-static.tmp-*/
