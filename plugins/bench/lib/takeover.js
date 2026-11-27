@@ -86,6 +86,37 @@ const KNOWN_ENGINES = new Set(['llama.cpp', 'Strata', 'hipfire']);
 const INTERPRETER = /(^|\/)(python3?(\.\d+)?|node|bash|sh)$/;
 const programOf = (argv) => (argv && argv.length > 1 && INTERPRETER.test(String(argv[0])) ? argv[1] : (argv || [])[0]);
 
+/** A llama.cpp fork a llama-server binary was built from (2026-11-27, Kyle: "Why does Avalon show as llama.cpp?"):
+ *  the git origin of the source folder it sits in -- freriadoc/Avalon -> "Avalon"; ggml-org/llama.cpp (or no repo) ->
+ *  null. The server itself does not say (its /props build_info is llama.cpp's: b12359-762a3dae8). Cached per folder. */
+const forkCache = new Map();
+/** A folder's git config: .git/config, or -- a worktree, whose .git is a file `gitdir: <repo>/.git/worktrees/<name>` --
+ *  the main repository's (the worktree's commondir). Throws when the folder is not in a repository. */
+function gitConfigOf(dir) {
+    const dotgit = path.join(dir, '.git');
+    if (fs.statSync(dotgit).isDirectory()) return path.join(dotgit, 'config');
+    const m = /^gitdir:\s*(.+)$/m.exec(fs.readFileSync(dotgit, 'utf8'));
+    if (!m) throw new Error('not a repository');
+    const gitdir = path.resolve(dir, m[1].trim());
+    let common = gitdir;
+    try { common = path.resolve(gitdir, fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim()); } catch { /* not a worktree */ }
+    return path.join(common, 'config');
+}
+function forkOf(binary) {
+    let d = path.dirname(String(binary || ''));
+    for (let i = 0; i < 6 && d && d !== path.dirname(d); i++, d = path.dirname(d)) {
+        if (forkCache.has(d)) return forkCache.get(d);
+        let cfg = null;
+        try { cfg = fs.readFileSync(gitConfigOf(d), 'utf8'); } catch { continue; }
+        const m = /\[remote "origin"\][^[]*?url\s*=\s*(\S+)/.exec(cfg);
+        const repo = m ? path.basename(m[1]).replace(/\.git$/, '') : null;
+        const name = repo && !/^llama\.cpp$/i.test(repo) ? repo : null;
+        forkCache.set(d, name);
+        return name;
+    }
+    return null;
+}
+
 /** What an engine binary is, and whether Chat can relaunch it. */
 function engineOf(binary) {
     const b = path.basename(String(binary || ''));
@@ -94,7 +125,7 @@ function engineOf(binary) {
         while (['bin', 'build', 'Release', 'build-hip', 'build-cuda', 'build-vulkan'].includes(path.basename(d)) && d !== path.dirname(d)) d = path.dirname(d);
         return path.basename(d) || null;
     };
-    if (b === 'llama-server') return { engine: 'llama.cpp', build: build(), where: 'here', launchable: true };
+    if (b === 'llama-server') { const fork = forkOf(binary); return { engine: fork || 'llama.cpp', family: fork ? 'llama.cpp' : null, build: build(), where: 'here', launchable: true }; }
     if (b === 'queue-serve.sh') return { engine: 'Strata', build: path.basename(path.dirname(String(binary))) || null, where: 'here', launchable: true };
     if (/hipfire/i.test(b)) return { engine: 'hipfire', build: null, where: 'here', launchable: false, why: 'a hipfire engine: Chat launches llama-server and Strata' };
     if (/^laptop.*llama-server\.py$/.test(b)) return { engine: 'llama.cpp', build: null, where: 'remote', launchable: false, why: 'it runs on the laptop; Chat launches on this machine' };
@@ -276,7 +307,7 @@ function createTakeover(deps) {
             card: (rec && rec.gpu) || (runtime && runtime.gpu) || null,
             // what the binary is, when it is one we know (hipfire's shim answers the lanes module's probe as llama.cpp
             // would: Kyle's screenshot 11-27 showed local-gpu's hipfire as "llama"); else what the probe found
-            where: e.where, engine: KNOWN_ENGINES.has(e.engine) ? e.engine : ((rec && rec.engine) || e.engine), build: e.build,
+            where: e.where, engine: KNOWN_ENGINES.has(e.engine) || e.family ? e.engine : ((rec && rec.engine) || e.engine), family: e.family || null, build: e.build,
             model: modelName(lastFlag(argv, ['-m', '--model'])) || (r && r.model) || null,
             ctx: Number.isFinite(ctxN) && ctxN > 0 ? ctxN : null,
             kv: lastFlag(argv, ['-ctk', '--cache-type-k']) || null,
@@ -552,4 +583,4 @@ function createChatHold(queue, { log = () => {} } = {}) {
     };
 }
 
-module.exports = { createChatHold, CHAT_LANE, programOf, createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };
+module.exports = { createChatHold, CHAT_LANE, programOf, forkOf, createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };

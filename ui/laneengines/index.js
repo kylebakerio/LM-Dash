@@ -45,7 +45,7 @@ function card(l) {
     const u = ui.get(l.lane) || {};
     const [dot, word] = l.inChat ? ['bg-indigo-400 animate-pulse', 'in Chat'] : (STATE[l.state] || ['bg-gray-500', l.state || '']);
     const chips = [
-        l.engine ? `${l.engine}${l.build ? ' · ' + l.build : ''}` : null,
+        l.engine ? `${l.engine}${l.family && l.family !== l.engine ? ` (${l.family} fork)` : ''}${l.build ? ' · ' + l.build : ''}` : null,
         l.ctx ? `${ctxWords(l.ctx)} ctx` : null,
         l.kv ? `KV ${l.kv}` : null,
         (l.devices || []).length ? l.devices.join(', ') : null,

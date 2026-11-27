@@ -379,3 +379,24 @@ test('takeover: a known engine binary wins over the lanes probe (hipfire\'s shim
     assert.strictEqual(r.card, 'RX 7900 XTX #1');
     tk.stop();
 });
+
+test('takeover: a llama-server built from a fork names the fork (its source folder\'s git origin), upstream stays llama.cpp', () => {
+    const mk = (url) => { const d = fs.mkdtempSync(path.join(TMP, 'src-')); fs.mkdirSync(path.join(d, '.git')); fs.mkdirSync(path.join(d, 'build', 'bin'), { recursive: true });
+        fs.writeFileSync(path.join(d, '.git', 'config'), `[core]\n\tbare = false\n[remote "origin"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n`); return path.join(d, 'build', 'bin', 'llama-server'); };
+    const avalon = mk('git@github.com:freriadoc/Avalon.git');
+    assert.strictEqual(T.forkOf(avalon), 'Avalon');
+    assert.deepStrictEqual([T.engineOf(avalon).engine, T.engineOf(avalon).family], ['Avalon', 'llama.cpp']);
+    const upstream = mk('https://github.com/ggml-org/llama.cpp');
+    assert.strictEqual(T.forkOf(upstream), null);
+    assert.strictEqual(T.engineOf(upstream).engine, 'llama.cpp');
+    assert.strictEqual(T.engineOf('/nowhere/bin/llama-server').engine, 'llama.cpp', 'no repo: llama.cpp');
+    // a worktree (as ~/AI/avalon-<commit>-rocm10.1 is): .git is a file pointing into the main repository
+    const main = fs.mkdtempSync(path.join(TMP, 'main-'));
+    fs.mkdirSync(path.join(main, '.git', 'worktrees', 'wt'), { recursive: true });
+    fs.writeFileSync(path.join(main, '.git', 'config'), '[remote "origin"]\n\turl = git@github.com:freriadoc/Avalon.git\n');
+    fs.writeFileSync(path.join(main, '.git', 'worktrees', 'wt', 'commondir'), '../..\n');
+    const wt = fs.mkdtempSync(path.join(TMP, 'wt-'));
+    fs.writeFileSync(path.join(wt, '.git'), `gitdir: ${path.join(main, '.git', 'worktrees', 'wt')}\n`);
+    fs.mkdirSync(path.join(wt, 'build', 'bin'), { recursive: true });
+    assert.strictEqual(T.forkOf(path.join(wt, 'build', 'bin', 'llama-server')), 'Avalon');
+});
