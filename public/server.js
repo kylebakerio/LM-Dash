@@ -34,16 +34,20 @@ const LIVE_WANT = path.join(ROOT, 'logs', 'public-live.want');
 // the lab "should not be able to get out of sync"; "check on load whether the data still has the same hash, and if
 // not, load the fresh data").
 let modelsModel, modelScan, sanitizeCatalog, sanitizePayload, liveRunning, codeStamp, strengthBoot, loadedStamp = null;
+let loadedStamps = null;   // {<folder>: stamp} for every folder of shared code loaded here (lib/codestamp.js stampsOf)
 let epoch = 0;   // bumped on every reload: every cached() value built by older code is rebuilt on its next use
+// the shared code's folders: the core's lib/ and the bench plugin's (models, publicdata, strengthboot, labcost)
+const SHARED_DIRS = [path.join(DASH, 'lib'), path.join(DASH, 'plugins', 'bench', 'lib') /* TRANSITIONAL-BENCH */];
 function loadShared() {
-    const lib = path.join(DASH, 'lib') + path.sep;
-    for (const k of Object.keys(require.cache)) if (k.startsWith(lib)) delete require.cache[k];
+    const dirs = SHARED_DIRS.map((d) => { try { return fs.realpathSync(d) + path.sep; } catch { return d + path.sep; } });
+    for (const k of Object.keys(require.cache)) if (dirs.some((d) => k.startsWith(d))) delete require.cache[k];
     modelsModel = require(path.join(DASH, 'plugins', 'bench', 'lib', 'models') /* TRANSITIONAL-BENCH */);
     modelScan = require(path.join(DASH, 'lib', 'modelscan'));
     ({ sanitizeCatalog, sanitizePayload, liveRunning } = require(path.join(DASH, 'plugins', 'bench', 'lib', 'publicdata') /* TRANSITIONAL-BENCH */));
     codeStamp = require(path.join(DASH, 'lib', 'codestamp'));
     strengthBoot = require(path.join(DASH, 'plugins', 'bench', 'lib', 'strengthboot') /* TRANSITIONAL-BENCH */);   // read-only here: the cache the dashboard writes
     loadedStamp = codeStamp.LOADED;
+    loadedStamps = codeStamp.stampsOf(SHARED_DIRS);
 }
 loadShared();
 /** Called when data is asked for: if the lab dashboard runs different shared code than this process loaded, and the
@@ -52,11 +56,10 @@ loadShared();
  *  the dashboard has not been restarted onto it, nothing happens. */
 function ensureFresh() {
     try {
-        const lab = codeStamp.readStamp();
-        if (!lab || lab === loadedStamp || codeStamp.diskStamp() !== lab) return;
-        const was = loadedStamp;
+        if (!codeStamp.shouldFollowDirs({ loaded: loadedStamps })) return;
+        const was = Object.values(loadedStamps).join(' ');
         loadShared(); epoch++; modelDetail.clear();
-        console.log(`[codestamp] shared code ${was} -> ${loadedStamp} (the lab dashboard's): reloaded, data rebuilds on next use`);
+        console.log(`[codestamp] shared code ${was} -> ${Object.values(loadedStamps).join(' ')} (the lab dashboard's): reloaded, data rebuilds on next use`);
     } catch (e) { console.warn('[codestamp] check failed:', e.message); }
 }
 const posts = require('./posts');
@@ -321,5 +324,5 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, HOST, () => console.log(`ai lab (public) on http://${HOST}:${PORT}`));
 catalog();   // warm the cache
 
-console.log(`[codestamp] lib ${loadedStamp}`);
+console.log(`[codestamp] lib ${loadedStamp}, plugin lib ${Object.values(loadedStamps)[1] || '-'}`);
 

@@ -4297,8 +4297,13 @@ process.on('unhandledRejection', (reason) => {
     console.error('Unhandled rejection:', reason);
 });
 
-    // the public site follows this stamp: it restarts itself onto the lib/ code this process loaded (lib/codestamp.js)
-    try { const rec = require('./lib/codestamp').writeStamp(); console.log(`[codestamp] lib ${rec.stamp}`); } catch (e) { console.error('[codestamp] could not write the stamp:', e.message); }
+    // the public site follows this stamp: it reloads onto the lib/ code this process loaded, and each loaded plugin's
+    // lib/ (lib/codestamp.js)
+    try {
+        const pluginLibs = plugins.plugins.map((p) => path.join(p.dir, 'lib')).filter((d) => fsSync.existsSync(d));
+        const rec = require('./lib/codestamp').writeStamp(undefined, { dirs: pluginLibs });
+        console.log(`[codestamp] lib ${rec.stamp}` + (rec.dirs ? `, plugins ${Object.values(rec.dirs).join(' ')}` : ''));
+    } catch (e) { console.error('[codestamp] could not write the stamp:', e.message); }
     server.listen(PORT, LISTEN.host, () => {
         console.log(`\n🚀 LL-Dash running at: http://localhost:${PORT}` + (LISTEN.host ? ` (listening on ${LISTEN.host} only)` : ''));
         plugins.startTimers();
