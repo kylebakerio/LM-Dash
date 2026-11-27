@@ -175,3 +175,43 @@ test('takeover: a failed continuation leaves the lane held and says why; the sto
         tokenize: tokenizeCommand, stateFile: path.join(dir, 'takeover.json'), pollMs: 5, freePort: async () => 8180 });
     assert.ok(await until(() => again.state().lanes['local-rocm1'].phase === 'free'));
 });
+
+test('takeover: an item that names no card (local-gpu without CODEBENCH_DEVICES) holds the tool\'s devices; notes go in verbatim', async () => {
+    const dir = path.join(TMP, `w${++n}`); fs.mkdirSync(dir);
+    const q = createQueue({ dbPath: path.join(dir, 'bench.sqlite'), envFiles: [] });
+    const item = q.insert({ lane: 'local-gpu', label: 'bat-a', runner: 'opencode', model: 'qwen', launch_cmd: LAUNCH_CMD, tasks: ['t1', 't2', 't3'] });
+    q.open().prepare("UPDATE queue_items SET status='running', started_at=? WHERE id=?").run(new Date().toISOString(), item.id);
+    const readQueue = () => {
+        const r = q.open().prepare("SELECT id, lane, label FROM queue_items WHERE status='running'").all();
+        return { running: Object.fromEntries(r.map((x) => [x.lane, x])), runtimes: { 'local-gpu': { server_port: 18080, proxy_port: 8080, tap_port: 18090 } } };
+    };
+    const NOTE = ' | Claude 11-27 03:10: pause-for-continuance of #' + item.id + ': t2 stopped at 1200 of its 7200 s row cap';
+    // codebench's own fixture output (ai-31, 11-27), verbatim in shape
+    const runTool = async (args) => args.includes('--plan')
+        ? { ok: true, refused: null, error: null, item: { id: item.id, label: 'bat-a', lane: 'local-gpu' }, task: { name: 't2', elapsed_s: 1200, cap_s: 7200, left_s: 6000 }, done: ['t1'], untouched: ['t3'], skipped: [], session_saved: true, session_basis: 'expected', devices: ['ROCm0'] }
+        : { ok: true, items: [{ kind: 'cont', label: 'bat-a-cont', tasks: ['t2'], timeout_s: 6000, env: { CODEBENCH_CONTINUE_FROM: 'bat-a', CODEBENCH_CONTINUE_ALLOWANCE_S: '150' }, notes: NOTE }] };
+    const tk = T.createTakeover({ queue: q, readQueue, runTool, tokenize: tokenizeCommand, stateFile: null, procRead: () => null, freePort: async () => 8180, pollMs: 5 });
+    const p = await tk.plan('local-gpu');
+    assert.strictEqual(p.ok, true, p.refused);
+    assert.deepStrictEqual(p.devices, ['ROCm0']);
+    assert.ok(p.lines.some((l) => /continues later from where it was/.test(l)));
+    await tk.start('local-gpu');
+    assert.deepStrictEqual(q.lanes().find((l) => l.lane === 'local-gpu').held, ['ROCm0']);
+    q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(item.id);
+    assert.ok(await until(() => tk.state().lanes['local-gpu'].phase === 'free'));
+    const cont = q.open().prepare("SELECT notes, env_json, timeout_s FROM queue_items WHERE label='bat-a-cont'").get();
+    assert.strictEqual(cont.notes, NOTE, 'card-handoff reads "pause-for-continuance of #N" in it');
+    assert.strictEqual(JSON.parse(cont.env_json).CODEBENCH_CONTINUE_FROM, 'bat-a');
+    assert.strictEqual(cont.timeout_s, 6000);
+    // the tool's own error (not a cap refusal): no force offered
+    const bad = T.createTakeover({ queue: createQueue({ dbPath: path.join(dir, 'b2.sqlite'), envFiles: [] }), readQueue: () => ({ running: {}, runtimes: {} }), runTool, tokenize: tokenizeCommand, stateFile: null });
+    assert.strictEqual((await bad.plan('local-gpu')).ok, false);
+});
+
+test('takeover: a plan the tool could not make is refused with its error, and no force is offered', async () => {
+    const w = world({ plan: { ok: false, refused: null, error: 'results dir unreadable' } });
+    const p = await w.tk.plan('local-rocm1');
+    assert.strictEqual(p.ok, false);
+    assert.strictEqual(p.refused, 'results dir unreadable');
+    assert.strictEqual(p.canForce, false);
+});

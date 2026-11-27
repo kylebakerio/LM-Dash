@@ -300,19 +300,23 @@ function createTakeover(deps) {
         if (!r) return { ok: false, refused: `nothing is running on ${lane}`, lines: [] };
         const q = readQueue() || {};
         const runtime = (q.runtimes || {})[lane] || {};
-        const devices = itemDevices(r, runtime);
         let p;
         try { p = await runTool(['--item', String(r.id), '--json', '--plan', ...(force ? ['--force'] : [])]); }
         catch (err) { return { ok: false, refused: err.message, lines: [] }; }
+        // the cards to hold: the item's CODEBENCH_DEVICES, else its lane's runtime devices, else the tool's `devices` --
+        // the runner's own gating set (ai-31, 11-27: a local-gpu item without the variable has neither of the first two)
+        let devices = itemDevices(r, runtime);
+        if (!devices.length && Array.isArray(p.devices)) devices = p.devices.map(String).filter(Boolean);
         const d = describe(r, runtime, (laneRecords() || []).find((l) => l.lane === lane));
         const mins = (s) => `${Math.round(Number(s) / 60)} min`;
         const lines = [];
-        if (p.task) lines.push(`${p.task.name} has run ${mins(p.task.elapsed_s)} of its ${mins(p.task.cap_s)}; it is stopped now and continues later from where it was${p.session_saved === false ? ' -- no saved session yet, so it starts over' : ''}.`);
+        // session_basis (codebench): saved = a session is on disk; expected = the harness will save one at the stop; none
+        if (p.task) lines.push(`${p.task.name} has run ${mins(p.task.elapsed_s)} of its ${mins(p.task.cap_s)}; it is stopped now and ${p.session_saved === false || p.session_basis === 'none' ? 'starts over later (it has no saved session to continue from)' : 'continues later from where it was'}.`);
         if (Array.isArray(p.untouched) && p.untouched.length) lines.push(`${p.untouched.length} task${p.untouched.length === 1 ? '' : 's'} not started yet go back in the queue.`);
         lines.push(`Both are queued at the front of ${lane}, which stays paused until you give it back.`);
         lines.push(devices.length ? `${devices.join(', ')} stays reserved for you: no lane starts on ${devices.length === 1 ? 'it' : 'them'}.` : 'Which card it uses is not known: nothing can be reserved.');
         lines.push(d.launchable ? `Then "Load in Chat" starts ${d.model || 'the same model'} on it, as the lane ran it.` : `It can't be relaunched from Chat (${d.why}).`);
-        const refused = p.refused || (devices.length ? null : 'which card it uses is not known');
+        const refused = p.refused || (p.ok === false ? (p.error || 'codebench could not plan it') : null) || (devices.length ? null : 'which card it uses is not known');
         return { ok: !refused, refused: refused || null, canForce: !!p.refused && /cap/i.test(String(p.refused)), lines, lane, item: { id: r.id, label: r.label }, devices, plan: p };
     }
 
@@ -365,7 +369,8 @@ function createTakeover(deps) {
                 }
                 st.lanes[lane] = { ...st.lanes[lane], phase: 'free', queued, freedAt: iso(now()) };
             } catch (err) {
-                st.lanes[lane] = { ...st.lanes[lane], phase: 'error', error: `queueing the continuation: ${err.message}` };
+                // card-handoff stands down for a pause-for-continuance stop, so nothing else queues this: say so
+                st.lanes[lane] = { ...st.lanes[lane], phase: 'error', error: `queueing the continuation: ${err.message}. The rest of #${t.itemId}'s work is NOT queued; codebench's tools/pause_for_continuance.py --item ${t.itemId} can queue it by hand. The card stays reserved until you give it back.` };
             }
             save();
             following.delete(lane);
