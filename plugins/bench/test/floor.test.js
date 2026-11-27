@@ -141,6 +141,23 @@ test('floor: three launch failures in a row with a config stop it there, said in
     const q2 = stubQueue({ items: ITEMS, dirs: DIRS, last: { 'local-gpu': [fail, fail, { status: 'done', launch_cmd: 'X-CMD', outcome: {} }] } });
     assert.strictEqual(AQ.planFloor({ settings: SETTINGS(), queue: q2, catalog: { taskMeta: meta }, L }).lanes[0].action, 'fill');
 });
+// 2026-11-27 (ai-31): the runner's sampling guard ends an item it will not start "REFUSED: ..." (status failed) -- not
+// a launch failure, so the breaker never saw it and the floor fed a refused template every 10 minutes
+test('floor: three items REFUSED in a row (the sampling guard) stop the config the same way', async () => {
+    const L = await stubL();
+    const refused = { status: 'failed', launch_cmd: 'X-CMD', outcome: { reason: 'REFUSED: llama.cpp launch without --min-p (the four sampling flags must be explicit)' } };
+    const q = stubQueue({ items: ITEMS, dirs: DIRS, last: { 'local-gpu': [refused, refused, refused] } });
+    const r = AQ.planFloor({ settings: SETTINGS(), queue: q, catalog: { taskMeta: meta }, L }).lanes[0];
+    assert.strictEqual(r.action, 'stuck');
+    assert.match(r.reason, /refused/i);
+    assert.ok(r.skipped.some((x) => /REFUSED: llama\.cpp launch without --min-p/.test(x.reason)), 'the refusal is named');
+    // mixed launch failures and refusals count together; "refused" text that is not the runner's REFUSED: prefix does not
+    const mixed = stubQueue({ items: ITEMS, dirs: DIRS, last: { 'local-gpu': [refused, { status: 'failed', launch_cmd: 'X-CMD', outcome: { reason: 'LAUNCH FAILED' } }, refused] } });
+    assert.strictEqual(AQ.planFloor({ settings: SETTINGS(), queue: mixed, catalog: { taskMeta: meta }, L }).lanes[0].action, 'stuck');
+    const other = { status: 'failed', launch_cmd: 'X-CMD', outcome: { reason: 'harness exited: the model refused the task' } };
+    const q3 = stubQueue({ items: ITEMS, dirs: DIRS, last: { 'local-gpu': [other, other, other] } });
+    assert.strictEqual(AQ.planFloor({ settings: SETTINGS(), queue: q3, catalog: { taskMeta: meta }, L }).lanes[0].action, 'fill');
+});
 test('floor: never rules (by launch, optionally per lane) and BACKBURNER templates are not fed', async () => {
     const L = await stubL();
     const q = stubQueue({ items: { ...ITEMS, 2: T(2, 'local-gpu', 'X-CMD', { notes: 'BACKBURNER (Kyle 10-21)' }) }, dirs: DIRS });

@@ -970,6 +970,11 @@ let neverWhy = () => null;              // planFloor sets it from floor.never
 const FLOOR_TASK_H = 40 / 60;          // an active item without an estimate counts 40 min a task (plannerHours' fallback)
 const BACKLOG_TAG = /^\s*\[backlog\]/i;   // the tag must OPEN the notes: "no [backlog] tag" inside them is not one (10-06)
 const LAUNCH_FAILED = /LAUNCH FAILED/i;
+// The runner ends an item it will not start "REFUSED: ..." (failed; 2026-11-27: the sampling guard, a cloud item without
+// its effort) -- not a launch failure, but just as certain to happen again: the breaker counts it the same (ai-31 11-27:
+// a refused floor template was fed every 10 minutes)
+const RUNNER_REFUSED = /^\s*REFUSED:/;
+const wontStart = (r) => r.status === 'failed' && (LAUNCH_FAILED.test(String((r.outcome || {}).reason || '')) || RUNNER_REFUSED.test(String((r.outcome || {}).reason || '')));
 const BACKBURNER = /BACKBURNER/i;        // Kyle's word for "not now": an item or template saying so is never released or copied
 /** An item's env for a floor row of `level` / composite: the template's own env, without what belongs to ITS run (level,
  *  continuation, rerun permission, the composite tool switch, the sequential-issues switch), under the planner's docs-off
@@ -1170,7 +1175,9 @@ function planFloor(deps) {
         // (b) the configs' gaps against the reference row, strongest config first
         // three launch failures in a row on this lane with one config: that config is not fed again (it says so)
         const last3 = q.lastFinished(lane, 3);
-        const failedLaunch = last3.length === 3 && last3.every((r) => r.status === 'failed' && LAUNCH_FAILED.test(String((r.outcome || {}).reason || '')));
+        const failedLaunch = last3.length === 3 && last3.every(wontStart);
+        // what the runner said, when it refused (the reason to fix), else that they failed at launch
+        const refusedWhy = (last3.map((r) => String((r.outcome || {}).reason || '')).find((x) => RUNNER_REFUSED.test(x)) || '').slice(0, 300);
         const blockedCmds = failedLaunch ? new Set(last3.map((r) => r.launch_cmd)) : new Set();
         let fc;
         try { fc = fitOf(); } catch (err) { rec.action = 'stuck'; rec.reason = `the Models page fit failed: ${err.message}`; continue; }
@@ -1189,7 +1196,7 @@ function planFloor(deps) {
             if (BACKBURNER.test(t.notes || '')) { rec.skipped.push({ config: c.id, reason: `template item ${c.template} says BACKBURNER` }); continue; }
             const gone = missingWeights(t.launch_cmd, lane);
             if (gone.length) { rec.skipped.push({ config: c.id, reason: `weights missing: ${gone.join(', ')} (template item ${c.template})` }); continue; }
-            if (blockedCmds.has(t.launch_cmd)) { rec.skipped.push({ config: c.id, reason: `the last 3 items on ${lane} failed at launch with this config: not fed again until one of them is looked at` }); continue; }
+            if (blockedCmds.has(t.launch_cmd)) { rec.skipped.push({ config: c.id, reason: `the last 3 items on ${lane} failed at launch or were refused with this config${refusedWhy ? ` (${refusedWhy})` : ''}: not fed again until one of them is looked at` }); continue; }
             const g = floorGroup(fit, dirsOf(t));
             const a = g ? fit.adj.get(g.key) : null;
             cands.push({ c, t, g, rank: lb.strengthRank(a), strength: a ? a.strength : null });
@@ -1270,7 +1277,7 @@ function planFloor(deps) {
         const repeats = rec.items.length && rec.items.every((x) => x.repeat);
         rec.reason = repeats ? `${rec.hours} h queued, under ${F.hours} h, and no gaps left on this lane: ${rec.items.length} repeat row(s), ~${addH} h, second attempts on the most uncertain problems (predicted pass closest to 0.5)`
             : rec.items.length ? `${rec.hours} h queued, under ${F.hours} h: ${rec.items.length} row(s), ~${addH} h, gaps against the ${F.reference.label || 'reference'} row, hardest first`
-            : failedLaunch ? `${rec.hours} h queued and the last 3 items failed at launch: nothing fed (${rec.skipped.map((s) => `${s.config}: ${s.reason}`).join('; ')})`
+            : failedLaunch ? `${rec.hours} h queued and the last 3 items ${refusedWhy ? 'were refused or failed at launch' : 'failed at launch'}: nothing fed (${rec.skipped.map((s) => `${s.config}: ${s.reason}`).join('; ')})`
                 : `${rec.hours} h queued, under ${F.hours} h, but nothing to add (${rec.skipped.map((s) => `${s.config}: ${s.reason}`).join('; ') || 'no configs'})`;
     }
     return out;
