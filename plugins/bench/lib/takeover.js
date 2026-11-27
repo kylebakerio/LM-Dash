@@ -29,7 +29,11 @@
 //               record-proxy). llama-server and Strata on this machine only: hipfire and the laptops' engines can be
 //               paused, not relaunched here.
 //   give back   unpause the lane and let its cards go -- only a lane this module still holds (paused_by 'takeover').
-//               Never automatic.
+//               Also on its own after 30 minutes without Chat using its engine (Kyle, 11-27: "we need an auto give back if
+//               30 minutes of inactivity pass"; dashboard.config.json bench.takeoverIdleMinutes): idle counts from the
+//               later of the card being freed, the dashboard's engine starting, and Chat's last request or answer
+//               (ctx.launchState().lastChatAt). The dashboard's own engine is stopped first when it is on the held card
+//               (its -dev names one of them, or names none), so the lane never starts on top of it.
 //
 // What a take-over is doing survives a dashboard restart (stateFile): a lane left "stopping" is waited for again.
 //
@@ -41,7 +45,9 @@
 //   deps.stateFile    where the take-overs are kept
 //   deps.procRead     (pid) -> {argv, env} | null (readProc below; tests stub it)
 //   deps.freePort     async () -> a free port for the relaunch
-//   deps.pollMs, deps.waitMs, deps.now, deps.log
+//   deps.launchState  () -> the core's {ownServer, lastChatAt, startedAt, command}; deps.stopEngine () stops our engine
+//   deps.idleMs       () -> how long a taken-over card may sit unused before it is given back (default 30 min)
+//   deps.pollMs, deps.waitMs, deps.idleCheckMs, deps.now, deps.log
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
@@ -208,6 +214,9 @@ function createTakeover(deps) {
     const pollMs = deps.pollMs ?? 5000;
     const waitMs = deps.waitMs ?? 6 * 60 * 1000;
     const log = deps.log || (() => {});
+    const launchState = deps.launchState || (() => ({}));
+    const stopEngine = deps.stopEngine || (() => {});
+    const idleMs = () => { const v = typeof deps.idleMs === 'function' ? deps.idleMs() : deps.idleMs; return Number(v) > 0 ? Number(v) : 30 * 60 * 1000; };
     const tokenize = deps.tokenize || ((str) => require('./core').lib('cmdline').tokenizeCommand(str));
     const iso = (t) => new Date(t).toISOString();
 
@@ -281,6 +290,7 @@ function createTakeover(deps) {
             out.push({
                 id: t.lane, lane: t.lane, ...d, devices: t.devices || [], item: { id: t.itemId, label: t.label },
                 task: null, state: t.phase === 'free' ? 'yours' : t.phase, since: t.at, error: t.error || null,
+                giveBackAt: t.phase === 'free' ? iso(idleSince(t) + idleMs()) : null, idleMinutes: Math.round(idleMs() / 60000),
                 queued: t.queued || [], actions: actionsFor(t.lane, t.phase === 'free' ? 'yours' : t.phase, d),
             });
         }
@@ -405,10 +415,38 @@ function createTakeover(deps) {
         return t ? { ok: true, note: `${r.reason}; the lane was left as it is` } : { ok: false, reason: r.reason };
     }
 
+    // ---- the idle give-back
+    /** When this taken-over card was last in use: freed, our engine started, or Chat's last request or answer. */
+    function idleSince(t) {
+        const ls = launchState() || {};
+        const at = (x) => { const v = typeof x === 'number' ? x : Date.parse(x || ''); return Number.isFinite(v) ? v : 0; };
+        return Math.max(at(t.freedAt || t.at), at(ls.lastChatAt), ls.ownServer ? at(ls.startedAt) : 0);
+    }
+    /** Is our engine on any of these cards? Its -dev names one of them, or it names none (it may use every card). */
+    function ownOn(devices) {
+        const ls = launchState() || {};
+        if (!ls.ownServer) return false;
+        const dev = lastFlag(tokenize(String(ls.command || '')), ['-dev', '--device']);
+        return !dev || String(dev).split(',').some((d) => (devices || []).includes(d.trim()));
+    }
+    function checkIdle() {
+        for (const t of Object.values(st.lanes)) {
+            if (t.phase !== 'free' || now() - idleSince(t) < idleMs()) continue;
+            const mins = Math.round(idleMs() / 60000);
+            if (ownOn(t.devices)) { log(`[takeover] ${t.lane}: ${mins} min idle -- stopping the dashboard's engine on ${t.devices.join(', ')}`); try { stopEngine(); } catch (err) { log(`[takeover] stop: ${err.message}`); } }
+            const r = queue.releaseLane(t.lane, { actor: ACTOR, note: `given back after ${mins} min without Chat using it` });
+            log(`[takeover] ${t.lane}: given back after ${mins} idle minutes${r.ok ? '' : ` (${r.reason})`}`);
+            delete st.lanes[t.lane];
+            save();
+        }
+    }
+    const idleTimer = setInterval(checkIdle, deps.idleCheckMs ?? 60 * 1000);
+    idleTimer.unref?.();
+
     // a take-over left stopping by a restart is followed again
     for (const t of Object.values(st.lanes)) if (t.phase === 'stopping') follow(t.lane);
 
-    return { records, plan, start, launch, giveBack, state: () => JSON.parse(JSON.stringify(st)) };
+    return { records, plan, start, launch, giveBack, checkIdle, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
 }
 
 module.exports = { createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };

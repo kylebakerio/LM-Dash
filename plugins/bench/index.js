@@ -119,7 +119,10 @@ exports.register = (ctx) => {
         queue: state.queue(), readQueue: () => queue.read(), laneRecords: () => lanes.last(),
         runTool: takeoverModel.toolRunner({ codebenchRoot }), tokenize: ctx.lib('cmdline').tokenizeCommand,
         stateFile: ctx.logsDir ? path.join(ctx.logsDir, 'takeover.json') : null, log: (m) => console.warn(m),
+        launchState: () => (ctx.launchState ? ctx.launchState() : {}), stopEngine: () => ctx.stopEngine && ctx.stopEngine(),
+        idleMs: () => (Number(settings().takeoverIdleMinutes) > 0 ? Number(settings().takeoverIdleMinutes) : 30) * 60 * 1000,
     });
+    ctx.onShutdown(() => takeover.stop());
     ctx.hook('launch.lanes', () => { try { return takeover.records(); } catch (err) { console.warn(`[takeover] ${err.message}`); return []; } });
     ctx.hook('telemetry.tick', (args) => lanes.telemetryTick(args));
     ctx.hook('slots.finished', (args) => lanes.slotsFinished(args));

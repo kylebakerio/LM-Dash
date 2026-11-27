@@ -67,6 +67,8 @@ let currentLaunchConfig = null;
 // Whether the running engine reads images (lib/vision.js, 2026-11-27): from the launch's args, then the engine's own
 // GET /props once it is up. null = unknown. Sent on every status frame (`vision`) for the Chat tab's attach button.
 let currentVision = null;
+// When Chat last sent the engine a request, or its answer ended (0: never). A plugin reads it (ctx.launchState).
+let lastChatAt = 0;
 
 // Live phase state of the in-flight request, parsed from llama-server's
 // progress lines -- stamped onto each telemetry sample as it's taken so the
@@ -2745,6 +2747,40 @@ function portFromLaunchCommand() {
     return 8080;
 }
 
+// Stop the dashboard's own engine (POST /api/stop, and a plugin's ctx.stopEngine(): the Chat take-over gives a lane its
+// card back after 30 idle minutes, 2026-11-27).
+function stopOwnEngine() {
+    serverState = 'stopping';
+    broadcastState();
+    // The master always runs as a directly-spawned process now -- no
+    // compose container to bring down.
+    // Request the kill but don't null `llamaProcess` here -- the process's own
+    // 'close' handler (registered at spawn time) is now the single place that
+    // clears shared state, once the process has actually exited. Nulling it here
+    // first was the other half of the race that used to crash the whole process
+    // (see dashboard-bugs1-analysis.md item 13).
+    if (llamaProcess) {
+        const proc = llamaProcess;
+        try {
+            proc.kill('SIGTERM');
+        } catch { /* process may already be gone */ }
+        // Escalate to SIGKILL if it ignores SIGTERM (e.g. stuck in a
+        // long syscall) -- the 'close' handler is the only place that
+        // clears state, so a kill that lands after close is a no-op.
+        setTimeout(() => {
+            try { proc.kill('SIGKILL'); } catch { /* already gone */ }
+        }, 3000).unref();
+    }
+    serverState = 'stopped';
+    currentModel = '';
+    isRpc = false;
+    currentLaunchConfig = null;
+    broadcastState();
+    // Drop the RPC forward once llama-server is gone -- unless a new
+    // boot has claimed it in the meantime.
+    setTimeout(() => { if (!llamaProcess && !launchPending) closeAllRpcTunnels(); }, 4000).unref();
+}
+
 // Whether a TCP port on loopback can be bound right now (the launch's port choice above)
 function tcpPortFree(port) {
     return new Promise((resolve) => {
@@ -3470,6 +3506,7 @@ const server = http.createServer(async (req, res) => {
                 res.writeHead(409, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify({ error: 'no model running' }));
             }
+            lastChatAt = Date.now();   // the Chat engine's last use (ctx.launchState: the take-over's idle give-back)
             const port = portFromLaunchCommand() || 8080;
             const body = await parseBody(req, MAX_CHAT_BODY_SIZE);
             const upstream = http.request({
@@ -3482,6 +3519,7 @@ const server = http.createServer(async (req, res) => {
                     headers['Connection'] = 'keep-alive';
                 }
                 res.writeHead(up.statusCode || 502, headers);
+                up.on('end', () => { lastChatAt = Date.now(); });
                 up.pipe(res);
             });
             upstream.on('error', (err) => {
@@ -4084,35 +4122,7 @@ const server = http.createServer(async (req, res) => {
 
         // --- STOP SERVER ---
         else if (req.url === '/api/stop' && req.method === 'POST') {
-            serverState = 'stopping';
-            broadcastState();
-            // The master always runs as a directly-spawned process now -- no
-            // compose container to bring down.
-            // Request the kill but don't null `llamaProcess` here -- the process's own
-            // 'close' handler (registered at spawn time) is now the single place that
-            // clears shared state, once the process has actually exited. Nulling it here
-            // first was the other half of the race that used to crash the whole process
-            // (see dashboard-bugs1-analysis.md item 13).
-            if (llamaProcess) {
-                const proc = llamaProcess;
-                try {
-                    proc.kill('SIGTERM');
-                } catch { /* process may already be gone */ }
-                // Escalate to SIGKILL if it ignores SIGTERM (e.g. stuck in a
-                // long syscall) -- the 'close' handler is the only place that
-                // clears state, so a kill that lands after close is a no-op.
-                setTimeout(() => {
-                    try { proc.kill('SIGKILL'); } catch { /* already gone */ }
-                }, 3000).unref();
-            }
-            serverState = 'stopped';
-            currentModel = '';
-            isRpc = false;
-            currentLaunchConfig = null;
-            broadcastState();
-            // Drop the RPC forward once llama-server is gone -- unless a new
-            // boot has claimed it in the meantime.
-            setTimeout(() => { if (!llamaProcess && !launchPending) closeAllRpcTunnels(); }, 4000).unref();
+            stopOwnEngine();
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ status: 'stopped' }));
         }
@@ -4250,7 +4260,11 @@ async function initServer() {
             // calls back to this server over loopback (port + the internal session a request carries as mc_session)
             loopback: () => ({ port: PORT, session: INTERNAL_SESSION }),
             // what the dashboard is running: its own server's state, a launch starting
-            launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending }),
+            // (2026-11-27) + when Chat last used it, when it was started, and its command (the take-over's idle give-back)
+            launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending, lastChatAt: lastChatAt || null,
+                startedAt: llamaProcess ? (serverStartedAt || null) : null, command: llamaProcess ? (currentLaunchCommand || null) : null }),
+            // stop the dashboard's own engine, as POST /api/stop does
+            stopEngine: () => stopOwnEngine(),
             // a configured build's llama-server binary (dashboard.config.json llamaServerBuilds; the first when `build`
             // is unknown; throws with none configured)
             serverBinary: (build) => getLlamaServerBinary(build),

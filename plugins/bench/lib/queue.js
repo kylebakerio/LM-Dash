@@ -772,13 +772,13 @@ function createQueue(opts = {}) {
     }
     /** Let a held lane go: unpause it and clear its held cards -- only while `actor` still holds it (a lane paused or
      *  resumed by anyone else since is left as it is). -> {ok, lane} | {ok: false, reason, lane} */
-    function releaseLane(lane, { actor = 'takeover' } = {}) {
+    function releaseLane(lane, { actor = 'takeover', note } = {}) {
         if (!ID.test(lane || '')) throw new Error('bad lane');
         const cur = open().prepare('SELECT * FROM queue_lanes WHERE lane=?').get(lane);
         if (!cur) return { ok: false, reason: `no lane ${lane}` };
         if (!cur.paused || cur.paused_by !== actor) return { ok: false, reason: cur.paused ? `the lane was paused by ${cur.paused_by || 'someone else'} since` : 'the lane is not paused', lane: lanes().find((l) => l.lane === lane) };
         open().prepare('UPDATE queue_lanes SET paused=0, paused_by=?, paused_at=?, held_devices=NULL WHERE lane=?').run(actor, nowIso(), lane);
-        ev(null, lane, actor, 'release-lane', { devices: heldList(cur.held_devices) });
+        ev(null, lane, actor, 'release-lane', { devices: heldList(cur.held_devices), ...(note ? { note } : {}) });
         return { ok: true, lane: lanes().find((l) => l.lane === lane) };
     }
 

@@ -119,9 +119,13 @@ the busy-card guard reads the cards from the command's `-dev`, so the command ha
 lane's record-proxy takes it back between items). A llama-server command that names no `--port` while 8080 is taken
 gets a free port in 8180-8199, and no bridge.
 
+A plugin's context also has `launchState()` (the dashboard's engine: `state`, `ownServer`, `pending`, and since
+2026-11-27 `lastChatAt`, `startedAt`, `command`) and `stopEngine()` (as `POST /api/stop`).
+
 The bench plugin answers with its queue lanes (plugins/bench/lib/takeover.js): take over pauses the lane and reserves
 its cards, stops its task for continuance, and queues the rest of its work; then "Load in Chat" starts what it was
-running on the reserved card, and "Give back" returns the card to the lane.
+running on the reserved card, and "Give back" returns the card to the lane -- or the plugin does after 30 minutes
+without Chat using it (`bench.takeoverIdleMinutes`), stopping the dashboard's engine first when it is on that card.
 
 ## The page
 

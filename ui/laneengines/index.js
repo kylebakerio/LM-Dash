@@ -53,7 +53,7 @@ function card(l) {
     ].filter(Boolean).map((c) => `<span class="px-1.5 py-0.5 rounded bg-gray-800 border border-gray-700 text-gray-300 font-mono text-xs">${esc(c)}</span>`).join(' ');
     const task = l.task && l.task.name
         ? `${l.task.index != null && l.task.total ? `task ${Number(l.task.index) + 1} of ${l.task.total} · ` : ''}<span class="font-mono">${esc(l.task.name)}</span>`
-        : (l.state === 'yours' ? `reserved for you since ${esc(since(l.since))}${(l.queued || []).length ? ` · its work is queued: ${l.queued.map((q) => '#' + esc(q.id)).join(', ')}` : ''}`
+        : (l.state === 'yours' ? `reserved for you since ${esc(since(l.since))}${l.giveBackAt ? ` · goes back to ${esc(l.lane)} at ${esc(since(l.giveBackAt))} unless Chat uses it (${esc(l.idleMinutes)} min idle)` : ''}${(l.queued || []).length ? ` · its work is queued: ${l.queued.map((q) => '#' + esc(q.id)).join(', ')}` : ''}`
         : (l.state === 'stopping' ? `stopping #${esc(l.item && l.item.id)} and queueing the rest of its work…` : (l.since ? `since ${esc(since(l.since))}` : '')));
     let body = '';
     if (u.mode === 'confirm' && u.plan) {

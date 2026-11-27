@@ -53,7 +53,7 @@ test('relaunch: what Chat can and cannot start; quoting round-trips through the 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'takeover-test-'));
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 let n = 0;
-function world({ tool = {}, plan = null } = {}) {
+function world({ tool = {}, plan = null, extra = {} } = {}) {
     const dir = path.join(TMP, `w${++n}`); fs.mkdirSync(dir);
     const q = createQueue({ dbPath: path.join(dir, 'bench.sqlite'), envFiles: [] });
     q.pauseLane('local-rocm1', false);   // the lane exists, unpaused
@@ -78,7 +78,7 @@ function world({ tool = {}, plan = null } = {}) {
     const tk = T.createTakeover({ queue: q, readQueue, laneRecords: () => [{ lane: 'local-rocm1', gpu: 'AMD Radeon RX 7900 XTX', task: 't2', index: 1, total: 3 }],
         runTool, tokenize: tokenizeCommand, stateFile: path.join(dir, 'takeover.json'),
         procRead: (pid) => (pid === 4242 ? { argv: AVALON, env: { HIP_VISIBLE_DEVICES: '1', GGML_CUDA_MOE_ARENA_MARGIN_MB: '8192' } } : null),
-        freePort: async () => 8180, pollMs: 5, waitMs: 2000 });
+        freePort: async () => 8180, pollMs: 5, waitMs: 2000, idleCheckMs: 3600000, ...extra });
     return { q, tk, item, next, calls, dir };
 }
 const until = async (fn, ms = 2000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 10)); } return false; };
@@ -214,4 +214,42 @@ test('takeover: a plan the tool could not make is refused with its error, and no
     assert.strictEqual(p.ok, false);
     assert.strictEqual(p.refused, 'results dir unreadable');
     assert.strictEqual(p.canForce, false);
+});
+
+test('takeover: after 30 minutes without Chat using it the card goes back -- our engine on it is stopped first, one elsewhere is left alone', async () => {
+    let clock = Date.parse('2026-11-27T10:00:00Z');
+    const ls = { ownServer: false, lastChatAt: null, startedAt: null, command: null };
+    const stops = [];
+    const w = world({ extra: { now: () => clock, launchState: () => ls, stopEngine: () => stops.push(clock), idleMs: () => 30 * 60 * 1000 } });
+    await w.tk.start('local-rocm1');
+    w.q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(w.item.id);
+    assert.ok(await until(() => w.tk.state().lanes['local-rocm1'].phase === 'free'));
+    const rec = w.tk.records()[0];
+    assert.strictEqual(rec.giveBackAt, '2026-11-27T10:30:00.000Z');
+    // Kyle loads the lane's model on ROCm1 at 10:20 and chats until 10:40
+    ls.ownServer = true; ls.startedAt = clock + 20 * 60000; ls.command = '/b/llama-server -m /m/x.gguf -dev ROCm1 --port 8180'; ls.lastChatAt = clock + 40 * 60000;
+    clock += 60 * 60000;   // 11:00: 20 min after his last request
+    w.tk.checkIdle();
+    assert.ok(w.tk.state().lanes['local-rocm1'], 'still his: 20 of 30 minutes');
+    clock += 11 * 60000;   // 11:11
+    w.tk.checkIdle();
+    assert.deepStrictEqual(stops.length, 1, 'his engine on ROCm1 is stopped first');
+    assert.strictEqual(w.tk.state().lanes['local-rocm1'], undefined);
+    const lane = w.q.lanes().find((l) => l.lane === 'local-rocm1');
+    assert.strictEqual(lane.paused, 0);
+    assert.deepStrictEqual(lane.held, []);
+    const ev = w.q.open().prepare("SELECT detail_json FROM queue_events WHERE event='release-lane' ORDER BY id DESC LIMIT 1").get();
+    assert.match(ev.detail_json, /after 30 min without Chat/);
+    // an engine on another card is not stopped
+    const ls2 = { ownServer: true, lastChatAt: null, startedAt: null, command: '/b/llama-server -m /m/y.gguf -dev ROCm0' };
+    const stops2 = [];
+    let c2 = Date.parse('2026-11-27T10:00:00Z');
+    const w2 = world({ extra: { now: () => c2, launchState: () => ls2, stopEngine: () => stops2.push(1) } });
+    await w2.tk.start('local-rocm1');
+    w2.q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(w2.item.id);
+    assert.ok(await until(() => w2.tk.state().lanes['local-rocm1'].phase === 'free'));
+    c2 += 31 * 60000;
+    w2.tk.checkIdle();
+    assert.strictEqual(stops2.length, 0, 'ROCm0 is not the held card');
+    assert.strictEqual(w2.tk.state().lanes['local-rocm1'], undefined, 'given back all the same');
 });
