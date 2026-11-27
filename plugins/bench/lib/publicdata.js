@@ -1,4 +1,4 @@
-// What the public site (public/server.js, lab.kylebaker.io; ai.kylebaker.io until 2026-10-22) may show, and nothing more (2026-10-02).
+// What the public site (the public site's server.js, lab.kylebaker.io; ai.kylebaker.io until 2026-10-22) may show, and nothing more (2026-10-02).
 //
 // The Models catalog is built for the private dashboard. It carries things that must never leave this
 // machine: each codebench task's story / probes / "weak model failure" text (the task CONTENT -- publishing
@@ -137,7 +137,7 @@ function sanitizePayload(x) { return sanitize(x); }
 // it is currently at." Two pure steps, so the whitelist is testable without a server:
 //   liveItem()    -- dashboard side (server4.js writes logs/public-live.json): the running queue item + the statuses
 //                    of its finished tasks -> the ONLY queue fields that may leave the dashboard;
-//   liveRunning() -- public side (public/server.js /api/live): one running battery, field by field.
+//   liveRunning() -- public side (the public site's server.js /api/live): one running battery, field by field.
 // The queue row also carries Kyle's note (queue_meta.user_note), the item's own notes, its launch command, env and
 // result paths. None of those is copied here, by construction: nothing is spread, every field is named.
 

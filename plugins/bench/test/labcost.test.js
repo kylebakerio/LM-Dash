@@ -103,14 +103,3 @@ test('labcost: an electricity rate override; a class with no hours is still list
     assert.deepEqual(s.agent.local, { runs: 0, hours: 0, promptTokens: 0, cachedTokens: 0, outputTokens: 0, since: null });
 });
 
-test('labcost: the shipped config is complete -- every device names a card, every card a class, every class a rate range with sources', () => {
-    const cfg = L.loadConfig();
-    assert.ok(cfg.asOf && cfg.electricityPerKwh > 0);
-    for (const [d, card] of Object.entries(cfg.devices)) assert.ok(cfg.cards[card], d);
-    for (const [id, c] of Object.entries(cfg.cards)) { assert.ok(cfg.classes[c.class], id); assert.ok(c.boardWatts > 0, id); }
-    for (const [id, c] of Object.entries(cfg.classes)) {
-        assert.ok(c.rent.low > 0 && c.rent.low <= c.rent.mid && c.rent.mid <= c.rent.high, id);
-        assert.ok(Array.isArray(c.sources) && c.sources.length && c.sources.every((s) => /^https:\/\//.test(s.url)), id);
-    }
-    for (const [lane, devs] of Object.entries(cfg.laneDefaults)) for (const d of devs) assert.ok(cfg.devices[d], `${lane} ${d}`);
-});

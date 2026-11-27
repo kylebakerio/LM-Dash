@@ -20,7 +20,7 @@ const strengthDirCache = { at: null, k: null, v: null };
 let runningNow = [];
 let runningAt = 0;      // when runningNow was last asked for
 let runningTimer = null;
-// The public site (public/server.js, lab.kylebaker.io; ai.* until 2026-10-22) loads this same module with window.PUBLIC_SITE set: no task
+// The public site (the public site's server.js, lab.kylebaker.io; ai.* until 2026-10-22) loads this same module with window.PUBLIC_SITE set: no task
 // pages (they show task content -- prompts and hidden tests stay private), no links into the dashboard's Bench
 // tab, and a running cell opens the public Live page instead of the dashboard's live view.
 const PUBLIC = typeof window !== 'undefined' && !!window.PUBLIC_SITE;

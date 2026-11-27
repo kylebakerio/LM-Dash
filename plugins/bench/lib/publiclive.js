@@ -1,17 +1,17 @@
 'use strict';
-// The public site's LIVE answers as files (2026-10-22). See public/STATIC-ARCHITECTURE.md.
+// The public site's LIVE answers as files (2026-10-22). See the public site's STATIC-ARCHITECTURE.md.
 //
 // The public site is moving to Cloudflare as a static build; what it still asks the lab for -- the probe and the live
-// status -- is served by public/live_server.py, a stdlib file server with no logic: GET /api/stats, /api/live and
+// status -- is served by the public site's live_server.py, a stdlib file server with no logic: GET /api/stats, /api/live and
 // /api/models/running each return one file from logs/public-api/. Kyle: "tiny python server sounds fine" (it replaces
 // the ~0.7 GiB node `public` process for this). So the dashboard writes those files, unprompted, every tick, already
-// in their final public shape: the same transform public/server.js applies to logs/public-live.json (liveRunning +
+// in their final public shape: the same transform the public site's server.js applies to logs/public-live.json (liveRunning +
 // sanitizePayload, lib/publicdata.js), done here once.
 //
 //   live.json     GET /api/live: busy lanes and running batteries, each named after its model, scrubbed
 //   running.json  GET /api/models/running: the running batteries' dir / task / tasks / runner / state
 //   stats.json    GET /api/stats: only the static page's PROBE reads it ("is the lab up?": a numeric generatedAt).
-//                 Its generatedAt is the DEPLOYED snapshot's (public/.static-deployed.json), never later, so no page --
+//                 Its generatedAt is the DEPLOYED snapshot's (the public site's .static-deployed.json), never later, so no page --
 //                 even one built before static-mode.js stopped asking the lab for data -- asks this lab for a catalog
 //                 it does not serve.
 //
@@ -22,10 +22,10 @@ const fs = require('fs');
 const path = require('path');
 const { liveRunning, sanitizePayload } = require('./publicdata');
 
-const STALE_MS = 30000;   // public/server.js: a snapshot older than this is stale
+const STALE_MS = 30000;   // the public site's server.js: a snapshot older than this is stale
 
 /** battery dir -> its model's display name, from a Models catalog (lib/models.js listModels shape): the live page names
- *  models, not queue labels. public/server.js batteryModels() does the same over the public catalog. */
+ *  models, not queue labels. the public site's server.js batteryModels() does the same over the public catalog. */
 function batteryModels(cat) {
     const map = {};
     for (const m of (cat && cat.models) || []) for (const b of m.batteries || []) if (b && b.dir) map[b.dir] = m.display;
@@ -33,7 +33,7 @@ function batteryModels(cat) {
 }
 
 /** The dashboard's raw snapshot (logs/public-live.json: { at, lanes, running, items }) -> GET /api/live's answer,
- *  exactly as public/server.js liveSnapshot() serves it. */
+ *  exactly as the public site's server.js liveSnapshot() serves it. */
 function liveAnswer(raw, names, now) {
     const j = raw || {};
     const items = j.items && typeof j.items === 'object' ? j.items : {};
@@ -41,12 +41,12 @@ function liveAnswer(raw, names, now) {
     return sanitizePayload({ at: j.at || 0, lanes: j.lanes || [], running, stale: !(now - (j.at || 0) < STALE_MS) });
 }
 
-/** GET /api/live's answer -> GET /api/models/running's (public/server.js running()). */
+/** GET /api/live's answer -> GET /api/models/running's (the public site's server.js running()). */
 function runningAnswer(live) {
     return { running: ((live && live.running) || []).map(({ dir, task, tasks, runner, state }) => ({ dir, task, tasks, runner, state })) };
 }
 
-/** public/.static-deployed.json (publish-static.js, after a deploy; or null) -> GET /api/stats's answer: the deployed
+/** the public site's .static-deployed.json (publish-static.js, after a deploy; or null) -> GET /api/stats's answer: the deployed
  *  snapshot's numbers when the deploy recorded them, and its generatedAt (0 before the first deploy: still a number,
  *  so the probe reads "up", and never later than any snapshot a page can hold). */
 function statsAnswer(deployed) {
@@ -55,7 +55,7 @@ function statsAnswer(deployed) {
     return { ...stats, generatedAt: Number.isFinite(Number(d.generatedAt)) ? Number(d.generatedAt) : 0 };
 }
 
-/** Every file public/live_server.py serves, by name. */
+/** Every file the public site's live_server.py serves, by name. */
 function apiFiles(raw, { names = {}, deployed = null, now = Date.now() } = {}) {
     const live = liveAnswer(raw, names, now);
     return { 'live.json': live, 'running.json': runningAnswer(live), 'stats.json': statsAnswer(deployed) };

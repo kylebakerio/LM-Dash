@@ -4,7 +4,7 @@
 // its own steps. One copy of the look and the rules, here.
 //
 // The bar only ever moves on something that happened, never on a timer: a step finishing, or the bytes of the data
-// arriving against the size the server announced (X-Body-Length: lib/catalogcache.js / public/server.js). A step that
+// arriving against the size the server announced (X-Body-Length: lib/catalogcache.js / the public site's server.js). A step that
 // cannot say how far along it is (parsing, fitting, drawing: one synchronous call each) fills its share when it ends;
 // while it runs, its row shows a moving shimmer, which is an animation, not a claim of progress.
 //

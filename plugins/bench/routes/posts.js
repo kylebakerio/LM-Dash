@@ -9,7 +9,16 @@ const { json, html, bodyJson } = require('./http');
 
 module.exports = function postsRoutes(ctx) {
     const postsRepo = require('../lib/postsrepo');
-    const render = () => require('../public/posts');
+    // The preview renders the unsaved post as the public site will show it, with the site's own renderer: its posts.js,
+    // in the site's folder (dashboard.config.json `publicSiteDir`, the same setting as public/sitedir.js; the site left
+    // this plugin for a repo of its own, 2026-11-27). No site configured: the preview says so.
+    const render = () => {
+        let dir = ((ctx.config && ctx.config()) || {}).publicSiteDir || process.env.PUBLIC_SITE_DIR;
+        if (!dir || typeof dir !== 'string') return null;
+        if (dir.startsWith('~/')) dir = path.join(require('os').homedir(), dir.slice(2));
+        try { return require(path.join(path.resolve(dir), 'posts.js')); } catch { return null; }
+    };
+    const noSite = (res) => html(res, 200, '<!doctype html><meta charset="utf-8"><p style="font-family:sans-serif;color:#888">No preview: the public site is not configured (dashboard.config.json "publicSiteDir").</p>');
     const noStore = { 'Cache-Control': 'no-store' };
 
     const editor = async (req, res) => {
@@ -38,8 +47,10 @@ module.exports = function postsRoutes(ctx) {
     // unsaved editor content, rendered as the public site will show it
     ctx.route({ method: 'POST', path: '/api/posts/preview', handle: async (req, res) => {
         const body = await bodyJson(ctx, req, { fallback: {} }) || {};
-        if (body.page === 'home') return html(res, 200, render().homePreviewHtml({ title: body.title, kicker: typeof body.kicker === 'string' ? body.kicker : '', body: body.body }));
+        const site = render();
+        if (!site) return noSite(res);
+        if (body.page === 'home') return html(res, 200, site.homePreviewHtml({ title: body.title, kicker: typeof body.kicker === 'string' ? body.kicker : '', body: body.body }));
         const tags = Array.isArray(body.tags) ? body.tags : String(body.tags || '').split(',').map((x) => x.trim()).filter(Boolean);
-        return html(res, 200, render().previewHtml({ slug: String(body.slug || ''), title: body.title || '(untitled)', date: body.date || '', tags, body: body.body || '', draft: body.draft !== false }));
+        return html(res, 200, site.previewHtml({ slug: String(body.slug || ''), title: body.title || '(untitled)', date: body.date || '', tags, body: body.body || '', draft: body.draft !== false }));
     } });
 };

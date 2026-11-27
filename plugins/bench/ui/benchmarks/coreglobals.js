@@ -2,7 +2,7 @@
 // (ui/shared/modelname.js), Poll (poll.js) and CtxLabel (ctxlabel.js), classic scripts of the dashboard's that set them.
 //
 //   - the dashboard's page loads them before any module (index.html): nothing to do here
-//   - the public site serves them beside this folder (/ui/shared/, public/server.js), as a test's copy of the tree
+//   - the public site serves them beside this folder (/ui/shared/, the public site's server.js), as a test's copy of the tree
 //     has them (test/uicopy.js): loaded from there
 //   - under Node in place (the server's imports of these modules, a test): from the dashboard, $LLDASH_DIR (the
 //     plugin's lib/core.js sets it when the dashboard loads the plugin), else the one this plugin's folder sits in

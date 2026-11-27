@@ -3,7 +3,7 @@
 // why are you showing the t/s for a row that mixes different configs? we can mix configs potentially for determining
 // quality, I guess, but it makes no sense to mix them for speed ... we have to list the top candidates for speed and
 // strength and list their differences."
-// Built from the public catalog on the server (public/server.js /api/home; the static build's data/home.json).
+// Built from the public catalog on the server (the public site's server.js /api/home; the static build's data/home.json).
 //
 // CANDIDATES are SERVING CONFIGS on the AMD desktop, never models: the Results page's time groups (fitFor's tAll: every
 // facet kept apart) with their harness variants merged -- one candidate = weights + context + sampler/template + KV +
@@ -21,7 +21,7 @@
 // tasks (at least MIN_SERVE_TASKS), ranked by the low end of the range. FASTEST: serving configs with at least
 // MIN_SERVE_TASKS tasks of their own and a speed, fastest first, each with its strength and n whatever they are.
 // DIFFERENCES: every row names its engine, cards, quant, context and notable flags, a computed comparison with the top
-// row, and -- where a paired test of exactly that config exists -- a curated note (public/home-notes.json).
+// row, and -- where a paired test of exactly that config exists -- a curated note (the public site's home-notes.json).
 import * as LB from '../ui/shared/leaderboard.js';
 import { ctxLabel } from '../ui/benchmarks/util.js';
 import { curatedKeyOf } from '../ui/shared/curated.js';
@@ -174,7 +174,7 @@ export function poolsOf(qg, cand) {
     return [...out];
 }
 
-/** The curated notes (public/home-notes.json): the one whose weights and config match `cand` exactly, else null. */
+/** The curated notes (the public site's home-notes.json): the one whose weights and config match `cand` exactly, else null. */
 export function noteFor(notes, cand) {
     const cf = (cand.c.strata && cand.c.strata.config) || null;
     const n = (notes || []).find((x) => x && x.weights === cand.m.key && (x.config || null) === cf);
@@ -212,7 +212,7 @@ export function versusTop(row, top) {
     return parts.length ? `vs #1: ${parts.join(', ')}` : null;
 }
 
-/** raw: the public catalog; notes: public/home-notes.json's list. -> { strongest, fastest, method, ... } */
+/** raw: the public catalog; notes: the public site's home-notes.json's list. -> { strongest, fastest, method, ... } */
 export function homeShortlist(raw, { n = SHORTLIST_N, minTasks = MIN_TASKS, minServeTasks = MIN_SERVE_TASKS, notes = [] } = {}) {
     const view = LB.overviewView({ publicSite: true, store: null });
     const cat = LB.overviewCatalog(raw, view);

@@ -184,18 +184,19 @@ lib/                     server modules (most are pure and unit-tested), e.g.
 db/schema.sql            SQLite schema
 dash-cli/                terminal client (its own package.json and tests)
 plugins/bench/           the bench plugin (docs/plugins.md): benchmarks, the Bench and
-                         Results tabs, the queue, the posts editor, the public site
+                         Results tabs, the queue, the posts editor; what a public
+                         site built on it uses (publicdata.js, publiclive.js,
+                         leakgate.js, postformat.js) -- the site itself is a
+                         separate repo since 2026-11-27
   lib/                     models.js (the Results catalog; catalogcache.js /
                            catalogworker.js keep it prebuilt), queue.js, sweep.js,
                            suites.js, llamabench.js, publicdata.js, publiclive.js,
-                           postsrepo.js, ...
+                           postsrepo.js, postformat.js, leakgate.js, ...
   ui/                      models/ (Results), benchmarks/, leaderboards/, livechat/,
                            autoqueue/, modelpicker/, profilepicker/ (its ranking for the
                            core's picker), posts/, shared/
-  public/                  public site: server.js, build-static.js, publish-static.js,
-                           preview-static.js, live_server.py, posts.js, staticsite.js
   tools/                   config-identity.js (the config identity codebench asks)
-  test/, docs/             its tests (npm test runs them) and docs/public-site.md
+  test/                    its tests (npm test runs them)
 bench-tools/             sweep-submit.py (headless sweep client), depth_sweep.py
 tools/                   migrate-profile-paths.js, weights-registry.js, build-fonts.js;
                          config-identity.js forwards to the bench plugin's

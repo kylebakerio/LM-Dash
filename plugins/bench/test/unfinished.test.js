@@ -257,7 +257,7 @@ test('public data: counts and category notes only -- no question, no note, no hi
     const p = JSON.parse(pub).models.find((m) => m.key === KEY);
     assert.deepStrictEqual(p.tasks['tk-delta'].answered, { passed: 1, failed: 0, compacted: 0 });
     assert.deepStrictEqual(p.configs[0].unfinished['tk-gamma'], { n: 1, compacted: 1, saved: 0, pruned: 1, unknown: 0 });
-    const S = require('../public/staticsite');
+    const S = require('../lib/leakgate');
     assert.deepStrictEqual(S.leakScan('data/catalog.json', pub).filter((h) => /dropped key/.test(h.what)), []);
     const U = await ui('benchmarks/util.js');
     assert.strictEqual(U.answeredCategory({ passed: 1, compacted: 1 }), 'passed after the original prompt was re-supplied (asked after compaction)');

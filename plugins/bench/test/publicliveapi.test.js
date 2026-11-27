@@ -8,8 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const net = require('net');
-const { spawn, spawnSync } = require('child_process');
+
 const PL = require('../lib/publiclive');
 const { liveRunning, sanitizePayload } = require('../lib/publicdata');
 
@@ -65,56 +64,4 @@ test('files are written whole: through a temp file and a rename', () => {
     const ino = fs.statSync(path.join(dir, 'live.json')).ino;
     PL.writeAtomic(dir, { 'live.json': { a: 2 } });
     assert.notEqual(fs.statSync(path.join(dir, 'live.json')).ino, ino, 'replaced by rename, not rewritten in place');
-});
-
-// ------------------------------------------------------------------ public/live_server.py
-const hasPython = spawnSync('python3', ['--version']).status === 0;
-const freePort = () => new Promise((resolve) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); }); });
-
-test('live_server.py: three files, fresh, GET/HEAD, listed origins only, no-store; everything else 404', { skip: !hasPython && 'no python3' }, async () => {
-    const dir = path.join(TMP, 'served');
-    PL.writeAtomic(dir, PL.apiFiles(RAW, { now: RAW.at }));
-    fs.writeFileSync(path.join(dir, 'secret.json'), '{"no":1}');
-    const port = await freePort();
-    const child = spawn('python3', [path.join(__dirname, '..', 'public', 'live_server.py')],
-        { env: { ...process.env, LIVE_PORT: String(port), LIVE_DIR: dir, LIVE_CORS_ORIGINS: 'https://site.example,https://copy.example' }, stdio: 'ignore' });
-    try {
-        const base = `http://127.0.0.1:${port}`;
-        for (let i = 0; i < 50; i++) { try { await fetch(base + '/'); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
-        const get = (p, init) => fetch(base + p, init);
-
-        for (const [p, f] of [['/api/stats', 'stats.json'], ['/api/live', 'live.json'], ['/api/models/running', 'running.json'], ['/api/live?x=1', 'live.json']]) {
-            const r = await get(p, { headers: { Origin: 'https://site.example' } });
-            assert.equal(r.status, 200, p);
-            assert.equal(await r.text(), fs.readFileSync(path.join(dir, f), 'utf8'), p);
-            assert.equal(r.headers.get('content-type'), 'application/json');
-            assert.equal(r.headers.get('cache-control'), 'no-store');
-            assert.equal(r.headers.get('access-control-allow-origin'), 'https://site.example');
-            assert.equal(r.headers.get('access-control-allow-credentials'), null);
-            assert.equal(r.headers.get('server'), 'live');
-        }
-        assert.equal((await get('/api/live', { headers: { Origin: 'https://copy.example' } })).headers.get('access-control-allow-origin'), 'https://copy.example');
-        assert.equal((await get('/api/live', { headers: { Origin: 'https://evil.example' } })).headers.get('access-control-allow-origin'), null);
-        assert.equal((await get('/api/live')).headers.get('access-control-allow-origin'), null);
-        const head = await get('/api/stats', { method: 'HEAD' });
-        assert.equal(head.status, 200);
-        assert.equal(await head.text(), '');
-        for (const p of ['/', '/api/models/catalog', '/api/model?key=x', '/api/posts', '/secret.json', '/api/secret.json', '/stats.json', '/api/../secret.json', '/api/stats/']) {
-            assert.equal((await get(p)).status, 404, p);
-        }
-        assert.equal((await get('/api/live', { method: 'POST', body: 'x' })).status, 501);
-        // the dashboard stopped writing: stale -> 503 (the page reads it as offline); a missing file the same
-        const old = Date.now() / 1000 - 31;
-        fs.utimesSync(path.join(dir, 'live.json'), old, old);
-        assert.equal((await get('/api/live')).status, 503);
-        fs.rmSync(path.join(dir, 'running.json'));
-        assert.equal((await get('/api/models/running')).status, 503);
-        assert.equal((await get('/api/stats')).status, 200, 'each file on its own');
-    } finally { child.kill('SIGTERM'); }
-});
-
-test('live_server.py listens on the loopback address only, and says so in code', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'live_server.py'), 'utf8');
-    assert.match(src, /ThreadingHTTPServer\(\('127\.0\.0\.1',/);
-    assert.ok(!/do_(POST|PUT|DELETE|PATCH|OPTIONS)\b/.test(src), 'GET and HEAD only');
 });

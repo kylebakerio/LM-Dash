@@ -396,17 +396,23 @@ function createLanes(ctx, state) {
         if (finished && !liveChat.connected()) taskTps.addRates(runningTaskKey(), { genTokens: finished.genTokens, genTps: finished.genTps }, 'slots');
     }
 
-    // --- PUBLIC LIVE SNAPSHOT (public/server.js and public/live_server.py read it; 2026-10-02) ---
+    // --- PUBLIC LIVE SNAPSHOT (the public site's server.js and the public site's live_server.py read it; 2026-10-02) ---
     // The public site never calls the dashboard. This writes logs/public-live.json every 3 s: each busy lane's card,
     // engine, phase and live rates, and each running battery's label, current task NAME and progress. Nothing else: no
     // ports, paths, commands, prompts or transcripts (and the public side scrubs it again through lib/publicdata.js).
-    // 2026-10-22, the static site (public/STATIC-ARCHITECTURE.md): the same tick also writes the public API's answers
-    // into logs/public-api/ (lib/publiclive.js: live.json, running.json, stats.json), which public/live_server.py serves
+    // 2026-10-22, the static site (the public site's STATIC-ARCHITECTURE.md): the same tick also writes the public API's answers
+    // into logs/public-api/ (lib/publiclive.js: live.json, running.json, stats.json), which the public site's live_server.py serves
     // as they are. 2026-10-07: `items` -- battery -> the running queue item's QUESTION and its tally (passed / failed /
     // excluded / remaining); the item's notes, launch command and paths are never read into this file.
     const PUBLIC_LIVE_FILE = path.join(core.ROOT_DIR, 'logs', 'public-live.json');
-    const PUBLIC_API_DIR = path.join(core.ROOT_DIR, 'logs', 'public-api');                  // public/live_server.py's LIVE_DIR
-    const PUBLIC_DEPLOYED = path.join(__dirname, '..', 'public', '.static-deployed.json');   // publish-static.js: the deployed snapshot
+    const PUBLIC_API_DIR = path.join(core.ROOT_DIR, 'logs', 'public-api');                  // the public site's live_server.py's LIVE_DIR
+    // the public site's deployed-state file (its publish-static.js writes it): dashboard.config.json bench.publicDeployedFile
+    // (since the site left this plugin, 2026-11-27; "~/" = the home folder), or $PUBLIC_DEPLOYED_FILE; none = never deployed
+    const publicDeployedPath = () => {
+        const f = ((ctx.config && ctx.config()) || {}).bench?.publicDeployedFile || process.env.PUBLIC_DEPLOYED_FILE || null;
+        if (!f || typeof f !== 'string') return null;
+        return f.startsWith('~/') ? path.join(require('os').homedir(), f.slice(2)) : f;
+    };
     // battery dir -> model display name, from the Models catalog's prebuilt answer: peek() never starts a build.
     let publicNames = { etag: null, map: {} };
     function publicBatteryNames() {
@@ -419,6 +425,8 @@ function createLanes(ctx, state) {
     let publicDeployed = { mtimeMs: -1, value: null };
     function publicDeployedRecord() {
         let st = null;
+        const PUBLIC_DEPLOYED = publicDeployedPath();
+        if (!PUBLIC_DEPLOYED) return null;   // no public site configured
         try { st = fs.statSync(PUBLIC_DEPLOYED); } catch { return null; }   // never deployed
         if (st.mtimeMs !== publicDeployed.mtimeMs) {
             let value = null;

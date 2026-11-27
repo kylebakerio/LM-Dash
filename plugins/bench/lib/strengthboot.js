@@ -14,7 +14,7 @@
 //                   host work comes first). The server thread only writes the catalog it already holds into the child's
 //                   stdin and reads ~0.3 MB back: nothing is parsed or fitted on it. A run past TIMEOUT_MS is killed.
 //   cached          logs/strength-bootstrap.json (written whole: tmp + rename), read back by attach() -- the catalog
-//                   worker (lib/catalogworker.js), the server's own fallback build and the public server (public/server.js,
+//                   worker (lib/catalogworker.js), the server's own fallback build and the public server (the public site's server.js,
 //                   and so the static site's data/catalog.json) put it in the catalog as `strengthBootstrap`.
 //
 // One file, two sides: required, it exports the timer and attach(); started as `node lib/strengthboot.js --child`, it reads

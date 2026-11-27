@@ -1,8 +1,8 @@
 'use strict';
 // The KBIO icon on both sites (2026-10-22, Kyle: "let's add a favicon to both sites that has the letters KBIO in a 2x2
 // grid"). The set is made in experiment-1/favicon-kbio/ (make.py) and copied, unchanged, to each site's asset spot:
-// the dashboard's own dir (server4.js's static route) here; the public site's (the bench plugin's public/assets/) is
-// its own test, plugins/bench/test/favicon.test.js.
+// the dashboard's own dir (server4.js's static route) here; the posts editor's link is plugins/bench/test/favicon.test.js,
+// and the public site (its own repo since 2026-11-27) checks its copy there.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');

@@ -197,7 +197,7 @@ test('catalog: the 128k-window runs are a config of their own (placement), one S
     // public: the note survives the scrub, and the leak gate finds nothing
     const pub = sanitizeCatalog(cat).models.find((x) => x.key === KEY);
     assert.deepEqual(pub.configs.find((c) => c.dirs.includes(DIRS.window128)).agentWindow, w.agentWindow);
-    const S = require('../public/staticsite');
+    const S = require('../lib/leakgate');
     assert.deepEqual(S.leakScan('data/catalog.json', JSON.stringify(sanitizeCatalog(cat))).filter((h) => /dropped key/.test(h.what)), []);
 });
 

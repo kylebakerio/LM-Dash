@@ -300,6 +300,8 @@ in `~/llama.cpp/build` and models in `~/models`). Every key is optional.
 | `reliabilityNotes` | `[{ id, devicesMatch, note }]`: hardware notes shown on configs whose device list matches the pattern. None are built in. |
 | `queue` | `stockBuild` (the build id `$STOCK` is; default: the build whose path equals `$STOCK`), `laneByCard` (`{ "<card name or id>": "<lane>" }`), `envFiles` (the launch-variable files). |
 | `remoteAccess`, `llamaHost`, `liveChatTapPort` | As before; `tunnelConfig` / `passwordFile` take `~` and `${NAME}`. |
+| `publicSiteDir` | A public results site's folder (a separate repo built on the bench plugin; `~/` = home): the posts editor previews through its renderer, and `public/*` forwards there for pm2 / cron entries that still name the old paths (2026-11-27). |
+| `bench.publicDeployedFile` | That site's deployed-state file (its `publish-static.js` writes it): the live snapshot's `generatedAt` is the deployed one's, never later. Unset: no site deployed. |
 | `codebench` | `{ root, python, lock }`: the benchmark checkout (default `~/code/codebench`; `root` takes `~`, not `${NAME}`). |
 
 No tool outside this directory reads the config or the profile store (checked
@@ -613,7 +615,7 @@ removed is listed first, so the rest can be read as what is left.
 - `bench-tools/depth_sweep.py`: a hardcoded `-dev CUDA0,Vulkan2`.
 - The public site's home text is a document (`pages/home.md` in the posts
   repository, edited in the dashboard) with a built-in fallback
-  (`plugins/bench/public/posts.js` `HOME_DEFAULT`). It states the hardware in words and has
+  (`plugins/bench/lib/postformat.js` `HOME_DEFAULT`). It states the hardware in words and has
   to be edited when the hardware changes: the public process holds no device
   list and never probes.
 - Comments throughout name the cards of the day; they are history, not logic.

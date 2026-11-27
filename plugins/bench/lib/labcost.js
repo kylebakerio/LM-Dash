@@ -8,7 +8,7 @@
 // CUDA0, then the laptop's LAPTOP3060). Only finished items count, so a build in the middle of a run shows what the last
 // one did -- the same inputs give the same page, and the static site deploys only on a real change.
 // PRICE. Each card belongs to a class (24 GB / 16 GB / 12 GB) priced at a low / mid / high marketplace rate per
-// GPU-hour (public/labcost.config.json, with its sources and the date they were read; the page shell carries the
+// GPU-hour (the public site's labcost.config.json, with its sources and the date they were read; the page shell carries the
 // sources, rateSources()). Rental bills wall time, so
 // loading, waiting and idle time inside an item count, as they would on a rented card.
 // ELECTRICITY. Board power at full load x those hours x $/kWh: an upper bound (an agent run is idle between requests),
@@ -20,10 +20,15 @@
 const fs = require('fs');
 const path = require('path');
 
-const CONFIG_FILE = path.join(__dirname, '..', 'public', 'labcost.config.json');
+// the config is the site's (its labcost.config.json, since the site left this plugin 2026-11-27): its path is passed in,
+// or $LABCOST_CONFIG
+const CONFIG_FILE = process.env.LABCOST_CONFIG || null;
 const HOUR_MS = 3600 * 1000;
 
-function loadConfig(file = CONFIG_FILE) { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+function loadConfig(file = CONFIG_FILE) {
+    if (!file) throw new Error('labcost: no config file (pass its path, or set LABCOST_CONFIG)');
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
 
 const devicesField = (it) => {
     try { const env = JSON.parse(it.env_json || '{}'); return env && typeof env.CODEBENCH_DEVICES === 'string' ? env.CODEBENCH_DEVICES.trim() : ''; } catch { return ''; }
@@ -129,7 +134,7 @@ function summarize(items, runs, cfg, opts = {}) {
 }
 
 /** The rate sources, each once: [{ label, url }]. Not in summarize()'s payload: the public payload scrub (lib/publicdata.js)
- *  drops every `sources` key and cuts URL paths, so the page shell carries these (public/posts.js #site-config). */
+ *  drops every `sources` key and cuts URL paths, so the page shell carries these (the public site's posts.js #site-config). */
 function rateSources(cfg) {
     const out = [], seen = new Set();
     for (const k of Object.values(cfg.classes || {})) for (const s of k.sources || []) {

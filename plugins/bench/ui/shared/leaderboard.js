@@ -663,7 +663,7 @@ export const FACET_DEFAULTS = {
     full: FACETS.filter((f) => !f.offByDefault).map((f) => f.id),
 };
 /** The facets a chip bar or a "folded" list names: every one, but the private ones (`kernel`) on the public site. Read when drawn:
- *  public/assets/site.js sets window.PUBLIC_SITE after its imports have been evaluated. */
+ *  the public site's assets/site.js sets window.PUBLIC_SITE after its imports have been evaluated. */
 export function shownFacets() {
     const pub = typeof window !== 'undefined' && !!window.PUBLIC_SITE;
     return FACETS.filter((f) => !(pub && f.private));
@@ -2145,7 +2145,7 @@ export function fitFor(models, keepQ, keepT, { credit = 'binary' } = {}) {
 //              drift^2))) in quadrature. A row without bootstrap data: both shown ranges, as independent (conservative).
 // RUNTIME: lib/strengthboot.js, on the server, in a child process at nice 19 on its own timer (a catalog build follows
 // every result; this does not), cached in logs/strength-bootstrap.json, carried by the catalog as `strengthBootstrap`
-// (lib/catalogworker.js, public/server.js -> the static site's data/catalog.json).
+// (lib/catalogworker.js, the public site's server.js -> the static site's data/catalog.json).
 export const BOOT = Object.freeze({ VERSION: 1, B: 200, SEED: 20261025, MIN_PRESENCE: 0.95, DRIFT_BW: 12, DRIFT_MIN_N: 30, DRIFT_MIN_ROWS: 5, DRIFT_STEP: 5 });
 const bootRegistry = new WeakMap();   // models array (overviewCatalog's) -> { payload, view }
 

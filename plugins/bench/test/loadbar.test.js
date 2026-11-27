@@ -4,8 +4,7 @@
 // draw the same steps, and the public site serves (and its static build carries) the file.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+
 const { parseHTML } = require('linkedom');
 const load = () => import('../ui/shared/loadbar.js');
 
@@ -34,12 +33,4 @@ test('a panel updates in place: start() finishes the earlier steps, set() change
     assert.equal(el.querySelector('.lb-fill').style.width, `${((1.5 / L.RESULTS_STEPS.length) * 100).toFixed(1)}%`);
     assert.ok(document.getElementById('loadbar-style'), 'its few rules come with it (the prebuilt tailwind has none)');
     assert.deepEqual(L.RESULTS_STEPS.map((s) => s.id), ['code', 'data', 'parse', 'fit', 'draw']);
-});
-
-test('both sites use it: the public server serves the file, its static build lists it, site.js and the module import it', () => {
-    const server = fs.readFileSync(path.join(__dirname, '..', 'public', 'server.js'), 'utf8');
-    assert.match(server, /'ui\/shared\/loadbar\.js'/);
-    assert.ok(require('../public/staticsite').ASSET_FILES.some(([k]) => k === 'ui/shared/loadbar.js'));
-    assert.match(fs.readFileSync(path.join(__dirname, '..', 'public', 'assets', 'site.js'), 'utf8'), /from '\.\.\/ui\/shared\/loadbar\.js'/);
-    assert.match(fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf8'), /from '\.\.\/shared\/loadbar\.js'/);
 });

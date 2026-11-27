@@ -12,8 +12,6 @@ const path = require('path');
 const { liveTally, liveItem, liveRunning, sanitizePayload, DROP_KEYS } = require('../lib/publicdata');
 const { createQueue } = require('../lib/queue.js');
 const { SOLVED, EXCLUDED } = require('../lib/codebench');
-const S = require('../public/staticsite');
-const SM = require('../public/assets/static-mode.js');
 
 const SETS = { solved: SOLVED, excluded: EXCLUDED };
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'publiclive-test-'));
@@ -107,22 +105,4 @@ test('/api/live running entry: no question -> no key; no counts (an older dashbo
 test('the question is free text: paths and addresses in it are scrubbed like every other public string', () => {
     const out = sanitizePayload({ running: [liveRunning({ dir: 'd', tasks: 1, done: 0, solved: 0 }, { question: 'Is /home/someone/models/q4.gguf faster over 192.168.1.125:50052?', passed: 0, failed: 0 }, null)] });
     assert.strictEqual(out.running[0].question, 'Is q4.gguf faster over <ip>?');
-});
-
-test('static build: the last record keeps the question and the counts, and nothing it was not given a name for', () => {
-    const { entry, extra } = dirty();
-    const live = { at: 1791400000000, stale: false, lanes: [{ lane: 'local-gpu', gen: 40 }], running: [{ ...liveRunning(entry, extra, 'Qwen 27B'), user_note: 'KYLE-PRIVATE-NOTE', notes: 'ITEM-INTERNAL-NOTES' }] };
-    const rec = S.liveRecord(live);
-    assert.deepStrictEqual(rec.running[0], { dir: 'battery_a', runner: 'opencode', lane: 'local-gpu', task: 'repo-task-one', tasks: 4, done: 3, solved: 1, model: 'Qwen 27B',
-        question: 'Does the row hold on the newer tasks?', passed: 1, failed: 1, excluded: 1, remaining: 1 });
-    assert.deepStrictEqual(leaks(JSON.stringify(rec)), []);
-    // a lab that does not send them yet: the record is what it was before
-    assert.deepStrictEqual(S.liveRecord({ at: 5, running: [liveRunning(entry, null, 'M')] }).running[0], { dir: 'battery_a', runner: 'opencode', lane: 'local-gpu', task: 'repo-task-one', tasks: 4, done: 3, solved: 1, model: 'M' });
-    // snapshot.json carries it, and the offline page gets it back as `last`
-    const snap = S.snapshotManifest({ builtAt: 2, catalog: { generatedAt: 1, models: [] }, posts: [], live, modelKeys: [] });
-    assert.strictEqual(snap.live.running[0].question, 'Does the row hold on the newer tasks?');
-    assert.strictEqual(SM.offlineLive(snap).last.running[0].passed, 1);
-    // the build's own gate refuses a data file that carries the note's key
-    assert.ok(S.leakScan('snapshot.json', JSON.stringify({ live: { running: [{ user_note: 'x' }] } })).some((h) => /user_note/.test(h.what)));
-    assert.deepStrictEqual(S.leakScan('snapshot.json', JSON.stringify(snap)), []);
 });

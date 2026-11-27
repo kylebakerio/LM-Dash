@@ -6,13 +6,7 @@ __pycache__/
 sweep-state.json
 *.bak-*
 
-# static build of the public site (plugins/bench/public/build-static.js) and its deploy state
-plugins/bench/public/dist-static/
-plugins/bench/public/dist-static.tmp-*/
-plugins/bench/public/dist-static.old-*/
-plugins/bench/public/.static-deployed.json
-plugins/bench/public/.netlify/
-plugins/bench/public/.wrangler/
+# static build of the public site and its deploy state (the site's own repo since 2026-11-27; these old paths stay ignored)
 # ... where they were until the site moved into the bench plugin (2026-11-26), until an install has moved them
 public/dist-static/
 public/dist-static.tmp-*/
@@ -44,10 +38,8 @@ weights-registry.json
 *.orig
 *.old-*
 public/staged-*/
-plugins/bench/public/staged-*/
 .claude/
 scratch/
 .pytest_cache/
 # machine-local site values kept out of the repo (the workers.dev subdomain is built from the account e-mail; 2026-10-27)
 public/site.config.local.json
-plugins/bench/public/site.config.local.json

@@ -1,7 +1,7 @@
 // The WRITE half of the ai lab blog (2026-10-02): the dashboard's post editor (/posts, behind the dashboard's own
 // password gate) reads every post including drafts from the local clone of the private repo
 // kylebakerio/ai-lab-posts, and saves by committing through the GitHub API -- the earlyroots publish-post.js
-// design -- then fast-forwards the clone so the public server (public/posts.js) sees the change.
+// design -- then fast-forwards the clone so the public site's server (its posts.js) sees the change.
 //
 // The GitHub token never passes through this process: `gh api` makes the calls with its own stored login.
 //
@@ -13,7 +13,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
-const { parseFrontMatter, parseHome, HOME_DEFAULT } = require('../public/posts');
+const { parseFrontMatter, parseHome, HOME_DEFAULT } = require('./postformat');   // the blog's text formats (shared with the public site)
 
 const REPO = process.env.POSTS_REPO || 'kylebakerio/ai-lab-posts';
 const CLONE = process.env.POSTS_CLONE || path.join(os.homedir(), 'code', 'ai-lab-posts');

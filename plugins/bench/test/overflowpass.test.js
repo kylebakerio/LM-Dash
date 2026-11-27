@@ -133,7 +133,7 @@ test('catalog: a passing run with context_overflow gets `overflowed` on its task
     assert.deepStrictEqual(p.tasks['tk-ovpass'].overflowed, { passed: 1 });
     assert.deepStrictEqual(p.configs[0].tasks['tk-ovpass'].overflowed, { passed: 1 });
     assert.deepStrictEqual(sanitizePayload({ overflowed: { passed: 2 } }), { overflowed: { passed: 2 } });
-    const S = require('../public/staticsite');
+    const S = require('../lib/leakgate');
     assert.deepStrictEqual(S.leakScan('data/catalog.json', JSON.stringify(pub)).filter((h) => /dropped key/.test(h.what)), []);
 });
 

@@ -735,7 +735,7 @@ setInterval(() => {
 // account) publishes this dashboard to a random https://xxx.trycloudflare.com.
 // With dashboard.config.json `remoteAccess.tunnelConfig` set, a NAMED tunnel
 // (`cloudflared tunnel --config <file> run`) publishes it at a fixed hostname
-// instead (`remoteAccess.url`: https://ai.kylebaker.io; lab.kylebaker.io is the public site, plugins/bench/public/server.js -- the two
+// instead (`remoteAccess.url`: https://ai.kylebaker.io; lab.kylebaker.io is the public site, the public site's server.js -- the two
 // names were the other way round until 2026-10-22) -- same gate.
 // Because cloudflared forwards from localhost, tunnel traffic and local
 // traffic are indistinguishable by IP -- so the gate is GLOBAL while the
