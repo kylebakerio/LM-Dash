@@ -112,6 +112,8 @@ Each action has a `label` and a `style` (`primary`, `danger` or none), and one o
 | `{post, body, stopOwn}` | `POST post` with `body`. With `stopOwn`, when the dashboard's own engine is running the user is asked first, and it is stopped before the post |
 | `{launch}` | `GET launch` -> `{ok, rawCommand, env, loopback, port, devices, why}`, then `POST /api/start` with `rawCommand`, `env` and `loopback` |
 
+Any action may also carry `confirm: '<text>'`: the card asks that question first.
+
 `/api/start` takes `env` (2026-11-27): the engine's tuning variables only, `GGML_*` and `LLAMA_ARG_*` other than the
 port and host. A card-picking variable (`HIP_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`, ...) is refused with a 400:
 the busy-card guard reads the cards from the command's `-dev`, so the command has to name them. It also takes `loopback: false`: no
@@ -120,11 +122,16 @@ lane's record-proxy takes it back between items). A llama-server command that na
 gets a free port in 8180-8199, and no bridge.
 
 A plugin's context also has `launchState()` (the dashboard's engine: `state`, `ownServer`, `pending`, and since
-2026-11-27 `lastChatAt`, `startedAt`, `command`) and `stopEngine()` (as `POST /api/stop`).
+2026-11-27 `lastChatAt`, `startedAt`, `command`, `attached`), `stopEngine()` (as `POST /api/stop`), and
+`attachEngine({port, model, ctx, engine, command, owner, label, pid})` / `detachEngine(owner)`: Chat uses an engine
+the dashboard did not start -- chat, `/slots` and `/props` go to its port, no process is started, and Stop in Chat
+only lets go of it (its owner stops it). A launch is refused while one is attached.
 
 The bench plugin answers with its queue lanes (plugins/bench/lib/takeover.js): take over pauses the lane and reserves
-its cards, stops its task for continuance, and queues the rest of its work; then "Load in Chat" starts what it was
-running on the reserved card, and "Give back" returns the card to the lane -- or the plugin does after 30 minutes
+its cards, stops its task for continuance, and queues the rest of its work; the runner leaves the lane's engine running
+(`queue_lanes.handover_json`), "Use in Chat" attaches Chat to it with no reload, "Stop its engine" empties the card for
+a model of one's own (a runner that keeps no engine: "Load in Chat" starts what it was running), and "Give back"
+returns the card to the lane -- or the plugin does after 30 minutes
 without Chat using it (`bench.takeoverIdleMinutes`), stopping the dashboard's engine first when it is on that card.
 
 ## The page

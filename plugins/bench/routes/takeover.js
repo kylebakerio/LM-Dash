@@ -4,7 +4,10 @@
 //   GET  /api/lanes/takeover/plan?lane=L[&force=1]   what a take-over would do, in words (read-only)
 //   POST /api/lanes/takeover      {lane, force}       pause + hold its cards, stop its item; the continuation is queued
 //                                                      once it has stopped
-//   GET  /api/lanes/takeover/launch?lane=L            the command and env "Load in Chat" sends /api/start
+//   POST /api/lanes/takeover/attach {lane}            Chat uses the engine the lane's item left running (no reload)
+//   POST /api/lanes/takeover/free   {lane}            stop that engine, so the card takes a model of one's own
+//   GET  /api/lanes/takeover/launch?lane=L            (a runner that keeps no engine) the command and env "Load in
+//                                                      Chat" sends /api/start
 //   POST /api/lanes/giveback      {lane}              unpause it and let its cards go (only a lane still held for Chat)
 //   GET  /api/lanes/takeover                          the take-overs as kept (state file)
 const { json, bodyJson } = require('./http');
@@ -25,6 +28,14 @@ module.exports = function takeoverRoutes(ctx, takeover) {
     ctx.route({ method: 'GET', path: '/api/lanes/takeover/launch', handle: async (req, res) => {
         try { const r = await takeover.launch(q(req).get('lane')); return json(res, r.ok ? 200 : 409, r, noStore); } catch (err) { return fail(res, err); }
     } });
+    // Chat on the engine the lane left running (no reload); stopping that engine to load one's own
+    for (const [p, fn] of [['/api/lanes/takeover/attach', (lane) => takeover.attach(lane)], ['/api/lanes/takeover/free', (lane) => takeover.free(lane)]]) {
+        ctx.route({ method: 'POST', path: p, handle: async (req, res) => {
+            const b = await bodyJson(ctx, req, { fallback: {} }) || {};
+            if (!b.lane) return json(res, 400, { ok: false, error: 'lane is required' }, noStore);
+            try { const r = await fn(String(b.lane)); return json(res, r.ok ? 200 : 409, r, noStore); } catch (err) { return fail(res, err); }
+        } });
+    }
     ctx.route({ method: 'POST', path: '/api/lanes/giveback', handle: async (req, res) => {
         const b = await bodyJson(ctx, req, { fallback: {} }) || {};
         if (!b.lane) return json(res, 400, { ok: false, error: 'lane is required' }, noStore);

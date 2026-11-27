@@ -11,6 +11,7 @@
 //   {post, body}        POST at once; with stopOwn, the dashboard's own engine is stopped first when one is running
 //                       (asked, never silently)
 //   {launch}            GET launch -> {ok, rawCommand, env, why}, then start it as the dashboard's engine (/api/start)
+//   confirm: '<text>'   on any of them: the text is asked first, in the card
 // Nothing here uses a browser dialog: every question is asked inside the card.
 const LIST = '/api/launch/lanes';
 const POLL_MS = 4000;
@@ -42,7 +43,7 @@ const STATE = {
 
 function card(l) {
     const u = ui.get(l.lane) || {};
-    const [dot, word] = STATE[l.state] || ['bg-gray-500', l.state || ''];
+    const [dot, word] = l.inChat ? ['bg-indigo-400 animate-pulse', 'in Chat'] : (STATE[l.state] || ['bg-gray-500', l.state || '']);
     const chips = [
         l.engine ? `${l.engine}${l.build ? ' · ' + l.build : ''}` : null,
         l.ctx ? `${ctxWords(l.ctx)} ctx` : null,
@@ -53,7 +54,7 @@ function card(l) {
     ].filter(Boolean).map((c) => `<span class="px-1.5 py-0.5 rounded bg-gray-800 border border-gray-700 text-gray-300 font-mono text-xs">${esc(c)}</span>`).join(' ');
     const task = l.task && l.task.name
         ? `${l.task.index != null && l.task.total ? `task ${Number(l.task.index) + 1} of ${l.task.total} · ` : ''}<span class="font-mono">${esc(l.task.name)}</span>`
-        : (l.state === 'yours' ? `reserved for you since ${esc(since(l.since))}${l.giveBackAt ? ` · goes back to ${esc(l.lane)} at ${esc(since(l.giveBackAt))} unless Chat uses it (${esc(l.idleMinutes)} min idle)` : ''}${(l.queued || []).length ? ` · its work is queued: ${l.queued.map((q) => '#' + esc(q.id)).join(', ')}` : ''}`
+        : (l.state === 'yours' ? `${l.kept ? (l.inChat ? `Chat is using its engine (:${esc(l.kept.port)}) · ` : `its engine is still loaded (:${esc(l.kept.port)}): use it in Chat, no reload · `) : ''}reserved for you since ${esc(since(l.since))}${l.giveBackAt ? ` · goes back to ${esc(l.lane)} at ${esc(since(l.giveBackAt))} unless Chat uses it (${esc(l.idleMinutes)} min idle)` : ''}${(l.queued || []).length ? ` · its work is queued: ${l.queued.map((q) => '#' + esc(q.id)).join(', ')}` : ''}`
         : (l.state === 'stopping' ? `stopping #${esc(l.item && l.item.id)} and queueing the rest of its work…` : (l.since ? `since ${esc(since(l.since))}` : '')));
     let body = '';
     if (u.mode === 'confirm' && u.plan) {
@@ -65,6 +66,11 @@ function card(l) {
                 ${!u.plan.ok && u.plan.canForce ? `<button type="button" class="btn btn-danger" data-do="go-force" data-lane="${esc(l.lane)}">Stop it anyway</button>` : ''}
                 <button type="button" class="btn" data-do="cancel" data-lane="${esc(l.lane)}">Cancel</button>
             </div></div>`;
+    } else if (u.mode === 'ask') {
+        body = `<div class="mt-3 border-t border-gray-800 pt-3 space-y-2 text-sm text-gray-300">
+            <p>${esc(u.text)}</p>
+            <div class="flex flex-wrap gap-2"><button type="button" class="btn btn-primary" data-do="ask-yes" data-lane="${esc(l.lane)}">Yes</button>
+            <button type="button" class="btn" data-do="cancel" data-lane="${esc(l.lane)}">Cancel</button></div></div>`;
     } else if (u.mode === 'ask-stop') {
         body = `<div class="mt-3 border-t border-gray-800 pt-3 space-y-2 text-sm text-gray-300">
             <p>Your model is still running. Stop it and give ${esc((l.devices || []).join(', ') || 'the card')} back to ${esc(l.lane)}?</p>
@@ -143,6 +149,21 @@ async function giveBack(lane, a, { stopFirst }) {
     refresh();
 }
 
+async function runAction(lane, a) {
+    if (a.launch) return launch(lane, a);
+    if (a.plan) {
+        setUi(lane, { mode: 'busy', msg: 'looking at what it is doing…' });
+        const p = await getJson(a.plan);
+        return setUi(lane, { mode: 'confirm', plan: p.body, action: a });
+    }
+    if (a.stopOwn && last.ownServer) return setUi(lane, { mode: 'ask-stop', action: a });
+    if (a.stopOwn) return giveBack(lane, a, { stopFirst: false });
+    setUi(lane, { mode: 'busy', msg: 'working…' });
+    const r = await post(a.post, a.body);
+    setUi(lane, r.body.ok === false ? { mode: 'error', msg: r.body.refused || r.body.reason || r.body.error } : (r.body.note ? { msg: r.body.note } : null));
+    return refresh();
+}
+
 root?.addEventListener('click', async (ev) => {
     const b = ev.target.closest('[data-do]');
     if (!b) return;
@@ -156,19 +177,11 @@ root?.addEventListener('click', async (ev) => {
         if (what === 'action') {
             const a = (l.actions || [])[Number(b.dataset.i)];
             if (!a) return;
-            if (a.launch) return launch(lane, a);
-            if (a.plan) {
-                setUi(lane, { mode: 'busy', msg: 'looking at what it is doing…' });
-                const p = await getJson(a.plan);
-                return setUi(lane, { mode: 'confirm', plan: p.body, action: a });
-            }
-            if (a.stopOwn && last.ownServer) return setUi(lane, { mode: 'ask-stop', action: a });
-            if (a.stopOwn) return giveBack(lane, a, { stopFirst: false });
-            setUi(lane, { mode: 'busy', msg: 'working…' });
-            const r = await post(a.post, a.body);
-            return setUi(lane, r.body.ok === false ? { mode: 'error', msg: r.body.refused || r.body.reason || r.body.error } : null);
+            if (a.confirm) return setUi(lane, { mode: 'ask', text: a.confirm, action: a });
+            return runAction(lane, a);
         }
         const u = ui.get(lane) || {};
+        if (what === 'ask-yes') return runAction(lane, { ...u.action, confirm: null });
         if (what === 'go' || what === 'go-force') {
             setUi(lane, { mode: 'busy', msg: 'pausing the lane and stopping its task…' });
             const r = await post(u.action.post, { ...u.action.body, force: what === 'go-force' });

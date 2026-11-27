@@ -262,7 +262,7 @@ function createQueue(opts = {}) {
         db.exec(fs.readFileSync(opts.schema || SCHEMA, 'utf-8'));
         // A column added after the table was made (CREATE TABLE IF NOT EXISTS leaves an old table as it is). The runners
         // add their own the same way (codebench queue_runner.py runtime_json); either side may get there first.
-        for (const [col, type] of [['held_devices', 'TEXT']]) {
+        for (const [col, type] of [['held_devices', 'TEXT'], ['handover_json', 'TEXT']]) {
             if (db.prepare('PRAGMA table_info(queue_lanes)').all().some((c) => c.name === col)) continue;
             try { db.exec(`ALTER TABLE queue_lanes ADD COLUMN ${col} ${type}`); } catch (err) { if (!/duplicate column/i.test(err.message)) throw err; }
         }
@@ -479,7 +479,7 @@ function createQueue(opts = {}) {
         const now = Date.now();
         return open().prepare('SELECT * FROM queue_lanes ORDER BY lane').all().map((l) => {
             const age = l.heartbeat_at ? (now - Date.parse(l.heartbeat_at)) / 1000 : null;
-            return { ...l, config: jparse(l.config_json), held: heldList(l.held_devices), heartbeatAgeS: age, alive: l.runner_state !== 'stopped' && age != null && age < 60 && pidAlive(l.runner_pid) };
+            return { ...l, config: jparse(l.config_json), held: heldList(l.held_devices), handover: jparse(l.handover_json), heartbeatAgeS: age, alive: l.runner_state !== 'stopped' && age != null && age < 60 && pidAlive(l.runner_pid) };
         });
     }
     function list({ history = 40 } = {}) {
@@ -769,6 +769,17 @@ function createQueue(opts = {}) {
         })();
         ev(null, lane, actor, 'hold-lane', { devices: held, ...(note ? { note } : {}) });
         return lanes().find((l) => l.lane === lane);
+    }
+    /** The engine a take-over's item left running is gone (stopped for Chat's own model): forget it, so the runner's
+     *  give-back finds nothing to stop. Only the `pid` it names. */
+    function clearHandover(lane, pid, { actor = 'takeover' } = {}) {
+        if (!ID.test(lane || '')) throw new Error('bad lane');
+        const cur = open().prepare('SELECT handover_json FROM queue_lanes WHERE lane=?').get(lane);
+        const h = jparse(cur && cur.handover_json);
+        if (!h || (pid != null && Number(h.pid) !== Number(pid))) return false;
+        open().prepare('UPDATE queue_lanes SET handover_json=NULL WHERE lane=?').run(lane);
+        ev(null, lane, actor, 'clear-handover', { pid: h.pid, port: h.port });
+        return true;
     }
     /** Let a held lane go: unpause it and clear its held cards -- only while `actor` still holds it (a lane paused or
      *  resumed by anyone else since is left as it is). -> {ok, lane} | {ok: false, reason, lane} */
@@ -1183,7 +1194,7 @@ function createQueue(opts = {}) {
     }
 
     function close() { if (db) { db.close(); db = null; } }
-    return { open, list, get, insert, update, reorder, move, duplicate, setStatus, control, pauseLane, holdLane, releaseLane, lanes, preview, resolveSource, failedSet,
+    return { open, list, get, insert, update, reorder, move, duplicate, setStatus, control, pauseLane, holdLane, releaseLane, clearHandover, lanes, preview, resolveSource, failedSet,
         presets, launchVars, insertBatch, dropScored, scoredAtConfig, pendingAtConfig, pendingForPlanner, draftGuard, draftDirs, lastFinished, estimateDraft, freeLabel, setMeta, runningFor, close, dbPath };
 }
 

@@ -21,7 +21,16 @@
 //                    arithmetic is codebench's alone (ai-31, 11-27): the dashboard never re-derives it.
 //               Before any of that, `plan` asks the same tool (--plan) for the in-flight task's time against its cap; a
 //               task within 10 minutes of its cap is refused unless forced (2173 was stopped 4.5 min short and lost).
-//   load        relaunch what the lane was running, under the dashboard, on the held card: the server's own command line
+//   use in Chat THE DEFAULT (2026-11-27, Kyle: "i just dont understand why the original design wasnt to reuse the existing
+//               server, restarting it just sounds pointless"). A runner that sees its item stopped for a take-over (its
+//               lane held by 'takeover') stops the harness and the record-proxy but leaves the ENGINE running, and
+//               publishes it in queue_lanes.handover_json ({pid, port, model, ctx, engine, launch_cmd}; codebench
+//               queue_runner.py). Chat attaches to that port (ctx.attachEngine): no reload, any engine the lane ran --
+//               llama-server, the hipfire shim, a laptop's (its port on this machine is the ssh forward) -- exactly as
+//               the lane ran it (its context, KV, caps). Stop in Chat lets go of it; the runner stops it at give-back.
+//   free        stop the kept engine (its pid, after checking its command line is the lane's) so the card takes a model
+//               of Kyle's own from the launcher; the handover is forgotten.
+//   load        (a runner that keeps no engine) relaunch what the lane was running, under the dashboard, on the held card: the server's own command line
 //               (/proc/<pid>/cmdline, read at step 1, since the item's launch_cmd is not what ran: #3081's says
 //               `-dev ROCm0` and runs on ROCm1 through HIP_VISIBLE_DEVICES=1) with the card named physically and the
 //               visibility variables dropped, so the dashboard's busy-card guard reads the right card; the engine's
@@ -45,7 +54,9 @@
 //   deps.stateFile    where the take-overs are kept
 //   deps.procRead     (pid) -> {argv, env} | null (readProc below; tests stub it)
 //   deps.freePort     async () -> a free port for the relaunch
-//   deps.launchState  () -> the core's {ownServer, lastChatAt, startedAt, command}; deps.stopEngine () stops our engine
+//   deps.launchState  () -> the core's {ownServer, lastChatAt, startedAt, command, attached}; deps.stopEngine () stops
+//                     our engine; deps.attachEngine (info) / deps.detachEngine (owner): Chat on an engine we did not start
+//   deps.kill         (pid, signal) (process.kill; tests stub it)
 //   deps.idleMs       () -> how long a taken-over card may sit unused before it is given back (default 30 min)
 //   deps.pollMs, deps.waitMs, deps.idleCheckMs, deps.now, deps.log
 const fs = require('fs');
@@ -216,6 +227,19 @@ function createTakeover(deps) {
     const log = deps.log || (() => {});
     const launchState = deps.launchState || (() => ({}));
     const stopEngine = deps.stopEngine || (() => {});
+    const attachEngine = deps.attachEngine || (() => { throw new Error('this dashboard cannot attach to an engine'); });
+    const detachEngine = deps.detachEngine || (() => false);
+    const kill = deps.kill || ((pid, sig) => process.kill(pid, sig));
+    const owner = (lane) => `takeover:${lane}`;
+    const inChat = (lane) => { const a = (launchState() || {}).attached; return !!(a && a.owner === owner(lane)); };
+    /** The engine the lane's stopped item left running (queue_lanes.handover_json), while its process is alive. */
+    const handoverOf = (lane) => {
+        const l = queue.lanes().find((x) => x.lane === lane) || {};
+        const h = l.handover;
+        if (!h || !Number(h.port) || !Number(h.pid)) return null;
+        try { kill(Number(h.pid), 0); } catch (err) { if (err && err.code === 'ESRCH') return null; }
+        return h;
+    };
     const idleMs = () => { const v = typeof deps.idleMs === 'function' ? deps.idleMs() : deps.idleMs; return Number(v) > 0 ? Number(v) : 30 * 60 * 1000; };
     const tokenize = deps.tokenize || ((str) => require('./core').lib('cmdline').tokenizeCommand(str));
     const iso = (t) => new Date(t).toISOString();
@@ -257,8 +281,17 @@ function createTakeover(deps) {
         if (state === 'running') return [{ id: 'takeover', label: d.launchable ? 'Pause & take over' : 'Pause & free the card', style: 'primary', plan: `/api/lanes/takeover/plan?lane=${encodeURIComponent(lane)}`, post: '/api/lanes/takeover', body: { lane } }];
         if (state === 'stopping') return [];
         const out = [];
-        if (state === 'yours' && d.launchable) out.push({ id: 'load', label: 'Load in Chat', style: 'primary', launch: `/api/lanes/takeover/launch?lane=${encodeURIComponent(lane)}` });
-        out.push({ id: 'giveback', label: 'Give back', post: '/api/lanes/giveback', body: { lane }, stopOwn: true });
+        const q = encodeURIComponent(lane);
+        const kept = state === 'yours' ? handoverOf(lane) : null;
+        if (kept && !inChat(lane)) {
+            out.push({ id: 'use', label: 'Use in Chat', style: 'primary', post: '/api/lanes/takeover/attach', body: { lane } });
+            out.push({ id: 'free', label: 'Stop its engine (to load my own)', post: '/api/lanes/takeover/free', body: { lane },
+                confirm: `Stop the ${d.model || 'lane\'s'} engine on ${(d.devices || []).join(', ') || 'its card'}? The card stays yours, empty, for a model you load yourself.` });
+        } else if (state === 'yours' && !kept && d.launchable) {
+            out.push({ id: 'load', label: 'Load in Chat', style: 'primary', launch: `/api/lanes/takeover/launch?lane=${q}` });
+        }
+        // giving back lets go of it in Chat first (detach); our own engine on the card is asked about (stopOwn)
+        out.push({ id: 'giveback', label: 'Give back', post: '/api/lanes/giveback', body: { lane }, stopOwn: !inChat(lane) });
         return out;
     }
 
@@ -286,9 +319,11 @@ function createTakeover(deps) {
         }
         for (const t of Object.values(st.lanes)) {
             if (seen.has(t.lane)) continue;
-            const d = t.describe || {};
+            const kept = t.phase === 'free' ? handoverOf(t.lane) : null;
+            const d = { ...(t.describe || {}), devices: t.devices || [] };
             out.push({
-                id: t.lane, lane: t.lane, ...d, devices: t.devices || [], item: { id: t.itemId, label: t.label },
+                id: t.lane, lane: t.lane, ...d, item: { id: t.itemId, label: t.label },
+                kept: kept ? { port: Number(kept.port), engine: kept.engine || d.engine || null } : null, inChat: inChat(t.lane),
                 task: null, state: t.phase === 'free' ? 'yours' : t.phase, since: t.at, error: t.error || null,
                 giveBackAt: t.phase === 'free' ? iso(idleSince(t) + idleMs()) : null, idleMinutes: Math.round(idleMs() / 60000),
                 queued: t.queued || [], actions: actionsFor(t.lane, t.phase === 'free' ? 'yours' : t.phase, d),
@@ -405,9 +440,48 @@ function createTakeover(deps) {
         return { ...relaunchCommand(snap.argv, snap.env, { port }), loopback: false, devices: t.devices, model: (t.describe || {}).model || null };
     }
 
+    /** Chat uses the engine the lane's item left running: no reload. */
+    function attach(lane) {
+        const t = st.lanes[lane];
+        if (!t || t.phase !== 'free') return { ok: false, reason: t ? `the take-over is ${t.phase}` : `${lane} is not taken over` };
+        const h = handoverOf(lane);
+        if (!h) return { ok: false, reason: 'the lane left no engine running (its runner stopped it, or it has exited)' };
+        const d = t.describe || {};
+        try {
+            attachEngine({ port: Number(h.port), pid: Number(h.pid), model: h.model || d.model || null, modelPath: null, ctx: Number(h.ctx) || d.ctx || null,
+                engine: h.engine || d.engine || null, command: h.launch_cmd || null, owner: owner(lane), label: `${lane} · ${d.card || (t.devices || []).join(', ')}` });
+        } catch (err) { return { ok: false, reason: err.message }; }
+        return { ok: true, port: Number(h.port) };
+    }
+
+    /** Stop the kept engine so the card is empty for Kyle's own model: its pid, only if its command line is still the
+     *  lane's (a pid can be reused). The take-over stays: the card is still held. */
+    async function free(lane) {
+        const t = st.lanes[lane];
+        if (!t || t.phase !== 'free') return { ok: false, reason: t ? `the take-over is ${t.phase}` : `${lane} is not taken over` };
+        const h = handoverOf(lane);
+        if (!h) { queue.clearHandover(lane, null, { actor: ACTOR }); return { ok: true, note: 'no engine was running' }; }
+        const proc = procRead(Number(h.pid));
+        const want = tokenize(String(h.launch_cmd || ''));
+        const argv = proc ? proc.argv : [];
+        const same = want.length > 1 && want.every((tok, i) => tok === argv[i] || (i === 0 && path.basename(tok) === path.basename(argv[0] || '')))
+            || (want.length && argv.slice(1).join(' ').includes(want.slice(1).join(' ')));
+        if (!same) return { ok: false, reason: `process ${h.pid} is not the lane's engine any more: not stopped` };
+        if (inChat(lane)) detachEngine(owner(lane));
+        try { kill(Number(h.pid), 'SIGTERM'); } catch (err) { if (err.code !== 'ESRCH') return { ok: false, reason: err.message }; }
+        for (let i = 0; i < 40; i++) {   // up to 20 s (hipfire's shim stops its daemon first)
+            try { kill(Number(h.pid), 0); } catch { break; }
+            await new Promise((r) => setTimeout(r, deps.freePollMs ?? 500));
+            if (i === 30) { try { kill(Number(h.pid), 'SIGKILL'); } catch { /* gone */ } }
+        }
+        queue.clearHandover(lane, h.pid, { actor: ACTOR });
+        return { ok: true };
+    }
+
     function giveBack(lane) {
         const t = st.lanes[lane];
         if (t && t.phase === 'stopping') return { ok: false, reason: 'it is still stopping: wait for the continuation to be queued' };
+        if (inChat(lane)) detachEngine(owner(lane));
         const r = queue.releaseLane(lane, { actor: ACTOR });
         if (t) { delete st.lanes[lane]; save(); }
         if (r.ok) return { ok: true };
@@ -420,7 +494,7 @@ function createTakeover(deps) {
     function idleSince(t) {
         const ls = launchState() || {};
         const at = (x) => { const v = typeof x === 'number' ? x : Date.parse(x || ''); return Number.isFinite(v) ? v : 0; };
-        return Math.max(at(t.freedAt || t.at), at(ls.lastChatAt), ls.ownServer ? at(ls.startedAt) : 0);
+        return Math.max(at(t.freedAt || t.at), at(ls.lastChatAt), (ls.ownServer || ls.attached) ? at(ls.startedAt) : 0);
     }
     /** Is our engine on any of these cards? Its -dev names one of them, or it names none (it may use every card). */
     function ownOn(devices) {
@@ -433,7 +507,8 @@ function createTakeover(deps) {
         for (const t of Object.values(st.lanes)) {
             if (t.phase !== 'free' || now() - idleSince(t) < idleMs()) continue;
             const mins = Math.round(idleMs() / 60000);
-            if (ownOn(t.devices)) { log(`[takeover] ${t.lane}: ${mins} min idle -- stopping the dashboard's engine on ${t.devices.join(', ')}`); try { stopEngine(); } catch (err) { log(`[takeover] stop: ${err.message}`); } }
+            if (inChat(t.lane)) { log(`[takeover] ${t.lane}: ${mins} min idle -- Chat lets go of its engine`); detachEngine(owner(t.lane)); }
+            else if (ownOn(t.devices)) { log(`[takeover] ${t.lane}: ${mins} min idle -- stopping the dashboard's engine on ${t.devices.join(', ')}`); try { stopEngine(); } catch (err) { log(`[takeover] stop: ${err.message}`); } }
             const r = queue.releaseLane(t.lane, { actor: ACTOR, note: `given back after ${mins} min without Chat using it` });
             log(`[takeover] ${t.lane}: given back after ${mins} idle minutes${r.ok ? '' : ` (${r.reason})`}`);
             delete st.lanes[t.lane];
@@ -446,7 +521,7 @@ function createTakeover(deps) {
     // a take-over left stopping by a restart is followed again
     for (const t of Object.values(st.lanes)) if (t.phase === 'stopping') follow(t.lane);
 
-    return { records, plan, start, launch, giveBack, checkIdle, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
+    return { records, plan, start, launch, attach, free, giveBack, checkIdle, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
 }
 
 module.exports = { createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };

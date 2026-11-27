@@ -253,3 +253,85 @@ test('takeover: after 30 minutes without Chat using it the card goes back -- our
     assert.strictEqual(stops2.length, 0, 'ROCm0 is not the held card');
     assert.strictEqual(w2.tk.state().lanes['local-rocm1'], undefined, 'given back all the same');
 });
+
+// ---------------------------------------------------------------- the engine the lane left running (2026-11-27)
+function keptWorld(more = {}) {
+    const alive = new Set([5150]);
+    const attached = { v: null };
+    const calls = { attach: [], detach: [], kill: [] };
+    const ls = { ownServer: false, lastChatAt: null, startedAt: null, command: null, get attached() { return attached.v; } };
+    const w = world({ extra: {
+        launchState: () => ls,
+        attachEngine: (info) => { if (attached.v) throw new Error('busy'); calls.attach.push(info); attached.v = { owner: info.owner, port: info.port }; },
+        detachEngine: (o) => { calls.detach.push(o); if (attached.v && attached.v.owner === o) { attached.v = null; return true; } return false; },
+        kill: (pid, sig) => { calls.kill.push([pid, sig]); if (!alive.has(pid)) { const e = new Error('no such process'); e.code = 'ESRCH'; throw e; } if (sig === 'SIGTERM' || sig === 'SIGKILL') alive.delete(pid); },
+        procRead: (pid) => (pid === 4242 ? { argv: AVALON, env: { HIP_VISIBLE_DEVICES: '1' } } : pid === 5150 ? { argv: [...LAUNCH_CMD.split(' '), '--port', '18082'], env: {} } : null),
+        freePollMs: 1, ...more,
+    } });
+    return { ...w, alive, attached, calls };
+}
+async function takenOver(w) {
+    await w.tk.start('local-rocm1');
+    w.q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(w.item.id);
+    // the runner kept the engine and says where it is
+    w.q.open().prepare("UPDATE queue_lanes SET handover_json=? WHERE lane='local-rocm1'").run(JSON.stringify({ pid: 5150, port: 18082, item_id: w.item.id, model: 'Qwen3.8-Flash-Next-Avalon-IQ3KS', ctx: 262144, engine: 'llama.cpp', launch_cmd: LAUNCH_CMD }));
+    assert.ok(await until(() => w.tk.state().lanes['local-rocm1'].phase === 'free'));
+}
+
+test('reuse: the engine the lane left running is used in Chat as it is -- no reload; give back lets go of it first', async () => {
+    const w = keptWorld();
+    await takenOver(w);
+    let r = w.tk.records()[0];
+    assert.deepStrictEqual(r.kept, { port: 18082, engine: 'llama.cpp' });
+    assert.deepStrictEqual(r.actions.map((a) => a.id), ['use', 'free', 'giveback']);
+    const a = w.tk.attach('local-rocm1');
+    assert.strictEqual(a.ok, true);
+    assert.strictEqual(w.calls.attach[0].port, 18082);
+    assert.strictEqual(w.calls.attach[0].owner, 'takeover:local-rocm1');
+    assert.strictEqual(w.calls.attach[0].ctx, 262144);
+    r = w.tk.records()[0];
+    assert.strictEqual(r.inChat, true);
+    assert.deepStrictEqual(r.actions.map((x) => x.id), ['giveback']);
+    assert.strictEqual(r.actions[0].stopOwn, false, 'nothing of ours to stop: Chat only lets go');
+    assert.strictEqual(w.tk.giveBack('local-rocm1').ok, true);
+    assert.deepStrictEqual(w.calls.detach, ['takeover:local-rocm1']);
+    assert.strictEqual(w.attached.v, null);
+    assert.deepStrictEqual(w.calls.kill.filter(([, s]) => s && s !== 0), [], 'the runner stops its engine, not the dashboard');
+    assert.strictEqual(w.q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0);
+});
+
+test('reuse: "stop its engine" kills only the lane\'s own process, forgets the handover, and the card stays reserved', async () => {
+    const w = keptWorld();
+    await takenOver(w);
+    const f = await w.tk.free('local-rocm1');
+    assert.strictEqual(f.ok, true, f.reason);
+    assert.ok(w.calls.kill.some(([pid, s]) => pid === 5150 && s === 'SIGTERM'));
+    assert.strictEqual(w.q.lanes().find((l) => l.lane === 'local-rocm1').handover, null);
+    const r = w.tk.records()[0];
+    assert.strictEqual(r.state, 'yours');
+    assert.deepStrictEqual(r.actions.map((x) => x.id), ['load', 'giveback'], 'empty card: load the lane\'s model, or give it back');
+    // a pid that is no longer the lane's engine is never killed
+    const w2 = keptWorld();
+    await takenOver(w2);
+    w2.q.open().prepare("UPDATE queue_lanes SET handover_json=json_set(handover_json, '$.launch_cmd', '/other/bin/server -m /z.gguf') WHERE lane='local-rocm1'").run();
+    const f2 = await w2.tk.free('local-rocm1');
+    assert.strictEqual(f2.ok, false);
+    assert.match(f2.reason, /not the lane's engine/);
+    assert.ok(!w2.calls.kill.some(([, s]) => s === 'SIGTERM'));
+});
+
+test('reuse: idle for 30 minutes in Chat -> Chat lets go of it and the lane gets it back', async () => {
+    let clock = Date.parse('2026-11-27T10:00:00Z');
+    const w = keptWorld({ now: () => clock, idleMs: () => 30 * 60000 });
+    await takenOver(w);
+    assert.strictEqual(w.tk.attach('local-rocm1').ok, true);
+    clock += 29 * 60000;
+    w.tk.checkIdle();
+    assert.ok(w.tk.state().lanes['local-rocm1'], '29 minutes: still his');
+    clock += 2 * 60000;
+    w.tk.checkIdle();
+    assert.deepStrictEqual(w.calls.detach, ['takeover:local-rocm1']);
+    assert.strictEqual(w.attached.v, null);
+    assert.strictEqual(w.tk.state().lanes['local-rocm1'], undefined);
+    assert.strictEqual(w.q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'the lane has its card back');
+});

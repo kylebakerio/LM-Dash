@@ -69,6 +69,11 @@ let currentLaunchConfig = null;
 let currentVision = null;
 // When Chat last sent the engine a request, or its answer ended (0: never). A plugin reads it (ctx.launchState).
 let lastChatAt = 0;
+// An engine Chat uses that this dashboard did not start (2026-11-27, ctx.attachEngine: a queue lane's engine kept running
+// for a Chat take-over -- Kyle: "why the original design wasn't to reuse the existing server, restarting it just sounds
+// pointless"). { port, owner, label, pid, engine } while attached; Chat, /slots and /props go to its port. Stop only
+// lets go of it: its owner (the queue runner) stops it.
+let attachedEngine = null;
 
 // Live phase state of the in-flight request, parsed from llama-server's
 // progress lines -- stamped onto each telemetry sample as it's taken so the
@@ -421,7 +426,7 @@ function localCardsBusy() {
     if (!lastServerTelemetry) return 'no telemetry reading yet';
     // the last telemetry tick's readings of THIS machine's cards (already labelled; a worker's cards are not ours)
     const gpus = ((lastServerTelemetry && lastServerTelemetry.stats && lastServerTelemetry.stats.gpus) || []).filter((g) => g && (g.host || 'local') === 'local');
-    return deviceProbe.busyReason({ ownServer: !!llamaProcess, pending: !!launchPending })
+    return deviceProbe.busyReason({ ownServer: !!(llamaProcess || attachedEngine), pending: !!launchPending })
         || plugins.call('deviceProbe.busy')
         || deviceProbe.busyReason({ external: externalSource, gpus });
 }
@@ -605,9 +610,9 @@ ownSampler.start();
 // a model this dashboard launched is up, its port and engine (a guess from the launch, then what answers on the port).
 let ownEngineProbe = { key: null, engine: null, at: 0 };
 function ownServerTarget() {
-    if (serverState !== 'ready' || !llamaProcess) return null;
+    if (serverState !== 'ready' || !(llamaProcess || attachedEngine)) return null;
     const port = portFromLaunchCommand();
-    const key = `own:${llamaProcess.pid}:${port}`;
+    const key = `own:${llamaProcess ? llamaProcess.pid : 'attached-' + (attachedEngine.pid || '')}:${port}`;
     const guess = (currentLaunchConfig && currentLaunchConfig.engine === 'strata') || /queue-serve\.sh/.test(currentLaunchCommand) ? 'Strata' : 'llama';
     if (ownEngineProbe.key !== key || (!ownEngineProbe.engine && Date.now() - ownEngineProbe.at > 30000)) {
         const probe = { key, engine: null, at: Date.now() };
@@ -2750,6 +2755,7 @@ function portFromLaunchCommand() {
 // Stop the dashboard's own engine (POST /api/stop, and a plugin's ctx.stopEngine(): the Chat take-over gives a lane its
 // card back after 30 idle minutes, 2026-11-27).
 function stopOwnEngine() {
+    if (attachedEngine) { detachEngine(); return; }   // an engine we did not start: let go of it, never kill it
     serverState = 'stopping';
     broadcastState();
     // The master always runs as a directly-spawned process now -- no
@@ -2779,6 +2785,42 @@ function stopOwnEngine() {
     // Drop the RPC forward once llama-server is gone -- unless a new
     // boot has claimed it in the meantime.
     setTimeout(() => { if (!llamaProcess && !launchPending) closeAllRpcTunnels(); }, 4000).unref();
+}
+
+// Use an engine this dashboard did not start (ctx.attachEngine). info: { port, model, modelPath, ctx, engine, command,
+// owner, label, pid }. Refused while our own engine runs or starts, or another is attached.
+function attachEngine(info = {}) {
+    const port = Number(info.port);
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) throw new Error('attach: a port is required');
+    if (llamaProcess || launchPending) throw new Error('a model is already running in Chat: stop it first');
+    if (attachedEngine) throw new Error(`Chat is already using ${attachedEngine.label || 'an engine'} (:${attachedEngine.port}): stop it first`);
+    attachedEngine = { port, owner: String(info.owner || ''), label: info.label || null, pid: Number(info.pid) || null, engine: info.engine || null };
+    currentModel = info.model || `:${port}`;
+    isRpc = false;
+    currentLaunchConfig = { port, model: info.model || null, modelPath: info.modelPath || null, engine: info.engine || null, ctx: Number(info.ctx) || null, loopback: false, attached: { owner: attachedEngine.owner, label: attachedEngine.label } };
+    currentLaunchCommand = info.command || `(attached to 127.0.0.1:${port})`;
+    serverState = 'ready';
+    serverStartedAt = Date.now();
+    loadStartTime = 0;
+    finalLoadTime = 0;
+    currentVision = null;
+    console.log(`[attach] Chat uses ${attachedEngine.label || 'an engine'} on :${port} (${attachedEngine.owner})`);
+    broadcastState();
+    refreshVisionFromProps();
+    return { ok: true, port };
+}
+/** Let go of an attached engine (`owner`: only its own). -> whether one was let go */
+function detachEngine(owner) {
+    if (!attachedEngine || (owner && attachedEngine.owner !== owner)) return false;
+    console.log(`[attach] Chat lets go of :${attachedEngine.port} (${attachedEngine.owner})`);
+    attachedEngine = null;
+    serverState = 'stopped';
+    currentModel = '';
+    isRpc = false;
+    currentLaunchConfig = null;
+    currentVision = null;
+    broadcastState();
+    return true;
 }
 
 // Whether a TCP port on loopback can be bound right now (the launch's port choice above)
@@ -2981,7 +3023,7 @@ const server = http.createServer(async (req, res) => {
             let lanes = [];
             try { lanes = plugins.call('launch.lanes') || []; } catch (err) { console.warn(`launch.lanes: ${err.message}`); }
             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-            return res.end(JSON.stringify({ lanes, ownServer: !!llamaProcess, state: serverState }));
+            return res.end(JSON.stringify({ lanes, ownServer: !!(llamaProcess || attachedEngine), attached: attachedEngine ? { owner: attachedEngine.owner, port: attachedEngine.port } : null, state: serverState }));
         }
         else if (req.url === '/api/lanes/live' && req.method === 'GET') {
             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -3920,7 +3962,7 @@ const server = http.createServer(async (req, res) => {
             let body;
             try { body = JSON.parse(await parseBody(req)); } catch (e) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Invalid JSON' })); }
 
-            if (llamaProcess || launchPending) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Running' })); }
+            if (llamaProcess || launchPending || attachedEngine) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Running' })); }
 
             // paths written ~/... or ${ROOT}/... (a profile from another machine, a hand-written config) are this
             // machine's paths from here on; an absolute path is untouched (lib/paths.js)
@@ -4262,7 +4304,10 @@ async function initServer() {
             // what the dashboard is running: its own server's state, a launch starting
             // (2026-11-27) + when Chat last used it, when it was started, and its command (the take-over's idle give-back)
             launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending, lastChatAt: lastChatAt || null,
-                startedAt: llamaProcess ? (serverStartedAt || null) : null, command: llamaProcess ? (currentLaunchCommand || null) : null }),
+                startedAt: (llamaProcess || attachedEngine) ? (serverStartedAt || null) : null, command: llamaProcess ? (currentLaunchCommand || null) : null,
+                attached: attachedEngine ? { ...attachedEngine } : null }),
+            // Chat on an engine the dashboard did not start, and letting go of it (only its owner's)
+            attachEngine: (info) => attachEngine(info), detachEngine: (owner) => detachEngine(owner),
             // stop the dashboard's own engine, as POST /api/stop does
             stopEngine: () => stopOwnEngine(),
             // a configured build's llama-server binary (dashboard.config.json llamaServerBuilds; the first when `build`
