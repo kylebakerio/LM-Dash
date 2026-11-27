@@ -80,6 +80,11 @@ function modelName(p) {
     return path.basename(String(p)).replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/i, '') || null;
 }
 
+/** The program a command line runs: past an interpreter (`/usr/bin/python3 tools/hipfire_shim.py ...` as /proc shows a
+ *  script started through its #! line; the queue's launch_cmd names the script itself). */
+const INTERPRETER = /(^|\/)(python3?(\.\d+)?|node|bash|sh)$/;
+const programOf = (argv) => (argv && argv.length > 1 && INTERPRETER.test(String(argv[0])) ? argv[1] : (argv || [])[0]);
+
 /** What an engine binary is, and whether Chat can relaunch it. */
 function engineOf(binary) {
     const b = path.basename(String(binary || ''));
@@ -156,7 +161,7 @@ function quote(t) {
 /** What "Load in Chat" sends /api/start: { ok, rawCommand, env, devices } | { ok: false, why } */
 function relaunchCommand(argv, env = {}, { port } = {}) {
     if (!argv || !argv.length) return { ok: false, why: 'the lane\'s command line was not captured' };
-    const e = engineOf(argv[0]);
+    const e = engineOf(programOf(argv));
     if (!e.launchable) return { ok: false, why: e.why };
     let args;
     if (e.engine === 'Strata') {
@@ -264,7 +269,7 @@ function createTakeover(deps) {
     function describe(r, runtime, rec, snap) {
         const proc = snap || (r && r.server_pid ? procRead(r.server_pid) : null);
         const argv = proc ? proc.argv : tokenize(String((r && r.launch_cmd) || ''));
-        const e = engineOf(argv[0]);
+        const e = engineOf(programOf(argv));
         const ctxN = Number(lastFlag(argv, ['-c', '--ctx-size']));
         return {
             card: (rec && rec.gpu) || (runtime && runtime.gpu) || null,
@@ -278,7 +283,7 @@ function createTakeover(deps) {
     }
 
     function actionsFor(lane, state, d) {
-        if (state === 'running') return [{ id: 'takeover', label: d.launchable ? 'Pause & take over' : 'Pause & free the card', style: 'primary', plan: `/api/lanes/takeover/plan?lane=${encodeURIComponent(lane)}`, post: '/api/lanes/takeover', body: { lane } }];
+        if (state === 'running') return [{ id: 'takeover', label: 'Pause & take over', style: 'primary', plan: `/api/lanes/takeover/plan?lane=${encodeURIComponent(lane)}`, post: '/api/lanes/takeover', body: { lane } }];
         if (state === 'stopping') return [];
         const out = [];
         const q = encodeURIComponent(lane);
@@ -360,7 +365,7 @@ function createTakeover(deps) {
         if (Array.isArray(p.untouched) && p.untouched.length) lines.push(`${p.untouched.length} task${p.untouched.length === 1 ? '' : 's'} not started yet go back in the queue.`);
         lines.push(`Both are queued at the front of ${lane}, which stays paused until you give it back.`);
         lines.push(devices.length ? `${devices.join(', ')} stays reserved for you: no lane starts on ${devices.length === 1 ? 'it' : 'them'}.` : 'Which card it uses is not known: nothing can be reserved.');
-        lines.push(d.launchable ? `Then "Load in Chat" starts ${d.model || 'the same model'} on it, as the lane ran it.` : `It can't be relaunched from Chat (${d.why}).`);
+        lines.push(`Its engine stays loaded: "Use in Chat" talks to ${d.model || 'it'} as the lane ran it, with no reload.`);
         const refused = p.refused || (p.ok === false ? (p.error || 'codebench could not plan it') : null) || (devices.length ? null : 'which card it uses is not known');
         return { ok: !refused, refused: refused || null, canForce: !!p.refused && /cap/i.test(String(p.refused)), lines, lane, item: { id: r.id, label: r.label }, devices, plan: p };
     }
@@ -545,4 +550,4 @@ function createChatHold(queue, { log = () => {} } = {}) {
     };
 }
 
-module.exports = { createChatHold, CHAT_LANE, createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };
+module.exports = { createChatHold, CHAT_LANE, programOf, createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };

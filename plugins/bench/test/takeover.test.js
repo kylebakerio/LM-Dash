@@ -357,3 +357,11 @@ test('the dashboard\'s own engine holds its cards for the runners while it runs,
     assert.strictEqual(h.clearStale(false), true);
     assert.deepStrictEqual(q.lanes().find((l) => l.lane === 'chat').held, []);
 });
+
+test('takeover: a script engine as /proc shows it (python3 <script>) is the script, not the interpreter', () => {
+    assert.strictEqual(T.programOf(['/usr/bin/python3', '/c/tools/hipfire_shim.py', '-m', 'x']), '/c/tools/hipfire_shim.py');
+    assert.strictEqual(T.programOf(['/c/tools/hipfire_shim.py', '-m', 'x']), '/c/tools/hipfire_shim.py');
+    assert.strictEqual(T.programOf(['/b/llama-server', '-m', 'x']), '/b/llama-server');
+    assert.strictEqual(T.engineOf(T.programOf(['/usr/bin/python3', '/c/tools/laptop-3060-llama-server.py', '-m', 'x'])).where, 'remote');
+    assert.strictEqual(T.engineOf(T.programOf(['/usr/bin/python3', '/c/tools/hipfire_shim.py'])).engine, 'hipfire');
+});
