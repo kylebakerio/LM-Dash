@@ -12,7 +12,7 @@ const PLUGIN = path.join(__dirname, '..');
 test('every command in plugin.json `cli` passes the core\'s checks and exports run()', async () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(PLUGIN, 'plugin.json'), 'utf8'));
     const cmds = need('lib/plugins.js').cliOf(manifest, PLUGIN);
-    assert.deepEqual(cmds.map((c) => c.name), ['livechat']);
+    assert.deepEqual(cmds.map((c) => c.name), ['watch-run']);
     for (const c of cmds) {
         assert.ok(c.description, `${c.name}: a description for llama-cli help`);
         const m = await import(require('url').pathToFileURL(c.module).href);
@@ -21,8 +21,8 @@ test('every command in plugin.json `cli` passes the core\'s checks and exports r
     }
 });
 
-test('livechat run(): reads /api/livechat on the server it is given, with the token, and prints through the chalk it is given', async () => {
-    const { run } = await import('../cli/livechat.mjs');
+test('watch-run run(): reads /api/livechat on the server it is given, with the token, and prints through the chalk it is given', async () => {
+    const { run } = await import('../cli/watch-run.mjs');
     const plain = new Proxy(function (...a) { return a.join(' '); }, { get: (t, k) => (k === 'prototype' ? t.prototype : plain) });
     const asked = [];
     let out = '';

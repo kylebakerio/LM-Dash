@@ -149,7 +149,7 @@ their manifests, and lists their commands beside its own (`llama-cli help`). A c
 server checks the same entries when it loads the plugin, and `GET /api/plugins` lists them.
 
 ```json
-"cli": { "livechat": { "module": "cli/livechat.mjs", "description": "Stream the running benchmark's conversation" } }
+"cli": { "watch-run": { "module": "cli/watch-run.mjs", "description": "Stream the running benchmark's conversation" } }
 ```
 
 The module is an ES module, loaded from the plugin's folder on this machine only when its command runs. It exports

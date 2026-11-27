@@ -1,5 +1,6 @@
-// `llama-cli livechat`: the running benchmark's conversation, printed as it streams. The bench plugin's dash-cli
-// command (plugin.json `cli`; dash-cli's before 2026-11-26): dash-cli imports this file and calls run(), passing what
+// `llama-cli watch-run`: the running benchmark's conversation, printed as it streams. The bench plugin's dash-cli
+// command (plugin.json `cli`; dash-cli's before 2026-11-26, as `livechat` until 2026-11-27: Kyle, "let's rename it to
+// watch-run", since it follows a bench run, not a chat of your own): dash-cli imports this file and calls run(), passing what
 // it needs -- chalk, the server and token, the output -- so it imports nothing of dash-cli's.
 //
 // Reads GET /api/livechat (this plugin's relay of codebench's proxy tap, see ../lib/livechat.js) and prints
@@ -7,7 +8,7 @@
 // the model's reply token by token: reasoning dim, answer plain, tool calls yellow once their arguments are complete,
 // and a grey footer with finish reason / tokens / speed. The same reducer as the browser (../ui/livechat/model.js, a
 // CommonJS file) keeps the state; createPrinter() below turns its change records into text and is pure, so it is
-// unit-tested (test/livechat-cli.test.js).
+// unit-tested (test/watch-run-cli.test.js).
 import { createRequire } from 'node:module';
 import { Readable } from 'node:stream';
 
@@ -130,7 +131,7 @@ export function createPrinter(c) {
 
 // Connects and prints until interrupted. Reconnects with backoff; the server sends a snapshot
 // on every (re)connect, so the printer is rebuilt to redraw from it.
-export async function runLivechat({ baseUrl, token, chalk, out = process.stdout, fetchImpl = globalThis.fetch }) {
+export async function watchRun({ baseUrl, token, chalk, out = process.stdout, fetchImpl = globalThis.fetch }) {
   const url = String(baseUrl).replace(/\/+$/, '') + '/api/livechat';
   const headers = { Accept: 'text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) };
   let backoff = 1000;
@@ -170,5 +171,5 @@ export async function runLivechat({ baseUrl, token, chalk, out = process.stdout,
 
 /** dash-cli's entry (plugin.json `cli`): {server, token, out, chalk, fetch} come from dash-cli. */
 export function run({ server, token, out = process.stdout, chalk, fetch = globalThis.fetch }) {
-  return runLivechat({ baseUrl: server, token, chalk, out, fetchImpl: fetch });
+  return watchRun({ baseUrl: server, token, chalk, out, fetchImpl: fetch });
 }

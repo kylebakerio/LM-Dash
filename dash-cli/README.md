@@ -35,7 +35,7 @@ node cli.js profile save <name> -m <model.gguf> [-a "--ctx 8192 --ngl 99"]
 node cli.js profile delete <name>
 node cli.js tunnel status          # is the remote tunnel up? what's the URL?
 node cli.js tunnel stop            # tear it down (also drops the password gate)
-node cli.js livechat               # stream the running benchmark's agent/model
+node cli.js watch-run              # stream the running benchmark's agent/model
                                    # conversation (codebench record-proxy tap):
                                    # the bench plugin's command, so only where it is installed
 ```

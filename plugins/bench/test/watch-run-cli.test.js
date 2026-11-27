@@ -1,5 +1,5 @@
 'use strict';
-// `llama-cli livechat`'s printer (cli/livechat.mjs, this plugin's dash-cli command; dash-cli's own test until
+// `llama-cli watch-run`'s printer (cli/watch-run.mjs, this plugin's dash-cli command; dash-cli's own test until
 // 2026-11-26). The module gets dash-cli's chalk passed in; here a stand-in that colours nothing, as chalk at level 0.
 const { test, before } = require('node:test');
 const assert = require('node:assert/strict');
@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 // callable, and every property is itself: plain.gray('x'), plain.cyan.bold('x') -> 'x'
 const plain = new Proxy(function (...a) { return a.join(' '); }, { get: (t, k) => (k === 'prototype' ? t.prototype : plain) });
 let M, createPrinter, footer;
-before(async () => ({ M, createPrinter, footer } = await import('../cli/livechat.mjs')));
+before(async () => ({ M, createPrinter, footer } = await import('../cli/watch-run.mjs')));
 
 function run(events) {
   const s = M.fresh();
@@ -20,7 +20,7 @@ function run(events) {
 const sys = { role: 'system', content: 'You are an agent.' };
 const user = { role: 'user', content: 'Fix the bug.' };
 
-test('livechat printer: request, streamed reasoning/answer, tool call, then the tool result', () => {
+test('watch-run printer: request, streamed reasoning/answer, tool call, then the tool result', () => {
   const out = run([
     { type: 'tap', up: true, port: 18090 },
     { type: 'request', id: 1, thread: 1, prefix: 0, delta: [sys, user], n_messages: 2, tools: ['bash'], model: 'm' },
@@ -42,7 +42,7 @@ test('livechat printer: request, streamed reasoning/answer, tool call, then the 
   assert.match(out, /request #2 · 4 messages/);
 });
 
-test('livechat printer: a snapshot mid-response prints what streamed so far', () => {
+test('watch-run printer: a snapshot mid-response prints what streamed so far', () => {
   const s = M.fresh();
   M.apply(s, { type: 'request', id: 3, thread: 2, prefix: 0, delta: [sys, user], n_messages: 2, tools: ['bash'] });
   M.apply(s, { type: 'delta', id: 3, reasoning: 'hmm', content: 'Partial' });
@@ -51,7 +51,7 @@ test('livechat printer: a snapshot mid-response prints what streamed so far', ()
   assert.match(out, /hmm\nassistant> Partial answer/);
 });
 
-test('livechat footer', () => {
+test('watch-run footer', () => {
   assert.equal(footer({ finish: 'stop', usage: { prompt_tokens: 10, completion_tokens: 3 }, timings: { predicted_per_second: 41.26 }, t_start: 1, t_end: 3.5 }),
     'stop · 10 in · 3 out · tg 41.3 t/s · 2.5 s');
 });

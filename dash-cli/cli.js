@@ -213,7 +213,7 @@ profileCmd
     }
   });
 
-// Plugin commands (plugin.json `cli`): the bench plugin's `livechat` -- the running benchmark's conversation, printed as
+// Plugin commands (plugin.json `cli`): the bench plugin's `watch-run` -- the running benchmark's conversation, printed as
 // it streams -- and any other installed plugin's. Each is loaded from its plugin's folder when it runs (src/plugincli.js).
 const pluginWarnings = [];
 const PLUGIN_COMMANDS = pluginCommands({ warnings: pluginWarnings });
@@ -333,7 +333,7 @@ const COMMAND_LIST = [...KNOWN_SUBCOMMANDS].filter((n) => n !== 'help').join(', 
 
 if (sub && !sub.startsWith('-') && !KNOWN_SUBCOMMANDS.has(sub)) {
   console.error(`llama-cli: unknown command '${sub}'. Commands: ${COMMAND_LIST}.`
-    + (PLUGIN_COMMANDS.length ? '' : ' Plugins add more (e.g. the bench plugin\'s livechat); none with commands is installed here.'));
+    + (PLUGIN_COMMANDS.length ? '' : ' Plugins add more (e.g. the bench plugin\'s watch-run); none with commands is installed here.'));
   for (const w of pluginWarnings) console.error(`  ${w}`);
   process.exit(1);
 }
