@@ -82,6 +82,7 @@ function modelName(p) {
 
 /** The program a command line runs: past an interpreter (`/usr/bin/python3 tools/hipfire_shim.py ...` as /proc shows a
  *  script started through its #! line; the queue's launch_cmd names the script itself). */
+const KNOWN_ENGINES = new Set(['llama.cpp', 'Strata', 'hipfire']);
 const INTERPRETER = /(^|\/)(python3?(\.\d+)?|node|bash|sh)$/;
 const programOf = (argv) => (argv && argv.length > 1 && INTERPRETER.test(String(argv[0])) ? argv[1] : (argv || [])[0]);
 
@@ -273,8 +274,9 @@ function createTakeover(deps) {
         const ctxN = Number(lastFlag(argv, ['-c', '--ctx-size']));
         return {
             card: (rec && rec.gpu) || (runtime && runtime.gpu) || null,
-            // the engine the lanes module probed on the live server (a wrapper script's name says little), else the binary's
-            where: e.where, engine: (rec && rec.engine) || e.engine, build: e.build,
+            // what the binary is, when it is one we know (hipfire's shim answers the lanes module's probe as llama.cpp
+            // would: Kyle's screenshot 11-27 showed local-gpu's hipfire as "llama"); else what the probe found
+            where: e.where, engine: KNOWN_ENGINES.has(e.engine) ? e.engine : ((rec && rec.engine) || e.engine), build: e.build,
             model: modelName(lastFlag(argv, ['-m', '--model'])) || (r && r.model) || null,
             ctx: Number.isFinite(ctxN) && ctxN > 0 ? ctxN : null,
             kv: lastFlag(argv, ['-ctk', '--cache-type-k']) || null,

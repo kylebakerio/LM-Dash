@@ -365,3 +365,17 @@ test('takeover: a script engine as /proc shows it (python3 <script>) is the scri
     assert.strictEqual(T.engineOf(T.programOf(['/usr/bin/python3', '/c/tools/laptop-3060-llama-server.py', '-m', 'x'])).where, 'remote');
     assert.strictEqual(T.engineOf(T.programOf(['/usr/bin/python3', '/c/tools/hipfire_shim.py'])).engine, 'hipfire');
 });
+
+test('takeover: a known engine binary wins over the lanes probe (hipfire\'s shim answers the probe like llama.cpp)', () => {
+    const dir = path.join(TMP, `w${++n}`); fs.mkdirSync(dir);
+    const q = createQueue({ dbPath: path.join(dir, 'bench.sqlite'), envFiles: [] });
+    const item = q.insert({ lane: 'local-gpu', label: 'hf', runner: 'opencode', model: 'qwen', launch_cmd: '/c/tools/hipfire_shim.py -m /data/models/hipfire/qwen3.8-27b.mq4-xts -c 131072 --tag t -dev ROCm0 --bin /h/bin/hipfire', tasks: ['a'] });
+    q.open().prepare("UPDATE queue_items SET status='running', server_pid=77 WHERE id=?").run(item.id);
+    const tk = T.createTakeover({ queue: q, readQueue: () => ({ running: { 'local-gpu': { id: item.id, lane: 'local-gpu' } }, runtimes: { 'local-gpu': { server_port: 18080 } } }),
+        laneRecords: () => [{ lane: 'local-gpu', gpu: 'RX 7900 XTX #1', engine: 'llama' }], runTool: async () => ({}), tokenize: tokenizeCommand, stateFile: null,
+        procRead: () => ({ argv: ['/usr/bin/python3', '/c/tools/hipfire_shim.py', '-m', '/data/models/hipfire/qwen3.8-27b.mq4-xts', '-c', '131072', '-dev', 'ROCm0', '--port', '18080'], env: {} }), idleCheckMs: 3600000 });
+    const [r] = tk.records();
+    assert.strictEqual(r.engine, 'hipfire');
+    assert.strictEqual(r.card, 'RX 7900 XTX #1');
+    tk.stop();
+});
