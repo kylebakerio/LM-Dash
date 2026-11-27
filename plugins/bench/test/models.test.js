@@ -1136,13 +1136,14 @@ test('every Models-tab browser module evaluates without throwing', async (t) => 
     assert.ok(listeners.includes('suite:finished'), 'ui/leaderboards listens for finished suite runs');
 });
 
-test('every arbitrary-value Tailwind class the UI uses actually exists in the CSS', () => {
+test('every arbitrary-value Tailwind class this plugin\'s page modules use exists in the core\'s CSS', () => {
     // vendor/tailwind.css is a STATIC build. Arbitrary-value utilities (max-w-[860px],
     // aspect-square, max-h-[380px]) are JIT-only, so they are simply absent and the class
     // silently does nothing -- the markup looks correct and the page ignores it. Three separate
     // attempts to stop the Models cards spanning an ultrawide failed that way before anyone
     // thought to check the stylesheet. index.html carries a hand-written block for these; this
-    // test is what keeps it in sync with the markup.
+    // test is what keeps it in sync with the markup. This plugin's page modules use the core's build (test/tailwind.test.js
+    // checks the core's own modules).
     const root = dash();   // the core's vendor CSS build and index.html
     const css = fs.readFileSync(path.join(root, 'vendor', 'tailwind.css'), 'utf-8')
         + fs.readFileSync(path.join(root, 'index.html'), 'utf-8');
@@ -1161,8 +1162,7 @@ test('every arbitrary-value Tailwind class the UI uses actually exists in the CS
             }
         }
     };
-    walk(path.join(root, 'ui'));
-    walk(path.join(__dirname, '..', 'ui'));   // this plugin's page modules use the same vendor CSS build (2026-11-26)
+    walk(path.join(__dirname, '..', 'ui'));
     const missing = [...used].filter((t) => !css.includes(t) && !css.includes(t.replace(/([[\]/.])/g, '\\$1')));
     assert.deepEqual(missing, [], `arbitrary-value classes with no CSS rule (add them to index.html): ${missing.join(', ')}`);
 });

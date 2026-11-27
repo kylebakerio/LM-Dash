@@ -3,7 +3,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const tps = require('../lib/tps');
-const { createRelay } = require('../plugins/bench/lib/livechat') /* TRANSITIONAL-BENCH */;
 
 test('token-weighted, not a mean of per-request rates', () => {
     const acc = tps.fresh();
@@ -86,18 +85,6 @@ test('book: per-(battery, task) keys, mixed sources, bounded', () => {
     assert.equal(b.size(), 2);
     assert.equal(b.get(k1), null);   // oldest evicted
     assert.equal(b.get(k3).gen, 5);
-});
-
-test('relay: every `end` reaches onEnd with its timings (main and side responses)', () => {
-    const got = [];
-    const relay = createRelay({ onEnd: (ev) => got.push(ev), httpGet: () => { throw new Error('no dial in this test'); } });
-    relay._onEvent({ type: 'request', id: 1, thread: 't', prefix: 0, delta: [{ role: 'user', content: 'hi' }], n_messages: 1, tools: [{}] });
-    relay._onEvent({ type: 'delta', id: 1, content: 'x' });
-    relay._onEvent({ type: 'end', id: 1, finish: 'stop', timings: { prompt_n: 10, prompt_ms: 100, predicted_n: 1, predicted_ms: 50 } });
-    relay._onEvent({ type: 'end', id: 99, timings: null });
-    assert.equal(got.length, 2);
-    assert.equal(got[0].timings.prompt_n, 10);
-    assert.equal(relay.connected(), false);
 });
 
 // ---- per-run rates over the request log (the Models compare page's tg / pp, 2026-10-18) ----

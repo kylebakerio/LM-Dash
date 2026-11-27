@@ -245,10 +245,9 @@ test('browser: the dashboard-launched model AND a queue lane -- both cards, the 
     assert.ok(Math.abs(a.genSeconds - 1) < 0.2, `one second counted once, got ${a.genSeconds}`);
 });
 
-test('source: the managed COMPLETION does not add to the averages the lanes answer already drives; the public file leaves the own record out', () => {
+test('source: the managed COMPLETION does not add to the averages the lanes answer already drives', () => {
     assert.match(script, /if \(!lanesDriveAverages\) saveMetricsToAverages\(payload\.promptTps, payload\.genTps, payload\.promptTokens, payload\.genTokens\);/);
-    // the public file is written from the bench plugin's own lane records, which never hold the dashboard's server
-    assert.match(read('plugins/bench/lib/lanes.js') /* TRANSITIONAL-BENCH */, /const recs = lanes\(\);[^\n]*\n\s*const pub = recs\.map\(/);
+    // (the public file is written from the bench plugin's own lane records: plugins/bench/test/ownserver.test.js)
     assert.match(server, /prefillTps: ownListed \? null : \(liveProgress\.prefillTps \?\? null\), lanes \}/);
     assert.match(sliceFn(server, 'lanesForMonitor'), /\.\.\.\(l\.own \? \{ own: true \} : \{\}\)/);
     // a queue lane whose engine IS the dashboard's server is shown once, as the lane

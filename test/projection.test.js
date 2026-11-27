@@ -7,9 +7,8 @@
 //     --control-vector-mode only; anything else is refused with the reason, and off adds nothing;
 //   - refusals: an engine without --cvec-mode, a stock build, a model the vector was not made for (another architecture,
 //     another width, Swift), a vector that is not here, a control vector already in Extra arguments;
-//   - row identity: a run with it is its own row (`esp`, "projection on") on both engines, the row the Strata -esp configs
-//     have; a stock run keeps its row; 0.2.16's copies are tagged with the install's version, not "terminal";
-//   - the queue: a bench profile with it on queues the -esp copy / its own saved command, never a stock recipe;
+//   - 0.2.16's copies are tagged with the install's version, not "terminal";
+//   - row identity and the queue are the bench plugin's (plugins/bench/test/projection.test.js);
 //   - the row the page shows (ui/shared/launchprojection.js) and the page wiring.
 // Every file is a temp fixture (GGUF headers written here). Nothing starts.
 'use strict';
@@ -22,8 +21,6 @@ const gguf = require('../lib/gguf');
 const projection = require('../lib/projection');
 const strata = require('../lib/strata');
 const recipes = require('../lib/recipes');
-const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
-const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
 const LP = require('../ui/shared/launchprojection');
 
 const server = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
@@ -123,8 +120,6 @@ test('Strata projection on: a <base>-esp copy with the four options once, the ba
     assert.equal(both.config.args[both.config.args.indexOf('--max-context') + 1], '131072');
     assert.equal(both.config.sampling.temperature, 0.6);
     assert.equal(count(both.config.args, '--cvec-mode'), 1);
-    assert.equal(M.strataLaunchName(both.command), 'strata-iq3_xxs-262k-int8-2xtx-pw2-kcopy-rb16-esp');
-    assert.equal(M.strataLaunchName(on.command), M.strataLaunchName(both.command), 'the content number is dropped with the version: one row');
     assert.equal(on.projection.available, true);
 });
 
@@ -200,9 +195,6 @@ test('Strata 0.2.16 layout (cwd <install>/terminal): copies carry the install\'s
     assert.equal(path.basename(tweak.path), 'strata-iq3_xxs-262k-int8-2xtx-pw2-kcopy-rb16.9.9.9.dash.json');
     const on = strata.resolveLaunch(f.basePath, { projection: true }, { outDir: f.out });
     assert.match(path.basename(on.path), ESP_COPY);
-    // the row reader keeps the name and drops only the version (and the content number)
-    assert.equal(M.strataLaunchName(tweak.command), 'strata-iq3_xxs-262k-int8-2xtx-pw2-kcopy-rb16');
-    assert.equal(M.strataLaunchName(on.command), 'strata-iq3_xxs-262k-int8-2xtx-pw2-kcopy-rb16-esp');
 });
 
 test('Strata projection + images: one copy with both, under the -esp name', (t) => {
@@ -314,90 +306,6 @@ test('rawLaunchProblem: a control vector where it does nothing is refused; elsew
     assert.equal(P(s.stock, args(s.fn, [])), '', 'no control vector');
     // /api/start asks it for every non-Strata launch
     assert.match(server, /const cvecProblem = projectionModel\.rawLaunchProblem\(command, args\);/);
-});
-
-// ---------------------------------------------------------------- row identity
-test('row identity, llama-server: projection on is its own row (esp, "projection on"); any other control vector too; stock keeps its row', () => {
-    const base = { key: 'local:qwen3.8-flash-next-avalon:iq3ks', display: 'Qwen3.8-Flash-Next-Avalon IQ3KS', provider: 'local' };
-    const run = (cmd) => ({ config: { runner: 'opencode' }, server: { launch_command: cmd } });
-    const lc = '/b/llama-server -m /m/Qwen3.8-Flash-Next-Avalon-IQ3KS-00001-of-00033.gguf -c 262144';
-    assert.equal(M.withLocalVariant(base, run(lc)).key, base.key);
-    const on = M.withLocalVariant(base, run(`${lc} ${LLAMA_FLAGS('/v/x.gguf').join(' ')}`));
-    assert.deepEqual([on.key, on.display], [`${base.key}~esp`, 'Qwen3.8-Flash-Next-Avalon IQ3KS (projection on)']);
-    assert.equal(M.withLocalVariant(base, run(`${lc} --control-vector-mode=project --control-vector /v/x.gguf`)).key, `${base.key}~esp`);
-    assert.equal(M.withLocalVariant(base, run(`${lc} --control-vector-scaled /v/x.gguf:0.8`)).key, `${base.key}~cvec`, 'an add-mode vector is not stock either');
-    assert.equal(M.withLocalVariant(base, run(`${lc} --reasoning off ${LLAMA_FLAGS('/v/x.gguf').join(' ')}`)).key, `${base.key}~nothink~esp`);
-    assert.equal(M.controlVectorVariant(`${lc} --control-vector-mode project`), null, 'a mode without a vector loads nothing');
-});
-
-test('row identity, llama-server: the queue\'s schedule key and row split (lib/configid.js)', () => {
-    M.configure({ queueLaunch: new Map(), weightsRegistry: { paths: {} } });
-    try {
-        const launch = '/b/llama-server -m /m/Qwen3.8-27B-UD-Q4_K_XL.gguf -c 131072 -ngl 999 -fa on --jinja -dev ROCm0';
-        const spec = (l) => ({ dir: 'b', config: { runner: 'opencode', model: 'llama-local/x', prompt_level: 'L2', harness_mode: 'agentic', timeout_s: 7200 }, launch: l, env: {} });
-        const stock = ID.identityOfSpec(spec(launch));
-        const on = ID.identityOfSpec(spec(`${launch} ${LLAMA_FLAGS('/v/x.gguf').join(' ')}`));
-        assert.equal(on.rowKey, `${stock.rowKey}~esp`);
-        assert.notEqual(on.key, stock.key, 'a stock run of a task does not count as the projection config\'s run, nor the other way');
-    } finally { M.configure({}); }
-});
-
-test('row identity, Strata: the -esp copy is the -esp row (the one the queue\'s -esp configs have); a plain copy is stock', (t) => {
-    const root = tmpRoot(t, 'strata-id');
-    withVector(t, root);
-    const f = strataFixture(t, root);
-    const on = strata.resolveLaunch(f.basePath, { projection: true }, { outDir: f.out });
-    const tweak = strata.resolveLaunch(f.basePath, { maxContext: 131072 }, { outDir: f.out });
-    const run = { config: { runner: 'opencode' }, server: { model_path: f.native, build_info: 'Strata 0.1.62' } };
-    assert.deepEqual(M.strataVariant(run, on.command), { keys: ['esp'], bits: ['projection on'] });
-    assert.equal(M.strataVariant(run, tweak.command), null, 'speed-only name parts and the version: the stock row');
-    // the same tokens as the queue's own -esp config of that name
-    const espCfg = `${path.join(f.dir, 'queue-serve.sh')} ${path.join(f.dir, 'strata-iq3_xxs-262k-int8-2xtx-pw2-kcopy-rb16-esp.json')}`;
-    assert.deepEqual(M.strataVariant(run, espCfg), M.strataVariant(run, on.command));
-    M.configure({ queueLaunch: new Map(), weightsRegistry: { paths: {} } });
-    try {
-        const spec = (l) => ({ dir: 'b', config: { runner: 'opencode', model: 'llama-local/local-258k', prompt_level: 'L2', harness_mode: 'agentic', timeout_s: 7200 }, launch: l, env: {} });
-        const a = ID.identityOfSpec(spec(on.command)), b = ID.identityOfSpec(spec(tweak.command)), c = ID.identityOfSpec(spec(`${path.join(f.dir, 'queue-serve.sh')} ${f.basePath}`));
-        assert.equal(a.rowKey, `${c.rowKey}~esp`);
-        assert.equal(b.rowKey, c.rowKey);
-        assert.notEqual(a.key, c.key);
-    } finally { M.configure({}); }
-});
-
-// ---------------------------------------------------------------- the queue
-test('queue presets: a bench profile with projection queues the -esp copy / its own saved command; off is unchanged', (t) => {
-    const { createQueue } = require('../plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */;
-    const root = tmpRoot(t, 'queue');
-    const vector = withVector(t, root);
-    const f = strataFixture(t, root);
-    // lib/queue.js resolves without an outDir: the copy lands in the dashboard's own derived folder -- removed after. Its
-    // name comes from its settings, the same wherever it is written.
-    const profileCfg = { engine: 'strata', strataBase: f.basePath, temp: 1, topK: 20, topP: 0.95, projection: true };
-    const derived = path.join(strata.DERIVED_DIR, path.basename(strata.resolveLaunch(f.basePath, profileCfg, { outDir: path.join(root, 'probe') }).path));
-    assert.match(path.basename(derived), ESP_COPY);
-    t.after(() => { for (const p of [derived]) fs.rmSync(p, { force: true }); });
-    const flags = LLAMA_FLAGS(vector).join(' ');
-    const raw = `/b/llama-server -m /m/Qwen3.8-27B-UD-Q4_K_XL.gguf -c 131072 -ngl 999 --host 127.0.0.1 --port 8080 -fa on --jinja -dev ROCm0`;
-    const llama = { modelPath: '/m/Qwen3.8-27B-UD-Q4_K_XL.gguf', build: 'b', ctx: 131072, ngl: 999, fa: true, jinja: true, devices: [{ id: 'ROCm0', share: 100 }], rawCommand: raw };
-    const presetsWith = (strataExtra, llamaExtra) => {
-        const p = path.join(root, `profiles-${Math.random().toString(36).slice(2)}.json`);
-        fs.writeFileSync(p, JSON.stringify({ version: 1, profiles: {
-            'bench · Strata Flash-Next IQ3_XXS': { config: { engine: 'strata', strataBase: f.basePath, temp: 1, topK: 20, topP: 0.95, ...strataExtra } },
-            'bench · raw': { config: { ...llama, ...llamaExtra } },
-        } }));
-        const q = createQueue({ dbPath: path.join(root, 'q.sqlite'), envFiles: [], profilesPath: p, configFile: path.join(root, 'none.json') });
-        return Object.fromEntries(q.presets({ models: [] }).presets.filter((x) => x.source === 'profiles.json').map((x) => [x.id, x]));
-    };
-    const plain = presetsWith({}, {});
-    assert.equal(plain['profile:bench · Strata Flash-Next IQ3_XXS'].launch_cmd, `${path.join(f.dir, 'queue-serve.sh')} ${f.basePath} --port 8080`);
-    const off = presetsWith({ projection: false }, { projection: false });
-    assert.deepEqual(Object.values(off).map((x) => x.launch_cmd), Object.values(plain).map((x) => x.launch_cmd));
-    const on = presetsWith({ projection: true }, { projection: true, rawCommand: `${raw} ${flags}` });
-    assert.equal(on['profile:bench · Strata Flash-Next IQ3_XXS'].launch_cmd, `${path.join(f.dir, 'queue-serve.sh')} ${derived} --port 8080`);
-    assert.match(on['profile:bench · raw'].launch_cmd, /--control-vector-mode project/);
-    const stale = presetsWith({}, { projection: true });
-    assert.equal(stale['profile:bench · raw'].launch_cmd, '', 'a saved command without the flags is not queued as a stock run');
-    assert.match(stale['profile:bench · raw'].note, /projection is on but the saved launch command has no/);
 });
 
 test('recipes.launchFor: a projection profile is never one of the scored stock recipes', () => {

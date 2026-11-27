@@ -7,7 +7,8 @@ const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { createLlamaBench } = require('../lib/llamabench');
-const { tokenizeCommand } = require('../../../lib/cmdline');
+const { need } = require('./dash');   // the LL-Dash checkout under test
+const { tokenizeCommand } = need('lib/cmdline');
 
 function fakeChild() {
     const c = new EventEmitter();

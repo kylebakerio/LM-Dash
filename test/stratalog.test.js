@@ -1,12 +1,11 @@
 // Request timings from a Strata engine's own log (lib/stratalog.js, 2026-10-22): the source of a Strata run's prefill /
 // generation sums when the record proxy did not record (none of Flash-Next UD-Q4_K_XL's batteries did), and the depth
-// bands every run's sums now carry (lib/tps.js runRates, lib/models.js sumRunSpeed).
+// bands every run's sums now carry (lib/tps.js runRates; the bench plugin's sumRunSpeed: plugins/bench/test/stratalog.test.js).
 
 const test = require('node:test');
 const assert = require('node:assert');
 const SL = require('../lib/stratalog');
 const tps = require('../lib/tps');
-const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
 
 // the engine's lines as v0.2.2 and 0.1.44.1 both write them (times are the engine's LOCAL clock)
 const start = (when) => `[strata] ${when} engine started: /home/kyle/AI/Strata-0.2.2/engine/strata --serve --pack /p --resident-budget-gib 42`;
@@ -74,16 +73,4 @@ test('lib/tps.js runRates: the depth bands at SPEED_BAND_SPLIT; a request with n
     assert.deepStrictEqual([tps.bandOf(29999), tps.bandOf(30000), tps.bandOf(null)], [0, 1, null]);
     const none = tps.runRates(tps.requestTimeline([rq(1000, null)]), { from: T0, to: T0 + 10000, modelPath: '/m/x.gguf', launchCommand: cmd });
     assert.equal('lo' in none || 'hi' in none, false, 'no depth recorded: no band, the old shape');
-});
-
-test('lib/models.js sumRunSpeed: band sums and the engine-log counts, only when present', () => {
-    const band = (pn, pms, gn, gms, n) => ({ prompt_n: pn, prompt_ms: pms, predicted_n: gn, predicted_ms: gms, n });
-    const s = M.sumRunSpeed([
-        { ...band(3000, 4000, 300, 6000, 3), lo: band(1000, 1000, 100, 2000, 1), hi: band(2000, 3000, 200, 4000, 2) },
-        { ...band(900, 1000, 60, 1000, 0.75), lo: band(900, 1000, 60, 1000, 0.75), src: 'strata-log', shared: true },
-        { none: true },
-    ]);
-    assert.deepStrictEqual(s, { pn: 3900, pms: 5000, gn: 360, gms: 7000, req: 3.75, runs: 2, of: 3,
-        pn0: 1900, pms0: 2000, gn0: 160, gms0: 3000, rq0: 1.75, pn1: 2000, pms1: 3000, gn1: 200, gms1: 4000, rq1: 2, sl: 1, sh: 1 });
-    assert.deepStrictEqual(M.sumRunSpeed([band(1, 1, 1, 1, 1)]), { pn: 1, pms: 1, gn: 1, gms: 1, req: 1, runs: 1, of: 1 }, 'the old shape without them');
 });

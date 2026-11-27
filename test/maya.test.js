@@ -8,8 +8,7 @@
 //     unchanged; offered only with a direction file that is here, loaded and made for this model; "on in the base" when
 //     the config has it on already;
 //   - the gate: a Maya launch's free-memory need (tier + headroom + margin) refuses below it; both cards' queue items;
-//   - row identity: a Maya queue launch is GLM-5.3-Flash Maya-M on the Maya engine (never "pack/full"); the -ablate copy
-//     is its own row; pre-launch, running and stored identities agree; Strata rows unchanged;
+//   - row identity and the queue are the bench plugin's (plugins/bench/test/maya.test.js);
 //   - two Strata bugs the projection stage found: two installs of one version shared their copies' names (a), and the
 //     version reader took a fork's ROCm "10.1" as its version (b);
 //   - the page: the Strata-only fields hidden for Maya, the Maya line, the projection row's wording.
@@ -25,8 +24,6 @@ const maya = require('../lib/maya');
 const strata = require('../lib/strata');
 const topology = require('../lib/topology');
 const launchGuard = require('../lib/launchguard');
-const M = require('../plugins/bench/lib/models') /* TRANSITIONAL-BENCH */;
-const ID = require('../plugins/bench/lib/configid') /* TRANSITIONAL-BENCH */;
 const LP = require('../ui/shared/launchprojection');
 
 const server = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
@@ -266,82 +263,6 @@ test('card gate (guard): a Maya launch needs both cards its config names -- a qu
     assert.match(launchGuard.describe(hit), /RX 7900 XTX #2 is running queue item 2133 \(hipfire-round2-pair\)/);
 });
 
-// ---------------------------------------------------------------- row identity
-test('row identity: a Maya queue launch is GLM-5.3-Flash Maya-M on the Maya engine, never "pack/full"; -ablate is its own row', (t) => {
-    const root = tmpRoot(t, 'rows');
-    const f = mayaFixture(t, root);
-    const q = (p) => `${f.qs} ${p} --port 18080`;
-    const on = strata.resolveLaunch(f.basePath, { projection: true }, { outDir: f.out });
-    const tweak = strata.resolveLaunch(f.basePath, { maxContext: 131072 }, { outDir: f.out });
-    // what a stored result carries: Maya's /props (model_path "pack/full", build_info "Strata <engine>")
-    const run = (dir) => ({ dir, config: { runner: 'opencode', model: 'llama-local/local-262k', timeout_s: 7200, harness_mode: 'agentic', prompt_level: 'L3' },
-        server: { model_path: 'pack/full', build_info: 'Strata 1.1.70', n_ctx: 262144 } });
-    M.configure({ queueLaunch: new Map(), weightsRegistry: { paths: {} } });
-    try {
-        const plain = M.batteryIdentity(run('b1'), [], q(f.basePath));
-        assert.deepEqual([plain.key, plain.display, plain.provider, plain.unresolved], ['local:glm-5.3-flash:maya-m~maya', 'GLM-5.3-Flash Maya-M (Maya engine)', 'local', false]);
-        assert.equal(M.batteryIdentity(run('b2'), [], q(tweak.path)).key, plain.key, 'a context copy: the same row (its numbers are dropped)');
-        const abl = M.batteryIdentity(run('b3'), [], q(on.path));
-        assert.deepEqual([abl.key, abl.display], ['local:glm-5.3-flash:maya-m~maya~ablate', 'GLM-5.3-Flash Maya-M (Maya engine, refusal ablation on)']);
-        // a copy that is gone is read through its base config
-        fs.rmSync(on.path);
-        assert.equal(M.batteryIdentity(run('b4'), [], q(on.path)).key, abl.key);
-        // the NAME moves nothing (2026-11-22, Kyle: "The config name should only include quality elements"; lib/models.js
-        // mayaClassify reads the content): a file named -nothink-yarn2 with the base's content is the base's row ...
-        const odd = path.join(f.dir, 'maya-maya-m-hip-nothink-yarn2.json');
-        fs.writeFileSync(odd, JSON.stringify(f.cfg));
-        assert.equal(M.batteryIdentity(run('b5'), [], q(odd)).key, 'local:glm-5.3-flash:maya-m~maya');
-        // ... and a config whose CONTENT turns thinking off is the nothink row, whatever it is called
-        const off = path.join(f.dir, 'maya-maya-m-hip-plain.json');
-        fs.writeFileSync(off, JSON.stringify({ ...f.cfg, reasoning_effort: 'none' }));
-        assert.equal(M.batteryIdentity(run('b5'), [], q(off)).key, 'local:glm-5.3-flash:maya-m~maya~nothink');
-        // never a Strata variant (its server calls itself Strata), and no file split on "pack/full"
-        assert.equal(M.strataVariant(run('b6'), q(f.basePath)), null);
-        assert.equal(plain.weightsId, undefined);
-        // the queue's pre-launch identity, a result's and a running item's are the same row
-        const spec = (l, server) => ({ dir: 'b7', config: run('b7').config, launch: l, env: {}, ...(server ? { server, queueCmd: l } : {}) });
-        const pre = ID.identityOfSpec(spec(q(f.basePath)));
-        const post = ID.identityOfSpec(spec(q(f.basePath), run('b7').server));
-        assert.equal(pre.rowKey, 'local:glm-5.3-flash:maya-m~maya');
-        assert.equal(pre.key, post.key);
-        assert.match(pre.key, /"n_ctx",262144/);
-        const live = M.describeRunning({ dir: 'b8', battery: { runner: 'opencode', model: 'llama-local/local-262k', config: { prompt_level: 'L3', harness_mode: 'agentic', timeout_s: 7200 } } },
-            { model_path: null, n_ctx: 262144, launch_command: q(f.basePath), launch_command_source: 'queue-item', engine: 'strata' });
-        assert.deepEqual([live.modelKey, live.display], [plain.key, plain.display]);
-        // its proxy-recorded requests (model_path "pack/full" + the queue's command): the model's own key, as a Strata run's
-        // requests sit at its file's key; another engine's request is filed as before
-        const req = M.requestModel({ modelPath: 'pack/full', launchCommand: q(f.basePath) });
-        assert.deepEqual([req.key, req.display], ['local:glm-5.3-flash:maya-m', 'GLM-5.3-Flash Maya-M']);
-        assert.equal(M.requestModel({ modelPath: '/m/Qwen3.8-27B-UD-Q4_K_XL.gguf', launchCommand: '/b/llama-server -m /m/Qwen3.8-27B-UD-Q4_K_XL.gguf' }).key, 'local:qwen3.8-27b:q4-k-xl');
-        // how it ran, for display: its config, its engine named as Maya's
-        const how = M.strataLaunchInfo(q(f.basePath), run('b9').server, 0);
-        assert.deepEqual([how.engine, how.config, how.file, how.facts.ctx], ['Maya engine 1.1.70', 'maya-maya-m-hip.json', 'read', 262144]);
-    } finally { M.configure({}); }
-});
-
-test('row identity: Strata launches keep their rows (stock, -esp, a copy) beside a Maya launch', (t) => {
-    const strataCmd = '/opt/Strata-0.2.16-rocm10.1/queue-serve.sh /opt/Strata-0.2.16-rocm10.1/strata-iq3_xxs-262k-int8-2xtx-pw2-kcopy-rb16-esp.json --port 18080';
-    const run = { config: { runner: 'opencode' }, server: { model_path: '/m/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf', build_info: 'Strata 0.1.62' } };
-    assert.deepEqual(M.strataVariant(run, strataCmd), { keys: ['esp'], bits: ['projection on'] });
-    assert.equal(M.mayaVariant(strataCmd), null);
-    assert.equal(M.mayaLaunch(strataCmd), null);
-    assert.equal(M.mayaLaunch('/b/llama-server -m /m/x.gguf -c 4096'), null);
-});
-
-// ---------------------------------------------------------------- the queue
-test('queue presets: a bench profile on a Maya config queues its own launch, with no file-name predicate', (t) => {
-    const { createQueue } = require('../plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */;
-    const root = tmpRoot(t, 'queue');
-    const f = mayaFixture(t, root);
-    const p = path.join(root, 'profiles.json');
-    fs.writeFileSync(p, JSON.stringify({ version: 1, profiles: { 'bench · GLM-5.3-Flash Maya-M': { config: { engine: 'strata', strataBase: f.basePath, temp: 1, topP: 0.95 } } } }));
-    const q = createQueue({ dbPath: path.join(root, 'q.sqlite'), envFiles: [], profilesPath: p, configFile: path.join(root, 'none.json') });
-    const pr = q.presets({ models: [] }).presets.find((x) => x.source === 'profiles.json');
-    assert.equal(pr.launch_cmd, `${f.qs} ${f.basePath} --port 8099`);
-    assert.equal(pr.dbLike, null, 'not its refusal-direction .gguf (the first .gguf in the file), not "pack/full"');
-    assert.equal(pr.weightsOk, true);
-});
-
 // ---------------------------------------------------------------- bug fixes (Strata)
 test('bug (a): two installs of one version (Strata-0.2.13.1, Strata-0.2.13.1-rocm10.1) no longer share their copies\' names', (t) => {
     const root = tmpRoot(t, 'tags');
@@ -361,15 +282,9 @@ test('bug (a): two installs of one version (Strata-0.2.13.1, Strata-0.2.13.1-roc
     assert.match(path.basename(b.path), /^strata-iq3_xxs\.0\.2\.13\.1\.\d+\.dash\.json$/);
     assert.equal(JSON.parse(fs.readFileSync(a.path, 'utf8')).cwd, path.join(root, 'Strata-0.2.13.1'), 'each copy keeps its own engine');
     assert.equal(JSON.parse(fs.readFileSync(b.path, 'utf8')).cwd, path.join(root, 'Strata-0.2.13.1-rocm10.1'));
-    // every tag stays digits: both copies read as the base config's own row
-    for (const r of [a, b]) assert.equal(M.strataLaunchName(r.command), 'strata-iq3_xxs');
     // forks: a number of their own, never letters (a letter would be a row part)
     const c = strata.resolveLaunch(mk('Strata-rdna3-fa5c621d7a-rocm10.1'), { maxContext: 65536 }, { outDir: out });
     assert.match(path.basename(c.path), /^strata-iq3_xxs\.\d+\.dash\.json$/);
-    assert.equal(M.strataLaunchName(c.command), 'strata-iq3_xxs');
-    // the copies already on disk read as they did
-    for (const n of ['strata-exl3-4.05bpw-262k-int8-2xtx-esp.10.1.2805796520.dash.json', 'strata-iq3_xxs.0.2.13.1.dash.json', 'strata-iq3_xxs-esp.0.2.16.440592000.dash.json'])
-        assert.equal(M.strataLaunchName(`/x/Strata-y/queue-serve.sh /l/${n}`), n.split('.dash.json')[0].replace(/(?:\.\d+)+$/, ''));
 });
 
 test('bug (b): the version reader takes no ROCm runtime as a version (rdna3 / EXL3 forks -> none; rebuilt installs -> theirs)', () => {

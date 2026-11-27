@@ -1,7 +1,7 @@
 'use strict';
 // The sidebar's 1 Hz numbers on the status stream (2026-10-22): server4.js pushes `telemetry` and `lanes` as NAMED
 // events, only to a stream opened with ?ticks=1; script.js opens it so and polls only while no tick arrives; the
-// clients that read every data: line as a state envelope (dash-cli, lib/sweep.js) never ask for ticks.
+// clients that read every data: line as a state envelope (dash-cli; the bench plugin's lib/sweep.js) never ask for ticks.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -36,10 +36,9 @@ test('browser: opens the stream with ticks, listens for every kind it applies, p
     assert.ok(!/setTimeout\(pollLanesLive/.test(script));
 });
 
-test('dash-cli and the sweep runner never ask for ticks (they read every data: line as state)', () => {
-    const cli = read('dash-cli/src/client.js'), sweep = read('plugins/bench/lib/sweep.js') /* TRANSITIONAL-BENCH */;
+test('dash-cli never asks for ticks (it reads every data: line as state)', () => {
+    const cli = read('dash-cli/src/client.js');
     assert.ok(cli.includes("'/api/status'") && !/ticks=1/.test(cli));
-    assert.ok(sweep.includes("path: '/api/status'") && !/ticks=1/.test(sweep));
 });
 
 test('index.html loads ui/shared/poll.js before script.js; the public site serves it (util.js imports it)', () => {

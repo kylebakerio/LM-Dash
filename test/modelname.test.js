@@ -61,11 +61,8 @@ test('modelFileKind: every .gguf on the rig classified', () => {
     assert.equal(MN.modelFileKind('/m/qwen2.5-coder-7b-instruct-q4_k_m.gguf', 4683073536), 'model');
 });
 
-test('one helper everywhere: the global, util.js re-exports and dash-cli are the same functions', async () => {
+test('one helper everywhere: the global and dash-cli are the same functions', async () => {
     assert.equal(globalThis.ModelName, MN, 'the classic script sets globalThis.ModelName under Node too');
-    const U = await import('../plugins/bench/ui/benchmarks/util.js');
-    assert.equal(U.modelName, MN.modelName);
-    assert.equal(U.stripSplitIn, MN.stripSplitIn);
     const F = await import('../dash-cli/src/format.js');
     assert.equal(F.modelName(SPLIT), 'Qwen3.8-Flash-Next-UD-Q2_K_XL.gguf');
     assert.equal(F.isLaunchableModel({ path: '/m/mtp-x-Q8_0.gguf' }), false);
@@ -76,13 +73,6 @@ test('one helper everywhere: the global, util.js re-exports and dash-cli are the
     assert.equal(S.displayName(path.basename(SPLIT)), 'Qwen3.8-Flash-Next-UD-Q2_K_XL.gguf');
 });
 
-test('Bench config line shows a split model without its suffix (the Live view uses it too)', async () => {
-    const U = await import('../plugins/bench/ui/benchmarks/util.js');
-    const html = U.configLine({}, { model_path: SPLIT });
-    assert.ok(html.includes('>Qwen3.8-Flash-Next-UD-Q2_K_XL.gguf<'), html);
-    assert.ok(html.includes(`title="${SPLIT}"`), 'the full path stays in the tooltip');
-});
-
 test('the page loads the helper before script.js, and script.js routes its model names through it', () => {
     const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf-8');
     const at = (s) => html.indexOf(s);
@@ -90,9 +80,7 @@ test('the page loads the helper before script.js, and script.js routes its model
     const js = fs.readFileSync(path.join(__dirname, '..', 'script.js'), 'utf-8');
     // the display sites that drew a name from a file name themselves
     assert.ok(!/modelPath \|\| ''\)\.split\('\/'\)\.pop\(\)/.test(js), 'no model name taken straight from a path basename');
-    // the Bench tab's code left script.js for the bench plugin (2026-11-26): the same rule there
-    const bench = fs.readFileSync(path.join(__dirname, '..', 'plugins', 'bench', 'ui', 'bench', 'bench.js'), 'utf-8');
-    assert.ok(!/modelPath \|\| ''\)\.split\('\/'\)\.pop\(\)/.test(bench), 'no model name taken straight from a path basename (Bench tab)');
+    // the Bench tab's code (the bench plugin's since 2026-11-26): plugins/bench/test/modelname.test.js
     assert.ok(js.includes('MN.modelName(r.model)'), 'Monitor / History request rows');
     assert.ok(js.includes('MN.modelName(s.model)'), 'History session headers');
     assert.ok(js.includes('filter(isLaunchableModel)'), 'the model lists offer models only');

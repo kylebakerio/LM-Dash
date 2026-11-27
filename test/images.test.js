@@ -3,7 +3,7 @@
 //   - llama-server: buildLlamaArgs (cut out of server4.js) with mmprojEnabled on / off;
 //   - Strata: lib/strata.js resolveLaunch with the `images` option on / off. On: a copy with --vision and the CPU
 //     picture reader. Off: the same launch as before, byte for byte.
-// Also: whether a launch can read pictures here (lib/images.js); the queue's presets never get it (lib/queue.js); what
+// Also: whether a launch can read pictures here (lib/images.js); the bench plugin's queue presets never get it (its own test); what
 // the row shows and what a profile is saved with (ui/shared/launchimages.js); and the server wiring
 // (resolveLaunchCommand, launchImages). Every file is a temp fixture. Nothing starts.
 'use strict';
@@ -257,31 +257,6 @@ test('server4.js resolveLaunchCommand: a Strata config\'s `images` reaches resol
     // the two preview endpoints answer with it
     assert.match(server, /signature: topology\.signature, images(?:, projection)? \}/);   // + projection (2026-11-21)
     assert.match(server, /resolveLaunch\(body && body\.base, \(body && body\.overrides\) \|\| \{\}, \{ images: !!body && body\.images === true \}\)/);
-});
-
-// ---------------------------------------------------------------- the queue never gets pictures
-test('queue presets: a bench profile carrying images / mmprojEnabled gives the same launch as without (lib/queue.js)', (t) => {
-    const { createQueue } = require('../plugins/bench/lib/queue') /* TRANSITIONAL-BENCH */;
-    const f = strataFixture(t, { reader: true, projector: true });
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'images-queue-'));
-    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-    const raw = '/b/llama-server -m /m/Qwen3.8-27B-UD-Q4_K_XL.gguf -c 131072 -ngl 999 -fa on --jinja -dev ROCm0';
-    const write = (extra) => {
-        const p = path.join(tmp, `profiles-${Object.keys(extra).length}.json`);
-        fs.writeFileSync(p, JSON.stringify({ version: 1, profiles: {
-            'bench · Strata Flash-Next IQ3_XXS': { config: { engine: 'strata', strataBase: f.basePath, ...extra } },
-            'bench · Qwen3.8-27B raw': { config: { ...LLAMA, devices: [{ id: 'ROCm0', share: 100 }], rawCommand: raw, ...extra } },
-        } }));
-        return p;
-    };
-    const presetsWith = (extra) => {
-        const q = createQueue({ dbPath: path.join(tmp, 'q.sqlite'), envFiles: [], profilesPath: write(extra), configFile: path.join(tmp, 'none.json') });
-        return q.presets({ models: [] }).presets.filter((p) => p.source === 'profiles.json').map((p) => [p.id, p.launch_cmd]);
-    };
-    const plain = presetsWith({});
-    assert.equal(plain.length, 2);
-    assert.deepEqual(presetsWith({ images: true, mmprojEnabled: true, mmprojPath: f.mm, mmprojOffload: false }), plain);
-    assert.ok(plain.every(([, cmd]) => !/vision|mmproj/.test(cmd)));
 });
 
 // ---------------------------------------------------------------- ui/shared/launchimages.js

@@ -136,3 +136,18 @@ model's display name, a context size in words), and the vendored `Chart` (Chart.
 before any plugin script. A plugin's ES module that reads them where they may not be loaded (the module imported
 under Node by a test or by the plugin's server code) loads them itself: the bench plugin's
 `ui/benchmarks/coreglobals.js` shows how.
+
+## Testing one
+
+A plugin's tests live in its own `test/` folder as `*.test.js` (`node --test`), and the dashboard's `npm test` runs them
+with its own (`plugins/*/test/*.test.js`). They reach the core through one helper, never by `../../..`: the bench
+plugin's `test/dash.js` finds the LL-Dash checkout as its `lib/core.js` does (`$LLDASH_DIR`, else the checkout the
+plugin sits in). So the same tests run from a copy of the plugin anywhere:
+
+```sh
+LLDASH_DIR=~/code/LL-Dash NODE_PATH=~/code/LL-Dash/node_modules node --test test/*.test.js
+```
+
+`NODE_PATH` lends the plugin the core's npm packages until it carries its own. The core's tests load no plugin (the
+public site's still do, until it moves into the bench plugin); the router's run on a copy of a deep tab's route words,
+`test/fixtures/routes-deep.js`.

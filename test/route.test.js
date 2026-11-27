@@ -5,7 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const R = require('../ui/shared/route.js');
-require('../plugins/bench/ui/routes.js');   // the Results tab's route words are the bench plugin's (2026-11-26)
+require('./fixtures/routes-deep.js');   // a deep tab's route words to drive the router with (a copy of the bench plugin's)
 
 // A window with just enough history: entries are { state, hash }, Back/Forward fire popstate (and hashchange when
 // the hash differs) as a browser does, synchronously here, and typing a hash adds an entry with no state.

@@ -172,18 +172,12 @@ test('missingReason: why a row has no samples, by its run id and time', () => {
 
 // ---- the wiring (server4.js, script.js, ui/benchmarks/live.js) ----
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
-test('server: both tap relays feed the series; the telemetry tick samples them; LANE_COMPLETION carries the run id', () => {
-    // the lanes are the bench plugin's since 2026-11-26 (plugins/bench/lib/lanes.js); the core keeps the store, the
-    // telemetry tick that asks the plugin once per tick, and the Monitor row's broadcast
-    const server = read('server4.js'), lanes = read('plugins/bench/lib/lanes.js') /* TRANSITIONAL-BENCH */, sampler = read('lib/enginesampler.js');
-    assert.match(lanes, /onEvent: \(ev\) => onLaneTapEvent\(lane, port, ev\)/);
-    assert.match(lanes, /onEvent: \(ev\) => onLaneTapEvent\(defaultTapLane\(\), defaultTapPort\(\), ev\)/);
+test('server: the telemetry tick hands the lanes to the plugins; LANE_COMPLETION carries the run id', () => {
+    // the lanes are the bench plugin's since 2026-11-26 (its tap relays feed the series: plugins/bench/test/reqsamples.test.js);
+    // the core keeps the store, the telemetry tick that asks the plugin once per tick, and the Monitor row's broadcast
+    const server = read('server4.js'), sampler = read('lib/enginesampler.js');
     assert.match(server, /plugins\.call\('telemetry\.tick', \{ stats, lanes: lanesLiveFull, now: Date\.now\(\) \}\)/);
-    assert.match(lanes, /laneRequests\.tick\(records, \(lane\) => laneDeviceReadings\(lane, st\), now\)/);
-    assert.match(lanes, /const rec = laneRequests\.end\(lane, ev, laneRequestCtx\(lane\), Date\.now\(\)\);/);
-    assert.match(lanes, /ctx\.broadcastLaneCompletion\(\{\s*runId: rec \? rec\.runId : null,/);
     assert.match(server, /broadcastState\(`LANE_COMPLETION:\$\{JSON\.stringify\(row\)\}`\)/);
-    assert.match(lanes, /if \(kept === 'same' && !rec\.live\) return;/, 'the tap\'s replay of a kept request is not a second row');
     // LL-Dash's own requests are kept too, and the read path is the ring, then the store, then a reason
     assert.match(server, /requestSamplesStore\.put\(\{ runId, source: 'lldash'/);
     assert.match(server, /reqSamples\.missingReason\(runId, Number\(queryParams\.get\('at'\)\) \|\| null, requestSamplesStore\.bounds\(\)\)/);
@@ -191,8 +185,8 @@ test('server: both tap relays feed the series; the telemetry tick samples them; 
     // an engine sample is as old as its poll's send, so an answer that crossed a tap edge cannot overrule it
     assert.match(sampler, /laneTps\.parseStrataLive\(j, sentAt\)/);
     assert.match(sampler, /setSample\(t\.lane, laneTps\.slotsSample\(out, sentAt\)\)/);
-    // no new poller: the series read the lane records the lanes answer already builds
-    assert.ok(!/setInterval\([^\n]*laneRequests/.test(server + lanes));
+    // no new poller
+    assert.ok(!/setInterval\([^\n]*laneRequests/.test(server));
 });
 
 test('browser: a lane row keeps its run id and detail; the modal shows the reason and the row\'s details', () => {
