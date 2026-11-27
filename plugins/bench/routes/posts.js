@@ -10,8 +10,8 @@ const { json, html, bodyJson } = require('./http');
 module.exports = function postsRoutes(ctx) {
     const postsRepo = require('../lib/postsrepo');
     // The preview renders the unsaved post as the public site will show it, with the site's own renderer: its posts.js,
-    // in the site's folder (dashboard.config.json `publicSiteDir`, the same setting as public/sitedir.js; the site left
-    // this plugin for a repo of its own, 2026-11-27). No site configured: the preview says so.
+    // in the site's folder (dashboard.config.json `publicSiteDir`; the site left this plugin for a repo of its own,
+    // 2026-11-27). No site configured: the preview says so.
     const render = () => {
         let dir = ((ctx.config && ctx.config()) || {}).publicSiteDir || process.env.PUBLIC_SITE_DIR;
         if (!dir || typeof dir !== 'string') return null;

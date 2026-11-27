@@ -300,7 +300,7 @@ in `~/llama.cpp/build` and models in `~/models`). Every key is optional.
 | `reliabilityNotes` | `[{ id, devicesMatch, note }]`: hardware notes shown on configs whose device list matches the pattern. None are built in. |
 | `queue` | `stockBuild` (the build id `$STOCK` is; default: the build whose path equals `$STOCK`), `laneByCard` (`{ "<card name or id>": "<lane>" }`), `envFiles` (the launch-variable files). |
 | `remoteAccess`, `llamaHost`, `liveChatTapPort` | As before; `tunnelConfig` / `passwordFile` take `~` and `${NAME}`. |
-| `publicSiteDir` | A public results site's folder (a separate repo built on the bench plugin; `~/` = home): the posts editor previews through its renderer, and `public/*` forwards there for pm2 / cron entries that still name the old paths (2026-11-27). |
+| `publicSiteDir` | A public results site's folder (a separate repo built on the bench plugin; `~/` = home): the posts editor previews through its renderer (2026-11-27). pm2 and cron run the site from its own folder. |
 | `bench.publicDeployedFile` | That site's deployed-state file (its `publish-static.js` writes it): the live snapshot's `generatedAt` is the deployed one's, never later. Unset: no site deployed. |
 | `codebench` | `{ root, python, lock }`: the benchmark checkout (default `~/code/codebench`; `root` takes `~`, not `${NAME}`). |
 
