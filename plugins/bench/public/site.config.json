@@ -6,6 +6,7 @@
   "kofi": "https://ko-fi.com/kylev",
   "contact": null,
   "gaMeasurementId": "G-YYVCXB1F2H",
+  "cloudflareAnalytics": true,
   "pagesProject": "lab-kylebaker",
   "workersSubdomain": null,
   "postsWrittenByKyle": ["what-this-is"]

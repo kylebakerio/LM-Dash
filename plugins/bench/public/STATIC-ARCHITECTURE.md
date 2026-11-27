@@ -522,9 +522,10 @@ undo first if you got that far), then optionally `pm2 stop live`, remove the cro
    so the two states are distinguishable. To hide it: `.site-status[data-state="live"] { display: none }` in `static.css`.
 3. **`/blog` redirects to `/writing`** (301). On the home server it serves the writing shell but the client shows the
    overview. I kept the redirect.
-4. **Cloudflare Web Analytics.** If you switch it on for the site it injects a script from
-   `static.cloudflareinsights.com`, which the CSP (`script-src 'self'` plus Google's tag) will block until that host
-   is added in `staticsite.js` `csp()`.
+4. **Cloudflare Web Analytics.** Cloudflare injects its beacon from `static.cloudflareinsights.com` when Web
+   Analytics is on for the site. Since 2026-11-27 the CSP allows it (that script host, and
+   `https://cloudflareinsights.com` in connect-src) while `site.config.json` has `"cloudflareAnalytics": true`;
+   `--no-analytics` drops it with Google's tag. Without the key the beacon is blocked, as before.
 5. **Wrangler's Node.** If nvm's Node 22 is ever removed, `publish-static.js` stops with a message naming
    `WRANGLER_NODE`; the site itself is unaffected. If the dashboard's Node changes, `PUBLIC_NODE` names the one whose
    better-sqlite3 opens.

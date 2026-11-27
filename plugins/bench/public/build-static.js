@@ -107,6 +107,7 @@ async function build(opts) {
     const cfg = withLocalConfig(postsLib.siteConfig());
     const liveOrigin = String(opts.liveOrigin || cfg.liveOrigin || 'https://live.kylebaker.io').replace(/\/+$/, '');
     const analytics = opts.analytics !== false && !!cfg.gaMeasurementId;
+    const cfAnalytics = opts.analytics !== false && cfg.cloudflareAnalytics === true;   // its beacon in the CSP (staticsite.js csp())
     const postsDir = process.env.POSTS_DIR || path.join(os.homedir(), 'code', 'ai-lab-posts', 'posts');
     const files = new Map();   // output path -> Buffer | string
     const put = (name, body) => { if (files.has(name)) throw new Error(`two outputs for ${name}`); files.set(name, body); };
@@ -194,7 +195,7 @@ async function build(opts) {
         put('_redirects', S.redirectsFile(every, target));
         // the Worker's own name, <pagesProject>.<workersSubdomain>.workers.dev (site.config.json), is marked noindex
         const okName = (x) => /^[a-z0-9-]+$/.test(x || '');
-        put('_headers', S.headersFile({ ga: analytics, liveOrigin, posts: every, noindexHost: target === 'pages' && okName(cfg.pagesProject) && okName(cfg.workersSubdomain) ? `${cfg.pagesProject}.${cfg.workersSubdomain}.workers.dev` : '' }));
+        put('_headers', S.headersFile({ ga: analytics, cf: cfAnalytics, liveOrigin, posts: every, noindexHost: target === 'pages' && okName(cfg.pagesProject) && okName(cfg.workersSubdomain) ? `${cfg.pagesProject}.${cfg.workersSubdomain}.workers.dev` : '' }));
     }
     if (target === 'pages') {
         const over = S.pagesLimitProblems([...files].map(([name, body]) => [name, Buffer.byteLength(body)]), { headers: files.get('_headers'), redirects: files.get('_redirects') });
@@ -233,7 +234,7 @@ async function build(opts) {
         const tomlDir = path.dirname(out);
         let repoRoot = tomlDir;
         for (let d = tomlDir; ; d = path.dirname(d)) { if (fs.existsSync(path.join(d, '.git'))) { repoRoot = d; break; } if (path.dirname(d) === d) break; }
-        const toml = S.netlifyToml({ publishDir: path.relative(repoRoot, out) || '.', ga: analytics, liveOrigin, posts: every, rules: !rulesAsFiles });
+        const toml = S.netlifyToml({ publishDir: path.relative(repoRoot, out) || '.', ga: analytics, cf: cfAnalytics, liveOrigin, posts: every, rules: !rulesAsFiles });
         await fsp.writeFile(path.join(tomlDir, 'netlify.toml'), toml);
     }
 

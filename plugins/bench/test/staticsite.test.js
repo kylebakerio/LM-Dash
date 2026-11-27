@@ -142,6 +142,11 @@ test('headers: assets immutable, pages and the snapshot revalidated, no header n
     assert.match(csp, /script-src 'self' https:\/\/www\.googletagmanager\.com;/);     // ...and nothing else new
     assert.equal(S.headersFor('/v/abc/x.js', opts)['X-Frame-Options'], 'DENY');
     assert.ok(!S.csp({}).includes('googletagmanager') && /connect-src 'self';/.test(S.csp({})));
+    // Cloudflare Web Analytics (2026-11-27): its beacon's script host and report host, only when asked for
+    assert.ok(!S.csp({}).includes('cloudflareinsights'));
+    const cfCsp = S.headersFor('/', { ...opts, cf: true })['Content-Security-Policy'];
+    assert.match(cfCsp, /script-src 'self' https:\/\/www\.googletagmanager\.com https:\/\/static\.cloudflareinsights\.com;/);
+    assert.match(cfCsp, / https:\/\/cloudflareinsights\.com; frame-ancestors/);
     // the host joins the values of a header set by two matching rules: make sure none is
     for (const p of ['/', '/results', '/v/a/b.js', '/blog/live-post', '/data/catalog.json', '/models/x', '/blog-images/shot.png', '/404.html']) {
         const seen = {};
