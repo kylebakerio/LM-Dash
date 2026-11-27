@@ -49,6 +49,15 @@
 // bug, any other run its own cases at most bugs - 1, no case record 0), whatever its wall time (above). A single-bug problem
 // stays pass/fail (1 / 0). The problem's `credit` (the sum over its attempts) and
 // `bugs` ({ fixed, of, runs: [[fixed, of], ...] }, counts only) ride on it; `score` = summed credit / (problems x attempts).
+// A VARIANT ENTRY (2026-11-27; Kyle 11-27: "let's move all tests and her kit to 1.2 + 4.2"; 11-26: "official rows will get the
+// upgraded v1.1 and 4.1 (or 4.2, etc.); we want them the strongest they can be"): `filter.level_suffix` + `filter.variant_env`
+// (e.g. "+sysprompt-v1-2+taskdriver-v4.2" + { CODEBENCH_SYSPROMPT: "v1-2", CODEBENCH_TASK_DRIVER: "v4.2" }) make an entry count
+// ONLY runs at L2 / L3 + exactly that suffix (what codebench run.py writes for those switches), whose battery's queue item -- when
+// it has one -- sets exactly those values; the rest of PLAIN_ONLY_ENV still excludes. Its `row` names a model key of its own
+// ("local|<family>|<quant>~sysprompt-v1-2+taskdriver-v4.2|<engine>"), so ui/shared/curated.js gives it a row of its own (never
+// pooled with the plain row, memory leaderboard-variant-rows), shown once complete. A plain entry is unchanged: it never counts
+// such a run. One without both fields, or with a suffix not starting "+", is no entry (never "any prompt").
+// FRESH: `fresh_prefix` may be a list (2026-11-27): the official-fill items' prefix and the floor's (floor-<config>-).
 // SPEED: only from the FRESH runs' own requests (the leveraged ones span engine versions): logged requests completed
 // inside a fresh run's window on the entry's model, by context depth; none yet -> no speed.
 // The catalog carries the computed board as `officialBoard` (no filters, no paths); ui/shared/curated.js lays it out.
@@ -88,14 +97,22 @@ function normalise(raw) {
         const engine = str(f.engine, 200);
         if (engine) { try { new RegExp(engine); } catch { continue; } }   // an unreadable engine pattern: no entry (never "any engine")
         const filter = { model_path_like: strs(f.model_path_like), battery_like: strs(f.battery_like), n_ctx: nctx, kv: str(f.kv, 40), engine };
+        // a variant entry (2026-11-27): both its prompt-level suffix and the env values that make it, or no entry at all
+        if (f.level_suffix != null || f.variant_env != null) {
+            const suf = str(f.level_suffix, 120);
+            const ve = f.variant_env && typeof f.variant_env === 'object' && !Array.isArray(f.variant_env) ? Object.entries(f.variant_env) : [];
+            if (!suf || !suf.startsWith('+') || !ve.length || ve.some(([k, v]) => !/^[A-Z][A-Z0-9_]*$/.test(k) || typeof v !== 'string' || !v)) continue;
+            filter.level_suffix = suf; filter.variant_env = Object.fromEntries(ve);
+        }
         // a cloud entry (2026-11-25): its runner and the runner's model id (kept off a local entry's filter, which is unchanged)
         const runner = str(f.runner, 40), runnerModels = strs(f.runner_model_like);
         if (runner) filter.runner = runner;
         if (runnerModels.length) filter.runner_model_like = runnerModels;
         // an entry must name its weights -- or, a cloud entry, its runner and the runner's model id (no weights file)
         if (!filter.model_path_like.length && !(filter.runner && filter.runner_model_like)) continue;
+        const fresh = strs(e.fresh_prefix).map((x) => x.slice(0, 200));   // one prefix, or a list (2026-11-27)
         entries.push({ set: e.set, id: str(e.id, 80), label: str(e.label, 200) || str(e.id, 80), row: str(e.row, 200),
-            fresh_prefix: str(e.fresh_prefix, 200) || `${e.set}-`, filter, note: str(e.note, 2000) });
+            fresh_prefix: fresh[0] || `${e.set}-`, fresh_prefixes: fresh.length ? fresh : [`${e.set}-`], filter, note: str(e.note, 2000) });
     }
     if (!Object.keys(sets).length) return null;
     return { current, sets, entries };
@@ -150,8 +167,20 @@ function queueLaunches(db) {
     return out;
 }
 
-/** One entry's counted attempts from the runs table (`db`: a better-sqlite3 handle; `ql`: queueLaunches). */
-function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, members: () => null }) {
+/** label -> the queue item's parsed env ({} when unreadable); what a variant entry's env values are checked against. */
+function queueEnvs(db) {
+    const out = new Map();
+    try {
+        for (const q of db.prepare('SELECT label, env_json FROM queue_items').all()) {
+            let env = {}; try { env = JSON.parse(q.env_json || '{}') || {}; } catch { env = {}; }
+            out.set(q.label, env);
+        }
+    } catch { /* no queue table */ }
+    return out;
+}
+
+/** One entry's counted attempts from the runs table (`db`: a better-sqlite3 handle; `ql`: queueLaunches; `qe`: queueEnvs). */
+function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, members: () => null }, qe = null) {
     const where = [], args = [];
     if (e.filter.model_path_like.length) { where.push('(' + e.filter.model_path_like.map(() => 'model_path LIKE ?').join(' OR ') + ')'); args.push(...e.filter.model_path_like); }
     if (e.filter.runner_model_like) { where.push('(' + e.filter.runner_model_like.map(() => 'runner_model LIKE ?').join(' OR ') + ')'); args.push(...e.filter.runner_model_like); }
@@ -166,14 +195,21 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         WHERE ${where.join(' AND ')} AND excluded = 0 AND battery NOT LIKE 'INVALID-%' AND task NOT LIKE '%+bonus'
           AND status IN ('pass', 'pass*', 'fail', 'TIMEOUT') ORDER BY started_at, result_path`).all(...args);
     const want = new Set(set.problems), cap = set.cap_s;
+    // a variant entry (2026-11-27): its suffix after L2 / L3, its own env keys exempt from the plain-row check, its values exact
+    const suf = e.filter.level_suffix || '', own = e.filter.variant_env || null;
+    const xenv = own ? PLAIN_ONLY_ENV.filter((k) => !Object.prototype.hasOwnProperty.call(own, k)) : PLAIN_ONLY_ENV;
+    const envs = own ? (qe || queueEnvs(db)) : null;
     const per = new Map();   // problem -> counted attempts, earliest first
     for (const r of rows) {
-        if (r.lvl !== 'L2' && r.lvl !== 'L3') continue;                       // plain prompts only
-        const pid = r.lvl === 'L2' ? r.task : `${r.task}@L3`;
+        let lvl = r.lvl;
+        if (suf) { if (!lvl.endsWith(suf)) continue; lvl = lvl.slice(0, -suf.length); }   // a variant entry: exactly its prompt
+        if (lvl !== 'L2' && lvl !== 'L3') continue;                           // plain prompts only (+ a variant entry's suffix)
+        if (own && envs.has(r.battery) && Object.entries(own).some(([k, v]) => envs.get(r.battery)[k] !== v)) continue;   // another sysprompt / driver
+        const pid = lvl === 'L2' ? r.task : `${r.task}@L3`;
         if (!want.has(pid)) continue;
         if ((r.timeout_s || 0) < cap - 5) continue;                           // a shorter cap is another protocol
         if (e.filter.runner ? r.runner !== e.filter.runner : !PLAIN_RUNNERS.has(r.runner)) continue;   // another harness (tau, opencode2)
-        { const q = ql.get(r.battery) || ''; if (PLAIN_ONLY_ENV.some((k) => q.includes(`"${k}"`))) continue; }   // a variant row
+        { const q = ql.get(r.battery) || ''; if (xenv.some((k) => q.includes(`"${k}"`))) continue; }   // a variant row (another than the entry's own)
         if (e.filter.kv) { const m = /--cache-type-k\s+(\S+)/.exec(r.lc); if (!(m && m[1] === e.filter.kv)) continue; }
         if (e.filter.engine && !new RegExp(e.filter.engine).test(`${ql.get(r.battery) || ''} ${r.lc}`)) continue;   // another engine build
         const list = per.get(pid) || []; if (list.length >= set.attempts) continue;
@@ -188,7 +224,7 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         let bugs = null;
         if (mem) bugs = composites.attemptBugs(status, (data && composites.runBugs(data, mem)) || { of: mem.length, fixed: null });
         list.push({ battery: r.battery, started_at: r.started_at, wall_s: r.wall_s, status, at_cap: late,
-            fresh: r.battery.startsWith(e.fresh_prefix), solved, bugs, credit: bugs ? bugs.fixed / bugs.of : (solved ? 1 : 0) });
+            fresh: (e.fresh_prefixes || [e.fresh_prefix]).some((p) => r.battery.startsWith(p)), solved, bugs, credit: bugs ? bugs.fixed / bugs.of : (solved ? 1 : 0) });
         per.set(pid, list);
     }
     const all = [...per.values()].flat();
@@ -247,11 +283,12 @@ function compute(board, db, readers = null) {
     for (const [id, s] of Object.entries(board.sets)) out.sets[id] = { status: s.status, problems: s.problems.slice(), attempts: s.attempts, cap_s: s.cap_s,
         harness_change_at: s.harness_change_at, harness_change: s.harness_change, note: s.note };
     const ql = queueLaunches(db);
+    const qe = board.entries.some((e) => e.filter.variant_env) ? queueEnvs(db) : null;
     const rd = { ...defaultReaders(), ...(readers || {}) };
     for (const e of board.entries) {
         const set = board.sets[e.set];
         let c;
-        try { c = countEntry(db, set, e, ql, rd); } catch (err) { out.entries.push({ set: e.set, id: e.id, label: e.label, row: e.row, error: String(err && err.message || err) }); continue; }
+        try { c = countEntry(db, set, e, ql, rd, qe); } catch (err) { out.entries.push({ set: e.set, id: e.id, label: e.label, row: e.row, error: String(err && err.message || err) }); continue; }
         let speed = null;
         try { speed = freshSpeed(db, e, c._fresh); } catch { speed = null; }
         delete c._fresh;
