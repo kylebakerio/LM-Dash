@@ -9,7 +9,7 @@
         <div class="seg-row ml-auto p-1 rounded-[11px] bg-gray-900 border border-gray-800">
             <button type="button" id="bench-subtab-hw" class="seg-btn is-on"><span class="text-gray-500 font-normal">speed ·</span> llama-bench</button>
             <button type="button" id="bench-subtab-server" class="seg-btn"><span class="text-gray-500 font-normal">speed ·</span> spec sweep</button>
-            <button type="button" id="bench-subtab-suites" class="seg-btn"><span class="text-gray-500 font-normal">quality ·</span> public suites</button>
+            <button type="button" id="bench-subtab-suites" class="seg-btn" title="Experimental: unfinished and never checked end to end"><span class="text-gray-500 font-normal">quality ·</span> public suites <span class="text-amber-400 font-normal">(experimental)</span></button>
             <button type="button" id="bench-subtab-codebench" class="seg-btn"><span class="text-gray-500 font-normal">quality ·</span> codebench</button>
         </div>
     </div>
@@ -17,6 +17,12 @@
     <div id="bench-card-codebench" class="hidden bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3"><div class="text-xs text-gray-500">Loading ui/benchmarks…</div></div>
     <!-- Public coding suites against the served model (lib/suites.js) -->
     <div id="bench-card-suites" class="hidden bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3">
+        <!-- 2026-11-27, Kyle: "let's label them" -- the suites were never finished; the proper version is a dash-bench
+             suite runner (Lab > New run in the redesign). Until then this card says plainly what it can't do. -->
+        <div role="note" class="border border-amber-700 rounded-lg p-3 text-xs text-amber-200 space-y-1">
+            <div><span class="tag tag-amber">experimental</span> <span class="font-semibold">Unfinished, and never checked end to end.</span></div>
+            <div>Results are kept only in this browser, not in the database, and a run that finishes while no dashboard tab is open is lost. The suites call <code>127.0.0.1:8080</code>, which is now a queue lane's record-proxy: a run started while that lane is busy can score the lane's model instead of the one you launched. The board shows EvalPlus's base-test pass@1 (plain HumanEval / MBPP), not the stricter plus score.</div>
+        </div>
         <div class="text-xs text-gray-400">Runs a public suite against whatever llama-server is serving right now (same <code>/v1</code> the chat uses; launch a model first). Public suites are in every model's training data — use them as a sanity baseline; <code>~/code/codebench</code> is the uncontaminated one.</div>
         <div class="flex flex-wrap gap-2 items-end">
             <label class="text-[10px] text-gray-400">Suite<br><select id="suite-id" class="bg-gray-950 border border-gray-700 rounded px-2 py-1 text-xs"></select></label>
