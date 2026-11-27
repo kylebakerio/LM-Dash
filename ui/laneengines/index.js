@@ -123,7 +123,7 @@ async function launch(lane, a) {
     setUi(lane, { mode: 'busy', msg: 'getting its command…' });
     const r = await getJson(a.launch);
     if (!r.body.ok) return setUi(lane, { mode: 'error', msg: r.body.why || r.body.error || 'it cannot be launched' });
-    const start = (flags) => post('/api/start', { rawCommand: r.body.rawCommand, env: r.body.env || {}, ...flags });
+    const start = (flags) => post('/api/start', { rawCommand: r.body.rawCommand, env: r.body.env || {}, ...(r.body.loopback === false ? { loopback: false } : {}), ...flags });
     let s = await start({});
     if (s.status === 409 && s.body.code === 'CARD_BUSY') return setUi(lane, { mode: 'error', msg: `${s.body.error} -- not started.` });
     if (s.status === 409 && s.body.code === 'UNAVAILABLE_HERE') return setUi(lane, { mode: 'error', msg: `${s.body.error} -- not started.` });

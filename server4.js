@@ -2745,6 +2745,15 @@ function portFromLaunchCommand() {
     return 8080;
 }
 
+// Whether a TCP port on loopback can be bound right now (the launch's port choice above)
+function tcpPortFree(port) {
+    return new Promise((resolve) => {
+        const t = net.createServer();
+        t.once('error', () => resolve(false));
+        t.listen({ port, host: '127.0.0.1' }, () => t.close(() => resolve(true)));
+    });
+}
+
 // The engine's own word on images, once it is up (lib/vision.js): llama-server's GET /props `modalities.vision`. An
 // engine that does not answer (Strata, an older build) keeps what its launch args said.
 function refreshVisionFromProps() {
@@ -2769,7 +2778,9 @@ let loopbackBridge = null;
 
 function ensureLoopbackBridge() {
     const targetPort = portFromLaunchCommand();
-    if (targetPort === 8080 || serverState !== 'ready') {
+    // loopback: false (2026-11-27): a launch that must leave 8080 alone -- a Chat take-over, or any launch made while
+    // 8080 was taken (a queue lane's record-proxy is there, and takes it back between items)
+    if (targetPort === 8080 || serverState !== 'ready' || (currentLaunchConfig && currentLaunchConfig.loopback === false)) {
         closeLoopbackBridge();
         return;
     }
@@ -3951,6 +3962,18 @@ const server = http.createServer(async (req, res) => {
                 }
             } catch (err) {
                 return res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: err.message }));
+            }
+            // Never 8080 when it is taken (2026-11-27): a llama-server launch that names no port would take llama.cpp's
+            // default 8080, which a queue lane's record-proxy (local-gpu) holds while it runs -- the launch failed to bind,
+            // and Chat's take-over of a lane's card made that the usual case. It gets a free port in 8180-8199 instead,
+            // and leaves 8080 to its owner (no loopback bridge: the proxy takes 8080 back between items).
+            if (config.engine !== 'strata' && /(^|\/)llama-server$/.test(String(command || '')) && extractLastFlagValue(args, '--port') == null && !(await tcpPortFree(8080))) {
+                let p = null;
+                for (let c = 8180; c <= 8199 && p == null; c++) if (await tcpPortFree(c)) p = c;
+                if (p == null) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'port 8080 is taken (a queue lane?) and 8180-8199 are all in use: name a --port in the command' }));
+                args = [...args, '--port', String(p)];
+                config = { ...config, port: p, loopback: false };
+                console.log(`[start] 8080 is taken: this launch serves on :${p}`);
             }
             // A control vector where it would do nothing (2026-11-21, lib/projection.js rawLaunchProblem): a build without
             // --control-vector-mode given that option, or given --control-vector on a Flash-Next model (stock Avalon ignores it

@@ -110,11 +110,14 @@ Each action has a `label` and a `style` (`primary`, `danger` or none), and one o
 |---|---|
 | `{plan, post, body}` | `GET plan` -> `{ok, refused, canForce, lines}`. It shows the lines in the card; on the user's yes it sends `POST post` with `body` plus `force` |
 | `{post, body, stopOwn}` | `POST post` with `body`. With `stopOwn`, when the dashboard's own engine is running the user is asked first, and it is stopped before the post |
-| `{launch}` | `GET launch` -> `{ok, rawCommand, env, port, devices, why}`, then `POST /api/start` with `rawCommand` and `env` |
+| `{launch}` | `GET launch` -> `{ok, rawCommand, env, loopback, port, devices, why}`, then `POST /api/start` with `rawCommand`, `env` and `loopback` |
 
 `/api/start` takes `env` (2026-11-27): the engine's tuning variables only, `GGML_*` and `LLAMA_ARG_*` other than the
 port and host. A card-picking variable (`HIP_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`, ...) is refused with a 400:
-the busy-card guard reads the cards from the command's `-dev`, so the command has to name them.
+the busy-card guard reads the cards from the command's `-dev`, so the command has to name them. It also takes `loopback: false`: no
+127.0.0.1:8080 bridge to the engine while it runs, for a launch that must leave 8080 to something else (a queue
+lane's record-proxy takes it back between items). A llama-server command that names no `--port` while 8080 is taken
+gets a free port in 8180-8199, and no bridge.
 
 The bench plugin answers with its queue lanes (plugins/bench/lib/takeover.js): take over pauses the lane and reserves
 its cards, stops its task for continuance, and queues the rest of its work; then "Load in Chat" starts what it was

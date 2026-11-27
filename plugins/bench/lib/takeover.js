@@ -386,7 +386,8 @@ function createTakeover(deps) {
         const port = await getPort();
         const snap = t.snapshot || null;
         if (!snap) return { ok: false, why: 'the lane\'s command line was not captured when it was stopped' };
-        return { ...relaunchCommand(snap.argv, snap.env, { port }), devices: t.devices, model: (t.describe || {}).model || null };
+        // loopback: false -- the dashboard's 8080 bridge must not take 8080 from local-gpu's record-proxy between its items
+        return { ...relaunchCommand(snap.argv, snap.env, { port }), loopback: false, devices: t.devices, model: (t.describe || {}).model || null };
     }
 
     function giveBack(lane) {
