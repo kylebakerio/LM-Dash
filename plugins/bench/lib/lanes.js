@@ -490,7 +490,9 @@ function createLanes(ctx, state) {
     }
     function stop() { sampler.stop(); for (const h of timers.splice(0)) clearInterval(h); }
 
-    return { lanes, telemetryTick, slotsFinished, codebenchTps, relayForBattery, start, stop, _laneInfo: laneInfo };
+    // last(): the records the last lanes() read made, as they are (the Chat tab's take-over list reads them without
+    // keeping relays wanted)
+    return { lanes, last: () => lastLanes, telemetryTick, slotsFinished, codebenchTps, relayForBattery, start, stop, _laneInfo: laneInfo };
 }
 
 module.exports = { createLanes };

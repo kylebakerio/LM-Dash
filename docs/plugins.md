@@ -84,12 +84,41 @@ behaves as a dashboard without that feature.
 | `telemetry.tick` | once per telemetry tick, after the lanes were read, with `{stats, lanes, now}` | nothing: the place to append to a series kept per tick | told to every plugin |
 | `slots.finished` | a request finished on a server the dashboard did not launch, with `{finished}` | nothing | told to every plugin |
 | `launch.busyCards` | before a launch, with this machine's topology | `[{cardKey, ...}]`: cards another workload holds. A launch that needs one is refused unless forced | concatenated |
+| `launch.lanes` | while the Chat tab is open (`GET /api/launch/lanes`, every few seconds) | engines other work is running that the user could take over, as records with their own actions (below) | concatenated |
 | `deviceProbe.busy` | before a `--list-devices` probe | why the probe should wait, or `null`. An explicit refresh probes anyway | the first reason |
 | `deviceProbe.hardBusy` | before any probe, an explicit refresh included | why no probe may run at all, or `null` | the first reason |
 | `requests.identity` | when a request row is written, with the server binary | `{machine, build}` fingerprints for the row, or `null` | the first answer |
 | `config.loaded` | after `dashboard.config.json` is read, with the config | nothing | told to every plugin |
 
 `GET /api/plugins` lists the loaded plugins, their tabs, CLI views and the hooks each one answers.
+
+### Lane actions
+
+The Chat tab lists `launch.lanes` records above the chat (ui/laneengines/), so that the user can take an engine some
+other work is running and use it. A record says what the engine is and what can be done with it; the core draws it and
+follows its actions without knowing what they do:
+
+```js
+{ id, lane, card, where: 'here' | 'remote', engine, build, model, ctx, kv, devices: ['ROCm1'],
+  item: {id, label}, task: {name, index, total} | null, state: 'running' | 'stopping' | 'yours' | 'error',
+  since, error, launchable, why, actions: [ ... ] }
+```
+
+Each action has a `label` and a `style` (`primary`, `danger` or none), and one of:
+
+| Action | What the core does |
+|---|---|
+| `{plan, post, body}` | `GET plan` -> `{ok, refused, canForce, lines}`. It shows the lines in the card; on the user's yes it sends `POST post` with `body` plus `force` |
+| `{post, body, stopOwn}` | `POST post` with `body`. With `stopOwn`, when the dashboard's own engine is running the user is asked first, and it is stopped before the post |
+| `{launch}` | `GET launch` -> `{ok, rawCommand, env, port, devices, why}`, then `POST /api/start` with `rawCommand` and `env` |
+
+`/api/start` takes `env` (2026-11-27): the engine's tuning variables only, `GGML_*` and `LLAMA_ARG_*` other than the
+port and host. A card-picking variable (`HIP_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`, ...) is refused with a 400:
+the busy-card guard reads the cards from the command's `-dev`, so the command has to name them.
+
+The bench plugin answers with its queue lanes (plugins/bench/lib/takeover.js): take over pauses the lane and reserves
+its cards, stops its task for continuance, and queues the rest of its work; then "Load in Chat" starts what it was
+running on the reserved card, and "Give back" returns the card to the lane.
 
 ## The page
 

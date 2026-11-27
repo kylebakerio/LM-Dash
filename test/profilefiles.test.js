@@ -132,5 +132,6 @@ test('launchEnv: the queue\'s 4 context checkpoints unless the environment says 
     assert.equal(launchEnv({ LLAMA_ARG_CTX_CHECKPOINTS: '' }).LLAMA_ARG_CTX_CHECKPOINTS, '4', 'an empty one is not a value');
     assert.equal(launchEnv(null).LLAMA_ARG_CTX_CHECKPOINTS, '4');
     const server = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
-    assert.match(sliceFn(server, 'spawnLlamaProcess'), /spawn\(command, args, \{[^}]*env: launchEnvModel\.launchEnv\(process\.env\)/);
+    // (2026-11-27) with the launch's own engine variables after the defaults (lib/launchenv.js launchExtra)
+    assert.match(sliceFn(server, 'spawnLlamaProcess'), /spawn\(command, args, \{[^}]*env: launchEnvModel\.launchEnv\(process\.env, env\)/);
 });

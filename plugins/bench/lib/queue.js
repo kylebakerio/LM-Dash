@@ -80,6 +80,8 @@ const LOCAL_ALL = 'l:*';                            // history key: every local 
 const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 const isoOf = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const jparse = (s, d = null) => { if (s == null || s === '') return d; try { return JSON.parse(s); } catch { return d; } };
+// queue_lanes.held_devices -> its device ids (a JSON list; anything else holds nothing)
+const heldList = (s) => { const v = jparse(s, []); return Array.isArray(v) ? [...new Set(v.map(String).filter((x) => /^[\w.:-]{1,64}$/.test(x)))] : []; };
 
 function pidAlive(pid) {
     if (!pid) return false;
@@ -258,6 +260,12 @@ function createQueue(opts = {}) {
         db.pragma('journal_mode = WAL');
         db.pragma('busy_timeout = 10000');
         db.exec(fs.readFileSync(opts.schema || SCHEMA, 'utf-8'));
+        // A column added after the table was made (CREATE TABLE IF NOT EXISTS leaves an old table as it is). The runners
+        // add their own the same way (codebench queue_runner.py runtime_json); either side may get there first.
+        for (const [col, type] of [['held_devices', 'TEXT']]) {
+            if (db.prepare('PRAGMA table_info(queue_lanes)').all().some((c) => c.name === col)) continue;
+            try { db.exec(`ALTER TABLE queue_lanes ADD COLUMN ${col} ${type}`); } catch (err) { if (!/duplicate column/i.test(err.message)) throw err; }
+        }
         for (const lane of LANES) db.prepare('INSERT OR IGNORE INTO queue_lanes (lane, paused) VALUES (?, 0)').run(lane);
         return db;
     }
@@ -471,7 +479,7 @@ function createQueue(opts = {}) {
         const now = Date.now();
         return open().prepare('SELECT * FROM queue_lanes ORDER BY lane').all().map((l) => {
             const age = l.heartbeat_at ? (now - Date.parse(l.heartbeat_at)) / 1000 : null;
-            return { ...l, config: jparse(l.config_json), heartbeatAgeS: age, alive: l.runner_state !== 'stopped' && age != null && age < 60 && pidAlive(l.runner_pid) };
+            return { ...l, config: jparse(l.config_json), held: heldList(l.held_devices), heartbeatAgeS: age, alive: l.runner_state !== 'stopped' && age != null && age < 60 && pidAlive(l.runner_pid) };
         });
     }
     function list({ history = 40 } = {}) {
@@ -735,13 +743,43 @@ function createQueue(opts = {}) {
         ev(cur.id, cur.lane, actor, 'control', { action, controlJson: wrote });
         return { ...decorate(getRow(id)), controlJsonWritten: wrote };
     }
+    // Resuming a lane also lets go of any cards it held for someone else (2026-11-27): resuming a taken-over lane from
+    // the Queue view is giving it back.
     function pauseLane(lane, paused, { actor = 'dashboard', note } = {}) {
         if (!ID.test(lane || '')) throw new Error('bad lane');
         const d = open();
         d.prepare('INSERT OR IGNORE INTO queue_lanes (lane, paused) VALUES (?, 0)').run(lane);
-        d.prepare('UPDATE queue_lanes SET paused=?, paused_by=?, paused_at=?, note=coalesce(?, note) WHERE lane=?').run(paused ? 1 : 0, actor, nowIso(), note ?? null, lane);
+        if (paused) d.prepare('UPDATE queue_lanes SET paused=1, paused_by=?, paused_at=?, note=coalesce(?, note) WHERE lane=?').run(actor, nowIso(), note ?? null, lane);
+        else d.prepare('UPDATE queue_lanes SET paused=0, paused_by=?, paused_at=?, note=coalesce(?, note), held_devices=NULL WHERE lane=?').run(actor, nowIso(), note ?? null, lane);
         ev(null, lane, actor, paused ? 'pause-lane' : 'resume-lane', note ? { note } : null);
         return lanes().find((l) => l.lane === lane);
+    }
+    /** Pause a lane AND hold its cards for someone else (a Chat take-over, lib/takeover.js): `devices` are physical ids
+     *  (runtime_json `devices`, e.g. ["ROCm1"]). The runners treat every lane's held devices as busy, so neither this
+     *  lane nor another (local-gpu's two-card items) starts on them until they are let go. One transaction, before the
+     *  running item is stopped: nothing can claim the card in between. */
+    function holdLane(lane, devices, { actor = 'takeover', note } = {}) {
+        if (!ID.test(lane || '')) throw new Error('bad lane');
+        const held = heldList(JSON.stringify(devices || []));
+        const d = open();
+        d.transaction(() => {
+            d.prepare('INSERT OR IGNORE INTO queue_lanes (lane, paused) VALUES (?, 0)').run(lane);
+            d.prepare('UPDATE queue_lanes SET paused=1, paused_by=?, paused_at=?, note=coalesce(?, note), held_devices=? WHERE lane=?')
+                .run(actor, nowIso(), note ?? null, JSON.stringify(held), lane);
+        })();
+        ev(null, lane, actor, 'hold-lane', { devices: held, ...(note ? { note } : {}) });
+        return lanes().find((l) => l.lane === lane);
+    }
+    /** Let a held lane go: unpause it and clear its held cards -- only while `actor` still holds it (a lane paused or
+     *  resumed by anyone else since is left as it is). -> {ok, lane} | {ok: false, reason, lane} */
+    function releaseLane(lane, { actor = 'takeover' } = {}) {
+        if (!ID.test(lane || '')) throw new Error('bad lane');
+        const cur = open().prepare('SELECT * FROM queue_lanes WHERE lane=?').get(lane);
+        if (!cur) return { ok: false, reason: `no lane ${lane}` };
+        if (!cur.paused || cur.paused_by !== actor) return { ok: false, reason: cur.paused ? `the lane was paused by ${cur.paused_by || 'someone else'} since` : 'the lane is not paused', lane: lanes().find((l) => l.lane === lane) };
+        open().prepare('UPDATE queue_lanes SET paused=0, paused_by=?, paused_at=?, held_devices=NULL WHERE lane=?').run(actor, nowIso(), lane);
+        ev(null, lane, actor, 'release-lane', { devices: heldList(cur.held_devices) });
+        return { ok: true, lane: lanes().find((l) => l.lane === lane) };
     }
 
     // ---------------------------------------------------------------- task sources (mirror of queue_runner.py)
@@ -1145,7 +1183,7 @@ function createQueue(opts = {}) {
     }
 
     function close() { if (db) { db.close(); db = null; } }
-    return { open, list, get, insert, update, reorder, move, duplicate, setStatus, control, pauseLane, lanes, preview, resolveSource, failedSet,
+    return { open, list, get, insert, update, reorder, move, duplicate, setStatus, control, pauseLane, holdLane, releaseLane, lanes, preview, resolveSource, failedSet,
         presets, launchVars, insertBatch, dropScored, scoredAtConfig, pendingAtConfig, pendingForPlanner, draftGuard, draftDirs, lastFinished, estimateDraft, freeLabel, setMeta, runningFor, close, dbPath };
 }
 

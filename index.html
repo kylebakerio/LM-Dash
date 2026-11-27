@@ -885,6 +885,9 @@
         <!-- the plugins' tab views (lib/pluginpage.js: each one's root is #<id>-view, shown and hidden like the views above) -->
         <!-- plugin:views -->
 
+        <!-- The engines the queue's lanes are running, each one's take-over (ui/laneengines/, 2026-11-27): shown with the chat -->
+        <section id="lane-engines" class="shrink-0 px-3 md:px-8" aria-label="Engines running on your cards"></section>
+
         <div id="chat-container" class="flex-1 overflow-y-auto p-3 md:p-6 space-y-6 scroll-smooth">
             <div class="flex flex-col items-center justify-center h-full text-gray-600 text-sm" id="empty-state">
                 <svg class="w-12 h-12 mb-3 opacity-20" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>
@@ -1224,7 +1227,8 @@
     <script src="./script.js"></script>
     <script src="./ui/shared/sidegroups.js"></script> <!-- launch-sidebar group state + header summaries -->
     <!-- plugin:scripts -->
-    <script type="module" src="./ui/profilepicker/index.js"></script> <!-- the launcher's profile picker: by model, how each profile fits this machine (2026-11-26: the core's again; a plugin may rank it, LLDash.provide) -->
+    <script type="module" src="./ui/profilepicker/index.js"></script>
+    <script type="module" src="./ui/laneengines/index.js"></script> <!-- the launcher's profile picker: by model, how each profile fits this machine (2026-11-26: the core's again; a plugin may rank it, LLDash.provide) -->
     <!-- plugin:modules -->
 </body>
 </html>

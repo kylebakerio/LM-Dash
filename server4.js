@@ -64,6 +64,9 @@ let currentLaunchCommand = '';
 // server's authoritative state instead of staying blank). Cleared once the
 // server actually stops so a dead run's config isn't offered as "current".
 let currentLaunchConfig = null;
+// Whether the running engine reads images (lib/vision.js, 2026-11-27): from the launch's args, then the engine's own
+// GET /props once it is up. null = unknown. Sent on every status frame (`vision`) for the Chat tab's attach button.
+let currentVision = null;
 
 // Live phase state of the in-flight request, parsed from llama-server's
 // progress lines -- stamped onto each telemetry sample as it's taken so the
@@ -119,6 +122,7 @@ const pathsModel = require('./lib/paths');         // ~ / ${ROOT} / modelsRoot i
 const deviceProbe = require('./lib/deviceprobe');  // when a --list-devices probe may run, and what is served when it may not
 const launchGuard = require('./lib/launchguard');   // which running queue items sit on a card a launch needs
 const profileFiles = require('./lib/profilefiles');   // 2026-11-11: a saved profile whose model / Strata weights are gone reads unavailable
+const visionModel = require('./lib/vision');
 const launchEnvModel = require('./lib/launchenv');   // 2026-11-11: a dashboard launch's environment defaults (the queue's LLAMA_ARG_CTX_CHECKPOINTS=4)
 const reqTally = require('./lib/reqtally').createTally();   // what asks this server for what (GET /api/debug/requests, 2026-10-22)
 const reqSamples = require('./lib/reqsamples');   // every request's telemetry series, the queue lanes' too, kept in bench.sqlite (2026-10-22)
@@ -565,7 +569,7 @@ function broadcastState(logLine = '', errorMessage = '') {
     // `external` is non-null only while an unmanaged llama-server on :8080 is
     // being polled (see pollExternalSlots) -- serverState stays 'stopped' then,
     // so clients use it to tell "nothing running" from "someone else's server".
-    const payload = JSON.stringify({ state: serverState, model: currentModel, isRpc, log: logLine, error: errorMessage, loadStartTime, startedAt: serverStartedAt, finalLoadTime, launchCommand: currentLaunchCommand, launchConfig: currentLaunchConfig, external: externalSlotsEligible() ? externalSource : null });
+    const payload = JSON.stringify({ state: serverState, model: currentModel, isRpc, log: logLine, error: errorMessage, loadStartTime, startedAt: serverStartedAt, finalLoadTime, launchCommand: currentLaunchCommand, launchConfig: currentLaunchConfig, vision: (serverState === 'ready' || serverState === 'starting') ? currentVision : null, external: externalSlotsEligible() ? externalSource : null });
     const deadClients = [];
     for (const client of clients) {
         try {
@@ -1562,9 +1566,10 @@ function isRecoverableLoadOom(line) {
 // `proc.kill()`) when handleLogs detects an abort/OOM/error line -- currently
 // always omitted, since a direct spawn has nothing extra to tear down; kept
 // as a hook for whatever future launch path might need one.
-function spawnLlamaProcess(command, args, { cwd, onErrorCleanup } = {}) {
-    // the queue's environment defaults (lib/launchenv.js: 4 context checkpoints, as every queue item runs)
-    const proc = spawn(command, args, { cwd: cwd || ROOT_DIR, env: launchEnvModel.launchEnv(process.env), stdio: ['ignore', 'pipe', 'pipe'] });
+function spawnLlamaProcess(command, args, { cwd, onErrorCleanup, env } = {}) {
+    // the queue's environment defaults (lib/launchenv.js: 4 context checkpoints, as every queue item runs), then the
+    // launch's own engine variables (/api/start `env`, already filtered by launchEnvModel.launchExtra)
+    const proc = spawn(command, args, { cwd: cwd || ROOT_DIR, env: launchEnvModel.launchEnv(process.env, env), stdio: ['ignore', 'pipe', 'pipe'] });
 
     // Line-buffering to prevent regex misses when stdout chunks split a single
     // log line across multiple 'data' events (item 7)
@@ -1614,6 +1619,7 @@ function spawnLlamaProcess(command, args, { cwd, onErrorCleanup } = {}) {
                     loadStartTime = 0;
                 }
                 broadcastState();
+                refreshVisionFromProps();
             }
             else if (line.includes('launch_slot_:') && line.includes('processing task')) {
                 // Unconditional per-request start signal -- unlike the progress
@@ -2739,6 +2745,23 @@ function portFromLaunchCommand() {
     return 8080;
 }
 
+// The engine's own word on images, once it is up (lib/vision.js): llama-server's GET /props `modalities.vision`. An
+// engine that does not answer (Strata, an older build) keeps what its launch args said.
+function refreshVisionFromProps() {
+    const port = portFromLaunchCommand();
+    const req = http.get({ host: '127.0.0.1', port, path: '/props', timeout: 3000 }, (res) => {
+        let body = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { if (body.length < 1e6) body += c; });
+        res.on('end', () => {
+            let v = null; try { v = visionModel.fromProps(JSON.parse(body)); } catch { v = null; }
+            if (v !== null && serverState === 'ready' && v !== currentVision) { currentVision = v; broadcastState(); }
+        });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => {});
+}
+
 // Loopback bridge on 127.0.0.1:8080: when the active model server is running on a
 // custom port (such as Strata on 8095), local clients hardcoded to 8080 (like
 // OpenCode's llama-local provider or Tailscale port forwarding) still connect cleanly.
@@ -2905,6 +2928,14 @@ const server = http.createServer(async (req, res) => {
         // The lab blog's editor (GET /posts, /api/posts/*) is the bench plugin's (plugins/bench/routes/posts.js).
         // Combined live t/s across local GPU lanes (lanesLive above). 2026-10-01. Since 2026-10-22 the browser gets it
         // on its status stream (`event: lanes`) and asks here only while that stream is quiet.
+        // The engines other work is running that Chat could take over (the launch.lanes hook, 2026-11-27): the Chat tab's
+        // list (ui/laneengines/). Each record's actions are the plugin's to answer.
+        else if (req.url === '/api/launch/lanes' && req.method === 'GET') {
+            let lanes = [];
+            try { lanes = plugins.call('launch.lanes') || []; } catch (err) { console.warn(`launch.lanes: ${err.message}`); }
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            return res.end(JSON.stringify({ lanes, ownServer: !!llamaProcess, state: serverState }));
+        }
         else if (req.url === '/api/lanes/live' && req.method === 'GET') {
             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
             return res.end(JSON.stringify(lanesLiveAnswer()));
@@ -3846,6 +3877,13 @@ const server = http.createServer(async (req, res) => {
             // machine's paths from here on; an absolute path is untouched (lib/paths.js)
             let config = pathsModel.expandProfile(body, pathCtx);
             let command, args, plan;
+            // The launch's own engine variables (2026-11-27; lib/launchenv.js launchExtra): GGML_* / LLAMA_ARG_* only. A
+            // card-picking one is refused: the busy-card guard below reads the cards from the command's -dev.
+            const extraEnv = launchEnvModel.launchExtra(config.env);
+            const cardVar = extraEnv.dropped.find((k) => /VISIBLE_DEVICES|GPU_DEVICE_ORDINAL/.test(k));
+            if (cardVar) { res.writeHead(400); return res.end(JSON.stringify({ error: `${cardVar} is not accepted: name the card with -dev in the command` })); }
+            if (extraEnv.dropped.length) console.warn(`[start] env ignored: ${extraEnv.dropped.join(', ')}`);
+            const launchExtraEnv = extraEnv.env;
 
             // The raw command box is the actual source of truth for what runs --
             // structured `config` fields are used for display/CSV/Item-22-restore
@@ -3998,11 +4036,12 @@ const server = http.createServer(async (req, res) => {
             broadcastState();
 
             currentLaunchCommand = formatCommand(command, args);
+            currentVision = visionModel.fromArgs(command, args, config);
             console.log('LAUNCHING:', currentLaunchCommand);
             broadcastState('', 'LAUNCH CMD: ' + currentLaunchCommand);   // shows in chat as an "error"-style banner
 
             try {
-                llamaProcess = spawnLlamaProcess(command, args, { cwd: ROOT_DIR });
+                llamaProcess = spawnLlamaProcess(command, args, { cwd: ROOT_DIR, env: launchExtraEnv });
             } catch (err) {
                 // Synchronous spawn failure (e.g. non-string command) -- reset
                 // the state just set above so the dashboard doesn't sit in

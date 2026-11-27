@@ -764,6 +764,7 @@ function handleSseMessage(e) {
     if (data.external) noteExternalTask(data.external);
     if (data.launchCommand) lastLaunchCommand = data.launchCommand;
     if (data.launchConfig) lastKnownLaunchConfig = data.launchConfig;
+    syncAttachButton(data);
     if (data.launchConfig) populateLaunchConfig(data.launchConfig);
     const badge = document.getElementById('engine-status');
     const input = document.getElementById('user-prompt');
@@ -1055,7 +1056,7 @@ function handleSseMessage(e) {
         // remove 'disabled' from the #user-prompt and the #submit-btn
         document.querySelector('#user-prompt').disabled = false;
         document.querySelector('#submit-btn').disabled = false;
-        attachBtn.disabled = false;
+        syncAttachButton(data);   // on only if the engine reads images (2026-11-27)
 
 
         // Badge colours: the className assignment below swaps the whole status-pill variant.
@@ -3819,6 +3820,23 @@ document.getElementById('abort-btn').addEventListener('click', () => {
 // image_url); video/audio carry `dataB64` (raw base64, no data: prefix --
 // see readAsRawBase64 below for why).
 let attachedMedia = []; // [{ kind: 'image'|'video'|'audio', dataUrl?, dataB64?, name }]
+// The attach button follows the RUNNING engine (2026-11-27, Kyle: "the upload image/media button should be grayed out if
+// image projector isn't hooked up"): on only while our engine is up and says it reads images -- the status frame's
+// `vision` (server4.js, lib/vision.js: the launch's projector flags, then the engine's own GET /props). Unknown is off,
+// with the reason on hover.
+const ATTACH_TITLE = document.getElementById('attach-image-btn')?.title || '';
+function syncAttachButton(data) {
+    const btn = document.getElementById('attach-image-btn');
+    if (!btn || !data || !data.state) return;
+    const why = data.state !== 'ready' ? 'No model is running in Chat.'
+        : data.vision === true ? ''
+        : data.vision === false ? 'This model was started without an image projector (mmproj): turn Images on in the launcher and reload it to attach images.'
+        : 'The running engine does not say whether it reads images, so attaching is off.';
+    btn.disabled = !!why;
+    btn.classList.toggle('opacity-40', !!why);
+    btn.classList.toggle('cursor-not-allowed', !!why);
+    btn.title = why || ATTACH_TITLE;
+}
 const attachBtn = document.getElementById('attach-image-btn');
 const imageInput = document.getElementById('image-file-input');
 
@@ -8259,6 +8277,7 @@ function showPluginTab(id) {
     for (const vid of ['monitor-view', 'history-view']) { const el = document.getElementById(vid); el.classList.add('hidden'); el.classList.remove('flex'); }
     document.getElementById('chat-container').classList.add('hidden');
     document.getElementById('chat-input-bar').classList.add('hidden');
+    document.getElementById('lane-engines')?.classList.add('hidden');
     hidePluginViews(id);
     setTabButtonActive('tab-' + id, true);
     const v = document.getElementById(id + '-view');
@@ -8280,6 +8299,7 @@ function showInteractiveTab() {
     document.getElementById('history-view').classList.remove('flex');
     document.getElementById('chat-container').classList.remove('hidden');
     document.getElementById('chat-input-bar').classList.remove('hidden');
+    document.getElementById('lane-engines')?.classList.remove('hidden');
 }
 function showMonitorTab() {
     hidePluginViews();
@@ -8295,6 +8315,7 @@ function showMonitorTab() {
     document.getElementById('history-view').classList.remove('flex');
     document.getElementById('chat-container').classList.add('hidden');
     document.getElementById('chat-input-bar').classList.add('hidden');
+    document.getElementById('lane-engines')?.classList.add('hidden');
     initMonitorChart();
     initSessionOmniChart();
     renderMonitorChart();
@@ -8318,6 +8339,7 @@ function showHistoryTab() {
     document.getElementById('monitor-view').classList.remove('flex');
     document.getElementById('chat-container').classList.add('hidden');
     document.getElementById('chat-input-bar').classList.add('hidden');
+    document.getElementById('lane-engines')?.classList.add('hidden');
     initHistoryChart();
     // (2026-10-01, Kyle) Chart and table load independently. Every visit refetches the chart: the
     // FIRST visit opens on the default window; later visits keep the window you left (histWin) but

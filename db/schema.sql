@@ -134,7 +134,9 @@ CREATE TABLE IF NOT EXISTS queue_lanes (
     runner_state  TEXT,                     -- idle | running | paused | held | waiting-lock | stopped
     runner_detail TEXT,
     heartbeat_at  TEXT,                     -- ISO UTC
-    runtime_json  TEXT                      -- the runner's effective ports/GPUs (server/proxy/tap, devices); written at start
+    runtime_json  TEXT,                     -- the runner's effective ports/GPUs (server/proxy/tap, devices); written at start
+    held_devices  TEXT                      -- JSON list of physical device ids held for someone else (2026-11-27: a Chat
+                                            -- take-over, plugins/bench/lib/takeover.js). Every runner treats them as busy.
 );
 
 CREATE TABLE IF NOT EXISTS queue_items (

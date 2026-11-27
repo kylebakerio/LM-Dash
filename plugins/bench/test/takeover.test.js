@@ -1,0 +1,177 @@
+'use strict';
+// Taking a lane's card for Chat (lib/takeover.js, 2026-11-27): what a lane's engine is, the relaunch command (its card
+// named physically, its own port, its engine variables), and the take-over itself over a temp bench.sqlite -- hold the
+// lane before stopping, queue what codebench's tool says was left ahead of the lane's first pending item, give back
+// only a lane still held. codebench's tool and /proc are stubs; nothing here starts a process or opens a port.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { need } = require('./dash');
+const { createQueue } = require('../lib/queue.js');
+const T = require('../lib/takeover.js');
+const { tokenizeCommand } = need('lib/cmdline.js');
+
+// what ran (/proc cmdline: the runner added --port); the item's launch_cmd is the same without it
+const AVALON = ['/home/u/AI/avalon-762a3dae8-rocm10.1/build/bin/llama-server', '-m', '/data/models/Q/Qwen3.8-Flash-Next-Avalon-IQ3KS-00001-of-00033.gguf',
+    '-c', '262144', '-fa', 'on', '-ctk', 'q8_0', '-ctv', 'q8_0', '-dev', 'ROCm0', '--metrics', '--port', '18082'];
+const LAUNCH_CMD = AVALON.slice(0, -2).join(' ');
+
+test('relaunch: -dev ROCm0 under HIP_VISIBLE_DEVICES=1 is ROCm1; its own port; only the engine variables go along', () => {
+    const r = T.relaunchCommand(AVALON, { HIP_VISIBLE_DEVICES: '1', GGML_CUDA_MOE_ARENA_MARGIN_MB: '8192', LLAMA_ARG_CTX_CHECKPOINTS: '4', LLAMA_ARG_PORT: '9' }, { port: 8180 });
+    assert.strictEqual(r.ok, true);
+    const argv = tokenizeCommand(r.rawCommand);
+    assert.strictEqual(argv[argv.indexOf('-dev') + 1], 'ROCm1');
+    assert.deepStrictEqual(argv.slice(-2), ['--port', '8180']);
+    assert.strictEqual(argv.filter((a) => a === '--port').length, 1, 'the lane\'s port is gone');
+    assert.deepStrictEqual(r.env, { GGML_CUDA_MOE_ARENA_MARGIN_MB: '8192', LLAMA_ARG_CTX_CHECKPOINTS: '4' });
+});
+
+test('relaunch: no -dev but a visibility variable names the cards; numbers out of range, ids and two kinds are refused', () => {
+    const base = ['/b/llama-server', '-m', '/m/x.gguf'];
+    assert.deepStrictEqual(T.physicalArgs(base, { HIP_VISIBLE_DEVICES: '0,1' }).argv.slice(-2), ['-dev', 'ROCm0,ROCm1']);
+    assert.deepStrictEqual(T.physicalArgs(base, {}).argv, base, 'nothing to translate');
+    assert.match(T.physicalArgs([...base, '-dev', 'ROCm1'], { HIP_VISIBLE_DEVICES: '1' }).error, /not one of the cards/);
+    assert.match(T.physicalArgs(base, { CUDA_VISIBLE_DEVICES: 'GPU-1234' }).error, /other than their number/);
+    assert.match(T.physicalArgs(base, { CUDA_VISIBLE_DEVICES: '0', HIP_VISIBLE_DEVICES: '1' }).error, /both ROCm and CUDA/);
+    assert.deepStrictEqual(T.physicalArgs([...base, '-dev', 'Vulkan0'], { HIP_VISIBLE_DEVICES: '1' }).argv.slice(-1), ['Vulkan0'], 'a Vulkan id is not remapped');
+});
+
+test('relaunch: what Chat can and cannot start; quoting round-trips through the server\'s tokenizer', () => {
+    assert.strictEqual(T.engineOf('/x/tools/hipfire_shim.py').launchable, false);
+    assert.strictEqual(T.engineOf('/x/tools/laptop-3060-llama-server.py').where, 'remote');
+    assert.strictEqual(T.relaunchCommand(['/x/tools/hipfire_shim.py', '-m', 'a'], {}, { port: 8180 }).ok, false);
+    assert.strictEqual(T.engineOf(AVALON[0]).build, 'avalon-762a3dae8-rocm10.1');
+    const r = T.relaunchCommand(['/b/llama-server', '-m', '/my models/x.gguf', '--chat-template', "it's"], {}, { port: 8181 });
+    assert.deepStrictEqual(tokenizeCommand(r.rawCommand).slice(0, 5), ['/b/llama-server', '-m', '/my models/x.gguf', '--chat-template', "it's"]);
+    assert.strictEqual(T.relaunchCommand(AVALON, {}, { port: null }).ok, false, 'no free port: nothing to send');
+    assert.strictEqual(T.modelName(AVALON[2]), 'Qwen3.8-Flash-Next-Avalon-IQ3KS');
+});
+
+// ---------------------------------------------------------------- the take-over over a temp database
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'takeover-test-'));
+test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+let n = 0;
+function world({ tool = {}, plan = null } = {}) {
+    const dir = path.join(TMP, `w${++n}`); fs.mkdirSync(dir);
+    const q = createQueue({ dbPath: path.join(dir, 'bench.sqlite'), envFiles: [] });
+    q.pauseLane('local-rocm1', false);   // the lane exists, unpaused
+    const item = q.insert({ lane: 'local-rocm1', label: 'v42-avalon-multi', runner: 'opencode', model: 'qwen', launch_cmd: LAUNCH_CMD, tasks: ['t1', 't2', 't3'],
+        env: { CODEBENCH_DEVICES: 'ROCm1', HIP_VISIBLE_DEVICES: '1' } });
+    const next = q.insert({ lane: 'local-rocm1', label: 'next-up', runner: 'opencode', model: 'qwen', launch_cmd: LAUNCH_CMD, tasks: ['x'] });
+    q.open().prepare("UPDATE queue_items SET status='running', started_at=?, server_pid=4242 WHERE id=?").run(new Date().toISOString(), item.id);
+    const runtimes = { 'local-rocm1': { server_port: 18082, devices: ['ROCm1'], gpu: 'AMD Radeon RX 7900 XTX' } };
+    const readQueue = () => {
+        const r = q.open().prepare("SELECT id, lane, label FROM queue_items WHERE status='running'").all();
+        return { running: Object.fromEntries(r.map((x) => [x.lane, x])), runtimes };
+    };
+    const calls = [];
+    const runTool = async (args) => {
+        calls.push(args);
+        if (args.includes('--plan')) return plan || { ok: true, refused: null, task: { name: 't2', elapsed_s: 1500, cap_s: 7200, left_s: 5700 }, done: ['t1'], untouched: ['t3'], session_saved: true };
+        if (args.includes('--continuation')) return tool.continuation || { ok: true, items: [
+            { kind: 'cont', label: 'v42-avalon-multi-cont', tasks: ['t2'], timeout_s: 5700, env: { CODEBENCH_CONTINUE_FROM: 'v42-avalon-multi' }, notes: 'cont' },
+            { kind: 'rest', label: 'v42-avalon-multi-rest', tasks: ['t3'], timeout_s: 7200, env: {}, notes: 'rest' }] };
+        throw new Error('unexpected tool call ' + args.join(' '));
+    };
+    const tk = T.createTakeover({ queue: q, readQueue, laneRecords: () => [{ lane: 'local-rocm1', gpu: 'AMD Radeon RX 7900 XTX', task: 't2', index: 1, total: 3 }],
+        runTool, tokenize: tokenizeCommand, stateFile: path.join(dir, 'takeover.json'),
+        procRead: (pid) => (pid === 4242 ? { argv: AVALON, env: { HIP_VISIBLE_DEVICES: '1', GGML_CUDA_MOE_ARENA_MARGIN_MB: '8192' } } : null),
+        freePort: async () => 8180, pollMs: 5, waitMs: 2000 });
+    return { q, tk, item, next, calls, dir };
+}
+const until = async (fn, ms = 2000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 10)); } return false; };
+
+test('takeover: the Chat list says what the lane runs -- card, engine, build, model, context, KV, its card, its task', () => {
+    const { tk, item } = world();
+    const [r] = tk.records();
+    assert.strictEqual(r.lane, 'local-rocm1');
+    assert.strictEqual(r.state, 'running');
+    assert.strictEqual(r.engine, 'llama.cpp');
+    assert.strictEqual(r.build, 'avalon-762a3dae8-rocm10.1');
+    assert.strictEqual(r.model, 'Qwen3.8-Flash-Next-Avalon-IQ3KS');
+    assert.strictEqual(r.ctx, 262144);
+    assert.strictEqual(r.kv, 'q8_0');
+    assert.deepStrictEqual(r.devices, ['ROCm1']);
+    assert.deepStrictEqual(r.task, { name: 't2', index: 1, total: 3 });
+    assert.strictEqual(r.item.id, item.id);
+    assert.deepStrictEqual(r.actions.map((a) => a.id), ['takeover']);
+});
+
+test('takeover: hold the lane before stopping, queue the continuation ahead of the next item, relaunch on ROCm1, give back', async () => {
+    const { q, tk, item, next, calls } = world();
+    const p = await tk.plan('local-rocm1');
+    assert.strictEqual(p.ok, true);
+    assert.ok(p.lines.some((l) => /t2 has run 25 min of its 120 min/.test(l)), p.lines.join(' | '));
+    assert.ok(p.lines.some((l) => /1 task not started/.test(l)));
+    const s = await tk.start('local-rocm1');
+    assert.strictEqual(s.ok, true);
+    const lane = q.lanes().find((l) => l.lane === 'local-rocm1');
+    assert.strictEqual(lane.paused, 1);
+    assert.strictEqual(lane.paused_by, 'takeover');
+    assert.deepStrictEqual(lane.held, ['ROCm1']);
+    assert.strictEqual(q.open().prepare('SELECT control FROM queue_items WHERE id=?').get(item.id).control, 'stop-now');
+    assert.strictEqual(tk.records()[0].state, 'stopping');
+    // the runner ends the item
+    q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(item.id);
+    assert.ok(await until(() => tk.state().lanes['local-rocm1'].phase === 'free'), JSON.stringify(tk.state()));
+    assert.ok(calls.some((c) => c.includes('--continuation') && c.includes(String(item.id))));
+    const pend = q.open().prepare("SELECT label, position, tasks_json, kind, launch_cmd FROM queue_items WHERE lane='local-rocm1' AND status='pending' ORDER BY position").all();
+    assert.deepStrictEqual(pend.map((r) => r.label), ['v42-avalon-multi-cont', 'v42-avalon-multi-rest', 'next-up'], 'cont, rest, then what was next');
+    assert.strictEqual(pend[0].kind, 'run');
+    assert.strictEqual(pend[0].launch_cmd, LAUNCH_CMD, 'copied from the stopped item');
+    const rec = tk.records()[0];
+    assert.strictEqual(rec.state, 'yours');
+    assert.deepStrictEqual(rec.actions.map((a) => a.id), ['load', 'giveback']);
+    const l = await tk.launch('local-rocm1');
+    assert.strictEqual(l.ok, true);
+    assert.match(l.rawCommand, /-dev ROCm1 .*--port 8180$/);
+    assert.deepStrictEqual(l.env, { GGML_CUDA_MOE_ARENA_MARGIN_MB: '8192' });
+    const g = tk.giveBack('local-rocm1');
+    assert.strictEqual(g.ok, true);
+    const after = q.lanes().find((x) => x.lane === 'local-rocm1');
+    assert.strictEqual(after.paused, 0);
+    assert.deepStrictEqual(after.held, []);
+    assert.deepStrictEqual(tk.records(), [], 'nothing running, nothing taken over');
+    assert.ok(next);
+});
+
+test('takeover: a task near its cap is refused unless forced; a lane resumed by hand is not "given back" over its owner', async () => {
+    const near = world({ plan: { ok: true, refused: 'REFUSED: ~6 min from its cap -- let it finish (or --force)', task: { name: 't2', elapsed_s: 6840, cap_s: 7200 }, untouched: [] } });
+    const p = await near.tk.plan('local-rocm1');
+    assert.strictEqual(p.ok, false);
+    assert.strictEqual(p.canForce, true);
+    const s = await near.tk.start('local-rocm1');
+    assert.strictEqual(s.ok, false);
+    assert.strictEqual(near.q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'nothing was paused');
+    // held, then someone resumes it from the Queue view: resuming clears the hold, and give back leaves it alone
+    const { q, tk, item } = world();
+    await tk.start('local-rocm1');
+    q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(item.id);
+    await until(() => tk.state().lanes['local-rocm1'] && tk.state().lanes['local-rocm1'].phase === 'free');
+    q.pauseLane('local-rocm1', true, { actor: 'kyle' });
+    const g = tk.giveBack('local-rocm1');
+    assert.strictEqual(g.ok, true);
+    assert.match(g.note, /paused by kyle/);
+    const lane = q.lanes().find((l) => l.lane === 'local-rocm1');
+    assert.strictEqual(lane.paused, 1, 'kyle\'s pause stands');
+    q.pauseLane('local-rocm1', false, { actor: 'kyle' });
+    assert.deepStrictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').held, [], 'resuming lets the cards go');
+});
+
+test('takeover: a failed continuation leaves the lane held and says why; the stop is followed again after a restart', async () => {
+    const { q, tk, item, dir } = world({ tool: { continuation: { ok: false, error: 'no result dir' } } });
+    await tk.start('local-rocm1');
+    q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(item.id);
+    assert.ok(await until(() => tk.state().lanes['local-rocm1'].phase === 'error'));
+    assert.match(tk.records()[0].error, /no result dir/);
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused_by, 'takeover', 'still held: nothing starts on the card');
+    // a state file left "stopping" is picked up again by a new instance
+    const st = JSON.parse(fs.readFileSync(path.join(dir, 'takeover.json'), 'utf8'));
+    st.lanes['local-rocm1'].phase = 'stopping';
+    fs.writeFileSync(path.join(dir, 'takeover.json'), JSON.stringify(st));
+    const again = T.createTakeover({ queue: q, readQueue: () => ({ running: {}, runtimes: {} }), runTool: async () => ({ ok: true, items: [] }),
+        tokenize: tokenizeCommand, stateFile: path.join(dir, 'takeover.json'), pollMs: 5, freePort: async () => 8180 });
+    assert.ok(await until(() => again.state().lanes['local-rocm1'].phase === 'free'));
+});

@@ -1,0 +1,408 @@
+'use strict';
+// TAKING A LANE'S CARD FOR YOUR OWN USE (2026-11-27). Kyle: "It's now been months and I don't see this stopping any time
+// soon, there are never a shortage of experiments to run, and so I never end up _using_ the damn thing. Let's have
+// interactive show all the live lanes that are running and give us the ability to pause any of them and take the engine
+// over for my own use. It should show what that lane is: what engine, what model, what context, etc."
+//
+// The Chat tab lists the engines the queue's lanes are running (the core's launch.lanes hook: records(), below), each
+// with what it is (card, engine and build, model, context, KV, the task it is on) and what can be done with it:
+//
+//   take over   Kyle's standing rule for pre-empting a lane (2026-11-22: "default to pausing such tasks for continuance
+//               later, not waiting on them"):
+//                 1. the lane is paused AND its cards held (queue_lanes.held_devices, lib/queue.js holdLane), in one
+//                    transaction, before anything is stopped: every runner treats held cards as busy (codebench
+//                    queue_runner launch gating, probe_busy, card-handoff), so neither this lane nor local-gpu's two-card
+//                    items start on them;
+//                 2. the running item is told stop-now (the harness saves the in-flight task's session and patch) and
+//                    waited for;
+//                 3. codebench says what to queue (tools/pause_for_continuance.py --continuation: `<label>-cont`, the
+//                    in-flight task continued from its saved session on the time it had left, and `<label>-rest`, the
+//                    tasks it never started) and this queues them ahead of the lane's first pending item. The cap
+//                    arithmetic is codebench's alone (ai-31, 11-27): the dashboard never re-derives it.
+//               Before any of that, `plan` asks the same tool (--plan) for the in-flight task's time against its cap; a
+//               task within 10 minutes of its cap is refused unless forced (2173 was stopped 4.5 min short and lost).
+//   load        relaunch what the lane was running, under the dashboard, on the held card: the server's own command line
+//               (/proc/<pid>/cmdline, read at step 1, since the item's launch_cmd is not what ran: #3081's says
+//               `-dev ROCm0` and runs on ROCm1 through HIP_VISIBLE_DEVICES=1) with the card named physically and the
+//               visibility variables dropped, so the dashboard's busy-card guard reads the right card; the engine's
+//               GGML_* / LLAMA_ARG_* variables go along as the launch's env; its own port (never 8080: local-gpu's
+//               record-proxy). llama-server and Strata on this machine only: hipfire and the laptops' engines can be
+//               paused, not relaunched here.
+//   give back   unpause the lane and let its cards go -- only a lane this module still holds (paused_by 'takeover').
+//               Never automatic.
+//
+// What a take-over is doing survives a dashboard restart (stateFile): a lane left "stopping" is waited for again.
+//
+// createTakeover(deps) -> { records(), plan(lane, {force}), start(lane, {force}), giveBack(lane), launch(lane), state() }
+//   deps.queue        lib/queue.js createQueue() (holdLane, releaseLane, control, insert, freeLabel, open)
+//   deps.readQueue    lib/queuestate.js read(): { running: {lane: item}, runtimes: {lane: runtime} }
+//   deps.laneRecords  () -> the lanes module's last records (lib/lanes.js last()): card, engine, task, index, total
+//   deps.runTool      async (args) -> codebench tools/pause_for_continuance.py's JSON
+//   deps.stateFile    where the take-overs are kept
+//   deps.procRead     (pid) -> {argv, env} | null (readProc below; tests stub it)
+//   deps.freePort     async () -> a free port for the relaunch
+//   deps.pollMs, deps.waitMs, deps.now, deps.log
+const fs = require('fs');
+const path = require('path');
+const net = require('net');
+const { spawn } = require('child_process');
+
+const ACTOR = 'takeover';
+const VIS = { HIP_VISIBLE_DEVICES: 'ROCm', ROCR_VISIBLE_DEVICES: 'ROCm', CUDA_VISIBLE_DEVICES: 'CUDA' };
+const VIS_EXTRA = new Set(['GPU_DEVICE_ORDINAL']);
+const PASS_ENV = /^(GGML_[A-Z0-9_]+|LLAMA_ARG_[A-Z0-9_]+)$/;
+const DROP_ENV = new Set(['LLAMA_ARG_PORT', 'LLAMA_ARG_HOST']);
+const PORT_RANGE = [8180, 8199];
+
+// ------------------------------------------------------------------ reading what a lane runs
+const lastFlag = (argv, names) => { let v = null; for (let i = 0; i < argv.length - 1; i++) if (names.includes(argv[i])) v = argv[i + 1]; return v; };
+
+/** The model's name from its weights path: the file's name, without .gguf and a split's -00001-of-00033. */
+function modelName(p) {
+    if (!p) return null;
+    return path.basename(String(p)).replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/i, '') || null;
+}
+
+/** What an engine binary is, and whether Chat can relaunch it. */
+function engineOf(binary) {
+    const b = path.basename(String(binary || ''));
+    const build = () => {
+        let d = path.dirname(String(binary));
+        while (['bin', 'build', 'Release', 'build-hip', 'build-cuda', 'build-vulkan'].includes(path.basename(d)) && d !== path.dirname(d)) d = path.dirname(d);
+        return path.basename(d) || null;
+    };
+    if (b === 'llama-server') return { engine: 'llama.cpp', build: build(), where: 'here', launchable: true };
+    if (b === 'queue-serve.sh') return { engine: 'Strata', build: path.basename(path.dirname(String(binary))) || null, where: 'here', launchable: true };
+    if (/hipfire/i.test(b)) return { engine: 'hipfire', build: null, where: 'here', launchable: false, why: 'a hipfire engine: Chat launches llama-server and Strata' };
+    if (/^laptop.*llama-server\.py$/.test(b)) return { engine: 'llama.cpp', build: null, where: 'remote', launchable: false, why: 'it runs on the laptop; Chat launches on this machine' };
+    return { engine: b || 'unknown', build: null, where: 'here', launchable: false, why: `${b || 'this engine'} is not one Chat can launch` };
+}
+
+/** A process's command line and the environment that picks its card and tunes its engine (nothing else of it is read:
+ *  an environment can hold keys). */
+function readProc(pid, procRoot = '/proc') {
+    if (!Number.isInteger(Number(pid)) || Number(pid) <= 0) return null;
+    try {
+        const argv = fs.readFileSync(path.join(procRoot, String(pid), 'cmdline'), 'utf8').split('\0').filter((x, i, a) => x !== '' || i < a.length - 1);
+        const env = {};
+        for (const kv of fs.readFileSync(path.join(procRoot, String(pid), 'environ'), 'utf8').split('\0')) {
+            const i = kv.indexOf('='); if (i <= 0) continue;
+            const k = kv.slice(0, i);
+            if (k in VIS || VIS_EXTRA.has(k) || PASS_ENV.test(k)) env[k] = kv.slice(i + 1);
+        }
+        return argv.length ? { argv, env } : null;
+    } catch { return null; }
+}
+
+/** The command with its card named physically: `-dev ROCm0` under HIP_VISIBLE_DEVICES=1 is ROCm1. No -dev but a
+ *  visibility variable: the cards it allows, as -dev. -> {argv} | {error} */
+function physicalArgs(argv, env = {}) {
+    const vis = {};
+    for (const [k, kind] of Object.entries(VIS)) {
+        const v = env[k];
+        if (v == null || String(v).trim() === '' || vis[kind]) continue;
+        const ids = String(v).split(',').map((s) => s.trim());
+        if (!ids.every((x) => /^\d+$/.test(x))) return { error: `${k}=${v} names cards by something other than their number` };
+        vis[kind] = ids;
+    }
+    if (env.GPU_DEVICE_ORDINAL != null && String(env.GPU_DEVICE_ORDINAL).trim() !== '') return { error: 'GPU_DEVICE_ORDINAL picks its card in a way the dashboard does not translate' };
+    const out = argv.slice();
+    let at = -1;
+    for (let i = 0; i < out.length - 1; i++) if (out[i] === '-dev' || out[i] === '--device') at = i;
+    if (at >= 0) {
+        const mapped = [];
+        for (const d of String(out[at + 1]).split(',')) {
+            const m = /^(ROCm|CUDA)(\d+)$/.exec(d.trim());
+            if (!m || !vis[m[1]]) { mapped.push(d.trim()); continue; }
+            const phys = vis[m[1]][Number(m[2])];
+            if (phys == null) return { error: `${d} is not one of the cards ${m[1] === 'ROCm' ? 'HIP_VISIBLE_DEVICES' : 'CUDA_VISIBLE_DEVICES'} allows` };
+            mapped.push(m[1] + phys);
+        }
+        out[at + 1] = mapped.join(',');
+    } else {
+        const kinds = Object.keys(vis);
+        if (kinds.length > 1) return { error: 'both ROCm and CUDA visibility variables are set' };
+        if (kinds.length === 1) out.push('-dev', vis[kinds[0]].map((n) => kinds[0] + n).join(','));
+    }
+    return { argv: out };
+}
+
+/** One token as lib/cmdline.js tokenizeCommand reads it back (quotes group, no escapes). */
+function quote(t) {
+    const s = String(t);
+    if (s !== '' && /^[\w@%+=:,./-]+$/.test(s)) return s;
+    if (!s.includes("'")) return `'${s}'`;
+    if (!s.includes('"')) return `"${s}"`;
+    return null;   // both kinds of quote: not expressible
+}
+
+/** What "Load in Chat" sends /api/start: { ok, rawCommand, env, devices } | { ok: false, why } */
+function relaunchCommand(argv, env = {}, { port } = {}) {
+    if (!argv || !argv.length) return { ok: false, why: 'the lane\'s command line was not captured' };
+    const e = engineOf(argv[0]);
+    if (!e.launchable) return { ok: false, why: e.why };
+    let args;
+    if (e.engine === 'Strata') {
+        if (Object.keys(VIS).some((k) => env[k] != null && String(env[k]).trim() !== '')) return { ok: false, why: 'its card is picked by an environment variable the dashboard does not pass to Strata' };
+        args = argv.slice();
+    } else {
+        const p = physicalArgs(argv, env);
+        if (p.error) return { ok: false, why: p.error };
+        args = p.argv;
+    }
+    // its own port: the lane's was the runner's (the record-proxy sits in front of it)
+    const cleaned = [];
+    for (let i = 0; i < args.length; i++) {
+        if (args[i] === '--port') { i++; continue; }
+        if (/^--port=/.test(args[i])) continue;
+        cleaned.push(args[i]);
+    }
+    if (!port) return { ok: false, why: 'no free port to start it on' };
+    if (e.engine !== 'Strata') cleaned.push('--port', String(port));
+    const toks = cleaned.map(quote);
+    if (toks.some((t) => t == null)) return { ok: false, why: 'an argument holds both kinds of quote' };
+    const passEnv = {};
+    for (const [k, v] of Object.entries(env)) if (PASS_ENV.test(k) && !DROP_ENV.has(k)) passEnv[k] = String(v);
+    return { ok: true, rawCommand: toks.join(' '), env: passEnv, engine: e.engine, port: e.engine === 'Strata' ? null : port };
+}
+
+/** A free TCP port on loopback in PORT_RANGE (8180-8199), skipping `avoid`. */
+function freePort({ range = PORT_RANGE, avoid = [] } = {}) {
+    const tryPort = (p) => new Promise((resolve) => {
+        const s = net.createServer();
+        s.once('error', () => resolve(false));
+        s.listen({ port: p, host: '127.0.0.1' }, () => s.close(() => resolve(true)));
+    });
+    return (async () => {
+        for (let p = range[0]; p <= range[1]; p++) if (!avoid.includes(p) && await tryPort(p)) return p;
+        return null;
+    })();
+}
+
+/** codebench tools/pause_for_continuance.py, read-only modes (--plan, --continuation), its JSON answer. */
+function toolRunner({ codebenchRoot, python = 'python3', timeoutMs = 60000 } = {}) {
+    return (args) => new Promise((resolve, reject) => {
+        const root = typeof codebenchRoot === 'function' ? codebenchRoot() : codebenchRoot;
+        const tool = path.join(root, 'tools', 'pause_for_continuance.py');
+        if (!fs.existsSync(tool)) return reject(new Error(`codebench's tools/pause_for_continuance.py is not there yet (${tool})`));
+        const p = spawn(python, [tool, ...args], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+        let out = '', err = '';
+        const timer = setTimeout(() => { p.kill('SIGKILL'); reject(new Error(`pause_for_continuance.py ${args.join(' ')} took over ${timeoutMs / 1000} s`)); }, timeoutMs);
+        p.stdout.on('data', (d) => { out += d; });
+        p.stderr.on('data', (d) => { err += d; });
+        p.on('error', (e) => { clearTimeout(timer); reject(e); });
+        p.on('close', (code) => {
+            clearTimeout(timer);
+            try { resolve(JSON.parse(out)); }
+            catch { reject(new Error(`pause_for_continuance.py ${args.join(' ')} exited ${code}: ${(err || out).trim().split('\n').slice(-3).join(' | ').slice(0, 400)}`)); }
+        });
+    });
+}
+
+// ------------------------------------------------------------------ the take-overs
+function createTakeover(deps) {
+    const { queue, readQueue, laneRecords = () => [], runTool, stateFile } = deps;
+    const procRead = deps.procRead || ((pid) => readProc(pid));
+    const getPort = deps.freePort || (() => freePort());
+    const now = deps.now || (() => Date.now());
+    const pollMs = deps.pollMs ?? 5000;
+    const waitMs = deps.waitMs ?? 6 * 60 * 1000;
+    const log = deps.log || (() => {});
+    const tokenize = deps.tokenize || ((str) => require('./core').lib('cmdline').tokenizeCommand(str));
+    const iso = (t) => new Date(t).toISOString();
+
+    let st = { lanes: {} };
+    try { const j = stateFile ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : null; if (j && j.lanes && typeof j.lanes === 'object') st = j; } catch { /* none yet */ }
+    const save = () => {
+        if (!stateFile) return;   // kept in memory only (no logs folder)
+        try { fs.mkdirSync(path.dirname(stateFile), { recursive: true }); fs.writeFileSync(stateFile + '.tmp', JSON.stringify(st, null, 1)); fs.renameSync(stateFile + '.tmp', stateFile); }
+        catch (err) { log(`[takeover] could not save ${stateFile}: ${err.message}`); }
+    };
+
+    const row = (id) => queue.open().prepare('SELECT * FROM queue_items WHERE id=?').get(Number(id));
+    const jparse = (s) => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
+    /** The physical cards an item runs on: its CODEBENCH_DEVICES (what the runner gates on), else its lane's. */
+    const itemDevices = (r, runtime) => {
+        const env = jparse(r && r.env_json);
+        if (env.CODEBENCH_DEVICES) return String(env.CODEBENCH_DEVICES).split(',').map((s) => s.trim()).filter(Boolean);
+        return Array.isArray(runtime && runtime.devices) ? runtime.devices.map(String) : [];
+    };
+    /** What a lane's engine is, from what actually runs (else the item's launch command). */
+    function describe(r, runtime, rec, snap) {
+        const proc = snap || (r && r.server_pid ? procRead(r.server_pid) : null);
+        const argv = proc ? proc.argv : tokenize(String((r && r.launch_cmd) || ''));
+        const e = engineOf(argv[0]);
+        const ctxN = Number(lastFlag(argv, ['-c', '--ctx-size']));
+        return {
+            card: (rec && rec.gpu) || (runtime && runtime.gpu) || null,
+            // the engine the lanes module probed on the live server (a wrapper script's name says little), else the binary's
+            where: e.where, engine: (rec && rec.engine) || e.engine, build: e.build,
+            model: modelName(lastFlag(argv, ['-m', '--model'])) || (r && r.model) || null,
+            ctx: Number.isFinite(ctxN) && ctxN > 0 ? ctxN : null,
+            kv: lastFlag(argv, ['-ctk', '--cache-type-k']) || null,
+            launchable: e.launchable, why: e.why || null,
+        };
+    }
+
+    function actionsFor(lane, state, d) {
+        if (state === 'running') return [{ id: 'takeover', label: d.launchable ? 'Pause & take over' : 'Pause & free the card', style: 'primary', plan: `/api/lanes/takeover/plan?lane=${encodeURIComponent(lane)}`, post: '/api/lanes/takeover', body: { lane } }];
+        if (state === 'stopping') return [];
+        const out = [];
+        if (state === 'yours' && d.launchable) out.push({ id: 'load', label: 'Load in Chat', style: 'primary', launch: `/api/lanes/takeover/launch?lane=${encodeURIComponent(lane)}` });
+        out.push({ id: 'giveback', label: 'Give back', post: '/api/lanes/giveback', body: { lane }, stopOwn: true });
+        return out;
+    }
+
+    /** The Chat tab's list (the launch.lanes hook): one record per lane running an engine, and per lane taken over. */
+    function records() {
+        const q = readQueue() || {};
+        const recs = new Map((laneRecords() || []).map((l) => [l.lane, l]));
+        const out = [];
+        const seen = new Set();
+        for (const [lane, item] of Object.entries(q.running || {})) {
+            if (st.lanes[lane]) continue;   // listed below, as the take-over it is
+            const runtime = (q.runtimes || {})[lane] || {};
+            const r = row(item.id);
+            if (!r || r.kind !== 'run') continue;
+            if (!r.server_pid && !runtime.server_port) continue;   // no engine of its own (the cloud lane)
+            const rec = recs.get(lane);
+            const d = describe(r, runtime, rec);
+            seen.add(lane);
+            out.push({
+                id: lane, lane, ...d, devices: itemDevices(r, runtime), item: { id: r.id, label: r.label },
+                task: rec && rec.task ? { name: rec.task, index: rec.index ?? null, total: rec.total ?? null } : null,
+                phase: (rec && rec.phase) || null, state: 'running', since: r.started_at || null,
+                actions: actionsFor(lane, 'running', d),
+            });
+        }
+        for (const t of Object.values(st.lanes)) {
+            if (seen.has(t.lane)) continue;
+            const d = t.describe || {};
+            out.push({
+                id: t.lane, lane: t.lane, ...d, devices: t.devices || [], item: { id: t.itemId, label: t.label },
+                task: null, state: t.phase === 'free' ? 'yours' : t.phase, since: t.at, error: t.error || null,
+                queued: t.queued || [], actions: actionsFor(t.lane, t.phase === 'free' ? 'yours' : t.phase, d),
+            });
+        }
+        return out.sort((a, b) => String(a.lane).localeCompare(String(b.lane)));
+    }
+
+    const runningRow = (lane) => {
+        const item = ((readQueue() || {}).running || {})[lane];
+        const r = item ? row(item.id) : null;
+        return r && r.status === 'running' && r.kind === 'run' ? r : null;
+    };
+
+    /** What a take-over would do, in words for the confirm step. Read-only. */
+    async function plan(lane, { force = false } = {}) {
+        if (st.lanes[lane]) return { ok: false, refused: `${lane} is already taken over`, lines: [] };
+        const r = runningRow(lane);
+        if (!r) return { ok: false, refused: `nothing is running on ${lane}`, lines: [] };
+        const q = readQueue() || {};
+        const runtime = (q.runtimes || {})[lane] || {};
+        const devices = itemDevices(r, runtime);
+        let p;
+        try { p = await runTool(['--item', String(r.id), '--json', '--plan', ...(force ? ['--force'] : [])]); }
+        catch (err) { return { ok: false, refused: err.message, lines: [] }; }
+        const d = describe(r, runtime, (laneRecords() || []).find((l) => l.lane === lane));
+        const mins = (s) => `${Math.round(Number(s) / 60)} min`;
+        const lines = [];
+        if (p.task) lines.push(`${p.task.name} has run ${mins(p.task.elapsed_s)} of its ${mins(p.task.cap_s)}; it is stopped now and continues later from where it was${p.session_saved === false ? ' -- no saved session yet, so it starts over' : ''}.`);
+        if (Array.isArray(p.untouched) && p.untouched.length) lines.push(`${p.untouched.length} task${p.untouched.length === 1 ? '' : 's'} not started yet go back in the queue.`);
+        lines.push(`Both are queued at the front of ${lane}, which stays paused until you give it back.`);
+        lines.push(devices.length ? `${devices.join(', ')} stays reserved for you: no lane starts on ${devices.length === 1 ? 'it' : 'them'}.` : 'Which card it uses is not known: nothing can be reserved.');
+        lines.push(d.launchable ? `Then "Load in Chat" starts ${d.model || 'the same model'} on it, as the lane ran it.` : `It can't be relaunched from Chat (${d.why}).`);
+        const refused = p.refused || (devices.length ? null : 'which card it uses is not known');
+        return { ok: !refused, refused: refused || null, canForce: !!p.refused && /cap/i.test(String(p.refused)), lines, lane, item: { id: r.id, label: r.label }, devices, plan: p };
+    }
+
+    /** Pause, hold its cards, stop its item; the continuation is queued once it has stopped (in the background). */
+    async function start(lane, { force = false } = {}) {
+        const pl = await plan(lane, { force });
+        if (!pl.ok) return { ok: false, refused: pl.refused, canForce: pl.canForce };
+        const r = runningRow(lane);
+        if (!r || r.id !== pl.item.id) return { ok: false, refused: 'the running item changed meanwhile: look again' };
+        const runtime = ((readQueue() || {}).runtimes || {})[lane] || {};
+        const snap = r.server_pid ? procRead(r.server_pid) : null;   // what actually runs, before it is stopped
+        const d = describe(r, runtime, (laneRecords() || []).find((l) => l.lane === lane), snap);
+        queue.holdLane(lane, pl.devices, { actor: ACTOR, note: `taken over for Chat at ${iso(now())} (#${r.id} paused for continuance)` });
+        st.lanes[lane] = { lane, itemId: r.id, label: r.label, at: iso(now()), phase: 'stopping', devices: pl.devices, describe: d, snapshot: snap, queued: [] };
+        save();
+        try { queue.control(r.id, 'stop-now', { actor: ACTOR }); }
+        catch (err) { st.lanes[lane] = { ...st.lanes[lane], phase: 'error', error: `stop-now: ${err.message}` }; save(); return { ok: false, refused: err.message }; }
+        follow(lane);
+        return { ok: true, phase: 'stopping', lane };
+    }
+
+    const following = new Set();
+    /** Wait for the stopped item to end, then queue what codebench says it left. */
+    function follow(lane) {
+        if (following.has(lane)) return;
+        following.add(lane);
+        const t0 = now();
+        const tick = async () => {
+            const t = st.lanes[lane];
+            if (!t || t.phase !== 'stopping') { following.delete(lane); return; }
+            const r = row(t.itemId);
+            if (r && r.status === 'running') {
+                if (now() - t0 < waitMs) { setTimeout(tick, pollMs).unref?.(); return; }
+                st.lanes[lane] = { ...t, phase: 'error', error: `#${t.itemId} is still running ${Math.round(waitMs / 60000)} min after stop-now: look at it by hand` };
+                save(); following.delete(lane); return;
+            }
+            try {
+                const c = await runTool(['--item', String(t.itemId), '--json', '--continuation']);
+                if (!c || c.ok === false) throw new Error((c && c.error) || 'no continuation');
+                const before = (queue.open().prepare("SELECT id FROM queue_items WHERE lane=? AND status='pending' ORDER BY position, id LIMIT 1").get(lane) || {}).id;
+                const queued = [];
+                const src = row(t.itemId) || {};
+                for (const it of c.items || []) {
+                    // the tool's `kind` says which half it is (cont | rest); the queue row's kind is a run, like its source
+                    const { kind: half, ...rest } = it;
+                    const fields = { ...rest, kind: 'run', label: queue.freeLabel(it.label) };
+                    for (const f of ['lane', 'runner', 'model', 'launch_cmd', 'record', 'created_by']) if (fields[f] == null && src[f] != null) fields[f] = src[f];
+                    const ins = queue.insert(fields, { actor: ACTOR, createdBy: fields.created_by, before });
+                    queued.push({ id: ins.id, label: ins.label, half: half || null, tasks: ins.tasks || it.tasks || [] });
+                }
+                st.lanes[lane] = { ...st.lanes[lane], phase: 'free', queued, freedAt: iso(now()) };
+            } catch (err) {
+                st.lanes[lane] = { ...st.lanes[lane], phase: 'error', error: `queueing the continuation: ${err.message}` };
+            }
+            save();
+            following.delete(lane);
+        };
+        setTimeout(tick, Math.min(pollMs, 1000)).unref?.();
+    }
+
+    /** "Load in Chat": the command and env to start, on a free port -- only while the lane is still held for Kyle and no
+     *  queue item is on its cards. */
+    async function launch(lane) {
+        const t = st.lanes[lane];
+        if (!t || t.phase !== 'free') return { ok: false, why: t ? `the take-over is ${t.phase}` : `${lane} is not taken over` };
+        const held = (queue.lanes().find((l) => l.lane === lane) || {});
+        if (!held.paused || held.paused_by !== ACTOR) return { ok: false, why: `${lane} was resumed since: its cards are the queue's again` };
+        const q = readQueue() || {};
+        const clash = Object.entries(q.running || {}).find(([l, it]) => l !== lane && itemDevices(row(it.id), (q.runtimes || {})[l]).some((d) => (t.devices || []).includes(d)));
+        if (clash) return { ok: false, why: `queue item #${clash[1].id} on ${clash[0]} is using ${t.devices.join(', ')}` };
+        const port = await getPort();
+        const snap = t.snapshot || null;
+        if (!snap) return { ok: false, why: 'the lane\'s command line was not captured when it was stopped' };
+        return { ...relaunchCommand(snap.argv, snap.env, { port }), devices: t.devices, model: (t.describe || {}).model || null };
+    }
+
+    function giveBack(lane) {
+        const t = st.lanes[lane];
+        if (t && t.phase === 'stopping') return { ok: false, reason: 'it is still stopping: wait for the continuation to be queued' };
+        const r = queue.releaseLane(lane, { actor: ACTOR });
+        if (t) { delete st.lanes[lane]; save(); }
+        if (r.ok) return { ok: true };
+        // resumed (or paused) by someone else since: there is nothing left to give back; the take-over is forgotten
+        return t ? { ok: true, note: `${r.reason}; the lane was left as it is` } : { ok: false, reason: r.reason };
+    }
+
+    // a take-over left stopping by a restart is followed again
+    for (const t of Object.values(st.lanes)) if (t.phase === 'stopping') follow(t.lane);
+
+    return { records, plan, start, launch, giveBack, state: () => JSON.parse(JSON.stringify(st)) };
+}
+
+module.exports = { createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };

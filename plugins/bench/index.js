@@ -111,6 +111,16 @@ exports.register = (ctx) => {
     // the lane request series and the public live snapshot
     const lanes = require('./lib/lanes').createLanes(ctx, state);
     ctx.hook('monitor.lanes', () => lanes.lanes());
+
+    // Taking a lane's card for Chat (lib/takeover.js, 2026-11-27): the Chat tab's list of the lanes' engines and what can
+    // be done with each (launch.lanes), from what the plugin already holds; the steps are its routes (routes/takeover.js)
+    const takeoverModel = require('./lib/takeover');
+    const takeover = takeoverModel.createTakeover({
+        queue: state.queue(), readQueue: () => queue.read(), laneRecords: () => lanes.last(),
+        runTool: takeoverModel.toolRunner({ codebenchRoot }), tokenize: ctx.lib('cmdline').tokenizeCommand,
+        stateFile: ctx.logsDir ? path.join(ctx.logsDir, 'takeover.json') : null, log: (m) => console.warn(m),
+    });
+    ctx.hook('launch.lanes', () => { try { return takeover.records(); } catch (err) { console.warn(`[takeover] ${err.message}`); return []; } });
     ctx.hook('telemetry.tick', (args) => lanes.telemetryTick(args));
     ctx.hook('slots.finished', (args) => lanes.slotsFinished(args));
     ctx.onStart(() => lanes.start());
@@ -139,6 +149,7 @@ exports.register = (ctx) => {
     require('./routes/models')(ctx, state);
     require('./routes/codebench')(ctx, state, lanes);
     require('./routes/lanes')(ctx, lanes);
+    require('./routes/takeover')(ctx, takeover);
 
     const identity = createIdentity({ harnessDir: () => process.env.CODEBENCH_HARNESS || path.join(codebenchRoot(), 'harness'), warn: ctx.log.warn });
     ctx.hook('requests.identity', (binary) => identity.forBinary(binary));
