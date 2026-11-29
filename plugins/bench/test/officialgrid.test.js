@@ -73,14 +73,14 @@ test('official grid: each box is the entry\'s counted attempts (time, tokens, as
         const board = OB.load(boardFile(dir));
         const g = OG.buildGrid({ board, db, cfg: OG.normaliseConfig(GRID), readers: READERS,
             catalog: { models: [{ key: 'local:qwen3.8-27b.mq4-xts:unknown', batteries: [{ dir: 'official-v1-q27-plain-a' }] }] },
-            strengths: { 'q27-v13': { strength: 50, lo: 30, hi: 70, loW: 16, hiW: 84, widen: 1.7, n: 1 } }, now: 1 });
+            strengths: { 'q27-v13': { strength: 50, lo: 30, hi: 70, loW: 30, hiW: 70, widen: 1, n: 1 } }, now: 1 });
         assert.deepEqual(g.set.problems.map((p) => [p.id, p.level, p.composite]), [['comp', 'L2', 3], ['t1', 'L2', null], ['t2@L3', 'L3', null]]);
         const [v, p, gone] = g.rows;
         assert.match(gone.error, /no board entry gone/);
         assert.equal(v.label, 'hipfire + v1.3 + 4.3-2 (lab label)');
         assert.deepEqual([v.counted, v.passes, v.problemsRun, v.needed], [1, 1, 1, 9]);
         assert.equal(v.cells.t1[0].choice, 'single', 'the driver\'s start choice, one word');
-        assert.deepEqual(v.strength, { strength: 50, lo: 30, hi: 70, loW: 16, hiW: 84, widen: 1.7, n: 1 });
+        assert.deepEqual(v.strength, { strength: 50, lo: 30, hi: 70, loW: 30, hiW: 70, widen: 1, n: 1 });
         assert.deepEqual([p.counted, p.passes, p.problemsRun, p.problemsPassed], [5, 2, 3, 1]);
         assert.equal(p.strength, null);
         assert.deepEqual(p.cells.t1.map((a) => [a.n, a.status, a.solved, a.dir]),
@@ -165,38 +165,45 @@ const probs = (o) => Object.fromEntries(Object.entries(o).map(([k, [passes, atte
 const entry = (id, row, problems) => ({ set: 'official-v1', id, label: id, row, needed: 12, counted: Object.values(problems).reduce((s, p) => s + p.attempts, 0),
     complete: Object.values(problems).every((p) => p.attempts >= 3), problems, score: 0, leveraged: 0, fresh: 0, atCap: 0, freshBatteries: [], speed: null });
 
-test('gridStrengths: a complete entry is the Leaderboard\'s own official row; a filling one gets its own group; ranges widened x1.7', async () => {
-    const { curatedBoard } = await ui('shared/curated.js');
+test('gridStrengths: a complete entry reads exactly as its Leaderboard row (strength and shown range, refits included); a filling one is its own group at the fit\'s range', async () => {
+    const { curatedBoard, CURATED_BOOT } = await ui('shared/curated.js');
     const F = await ui('shared/officialfit.js');
+    assert.equal(F.GRID_WIDEN, 1, 'no widening: the Leaderboard\'s own range (2026-11-29)');
     const set = { status: 'current', problems: ALL, attempts: 3, cap_s: 7200, note: null };
     const A = model('local:qwen3.8-27b:q4-k-xl', 'Qwen3.8-27B', 'Q4_K_XL', [cfg({ t1: cell(1, 1), t2: cell(0, 1), t3: cell(0, 1), t4: cell(0, 1) })]);
     const B = model('local:other:q8', 'Other', 'Q8_0', [cfg({ t1: cell(1, 1), t2: cell(1, 1), t3: cell(1, 1), t4: cell(0, 1) })]);
     const done = entry('q27', 'local|Qwen3.8-27B|Q4_K_XL|llama.cpp:b11815', probs({ t1: [3, 3], t2: [1, 3], t3: [1, 3], t4: [0, 3] }));
     const filling = entry('q27-v13', `local|Qwen3.8-27B|Q4_K_XL~${SUF.slice(1)}|llama.cpp:b11815`, probs({ t1: [1, 1], t2: [1, 1] }));
     const empty = entry('q27-empty', 'local|Qwen3.8-27B|Q4_K_XL~x|llama.cpp:b11815', probs({ t1: [0, 0] }));
-    const catalog = { models: [A, B], allTaskIds: ALL, diagnosticTaskIds: [], taskTotal: 4,
+    const base = { models: [A, B], allTaskIds: ALL, diagnosticTaskIds: [], taskTotal: 4,
         officialBoard: { current: 'official-v1', sets: { 'official-v1': set }, entries: [done, filling, empty] } };
-    const lb = curatedBoard(catalog).rows.find((r) => r.kind === 'official');
-    assert.equal(lb.official.id, 'q27');
-    const only = F.gridStrengths(catalog, ['q27']);
-    assert.ok(Math.abs(only.q27.strength - lb.strength) < 1e-9, `the Leaderboard's number: ${only.q27.strength} vs ${lb.strength}`);
-    assert.ok(Math.abs(only.q27.lo - lb.postLo) < 1e-9 || Math.abs(only.q27.lo - lb.lo) < 1e-9, 'its posterior range');
-    const s = F.gridStrengths(catalog, ['q27', 'q27-v13', 'q27-empty', 'nope']);
+    const s0 = curatedBoard(base).rows.find((r) => r.kind === 'official').strength;
+    // the Leaderboard's refits for the official row, spread wider than its posterior: its shown range takes them
+    const draws = Array.from({ length: 40 }, (_, k) => Math.round((s0 - 30 + (60 * k) / 39) * 10));
+    const boot = { v: CURATED_BOOT.VERSION, B: 40, rows: [{ key: 'official|local|Qwen3.8-27B|Q4_K_XL', s0: s0 * 10, d: draws }] };
+    for (const catalog of [base, { ...base, strengthBootstrap: { leaderboard: boot } }]) {
+        const lb = curatedBoard(catalog).rows.find((r) => r.kind === 'official');
+        assert.equal(lb.official.id, 'q27');
+        for (const ids of [['q27'], ['q27', 'q27-v13', 'q27-empty', 'nope']]) {
+            const g = F.gridStrengths(catalog, ids).q27;
+            assert.deepEqual([g.strength, g.loW, g.hiW, g.source, g.rangeFrom], [lb.strength, lb.lo, lb.hi, 'leaderboard', lb.rangeFrom], `as on the Leaderboard (${ids.join(',')})`);
+            assert.deepEqual([g.lo, g.hi], [lb.postLo, lb.postHi], 'and its posterior beside it');
+        }
+        if (catalog.strengthBootstrap) assert.ok(lb.rangeFrom.lo === 'refits' || lb.rangeFrom.hi === 'refits', 'the refits widened the Leaderboard row');
+    }
+    const s = F.gridStrengths(base, ['q27', 'q27-v13', 'q27-empty', 'nope']);
     assert.equal(s['q27-empty'], null, 'no attempt yet: no estimate');
     assert.equal(s.nope, null, 'not on the board');
     const f = s['q27-v13'];
     assert.ok(Number.isFinite(f.strength) && f.lo <= f.strength && f.strength <= f.hi, JSON.stringify(f));
-    assert.equal(f.widen, 1.7);
-    assert.ok(Math.abs((f.strength - f.loW) - Math.min(f.strength, 1.7 * (f.strength - f.lo))) < 1e-9, 'lo widened x1.7 about the strength (clamped at 0)');
-    assert.ok(Math.abs((f.hiW - f.strength) - Math.min(100 - f.strength, 1.7 * (f.hi - f.strength))) < 1e-9, 'hi widened x1.7 (clamped at 100)');
-    assert.ok(f.loW >= 0 && f.hiW <= 100);
+    assert.deepEqual([f.widen, f.loW, f.hiW, f.source, f.rangeFrom], [1, f.lo, f.hi, 'fit', { lo: 'fit', hi: 'fit' }], 'a filling row: the fit\'s own range, as the Leaderboard shows a row without refits');
     assert.equal(f.n, 2, 'fitted on its own two problems');
     assert.deepEqual(F.widened(null), null);
-    assert.deepEqual(F.widened({ strength: 90, lo: 0.8, hi: 0.98 }, 1.7).hiW, 100, 'clamped');
+    assert.deepEqual(F.widened({ strength: 90, lo: 0.8, hi: 0.98 }, 1.7).hiW, 100, 'the knob still widens, clamped');
 });
 
 // ---------------------------------------------------------------- the page (ui/official/grid.js)
-test('the grid page: compact boxes, the strength with its widened range and denominators, a panel that keeps the lab\'s fields in the lab', async () => {
+test('the grid page: compact boxes, the strength with the Leaderboard\'s range and denominators, a panel that keeps the lab\'s fields in the lab', async () => {
     const G = await ui('official/grid.js');
     assert.deepEqual(['fmtWall', 'fmtTok'].map((f) => typeof G[f]), ['function', 'function']);
     assert.equal(G.fmtWall(42), '42s'); assert.equal(G.fmtWall(555.7), '9m'); assert.equal(G.fmtWall(3900), '1h05'); assert.equal(G.fmtWall(null), '—');
@@ -204,10 +211,14 @@ test('the grid page: compact boxes, the strength with its widened range and deno
     assert.equal(G.resultText({ solved: true, status: 'pass', assertions: { passed: 1, total: 1 } }), '✓ 1/1');
     assert.equal(G.resultText({ solved: false, status: 'fail', bugs: { fixed: 5, of: 9 } }), '◐ 5/9');
     assert.equal(G.attemptKind({ solved: false, status: 'TIMEOUT' }), 'timeout');
-    const strength = { strength: 52.6, lo: 27.7, hi: 79, loW: 10.2, hiW: 97.5, widen: 1.7, n: 1 };
+    const strength = { strength: 52.6, lo: 27.7, hi: 79, loW: 27.7, hiW: 79, widen: 1, rangeFrom: { lo: 'fit', hi: 'fit' }, source: 'fit', n: 1 };
     const t = G.strengthText(strength, { problems: 46 });
-    assert.equal(t.big, '52.6'); assert.equal(t.range, '10–98');
-    assert.match(t.title, /widened x1\.7/); assert.match(t.title, /fit's own 95% range is 28–79/); assert.match(t.title, /1 problem of 46/);
+    assert.equal(t.big, '52.6'); assert.equal(t.range, '28–79');
+    assert.match(t.title, /95% range 28–79, as on the Leaderboard: both ends from the fit's own range/); assert.match(t.title, /1 problem of 46/);
+    assert.match(t.title, /no Leaderboard row until complete/);
+    assert.ok(!/widened|1\.7/.test(t.title), 'no widening');
+    const t2 = G.strengthText({ strength: 60, lo: 50, hi: 70, loW: 44, hiW: 70, widen: 1, rangeFrom: { lo: 'refits', hi: 'fit' }, source: 'leaderboard', n: 46 }, { problems: 46 });
+    assert.match(t2.title, /official row there/); assert.match(t2.title, /the low end from how far the row moves when the table is refitted/);
     const a = { n: 1, status: 'fail', solved: false, credit: 0, wall_s: 555.7, tokens_in: 43268, tokens_out: 41926, assertions: { passed: 0, total: 1 }, started_at: '2026-11-29T06:19:39Z',
         fresh: true, choice: 'single', dir: 'official-v1-battery', file: 'pw', modelKey: 'local:x' };
     const data = { set: { id: 'official-v1', attempts: 3, problems: [{ id: 'p<1>', task: 'p<1>', level: 'L2' }, { id: 'q@L3', task: 'q', level: 'L3' }] },
@@ -215,6 +226,7 @@ test('the grid page: compact boxes, the strength with its widened range and deno
     const html = G.gridHtml(data);
     assert.ok(!html.includes('M <b>') && html.includes('M &lt;b&gt;') && html.includes('p&lt;1&gt;') && !html.includes('p<1>'), 'escaped');
     assert.match(html, /pass 0\/1 · ran 1\/2 · 1\/6/, 'counts with denominators');
+    assert.match(html, /28–79 <span class="og-dim">95%<\/span>/); assert.ok(!html.includes('widened'), 'the row says 95%, no widening');
     assert.match(html, /✗ 0\/1/); assert.match(html, /9m/); assert.match(html, /43k\/42k/);
     assert.match(html, /is-empty/, 'a box with no attempt yet');
     const lab = G.panelHtml(data.rows[0], data.set.problems[0], [a], data.set, { runHref: (x) => `#live/${x.dir}`, modelHref: (k) => `#m/${k}` });

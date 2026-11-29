@@ -10,19 +10,19 @@
 // strength is the fit's difficulty-weighted expected score out of 100; with few attempts it sits near the fit's prior for a
 // group of its own (the typical config), and the range says how little is known yet.
 //
-// THE RANGE: the fit's exact 95% posterior (lo / hi), and beside it the same range widened x1.7 about the strength (loW /
-// hiW, clamped to 0..100). The lab's 10-25 calibration found the dashboard's posterior ranges about x1.7 too narrow; the
-// Leaderboard has since widened its rows' ranges with a cluster bootstrap (lib/strengthboot.js), which no draw covers for an
-// entry still filling, so the grid shows the flat x1.7 and says so.
+// THE RANGE IS THE LEADERBOARD'S (2026-11-29; it was the posterior widened x1.7 for a day, from an outdated note: the flat
+// x1.7 was retired 11-24). A COMPLETE entry the Leaderboard shows as an official row reads exactly as there -- its strength
+// and its shown range, each end the wider of the fit's posterior and the refits' spread (curatedBoard,
+// curatedApplyBootRanges). An entry still filling is on no Leaderboard row and has no refits: its range is the fit's own
+// posterior, which is what the Leaderboard shows for a row without refits. loW / hiW (what the page draws) are that range.
 //
 // A separate file from curated.js / leaderboard.js on purpose: the strength bootstrap fingerprints those two files' code
 // (lib/strengthboot.js codeHash), and a change to them would rerun its refits. The server imports this (lib/officialgrid.js
 // callers); a page never needs it.
-import { curatedPrepare } from './curated.js';
+import { curatedPrepare, curatedBoard } from './curated.js';
 import { difficultyAdjusted } from './leaderboard.js';
 
-export const GRID_WIDEN = 1.7;
-export const GRID_WIDEN_NOTE = 'widened x1.7 (the lab\'s calibration: the fit\'s own 95% ranges run about 1.7 times too narrow)';
+export const GRID_WIDEN = 1;   // the Leaderboard's own range (no widening); kept as a knob, widened() applies it
 
 // an entry's row key "local|family|quant|engine" (cloud: "cloud|model|effort:x") -> its model part and its engine part
 const modelOfEntry = (e) => { const s = String(e.row).split('|'); return s[0] === 'local' ? s.slice(0, 3).join('|') : s.slice(0, 2).join('|'); };
@@ -44,13 +44,19 @@ export function entryGroup(key, e) {
     return { key, m: { key }, c: {}, tasks: Object.fromEntries(cells.map(([id, p]) => [id, { attempts: 1, credit: officialCredit(p), excluded: false }])) };
 }
 
-/** A strength record with its widened range: { strength, lo, hi (the posterior), loW, hiW (x widen), coverage, n }. */
+/** A fit record (difficultyAdjusted: lo / hi on 0..1) -> { strength, lo, hi (the posterior, /100), loW, hiW (the range shown:
+ *  x widen about the strength, clamped to 0..100; at 1 the posterior itself), widen, rangeFrom, coverage, n, source: 'fit' }. */
 export function widened(a, widen = GRID_WIDEN) {
     if (!a || a.strength == null) return null;
     const s = a.strength, lo = a.lo != null ? a.lo * 100 : null, hi = a.hi != null ? a.hi * 100 : null;
     const clamp = (x) => Math.max(0, Math.min(100, x));
     return { strength: s, lo, hi, loW: lo != null ? clamp(s - widen * (s - lo)) : null, hiW: hi != null ? clamp(s + widen * (hi - s)) : null,
-        widen, coverage: a.coverage ?? null, n: a.n ?? null };
+        widen, rangeFrom: { lo: 'fit', hi: 'fit' }, coverage: a.coverage ?? null, n: a.n ?? null, source: 'fit' };
+}
+/** A Leaderboard official row -> the same record shape, its numbers as the Leaderboard shows them. */
+function fromLeaderboard(row) {
+    return { strength: row.strength, lo: row.postLo ?? row.lo, hi: row.postHi ?? row.hi, loW: row.lo, hiW: row.hi, widen: 1,
+        rangeFrom: row.rangeFrom || { lo: 'fit', hi: 'fit' }, coverage: row.coverage ?? null, n: row.problems ?? null, source: 'leaderboard' };
 }
 
 /**
@@ -83,6 +89,14 @@ export function gridStrengths(catalog, ids, { widen = GRID_WIDEN } = {}) {
     const groups = [...P.groups.filter((g) => !replaced.has(g.key)), ...P.officialGroups, ...mine];
     const adj = difficultyAdjusted(groups);
     for (const [id, key] of keyOf) out[id] = widened(adj.get(key) || null, widen);
+    // a complete entry the Leaderboard shows: its row there, exactly (strength and the shown range with the refits)
+    if ([...keyOf.values()].some((k) => k.startsWith('official|'))) {
+        const lb = curatedBoard(catalog).rows.filter((r) => r.kind === 'official' && r.official);
+        for (const [id, key] of keyOf) {
+            const row = key.startsWith('official|') ? lb.find((r) => r.official.id === id) : null;
+            if (row && Number.isFinite(row.strength)) out[id] = fromLeaderboard(row);
+        }
+    }
     return out;
 }
 

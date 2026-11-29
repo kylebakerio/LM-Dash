@@ -7,8 +7,8 @@
 // imports nothing, so the public page loads only this file and one small JSON. Its own styles are scoped to `.og` and
 // injected once (neither page's vendored Tailwind build has every class a grid needs).
 //
-//   a row     the entry's model, its arm (upgraded / plain) and config; its estimated strength /100 with the 95% range widened
-//             x1.7 (the hover says so and gives the fit's own range); attempts passed / counted, problems run / in the set
+//   a row     the entry's model, its arm (upgraded / plain) and config; its estimated strength /100 with its 95% range as on the
+//             Leaderboard (the hover says where each end comes from); attempts passed / counted, problems run / in the set
 //   a column  one problem of the set: L2 first, then L3; a composite (several bugs in one task) is marked and counts bugs fixed
 //   a box     its counted attempts in order (up to 3): the result and the hidden tests' assertion count (a composite: bugs
 //             fixed), wall time, tokens in / out. Green pass, red fail, amber TIMEOUT, olive a composite's partial fix
@@ -58,13 +58,16 @@ export function resultText(a) {
 export function strengthText(s, { problems = null } = {}) {
     if (!s || s.strength == null) return { big: '—', range: 'no attempt yet', title: 'No counted attempt yet: no estimate.' };
     const r1 = (x) => (x == null ? '?' : x.toFixed(0));
-    const widen = s.widen || 1.7;
     const range = s.loW != null && s.hiW != null ? `${r1(s.loW)}–${r1(s.hiW)}` : '—';
-    const title = `Estimated strength ${s.strength.toFixed(1)} / 100: the Leaderboard's difficulty-adjusted fit (the same 2PL model and groups), `
-        + 'with this entry\'s counted attempts as a group of its own. It is the expected difficulty-weighted score over the whole corpus, '
-        + 'so a row with few attempts sits near the typical config\'s value and its range is wide. '
-        + `95% range ${range}, widened x${widen} (see note: the lab's calibration found the fit's own ranges about x1.7 too narrow); `
-        + `the fit's own 95% range is ${r1(s.lo)}–${r1(s.hi)}.`
+    const f = s.rangeFrom || { lo: 'fit', hi: 'fit' };
+    const w = (x) => (x === 'refits' ? 'how far the row moves when the table is refitted on redrawn problems' : 'the fit\'s own range');
+    const from = f.lo === f.hi ? `both ends from ${w(f.lo)}` : `the low end from ${w(f.lo)}, the high end from ${w(f.hi)}`;
+    const title = `Estimated strength ${s.strength.toFixed(1)} / 100: the Leaderboard's difficulty-adjusted fit (the same 2PL model and groups)`
+        + (s.source === 'leaderboard' ? ', this entry\'s official row there. '
+            : ', with this entry\'s counted attempts as a group of its own (it has no Leaderboard row until complete). ')
+        + 'It is the expected difficulty-weighted score over the whole corpus, so a row with few attempts sits near the typical config\'s value and its range is wide. '
+        + `95% range ${range}, as on the Leaderboard: ${from}.`
+        + (s.widen && s.widen !== 1 ? ` (Widened x${s.widen}; the fit's own range is ${r1(s.lo)}–${r1(s.hi)}.)` : '')
         + (s.n != null ? ` Fitted on ${s.n} problem${s.n === 1 ? '' : 's'}${problems ? ` of ${problems}` : ''}.` : '');
     return { big: s.strength.toFixed(1), range, title };
 }
@@ -153,7 +156,7 @@ export function rowHeaderHtml(r, set) {
     if (r.error) return `<div class="og-model">${esc(r.model)}${arm}</div><div class="og-err">${esc(r.error)}</div>`;
     return `<div class="og-model">${esc(r.model)}${arm}</div>
         ${r.detail ? `<div class="og-detail">${esc(r.detail)}</div>` : ''}
-        <div class="og-str" title="${esc(st.title)}"><b>${esc(st.big)}</b><span>${esc(st.range)} <span class="og-dim">95%, ×${esc(String((r.strength && r.strength.widen) || 1.7))} widened</span></span></div>
+        <div class="og-str" title="${esc(st.title)}"><b>${esc(st.big)}</b><span>${esc(st.range)} <span class="og-dim">95%${r.strength && r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span></span></div>
         <div class="og-counts" title="attempts passed / attempts counted so far · problems with a counted attempt / problems in the set · attempts counted / attempts the set needs">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)} · ran ${fmtNum(r.problemsRun)}/${nProb} · ${fmtNum(r.counted)}/${fmtNum(need)}</div>`;
 }
 
@@ -254,7 +257,7 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
             <div class="og-legend"><span><i style="background:#10b981"></i>pass</span><span><i style="background:#ef4444"></i>fail</span><span><i style="background:#f59e0b"></i>TIMEOUT</span><span><i style="background:#a3a635"></i>composite, some bugs fixed</span>
               <span>each line: result and hidden-test assertions passed/total (◆ composite: bugs fixed/bugs) · wall time · tokens in/out</span><span>columns: L2 prompt, then <span class="og-l3t">L3</span></span></div>
             ${gridHtml(data)}
-            <div class="og-foot">Strength /100 is an estimate from the Leaderboard's fit; its 95% range is widened ×1.7 (hover for the fit's own range). Attempts are the ones the official board counts: the earliest ${data.set.attempts} scored runs of each row's exact config per problem.</div>`;
+            <div class="og-foot">Strength /100 is an estimate from the Leaderboard's fit, with its 95% range as on the Leaderboard (hover a row for where it comes from). Attempts are the ones the official board counts: the earliest ${data.set.attempts} scored runs of each row's exact config per problem.</div>`;
         const w = el.querySelector('.og-wrap');
         if (w && keep) { w.scrollLeft = keep.left; w.scrollTop = keep.top; }
         el.querySelectorAll('td.og-c[data-row]').forEach((td) => td.addEventListener('click', () => showPanel(Number(td.dataset.row), td.dataset.pid)));
