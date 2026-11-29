@@ -1,8 +1,8 @@
 'use strict';
 // GET /api/official-grid (2026-11-28): the official grid (lib/officialgrid.js) with its rows' strengths (ui/shared/officialfit.js
 // gridStrengths: the Leaderboard's fit, run here on the catalog the server already holds). Rebuilt only when what it is a
-// function of moved (the board and grid files, the runs table, the catalog's ETag); otherwise the kept answer. The fit is one
-// difficultyAdjusted (~0.4 s on the 11-28 catalog), so at most once per new catalog, and only when someone asks.
+// function of moved (the board and grid files, the runs table, the queue's running / pending items, the catalog's ETag);
+// otherwise the kept answer. The fit (~0.4 s on the 11-28 catalog) reruns only on a new catalog, and only when someone asks.
 const path = require('path');
 const { json } = require('./http');
 
@@ -15,6 +15,7 @@ module.exports = function officialRoutes(ctx, state) {
         return fitMod;
     };
     let kept = { sig: null, body: null }, busy = null;
+    let fitKept = { key: null, strengths: null, error: null };   // the strengths: a function of the catalog (and the rows) only
 
     async function build() {
         const board = OB.load(), cfg = OG.loadConfig();
@@ -25,10 +26,15 @@ module.exports = function officialRoutes(ctx, state) {
             const catalog = await state.aqCatalog();
             const sig = OG.signature({ db, catalogTag: state.aqCatalogEtag() || '' });
             if (kept.sig && kept.sig === sig) return kept;
-            let strengths = null, fitError = null;
-            try { strengths = (await fit()).gridStrengths(catalog, OG.entryIds(cfg)); } catch (err) { fitError = String((err && err.message) || err); }
-            const g = OG.buildGrid({ board, db, cfg, catalog, strengths });
-            if (g && fitError) g.fitError = fitError;
+            // the fit reruns only on a new catalog; the queue's moves (running, plan) rebuild the cheap rest
+            const fitKey = `${state.aqCatalogEtag() || ''}|${OG.entryIds(cfg).join(',')}`;
+            if (fitKept.key !== fitKey) {
+                let strengths = null, error = null;
+                try { strengths = (await fit()).gridStrengths(catalog, OG.entryIds(cfg)); } catch (err) { error = String((err && err.message) || err); }
+                fitKept = { key: fitKey, strengths, error };
+            }
+            const g = OG.buildGrid({ board, db, cfg, catalog, strengths: fitKept.strengths });
+            if (g && fitKept.error) g.fitError = fitKept.error;
             return { sig, body: JSON.stringify(g || { error: 'the grid names no set on the board' }) };
         } finally { try { db.close(); } catch { /* closed */ } }
     }

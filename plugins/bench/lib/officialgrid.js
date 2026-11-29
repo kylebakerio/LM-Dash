@@ -17,6 +17,16 @@
 // STRENGTH: computed by the caller (ui/shared/officialfit.js gridStrengths: the Leaderboard's own fit with each grid entry as a
 // group of its own, complete or not) and passed in; this file stays synchronous and pure but for the database it reads.
 //
+// COLUMN ORDER (Kyle 11-29: "Columns should be ordered as tests completed from left to right."): a problem with a counted
+// attempt sits at the time its FIRST counted attempt finished (started + wall, over every row), earliest at the left; the
+// problems with none follow -- one running now first, then the queue's plan order (a problem's earliest place among the
+// pending items of any lane, so the next to run are nearest), then the rest by level and name.
+// RUNNING (Kyle 11-29: "the currently running tasks should also be indicated"): a RUNNING queue item whose battery (label)
+// starts with one of an entry's fresh prefixes marks its current task's problem (its task + CODEBENCH_PROMPT_LEVEL) on that
+// row: { since, lane, dir }. A several-task item's current task is its first with no result file yet (as /api/models/running).
+// The public site gets no queue state: it reads the live API's running batteries in the page (ui/official/grid.js) by the
+// rows' `prefixes`.
+//
 // PUBLIC: publicGrid() keeps a whitelist of fields (no battery dirs, result files or the entry's lab label; the driver's choice
 // stays in the lab, as no public page shows it); the public site's server.js then passes it through lib/publicdata.js too.
 const fs = require('fs');
@@ -71,6 +81,54 @@ function orderProblems(problems, members = () => null) {
     }).sort((a, b) => (lvl(a.level) - lvl(b.level)) || (a.task < b.task ? -1 : a.task > b.task ? 1 : 0));
 }
 
+/** The queue's view of a grid: running items and the plan order of pending ones, matched to rows by fresh prefix.
+ *  entries: [{ id, prefixes }]; want: Set of the set's problem ids. -> { running: Map entry id -> { pid: { since, lane, dir } },
+ *  plan: Map pid -> its earliest place among the pending items of its lane (0 = next) }. No queue table: nothing. */
+function queueState(db, entries, want, { exists = (f) => fs.existsSync(f) } = {}) {
+    const running = new Map(), plan = new Map();
+    let items = [];
+    try {
+        items = db.prepare(`SELECT id, lane, position, status, label, tasks_json, env_json, started_at, result_dir FROM queue_items
+            WHERE status IN ('running', 'pending') AND kind = 'run' ORDER BY lane, position, id`).all();
+    } catch { return { running, plan }; }
+    const rank = new Map();   // lane -> pending items seen so far
+    for (const q of items) {
+        const label = String(q.label || '');
+        const rows = entries.filter((e) => e.prefixes.some((p) => p && label.startsWith(p)));
+        let place = null;
+        if (q.status === 'pending') { place = rank.get(q.lane) || 0; rank.set(q.lane, place + 1); }
+        if (!rows.length) continue;
+        let tasks = [], env = {};
+        try { tasks = JSON.parse(q.tasks_json || '[]') || []; } catch { tasks = []; }
+        try { env = JSON.parse(q.env_json || '{}') || {}; } catch { env = {}; }
+        const lvl = /^L(\d+)/.exec(String(env.CODEBENCH_PROMPT_LEVEL || 'L2'));
+        const level = lvl ? `L${lvl[1]}` : 'L2';
+        const pidOf = (t) => (level === 'L2' ? t : `${t}@${level}`);
+        if (q.status === 'running') {
+            const current = tasks.length > 1 && q.result_dir ? tasks.find((t) => !exists(path.join(q.result_dir, `${t}.json`))) : tasks[0];
+            const pid = current ? pidOf(current) : null;
+            if (!pid || !want.has(pid)) continue;
+            for (const e of rows) {
+                if (!running.has(e.id)) running.set(e.id, {});
+                running.get(e.id)[pid] = { since: q.started_at || null, lane: q.lane || null, dir: label };
+            }
+        } else {
+            for (const t of tasks) { const pid = pidOf(t); if (want.has(pid) && !(plan.get(pid) <= place)) plan.set(pid, place); }
+        }
+    }
+    return { running, plan };
+}
+
+/** The grid's columns: problems with a counted attempt by when the first one finished (earliest first), then the rest -- one
+ *  running now first, then by plan place, then in orderProblems' order. firstDone: pid -> ms; running: Set; plan: Map. */
+function completionOrder(problems, firstDone, running, plan) {
+    const base = new Map(problems.map((p, i) => [p.id, i]));
+    const done = problems.filter((p) => firstDone.has(p.id)).sort((a, b) => (firstDone.get(a.id) - firstDone.get(b.id)) || (base.get(a.id) - base.get(b.id)));
+    const rest = problems.filter((p) => !firstDone.has(p.id)).sort((a, b) => (Number(running.has(b.id)) - Number(running.has(a.id)))
+        || ((plan.has(a.id) ? plan.get(a.id) : Infinity) - (plan.has(b.id) ? plan.get(b.id) : Infinity)) || (base.get(a.id) - base.get(b.id)));
+    return [...done, ...rest];
+}
+
 /** battery dir -> the catalog model key its runs are filed under (lib/models.js `batteries`), for a link to the model's page. */
 function batteryModels(catalog) {
     const out = new Map();
@@ -92,10 +150,11 @@ function attemptRecord(a, n, modelOf) {
 }
 
 /**
- * The grid: { v, title, note, set: { id, attempts, cap_s, problems: [{ id, task, level, composite }] }, rows: [...], generatedAt }.
- * A row: { entry, model, detail, arm, armLabel, label (the board's own label), counted, needed, complete, credit, passes,
- * problemsRun, problemsPassed, strength (strengths[entry] | null), cells: { <problem id>: [attempt, ...] } }, or { entry, model,
- * ..., error } when the board has no such entry (or it is on another set).
+ * The grid: { v, title, note, set: { id, attempts, cap_s, problems: [{ id, task, level, composite, firstDone }] (completionOrder) },
+ * rows: [...], generatedAt }. A row: { entry, model, detail, arm, armLabel, label (the board's own label), counted, needed,
+ * complete, credit, passes, problemsRun, problemsPassed, strength (strengths[entry] | null), cells: { <problem id>: [attempt, ...] },
+ * running: { <problem id>: { since, lane } }, prefixes (its fresh prefixes) }, or { entry, model, ..., error } when the board has
+ * no such entry (or it is on another set).
  *   board      lib/officialboard.js load()        db       a better-sqlite3 handle on bench.sqlite (read-only is enough)
  *   cfg        loadConfig()                       readers  { readResult, members } (default: the codebench tree's)
  *   catalog    the catalog the page links into (model keys by battery dir), optional
@@ -110,7 +169,11 @@ function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths =
     const ql = OB.queueLaunches(db);
     const qe = OB.queueEnvs(db);
     const modelOf = batteryModels(catalog);
-    const problems = orderProblems(set.problems, rd.members);
+    const byLevel = orderProblems(set.problems, rd.members);
+    const want = new Set(set.problems);
+    const onBoard = cfg.rows.map((rc) => board.entries.find((x) => x.id === rc.entry && x.set === setId)).filter(Boolean);
+    const qs = queueState(db, onBoard.map((e) => ({ id: e.id, prefixes: e.fresh_prefixes || [e.fresh_prefix] })), want);
+    const firstDone = new Map();
     const rows = cfg.rows.map((rc) => {
         const head = { entry: rc.entry, model: rc.model, detail: rc.detail, arm: rc.arm, armLabel: rc.armLabel };
         const e = board.entries.find((x) => x.id === rc.entry);
@@ -119,9 +182,13 @@ function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths =
         try { c = OB.countEntry(db, set, e, ql, rd, qe, { detail: true }); } catch (err) { return { ...head, label: e.label, error: String((err && err.message) || err) }; }
         const cells = {};
         let passes = 0, credit = 0, problemsRun = 0, problemsPassed = 0;
-        for (const p of problems) {
+        for (const p of byLevel) {
             const list = (c._per && c._per[p.id]) || [];
             if (!list.length) continue;
+            for (const a of list) {
+                const t = Date.parse(a.started_at) + (Number(a.wall_s) || 0) * 1000;
+                if (Number.isFinite(t) && !(firstDone.get(p.id) <= t)) firstDone.set(p.id, t);
+            }
             cells[p.id] = list.map((a, i) => attemptRecord(a, i + 1, modelOf));
             problemsRun += 1;
             if (list.some((a) => a.solved)) problemsPassed += 1;
@@ -129,15 +196,20 @@ function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths =
             credit += list.reduce((s, a) => s + (a.credit || 0), 0);
         }
         return { ...head, label: e.label, counted: c.counted, needed: c.needed, complete: c.complete, passes, credit: round(credit, 3),
-            problemsRun, problemsPassed, from: c.from, to: c.to, strength: (strengths && strengths[rc.entry]) || null, cells };
+            problemsRun, problemsPassed, from: c.from, to: c.to, strength: (strengths && strengths[rc.entry]) || null, cells,
+            running: qs.running.get(e.id) || {}, prefixes: (e.fresh_prefixes || [e.fresh_prefix]).slice() };
     });
+    const runningAny = new Set(rows.flatMap((r) => Object.keys(r.running || {})));
+    const problems = completionOrder(byLevel, firstDone, runningAny, qs.plan)
+        .map((p) => ({ ...p, firstDone: firstDone.has(p.id) ? new Date(firstDone.get(p.id)).toISOString() : null }));
     return { v: 1, title: cfg.title, note: cfg.note, set: { id: setId, attempts: set.attempts, cap_s: set.cap_s, problems },
         rows, generatedAt: now, catalogAt: (catalog && catalog.generatedAt) || null };
 }
 
 // what the public site may show of an attempt and of a row (a whitelist: a field added later stays in the lab)
 const PUBLIC_ATTEMPT = ['n', 'status', 'solved', 'credit', 'bugs', 'wall_s', 'tokens_in', 'tokens_out', 'assertions', 'started_at', 'fresh', 'at_cap', 'modelKey'];
-const PUBLIC_ROW = ['entry', 'model', 'detail', 'arm', 'armLabel', 'counted', 'needed', 'complete', 'passes', 'credit', 'problemsRun', 'problemsPassed', 'from', 'to', 'strength', 'error'];
+const PUBLIC_ROW = ['entry', 'model', 'detail', 'arm', 'armLabel', 'counted', 'needed', 'complete', 'passes', 'credit', 'problemsRun', 'problemsPassed', 'from', 'to', 'strength', 'error',
+    'prefixes'];   // the rows' battery-name prefixes: the page matches the live API's running batteries by them (no queue state here)
 const pickKeys = (o, keys) => Object.fromEntries(keys.filter((k) => o && o[k] !== undefined).map((k) => [k, o[k]]));
 /** The grid as the public site serves it: rows and attempts by whitelist (no battery dirs, result files, the board's lab label
  *  or the driver's choice), the entry id replaced by the row's place (r1 ...). Then lib/publicdata.js as every payload. */
@@ -145,7 +217,7 @@ function publicGrid(g) {
     if (!g) return null;
     return {
         v: g.v, title: g.title, note: g.note, generatedAt: g.generatedAt,   // not catalogAt: a stamp would move the static build's content hash
-        set: { id: g.set.id, attempts: g.set.attempts, cap_s: g.set.cap_s, problems: g.set.problems.map((p) => pickKeys(p, ['id', 'task', 'level', 'composite'])) },
+        set: { id: g.set.id, attempts: g.set.attempts, cap_s: g.set.cap_s, problems: g.set.problems.map((p) => pickKeys(p, ['id', 'task', 'level', 'composite', 'firstDone'])) },
         rows: g.rows.map((r, i) => ({
             ...pickKeys(r, PUBLIC_ROW), entry: `r${i + 1}`,
             cells: Object.fromEntries(Object.entries(r.cells || {}).map(([pid, list]) => [pid, list.map((a) => pickKeys(a, PUBLIC_ATTEMPT))])),
@@ -169,10 +241,14 @@ function compute({ board = OB.load(), cfg = loadConfig(), db = null, readers = n
 /** What a grid is a function of, cheaply: the board and grid files, the runs table's size and last index, the catalog. */
 function signature({ db, boardFile = OB.FILE, file = FILE, catalogTag = '' }) {
     const mt = (f) => { try { const s = fs.statSync(f); return `${s.mtimeMs}:${s.size}`; } catch { return '-'; } };
-    let runs = '-';
+    let runs = '-', queue = '-';
     try { const r = db.prepare('SELECT count(*) AS n, max(indexed_at) AS at FROM runs').get(); runs = `${r.n}:${r.at}`; } catch { /* no table */ }
-    return [mt(boardFile), mt(file), runs, catalogTag].join('|');
+    try {   // the running items and the plan (a pending item's place or status moved)
+        const q = db.prepare("SELECT count(*) AS n, max(updated_at) AS at, group_concat(CASE WHEN status = 'running' THEN id END) AS ids FROM queue_items WHERE status IN ('running', 'pending')").get();
+        queue = `${q.n}:${q.at}:${q.ids}`;
+    } catch { /* no table */ }
+    return [mt(boardFile), mt(file), runs, queue, catalogTag].join('|');
 }
 
-module.exports = { loadConfig, normaliseConfig, buildGrid, publicGrid, compute, signature, orderProblems, problemOf, batteryModels, entryIds, FILE,
+module.exports = { loadConfig, normaliseConfig, buildGrid, publicGrid, compute, signature, orderProblems, completionOrder, queueState, problemOf, batteryModels, entryIds, FILE,
     PUBLIC_ATTEMPT, PUBLIC_ROW };

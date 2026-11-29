@@ -56,7 +56,7 @@ const READERS = {
     readResult: (rp) => (/q27-v13/.test(rp) ? { run: { task_driver: { state: { start_choice: { choice: 'single', tool: 'start_single_task' }, tasks: [{ title: SECRET }] } } } } : null),
 };
 
-test('official grid: each box is the entry\'s counted attempts (time, tokens, assertions, the driver\'s choice); columns L2 then L3; composites marked', () => {
+test('official grid: each box is the entry\'s counted attempts (time, tokens, assertions, the driver\'s choice); composites marked', () => {
     const OB = require('../lib/officialboard');
     const OG = require('../lib/officialgrid');
     const { dir, db, run } = fixture();
@@ -114,6 +114,52 @@ test('official grid: a runs table without the detail columns still counts (they 
         const g = OG.buildGrid({ board: OB.load(boardFile(dir)), db, cfg: OG.normaliseConfig(GRID), readers: READERS });
         const a = g.rows[1].cells.t1[0];
         assert.deepEqual([a.status, a.tokens_in, a.tokens_out, a.assertions], ['pass', null, null, null]);
+    } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('official grid: columns in the order first completed; the rest running first, then the queue\'s plan; running boxes from the queue', () => {
+    const OB = require('../lib/officialboard');
+    const OG = require('../lib/officialgrid');
+    const Database = require('better-sqlite3');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'official-grid-order-'));
+    const db = new Database(path.join(dir, 'bench.sqlite'));
+    try {
+        db.exec(`CREATE TABLE runs (result_path TEXT, battery TEXT, task TEXT, prompt_level TEXT, status TEXT, wall_s REAL, timeout_s REAL, started_at TEXT,
+            launch_command TEXT, model_path TEXT, n_ctx INTEGER, excluded INTEGER, build_info TEXT, runner TEXT, indexed_at TEXT);
+            CREATE TABLE queue_items (id INTEGER PRIMARY KEY, lane TEXT, position REAL, status TEXT, kind TEXT DEFAULT 'run', label TEXT, launch_cmd TEXT, env_json TEXT,
+                tasks_json TEXT, started_at TEXT, result_dir TEXT, updated_at TEXT);`);
+        const f = path.join(dir, 'official-board.json');
+        fs.writeFileSync(f, JSON.stringify({ current: 'official-v1', sets: { 'official-v1': { status: 'current', problems: ['a', 'b', 'c@L3', 'd', 'e', 'z'], attempts: 3, cap_s: 7200 } },
+            entries: [{ set: 'official-v1', id: 'p', label: 'p', row: 'local|m||hipfire:v0.4.8', fresh_prefix: 'official-v1-p-', filter: FILTER }] }));
+        const ins = db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        const run = (bat, task, at, wall) => ins.run(`results/${bat}/${task}.json`, bat, task, 'L2', 'pass', wall, 7200, at, 'x hipfire-b5fd621d3c y', '/m/hipfire/qwen3.8-27b.mq4-xts', 131072, 0, '', 'opencode', at);
+        run('official-v1-p-l2-pass1-b-1', 'b', '2026-11-29T01:00:00Z', 300);    // finished 01:05
+        run('official-v1-p-l2-pass1-a-1', 'a', '2026-11-29T01:02:00Z', 60);     // finished 01:03: the first completed
+        const q = db.prepare('INSERT INTO queue_items (id, lane, position, status, kind, label, launch_cmd, env_json, tasks_json, started_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)');
+        q.run(1, 'gpu', 1, 'running', 'run', 'official-v1-p-l3-pass1-c-1', 'x', JSON.stringify({ CODEBENCH_PROMPT_LEVEL: 'L3' }), '["c"]', '2026-11-29T02:00:00Z', 'u1');
+        q.run(2, 'gpu', 2, 'pending', 'run', 'official-v1-p-l2-pass1-e-1', 'x', '{}', '["e"]', null, 'u2');   // next on its lane
+        q.run(3, 'gpu', 3, 'pending', 'run', 'official-v1-p-l2-pass1-d-1', 'x', '{}', '["d"]', null, 'u3');
+        q.run(4, 'gpu', 1.5, 'paused', 'run', 'official-v1-p-l2-pass1-z-1', 'x', '{}', '["z"]', null, 'u4');   // held: no plan place
+        q.run(5, 'cpu', 1, 'running', 'run', 'someone-else-a-1', 'x', '{}', '["a"]', '2026-11-29T02:00:00Z', 'u5');   // another row's battery
+        const g = OG.buildGrid({ board: OB.load(f), db, cfg: OG.normaliseConfig({ set: 'official-v1', rows: [{ entry: 'p', model: 'M', arm: 'plain' }] }), readers: { readResult: () => null, members: () => null } });
+        assert.deepEqual(g.set.problems.map((p) => p.id), ['a', 'b', 'c@L3', 'e', 'd', 'z']);
+        assert.equal(g.set.problems[0].firstDone, '2026-11-29T01:03:00.000Z');
+        assert.equal(g.set.problems[2].firstDone, null);
+        assert.deepEqual(g.rows[0].running, { 'c@L3': { since: '2026-11-29T02:00:00Z', lane: 'gpu', dir: 'official-v1-p-l3-pass1-c-1' } });
+        assert.deepEqual(g.rows[0].prefixes, ['official-v1-p-']);
+        const pub = OG.publicGrid(g);
+        assert.equal(pub.rows[0].running, undefined, 'no queue state on the public site');
+        assert.deepEqual(pub.rows[0].prefixes, ['official-v1-p-']);
+        assert.deepEqual(pub.set.problems.map((p) => p.id), ['a', 'b', 'c@L3', 'e', 'd', 'z']);
+        // the signature moves with the queue's running items
+        const s1 = OG.signature({ db, catalogTag: 'x' });
+        db.prepare("UPDATE queue_items SET status = 'done', updated_at = 'u9' WHERE id = 1").run();
+        assert.notEqual(OG.signature({ db, catalogTag: 'x' }), s1);
+        // a several-task item: its current task is its first with no result file yet
+        const rd = path.join(dir, 'results', 'multi'); fs.mkdirSync(rd, { recursive: true }); fs.writeFileSync(path.join(rd, 'a.json'), '{}');
+        db.prepare("INSERT INTO queue_items (id, lane, position, status, kind, label, env_json, tasks_json, started_at, result_dir) VALUES (6, 'gpu', 9, 'running', 'run', 'official-v1-p-l2-floor-1', '{}', '[\"a\",\"b\"]', '2026-11-29T03:00:00Z', ?)").run(rd);
+        const qs = OG.queueState(db, [{ id: 'p', prefixes: ['official-v1-p-'] }], new Set(['a', 'b']));
+        assert.deepEqual(Object.keys(qs.running.get('p')), ['b']);
     } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -224,6 +270,19 @@ test('the grid page: compact boxes, the strength with the Leaderboard\'s range a
     const data = { set: { id: 'official-v1', attempts: 3, problems: [{ id: 'p<1>', task: 'p<1>', level: 'L2' }, { id: 'q@L3', task: 'q', level: 'L3' }] },
         rows: [{ entry: 'e', model: 'M <b>', arm: 'upgraded', armLabel: 'v1.3', detail: 'D', counted: 1, needed: 6, passes: 0, problemsRun: 1, strength, cells: { 'p<1>': [a] } }] };
     const html = G.gridHtml(data);
+    // a running box: the lab's (row.running, with its start) and the public page's (the live API's batteries by prefix)
+    const since = '2026-11-29T06:00:00Z', now = Date.parse(since) + 23 * 60000;
+    const run = G.gridHtml({ ...data, rows: [{ ...data.rows[0], running: { 'q@L3': { since } } }] }, { now });
+    assert.match(run, /og-runnow">running · 23 min</); assert.match(run, /data-pid="q@L3"/, 'a running box with no attempt yet is clickable');
+    assert.deepEqual(G.liveRunningOf([{ prefixes: ['official-v1-x-'] }, { prefixes: ['official-v1-y-'] }],
+        [{ dir: 'official-v1-x-l3-pass1-q-2026', task: 'q' }, { dir: 'official-v1-y-l2-pass1-p<1>-2026', task: 'p<1>' }, { dir: 'other-l3-q', task: 'q' }, { dir: 'official-v1-x-l2-zz', task: 'zz' }], data.set.problems),
+        [{ 'q@L3': { since: null, live: true } }, { 'p<1>': { since: null, live: true } }]);
+    assert.equal(G.runningText({ since: null }), 'running now');
+    assert.equal(G.runningText({ since }, Date.parse(since) + 125 * 60000), 'running · 2h05');
+    const comp = G.gridHtml({ set: { id: 's', attempts: 3, problems: [{ id: 'm', task: 'm', level: 'L2', composite: 9, firstDone: null }] }, rows: [] });
+    assert.match(comp, /composite: 9 bugs in one session; the cell shows bugs fixed\/9/);
+    const rp = G.panelHtml(data.rows[0], data.set.problems[1], [], data.set, { running: { since, lane: 'laptop-3060', dir: 'b' }, now, liveHref: '#live/b' });
+    assert.match(rp, /running · 23 min/); assert.match(rp, /1 of 3, running now/); assert.match(rp, /follow it in Live/);
     assert.ok(!html.includes('M <b>') && html.includes('M &lt;b&gt;') && html.includes('p&lt;1&gt;') && !html.includes('p<1>'), 'escaped');
     assert.match(html, /pass 0\/1 · ran 1\/2 · 1\/6/, 'counts with denominators');
     assert.match(html, /28–79 <span class="og-dim">95%<\/span>/); assert.ok(!html.includes('widened'), 'the row says 95%, no widening');

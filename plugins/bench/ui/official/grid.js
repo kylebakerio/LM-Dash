@@ -9,7 +9,13 @@
 //
 //   a row     the entry's model, its arm (upgraded / plain) and config; its estimated strength /100 with its 95% range as on the
 //             Leaderboard (the hover says where each end comes from); attempts passed / counted, problems run / in the set
-//   a column  one problem of the set: L2 first, then L3; a composite (several bugs in one task) is marked and counts bugs fixed
+//   a column  one problem of the set, in the order the problems were first completed (Kyle 11-29: "Columns should be ordered
+//             as tests completed from left to right"), the ones not run yet after them in the queue's plan order
+//             (lib/officialgrid.js completionOrder); an L3 prompt's column is violet; a composite (several bugs in one task) is
+//             marked ◆ and its box counts bugs fixed
+//   running   (Kyle 11-29: "the currently running tasks should also be indicated") a box whose problem is running on that
+//             row now carries a striped "running · 23 min" block: the lab's rows say so (row.running, from the queue); the
+//             public page matches the live API's running batteries to the rows' battery prefixes (liveRunningOf)
 //   a box     its counted attempts in order (up to 3): the result and the hidden tests' assertion count (a composite: bugs
 //             fixed), wall time, tokens in / out. Green pass, red fail, amber TIMEOUT, olive a composite's partial fix
 //   a click   the box's attempts in full in a panel: status, assertions, time, tokens, started, fresh / leveraged, and
@@ -36,6 +42,35 @@ export function fmtTok(n) {
 }
 const fmtNum = (n) => (n == null || !Number.isFinite(Number(n)) ? '—' : Number(n).toLocaleString('en-US'));
 const fmtWhen = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—'; };
+
+/** Minutes since an ISO time -> "running · 23 min" ("running now" without one). */
+export function runningText(run, now = Date.now()) {
+    const t = run && Date.parse(run.since);
+    if (!Number.isFinite(t)) return 'running now';
+    const m = Math.max(0, Math.round((now - t) / 60000));
+    return m >= 90 ? `running · ${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `running · ${m} min`;
+}
+/**
+ * The public page's running boxes (no queue there): the live API's running batteries ([{ dir, task }]) matched to the rows by
+ * their battery prefixes (row.prefixes): the part after the prefix starts "l3-" for the L3 prompt (official-fill's and the
+ * floor's names), else L2. -> [ { <problem id>: { since: null, live: true } } per row ].
+ */
+export function liveRunningOf(rows, live, problems) {
+    const want = new Set((problems || []).map((p) => p.id));
+    return (rows || []).map((r) => {
+        const out = {};
+        for (const b of live || []) {
+            const dir = String((b && b.dir) || ''), task = b && b.task;
+            if (!task) continue;
+            const pre = (r.prefixes || []).find((p) => p && dir.startsWith(p));
+            if (!pre) continue;
+            const m = /^l(\d+)-/i.exec(dir.slice(pre.length));
+            const pid = m && m[1] !== '2' ? `${task}@L${m[1]}` : task;
+            if (want.has(pid)) out[pid] = { since: null, live: true };
+        }
+        return out;
+    });
+}
 
 /** One attempt -> its kind: 'pass' | 'partial' (a composite with some bugs fixed) | 'timeout' | 'fail'. */
 export function attemptKind(a) {
@@ -78,7 +113,8 @@ const CSS = `
 .og-top { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; align-items: baseline; margin: 0 0 .6rem; }
 .og-title { font-size: 15px; font-weight: 600; }
 .og-note { color: var(--og-t2); font-size: 11.5px; line-height: 1.45; max-width: 70rem; margin: 0 0 .6rem; }
-.og-legend { display: flex; flex-wrap: wrap; gap: .3rem .9rem; color: var(--og-t2); font-size: 11px; margin: 0 0 .6rem; }
+.og-legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; color: var(--og-t2); font-size: 11.5px; margin: 0 0 .6rem; padding: .45rem .65rem;
+  border: 1px solid var(--og-b); border-radius: 8px; background: var(--og-s1); }
 .og-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: .3rem; vertical-align: -1px; }
 .og-wrap { overflow: auto; max-height: 78vh; border: 1px solid var(--og-b); border-radius: 10px; background: var(--og-bg); }
 .og-t { border-collapse: separate; border-spacing: 0; }
@@ -86,7 +122,6 @@ const CSS = `
 .og-t thead th { position: sticky; top: 0; z-index: 2; background: var(--og-s1); }
 .og-t thead th.og-corner { left: 0; z-index: 4; text-align: left; padding: .5rem .6rem; font-weight: 500; color: var(--og-t2); min-width: 15.5rem; }
 .og-ph { height: 17rem; width: 4.9rem; min-width: 4.9rem; }
-.og-ph.og-first-l3, .og-t td.og-first-l3 { border-left: 2px solid #6d5bd0; }
 .og-ph > div { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; font: 500 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--og-t2); padding: .45rem .2rem; height: 100%; box-sizing: border-box; text-align: left; margin: 0 auto; }
 .og-ph.og-l3 > div { color: #c4b5fd; }
@@ -126,6 +161,16 @@ const CSS = `
 .og-run a { color: #a5b4fc; }
 .og-err { color: #fca5a5; font-size: 11px; }
 .og-dim { color: var(--og-t3); } .og-l3t { color: #c4b5fd; }
+.og-runnow { margin: 2px; padding: 1px 4px 2px; border-radius: 3px; border-left: 3px solid #38bdf8; font: 600 10px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #7dd3fc; white-space: nowrap; background: repeating-linear-gradient(135deg, rgba(56,189,248,.20) 0 6px, rgba(56,189,248,.06) 6px 12px);
+  background-size: 17px 17px; animation: og-stripes 1.2s linear infinite; }
+@keyframes og-stripes { from { background-position: 0 0; } to { background-position: 17px 0; } }
+.og-legend .og-runswatch { display: inline-block; width: 18px; height: 9px; border-radius: 2px; margin-right: .3rem; vertical-align: -1px; border-left: 3px solid #38bdf8;
+  background: repeating-linear-gradient(135deg, rgba(56,189,248,.35) 0 3px, rgba(56,189,248,.08) 3px 6px); }
+.og-legend .og-key { display: inline-flex; align-items: center; gap: .25rem; }
+.og-legend b { color: var(--og-t1); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .og-runnow { animation: none; } }
+html[data-motion="off"] .og-runnow { animation: none; }
 /* the lab dashboard's light / e-ink theme (ui/shared/themepref.js sets html[data-theme]); the public site is dark only */
 html[data-theme="light"] .og { --og-bg: #ffffff; --og-s1: #f3f4f6; --og-s2: #e7e9ee; --og-b: #c7ccd6; --og-t1: #111318; --og-t2: #3b4150; --og-t3: #5c6372; --og-up: #4f46e5; }
 html[data-theme="light"] .og-a.k-pass .r { color: #047857; } html[data-theme="light"] .og-a.k-fail .r { color: #b91c1c; }
@@ -135,6 +180,8 @@ html[data-theme="light"] .og-arm.is-up { color: #3730a3; background: rgba(79,70,
 html[data-theme="light"] .og-t tbody tr.og-pair td, html[data-theme="light"] .og-t tbody tr.og-pair th { border-bottom-color: #8f96a3; }
 html[data-theme="light"] .og-run a { color: #4338ca; } html[data-theme="light"] .og-err { color: #b91c1c; }
 html[data-theme="light"] .og-panel { box-shadow: 0 12px 40px rgba(0,0,0,.18); }
+html[data-theme="light"] .og-runnow { color: #075985; border-left-color: #0284c7; background: repeating-linear-gradient(135deg, rgba(2,132,199,.22) 0 6px, rgba(2,132,199,.06) 6px 12px); background-size: 17px 17px; }
+html[data-theme="light"] .og-legend .og-runswatch { border-left-color: #0284c7; }
 @media (max-width: 640px) { .og-t thead th.og-corner, .og-t tbody th { min-width: 11rem; max-width: 12rem; } .og-wrap { max-height: none; } }
 `;
 function ensureStyle(doc) {
@@ -156,7 +203,7 @@ export function rowHeaderHtml(r, set) {
     if (r.error) return `<div class="og-model">${esc(r.model)}${arm}</div><div class="og-err">${esc(r.error)}</div>`;
     return `<div class="og-model">${esc(r.model)}${arm}</div>
         ${r.detail ? `<div class="og-detail">${esc(r.detail)}</div>` : ''}
-        <div class="og-str" title="${esc(st.title)}"><b>${esc(st.big)}</b><span>${esc(st.range)} <span class="og-dim">95%${r.strength && r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span></span></div>
+        <div class="og-str" title="${esc(st.title)}"><b>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>
         <div class="og-counts" title="attempts passed / attempts counted so far · problems with a counted attempt / problems in the set · attempts counted / attempts the set needs">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)} · ran ${fmtNum(r.problemsRun)}/${nProb} · ${fmtNum(r.counted)}/${fmtNum(need)}</div>`;
 }
 
@@ -167,18 +214,26 @@ export function attemptHtml(a) {
 }
 
 /** The whole table's HTML (no event wiring): rows in the grid's order, columns in the set's. */
-export function gridHtml(data) {
+/** A column header's hover: the problem, its prompt, when it was first completed; a composite says what its ◆ and box mean. */
+export function headTitle(p) {
+    return `${p.id} (the ${p.level} prompt)`
+        + (p.firstDone ? ` · first completed ${fmtWhen(p.firstDone)}` : ' · not completed on any row yet')
+        + (p.composite ? ` · ◆ composite: ${p.composite} bugs in one session; the cell shows bugs fixed/${p.composite}` : '');
+}
+/** The whole table's HTML (no event wiring): rows in the grid's order, columns in the set's (completion order). running: per row
+ *  { <problem id>: { since } } (the rows' own `running` when not given); now: the clock for "running · N min". */
+export function gridHtml(data, { running = null, now = Date.now() } = {}) {
     const set = data.set || { problems: [] };
-    const firstL3 = (set.problems.find((p) => p.level !== 'L2') || {}).id;
-    const head = set.problems.map((p) => `<th class="og-ph${p.level !== 'L2' ? ' og-l3' : ''}${p.id === firstL3 ? ' og-first-l3' : ''}" title="${esc(`${p.id}${p.level !== 'L2' ? ` (the ${p.level} prompt)` : ' (the L2 prompt)'}${p.composite ? ` · a composite: ${p.composite} bugs in one task, counted by bugs fixed` : ''}`)}"><div>${p.composite ? '<span class="og-comp">◆ </span>' : ''}${esc(p.level !== 'L2' ? p.task : p.id)}${p.level !== 'L2' ? ` <span class="og-dim">${esc(p.level)}</span>` : ''}</div></th>`).join('');
+    const head = set.problems.map((p) => `<th class="og-ph${p.level !== 'L2' ? ' og-l3' : ''}" title="${esc(headTitle(p))}"><div>${p.composite ? `<span class="og-comp" title="${esc(`composite: ${p.composite} bugs in one session; the cell shows bugs fixed/${p.composite}`)}">◆ </span>` : ''}${esc(p.level !== 'L2' ? p.task : p.id)}${p.level !== 'L2' ? ` <span class="og-dim">${esc(p.level)}</span>` : ''}</div></th>`).join('');
     const rows = (data.rows || []).map((r, i) => {
         const next = data.rows[i + 1];
         const pairEnd = !next || next.model !== r.model;
+        const run = (running && running[i]) || r.running || {};
         const cells = set.problems.map((p) => {
             const list = (r.cells && r.cells[p.id]) || [];
-            const l3 = p.id === firstL3 ? ' og-first-l3' : '';
-            if (!list.length) return `<td class="og-c is-empty${l3}" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}: no counted attempt yet`)}"></td>`;
-            return `<td class="og-c${l3}" data-row="${i}" data-pid="${esc(p.id)}" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}: click for the run details`)}">${list.map(attemptHtml).join('')}</td>`;
+            const now_ = run[p.id] ? `<div class="og-runnow">${esc(runningText(run[p.id], now))}</div>` : '';
+            if (!list.length && !now_) return `<td class="og-c is-empty" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}: no counted attempt yet`)}"></td>`;
+            return `<td class="og-c" data-row="${i}" data-pid="${esc(p.id)}" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}${now_ ? ': running now' : ''}: click for the run details`)}">${list.map(attemptHtml).join('')}${now_}</td>`;
         }).join('');
         return `<tr class="${r.arm === 'upgraded' ? 'og-up' : ''}${pairEnd ? ' og-pair' : ''}"><th>${rowHeaderHtml(r, set)}</th>${cells}</tr>`;
     }).join('');
@@ -186,7 +241,7 @@ export function gridHtml(data) {
 }
 
 /** The detail panel's HTML for one box: every counted attempt of row `r` on problem `p`. opts: { publicSite, modelHref, runHref }. */
-export function panelHtml(r, p, list, set, { publicSite = false, modelHref = null, runHref = null } = {}) {
+export function panelHtml(r, p, list, set, { publicSite = false, modelHref = null, runHref = null, running = null, now = Date.now(), liveHref = null } = {}) {
     const runs = list.map((a) => {
         const k = attemptKind(a);
         const res = a.bugs && a.bugs.of ? `${a.bugs.fixed ?? '?'} of ${a.bugs.of} bugs fixed` : a.assertions && a.assertions.total ? `${a.assertions.passed} of ${a.assertions.total} hidden-test assertions passed` : '—';
@@ -207,11 +262,14 @@ export function panelHtml(r, p, list, set, { publicSite = false, modelHref = nul
         return `<div class="og-run"><div class="og-a k-${k}" style="display:inline-block"><span class="r">attempt ${a.n} of ${set.attempts || 3}: ${esc(resultText(a))}</span></div>
             <dl>${items.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('')}</dl>${links.length ? `<div style="margin-top:.4rem;font-size:11.5px">${links.join(' · ')}</div>` : ''}</div>`;
     }).join('');
-    const prob = `${p.id} · the ${p.level} prompt${p.composite ? ` · a composite of ${p.composite} bugs` : ''}`;
+    const nowRun = running ? `<div class="og-run"><div class="og-runnow" style="display:inline-block">${esc(runningText(running, now))}</div>
+            <dl><dt>attempt</dt><dd>${list.length + 1} of ${set.attempts || 3}, running now</dd>${running.since ? `<dt>started</dt><dd>${esc(fmtWhen(running.since))}</dd>` : ''}${running.lane && !publicSite ? `<dt>lane</dt><dd>${esc(running.lane)}</dd>` : ''}</dl>
+            ${liveHref ? `<div style="margin-top:.4rem;font-size:11.5px"><a href="${esc(liveHref)}">follow it in Live →</a></div>` : ''}</div>` : '';
+    const prob = `${p.id} · the ${p.level} prompt${p.composite ? ` · ◆ composite: ${p.composite} bugs in one session, counted by bugs fixed/${p.composite}` : ''}`;
     return `<button type="button" class="og-x" aria-label="close">×</button><h3>${esc(r.model)} <span class="og-arm${r.arm === 'upgraded' ? ' is-up' : ''}">${esc(ARM_WORD[r.arm] || r.arm || '')}</span></h3>
         <div class="og-sub">${esc(prob)}</div>
         <div class="og-sub">${esc([r.armLabel, r.detail].filter(Boolean).join(' · '))}</div>
-        ${runs}
+        ${runs}${nowRun}
         <div class="og-foot">${list.length} of ${set.attempts || 3} attempts counted on this problem so far. Test names and task text are not shown.</div>`;
 }
 
@@ -221,19 +279,23 @@ export function panelHtml(r, p, list, set, { publicSite = false, modelHref = nul
  *   intervalMs          poll period (0: never; default 60 s); polls only while the page is visible
  *   publicSite          the public page (no battery, no driver choice)
  *   modelHref(key)      a model's Results page, or null;   runHref(attempt)  a run's page (the lab: Live), or null
+ *   liveRunning()       -> Promise of the live API's running batteries [{ dir, task }] (the public page; polled each minute)
+ *   liveHref(row, pid)  where to follow a running box (the lab: Live on its battery), or null
  * -> { refresh(), stop() }
  */
-export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, modelHref = null, runHref = null } = {}) {
+export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, modelHref = null, runHref = null, liveRunning = null, liveHref = null } = {}) {
     const doc = el.ownerDocument;
     ensureStyle(doc);
     el.classList.add('og');
-    let data = null, timer = null, stopped = false, panel = null, open = null;
+    let data = null, timer = null, stopped = false, panel = null, open = null, live = null;
+    const runningRows = () => (data ? (live ? liveRunningOf(data.rows, live, data.set.problems).map((x, i) => ({ ...((data.rows[i] && data.rows[i].running) || {}), ...x })) : data.rows.map((r) => r.running || {})) : []);
     const closePanel = () => { if (panel) { panel.remove(); panel = null; open = null; } };
     function showPanel(ri, pid) {
         const r = data && data.rows[ri];
         const p = data && data.set.problems.find((x) => x.id === pid);
-        const list = r && r.cells && r.cells[pid];
-        if (!r || !p || !list || !list.length) return closePanel();
+        const list = (r && r.cells && r.cells[pid]) || [];
+        const run = (runningRows()[ri] || {})[pid] || null;
+        if (!r || !p || (!list.length && !run)) return closePanel();
         if (!panel) {
             panel = doc.createElement('div');
             panel.className = 'og og-panel';
@@ -242,7 +304,7 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
             panel.addEventListener('click', (e) => { if (e.target.closest('.og-x')) closePanel(); });
         }
         open = { ri, pid };
-        panel.innerHTML = panelHtml(r, p, list, data.set, { publicSite, modelHref, runHref });
+        panel.innerHTML = panelHtml(r, p, list, data.set, { publicSite, modelHref, runHref, running: run, liveHref: run && liveHref ? liveHref(r, pid, run) : null });
     }
     function paint() {
         if (!data) return;
@@ -254,23 +316,38 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
         el.innerHTML = `<div class="og-top"><span class="og-title">${esc(data.title || 'Official runs')}</span>
               <span class="og-note" style="margin:0">set ${esc(data.set.id)}: ${data.set.problems.length} problems × ${data.set.attempts} attempts · ${fmtNum(totalAttempts)}/${fmtNum(totalNeeded)} attempts counted so far · updated ${esc(stamp)}</span></div>
             ${data.note ? `<p class="og-note">${esc(data.note)}</p>` : ''}
-            <div class="og-legend"><span><i style="background:#10b981"></i>pass</span><span><i style="background:#ef4444"></i>fail</span><span><i style="background:#f59e0b"></i>TIMEOUT</span><span><i style="background:#a3a635"></i>composite, some bugs fixed</span>
-              <span>each line: result and hidden-test assertions passed/total (◆ composite: bugs fixed/bugs) · wall time · tokens in/out</span><span>columns: L2 prompt, then <span class="og-l3t">L3</span></span></div>
-            ${gridHtml(data)}
+            <div class="og-legend" role="note"><span class="og-key"><i style="background:#10b981"></i>pass</span><span class="og-key"><i style="background:#ef4444"></i>fail</span>
+              <span class="og-key"><i style="background:#f59e0b"></i>TIMEOUT</span><span class="og-key"><span class="og-runswatch"></span>running now</span>
+              <span class="og-key"><b class="og-comp">◆</b> composite: several bugs in one session; its box shows bugs fixed / bugs</span>
+              <span class="og-key"><i style="background:#a3a635"></i>composite, some bugs fixed</span>
+              <span class="og-key">each line: result (hidden-test assertions passed/total) · wall time · tokens in/out</span>
+              <span class="og-key">columns: in the order first completed, left to right; not run yet after them, next to run first · <span class="og-l3t">violet</span> = the L3 prompt</span></div>
+            ${gridHtml(data, { running: runningRows() })}
             <div class="og-foot">Strength /100 is an estimate from the Leaderboard's fit, with its 95% range as on the Leaderboard (hover a row for where it comes from). Attempts are the ones the official board counts: the earliest ${data.set.attempts} scored runs of each row's exact config per problem.</div>`;
         const w = el.querySelector('.og-wrap');
         if (w && keep) { w.scrollLeft = keep.left; w.scrollTop = keep.top; }
         el.querySelectorAll('td.og-c[data-row]').forEach((td) => td.addEventListener('click', () => showPanel(Number(td.dataset.row), td.dataset.pid)));
         if (open) showPanel(open.ri, open.pid);
     }
+    async function readLive() {
+        if (!liveRunning) return;
+        try { const l = await liveRunning(); live = Array.isArray(l) ? l : []; } catch { live = live || []; }
+    }
     async function refresh() {
-        try { data = await load(); paint(); }
+        try { [data] = await Promise.all([load(), readLive()]); paint(); }
         catch (e) { if (!data) el.innerHTML = `<div class="og-err">The grid could not be loaded (${esc(e && e.message)}). It retries every minute.</div>`; }
     }
-    // only while it can be seen: the page in front, and the grid not inside a hidden tab / section
-    const tick = () => { if (!stopped && !doc.hidden && el.isConnected && el.offsetParent !== null) refresh(); };
+    // each minute, only while it can be seen (the page in front, the grid not inside a hidden tab / section): the grid again
+    // (intervalMs), the live running batteries, and a repaint for the "running · N min" clocks
+    const visible = () => !stopped && !doc.hidden && el.isConnected && el.offsetParent !== null;
+    let last = Date.now();
+    const tick = async () => {
+        if (!visible()) return;
+        if (intervalMs > 0 && Date.now() - last >= intervalMs - 1000) { last = Date.now(); return refresh(); }
+        await readLive(); paint();
+    };
     refresh();
-    if (intervalMs > 0) timer = setInterval(tick, intervalMs);
+    timer = setInterval(tick, Math.min(60000, intervalMs > 0 ? intervalMs : 60000));
     doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePanel(); });
     return { refresh, stop() { stopped = true; if (timer) clearInterval(timer); closePanel(); } };
 }
