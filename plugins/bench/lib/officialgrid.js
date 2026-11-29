@@ -27,6 +27,11 @@
 // The public site gets no queue state: it reads the live API's running batteries in the page (ui/official/grid.js) by the
 // rows' `prefixes`.
 //
+// CONTINUED ATTEMPTS (2026-11-29): an attempt that ran in legs (a stop-now + CODEBENCH_CONTINUE_FROM continuation, battery
+// <b>-cont, <b>-cont-cont ...) is counted from its LAST leg, whose wall time already runs over the whole chain; its tokens and
+// tool calls were each leg's own, so the box sums them over every leg (continuationLegs: the item's CODEBENCH_CONTINUE_FROM,
+// else the label less its "-cont", as the compaction watcher walks a chain). `legs` says how many.
+//
 // PUBLIC: publicGrid() keeps a whitelist of fields (no battery dirs, result files or the entry's lab label; the driver's choice
 // stays in the lab, as no public page shows it); the public site's server.js then passes it through lib/publicdata.js too.
 const fs = require('fs');
@@ -136,13 +141,43 @@ function batteryModels(catalog) {
     return out;
 }
 
+/** The legs of an attempt, last first: its battery, then each one it continued (the queue item's CODEBENCH_CONTINUE_FROM, else
+ *  the label less a trailing "-cont"), at most 8 deep, no battery twice. qe: lib/officialboard.js queueEnvs (label -> env). */
+function continuationLegs(battery, qe = new Map()) {
+    const legs = [battery];
+    for (let b = battery, i = 0; i < 8; i++) {
+        const env = qe.get(b) || {};
+        const prev = typeof env.CODEBENCH_CONTINUE_FROM === 'string' && env.CODEBENCH_CONTINUE_FROM.trim() ? env.CODEBENCH_CONTINUE_FROM.trim().replace(/\/+$/, '').split('/').pop()
+            : /-cont$/.test(b) ? b.slice(0, -'-cont'.length) : null;
+        if (!prev || legs.includes(prev)) break;
+        legs.push(prev); b = prev;
+    }
+    return legs;
+}
+/** An attempt's tokens and tool calls summed over its legs (the runs rows of the same task in each leg's battery); null fields
+ *  stay null only when no leg recorded them. -> { legs, tokens_in, tokens_out, tool_calls } */
+function chainTotals(db, a, qe) {
+    const legs = continuationLegs(a.battery, qe);
+    if (legs.length < 2) return { legs: 1, tokens_in: a.tokens_in ?? null, tokens_out: a.tokens_out ?? null, tool_calls: a.tool_calls ?? null };
+    let rows = [];
+    try {
+        const cols = new Set(db.prepare("SELECT name FROM pragma_table_info('runs')").all().map((c) => c.name));
+        const col = (c) => (cols.has(c) ? c : 'NULL');
+        rows = db.prepare(`SELECT battery, ${col('tokens_in')} AS tin, ${col('tokens_out')} AS tout, ${col('tool_calls')} AS tc FROM runs
+            WHERE task = ? AND battery IN (${legs.slice(1).map(() => '?').join(', ')})`).all(a.task, ...legs.slice(1));
+    } catch { rows = []; }
+    const sum = (own, key) => { const xs = [own, ...rows.map((r) => r[key])].filter((x) => x != null); return xs.length ? xs.reduce((t, x) => t + Number(x), 0) : null; };
+    return { legs: 1 + new Set(rows.map((r) => r.battery)).size, tokens_in: sum(a.tokens_in, 'tin'), tokens_out: sum(a.tokens_out, 'tout'), tool_calls: sum(a.tool_calls, 'tc') };
+}
+
 const round = (x, d = 1) => (x == null || !Number.isFinite(Number(x)) ? null : Math.round(Number(x) * 10 ** d) / 10 ** d);
 /** One counted attempt (countEntry `detail`) -> the grid's record of it. n: its place among the problem's attempts (1-based). */
-function attemptRecord(a, n, modelOf) {
+function attemptRecord(a, n, modelOf, totals = null) {
+    const t = totals || { legs: 1, tokens_in: a.tokens_in ?? null, tokens_out: a.tokens_out ?? null, tool_calls: a.tool_calls ?? null };
     return {
         n, status: a.status, solved: !!a.solved, credit: round(a.credit, 4),
         bugs: a.bugs && a.bugs.of ? { fixed: a.bugs.fixed ?? null, of: a.bugs.of } : null,
-        wall_s: round(a.wall_s), tokens_in: a.tokens_in ?? null, tokens_out: a.tokens_out ?? null,
+        wall_s: round(a.wall_s), tokens_in: t.tokens_in, tokens_out: t.tokens_out, tool_calls: t.tool_calls, legs: t.legs,
         assertions: a.assertions && Number.isFinite(Number(a.assertions.total)) ? { passed: Number(a.assertions.passed) || 0, total: Number(a.assertions.total) } : null,
         started_at: a.started_at || null, fresh: !!a.fresh, at_cap: !!a.at_cap, choice: a.choice || null,
         dir: a.battery, file: a.result_path ? path.basename(a.result_path, '.json') : null, modelKey: modelOf.get(a.battery) || null,
@@ -189,7 +224,7 @@ function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths =
                 const t = Date.parse(a.started_at) + (Number(a.wall_s) || 0) * 1000;
                 if (Number.isFinite(t) && !(firstDone.get(p.id) <= t)) firstDone.set(p.id, t);
             }
-            cells[p.id] = list.map((a, i) => attemptRecord(a, i + 1, modelOf));
+            cells[p.id] = list.map((a, i) => attemptRecord(a, i + 1, modelOf, chainTotals(db, a, qe)));
             problemsRun += 1;
             if (list.some((a) => a.solved)) problemsPassed += 1;
             passes += list.filter((a) => a.solved).length;
@@ -207,7 +242,7 @@ function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths =
 }
 
 // what the public site may show of an attempt and of a row (a whitelist: a field added later stays in the lab)
-const PUBLIC_ATTEMPT = ['n', 'status', 'solved', 'credit', 'bugs', 'wall_s', 'tokens_in', 'tokens_out', 'assertions', 'started_at', 'fresh', 'at_cap', 'modelKey'];
+const PUBLIC_ATTEMPT = ['n', 'status', 'solved', 'credit', 'bugs', 'wall_s', 'tokens_in', 'tokens_out', 'tool_calls', 'legs', 'assertions', 'started_at', 'fresh', 'at_cap', 'modelKey'];
 const PUBLIC_ROW = ['entry', 'model', 'detail', 'arm', 'armLabel', 'counted', 'needed', 'complete', 'passes', 'credit', 'problemsRun', 'problemsPassed', 'from', 'to', 'strength', 'error',
     'prefixes'];   // the rows' battery-name prefixes: the page matches the live API's running batteries by them (no queue state here)
 const pickKeys = (o, keys) => Object.fromEntries(keys.filter((k) => o && o[k] !== undefined).map((k) => [k, o[k]]));
@@ -250,5 +285,5 @@ function signature({ db, boardFile = OB.FILE, file = FILE, catalogTag = '' }) {
     return [mt(boardFile), mt(file), runs, queue, catalogTag].join('|');
 }
 
-module.exports = { loadConfig, normaliseConfig, buildGrid, publicGrid, compute, signature, orderProblems, completionOrder, queueState, problemOf, batteryModels, entryIds, FILE,
+module.exports = { loadConfig, normaliseConfig, buildGrid, publicGrid, compute, signature, orderProblems, completionOrder, queueState, continuationLegs, chainTotals, problemOf, batteryModels, entryIds, FILE,
     PUBLIC_ATTEMPT, PUBLIC_ROW };

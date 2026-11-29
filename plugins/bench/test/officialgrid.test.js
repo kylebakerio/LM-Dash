@@ -163,6 +163,46 @@ test('official grid: columns in the order first completed; the rest running firs
     } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('official grid: a continued attempt (3 legs) sums tokens and tool calls over its legs; its time is the last leg\'s', () => {
+    const OB = require('../lib/officialboard');
+    const OG = require('../lib/officialgrid');
+    const Database = require('better-sqlite3');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'official-grid-legs-'));
+    const db = new Database(path.join(dir, 'bench.sqlite'));
+    try {
+        db.exec(`CREATE TABLE runs (result_path TEXT, battery TEXT, task TEXT, prompt_level TEXT, status TEXT, wall_s REAL, timeout_s REAL, started_at TEXT,
+            launch_command TEXT, model_path TEXT, n_ctx INTEGER, excluded INTEGER, build_info TEXT, runner TEXT, tokens_in INTEGER, tokens_out INTEGER, tool_calls INTEGER);
+            CREATE TABLE queue_items (label TEXT, launch_cmd TEXT, env_json TEXT);`);
+        const f = path.join(dir, 'official-board.json');
+        fs.writeFileSync(f, JSON.stringify({ current: 'official-v1', sets: { 'official-v1': { status: 'current', problems: ['m', 'n'], attempts: 3, cap_s: 7200 } },
+            entries: [{ set: 'official-v1', id: 'p', label: 'p', row: 'local|m||hipfire:v0.4.8', fresh_prefix: 'official-v1-p-', filter: FILTER }] }));
+        const ins = db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        const qi = db.prepare('INSERT INTO queue_items VALUES (?,?,?)');
+        const leg = (bat, task, status, excluded, wall, tin, tout, tc, from) => {
+            qi.run(bat, 'x hipfire-b5fd621d3c y', JSON.stringify(from ? { CODEBENCH_CONTINUE_FROM: from } : {}));
+            ins.run(`results/${bat}/${task}.json`, bat, task, 'L2', status, wall, 28800, '2026-11-29T06:36:00Z', 'x hipfire-b5fd621d3c y', '/m/hipfire/qwen3.8-27b.mq4-xts',
+                131072, excluded, '', 'opencode', tin, tout, tc);
+        };
+        const B = 'official-v1-p-l2-pass1-m-1';
+        leg(B, 'm', 'ABORTED', 1, 9246.1, 1355261, 559616, 845, null);                          // stopped: not an attempt itself
+        leg(`${B}-cont`, 'm', 'ABORTED', 1, 10652.2, 135294, 91721, 115, B);
+        leg(`${B}-cont-cont`, 'm', 'pass', 0, 11049.8, 85025, 17950, 25, `${B}-cont`);          // the counted leg: wall runs over the chain
+        ins.run(`results/${B}-cont-cont/m+bonus.json`, `${B}-cont-cont`, 'm+bonus', 'L2', 'fail', null, 28800, '2026-11-29T06:36:00Z', '', '/m/hipfire/qwen3.8-27b.mq4-xts', 131072, 0, '', 'opencode', null, null, null);
+        // a chain with no queue items: the "-cont" labels alone
+        const C = 'official-v1-p-l2-pass1-n-1';
+        ins.run(`results/${C}/n.json`, C, 'n', 'L2', 'ABORTED', 600, 7200, '2026-11-29T07:00:00Z', '', '/m/hipfire/qwen3.8-27b.mq4-xts', 131072, 1, '', 'opencode', 1000, 100, 10);
+        ins.run(`results/${C}-cont/n.json`, `${C}-cont`, 'n', 'L2', 'fail', 900, 7200, '2026-11-29T07:00:00Z', 'x hipfire-b5fd621d3c y', '/m/hipfire/qwen3.8-27b.mq4-xts', 131072, 0, '', 'opencode', 500, 50, 5);
+        const g = OG.buildGrid({ board: OB.load(f), db, cfg: OG.normaliseConfig({ set: 'official-v1', rows: [{ entry: 'p', model: 'M', arm: 'plain' }] }), readers: { readResult: () => null, members: () => null } });
+        const m = g.rows[0].cells.m;
+        assert.equal(m.length, 1, 'one attempt: the stopped legs are not attempts');
+        assert.deepEqual([m[0].legs, m[0].tokens_in, m[0].tokens_out, m[0].tool_calls, m[0].wall_s], [3, 1355261 + 135294 + 85025, 559616 + 91721 + 17950, 845 + 115 + 25, 11049.8]);
+        assert.deepEqual(OG.continuationLegs(`${B}-cont-cont`, OB.queueEnvs(db)), [`${B}-cont-cont`, `${B}-cont`, B]);
+        const n = g.rows[0].cells.n[0];
+        assert.deepEqual([n.legs, n.tokens_in, n.tokens_out, n.tool_calls, n.wall_s], [2, 1500, 150, 15, 900], 'by its -cont label when no item names the chain');
+        assert.deepEqual(OG.publicGrid(g).rows[0].cells.m[0].tool_calls, 985, 'the public box too');
+    } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('official grid file: rows by entry, once each, in order; nothing usable is no grid', () => {
     const OG = require('../lib/officialgrid');
     assert.equal(OG.normaliseConfig(null), null);
@@ -179,7 +219,7 @@ test('publicGrid: a whitelist -- no battery dirs, result files, lab labels, driv
     const g = { v: 1, title: 'T', note: 'N', generatedAt: 5, catalogAt: 9, set: { id: 's', attempts: 3, cap_s: 7200, problems: [{ id: 't1', task: 't1', level: 'L2', composite: null, extra: 1 }] },
         rows: [{ entry: 'inkling2mini-x', model: 'M', detail: 'D', arm: 'plain', armLabel: 'A', label: 'LAB LABEL', counted: 1, needed: 3, complete: false, passes: 1, credit: 1,
             problemsRun: 1, problemsPassed: 1, strength: { strength: 50 }, from: 'f', to: 't', secret: 'x',
-            cells: { t1: [{ n: 1, status: 'pass', solved: true, credit: 1, bugs: null, wall_s: 9, tokens_in: 1, tokens_out: 2, assertions: { passed: 1, total: 1 },
+            cells: { t1: [{ n: 1, status: 'pass', solved: true, credit: 1, bugs: null, wall_s: 9, tokens_in: 1, tokens_out: 2, tool_calls: 3, legs: 1, assertions: { passed: 1, total: 1 },
                 started_at: 'z', fresh: true, at_cap: false, choice: 'single', dir: 'BATTERY-DIR', file: 'FILE', modelKey: 'k', more: 'y' }] } }] };
     const p = OG.publicGrid(g);
     const s = JSON.stringify(p);

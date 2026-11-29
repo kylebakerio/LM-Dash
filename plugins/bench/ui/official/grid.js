@@ -17,7 +17,7 @@
 //             row now carries a striped "running · 23 min" block: the lab's rows say so (row.running, from the queue); the
 //             public page matches the live API's running batteries to the rows' battery prefixes (liveRunningOf)
 //   a box     its counted attempts in order (up to 3): the result and the hidden tests' assertion count (a composite: bugs
-//             fixed), wall time, tokens in / out. Green pass, red fail, amber TIMEOUT, olive a composite's partial fix
+//             fixed), wall time, tokens in / out (a continued attempt: summed over its legs; its wall time is the chain's). Green pass, red fail, amber TIMEOUT, olive a composite's partial fix
 //   a click   the box's attempts in full in a panel: status, assertions, time, tokens, started, fresh / leveraged, and
 //             (the lab) the task driver's start choice, the battery and a link into Live
 
@@ -210,7 +210,8 @@ export function rowHeaderHtml(r, set) {
 /** One attempt's line in a box. */
 export function attemptHtml(a) {
     const k = attemptKind(a);
-    return `<div class="og-a k-${k}"><span class="r">${esc(resultText(a))}</span> <span class="m">${esc(fmtWall(a.wall_s))}</span><br><span class="m">${esc(fmtTok(a.tokens_in))}/${esc(fmtTok(a.tokens_out))}</span></div>`;
+    const legs = a.legs > 1 ? ` title="${esc(`continued: ${a.legs} legs; tokens summed over all of them, the time is the whole chain's`)}"` : '';
+    return `<div class="og-a k-${k}"${legs}><span class="r">${esc(resultText(a))}</span> <span class="m">${esc(fmtWall(a.wall_s))}</span><br><span class="m">${esc(fmtTok(a.tokens_in))}/${esc(fmtTok(a.tokens_out))}</span></div>`;
 }
 
 /** The whole table's HTML (no event wiring): rows in the grid's order, columns in the set's. */
@@ -249,7 +250,9 @@ export function panelHtml(r, p, list, set, { publicSite = false, modelHref = nul
             ['status', `${a.status}${a.at_cap ? ' (past the 2 h cap under a longer one: a fail at the cap)' : ''}`],
             [a.bugs && a.bugs.of ? 'bugs' : 'assertions', res],
             ['wall time', `${fmtWall(a.wall_s)}${a.wall_s != null ? ` (${fmtNum(Math.round(a.wall_s))} s)` : ''}`],
-            ['tokens in / out', `${fmtNum(a.tokens_in)} / ${fmtNum(a.tokens_out)}`],
+            ['tokens in / out', `${fmtNum(a.tokens_in)} / ${fmtNum(a.tokens_out)}${a.legs > 1 ? ` (summed over its ${a.legs} legs)` : ''}`],
+            ...(a.tool_calls != null ? [['tool calls', `${fmtNum(a.tool_calls)}${a.legs > 1 ? ` (summed over its ${a.legs} legs)` : ''}`]] : []),
+            ...(a.legs > 1 ? [['legs', `${a.legs}: stopped and continued ${a.legs - 1}× in the same session; the wall time runs over the whole chain`]] : []),
             ['started', fmtWhen(a.started_at)],
             ['counted as', a.fresh ? 'fresh (an official run of this entry)' : 'leveraged (an earlier run of the same config)'],
             ...(!publicSite && a.choice ? [['driver chose', a.choice === 'single' ? 'single task (start_single_task)' : a.choice === 'multi' ? 'several tasks' : a.choice]] : []),

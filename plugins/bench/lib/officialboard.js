@@ -49,6 +49,12 @@
 // bug, any other run its own cases at most bugs - 1, no case record 0), whatever its wall time (above). A single-bug problem
 // stays pass/fail (1 / 0). The problem's `credit` (the sum over its attempts) and
 // `bugs` ({ fixed, of, runs: [[fixed, of], ...] }, counts only) ride on it; `score` = summed credit / (problems x attempts).
+// PER-BATTERY OVERRIDES (2026-11-29; Kyle 11-29, of run 4049 -- Inkling 262K upgraded, pw-checkout-always-500@L3, finished at
+// 262K just before the Inkling rows moved to 131K: "Actually count it as run 2/3 on the 131k row"): `filter.include_batteries`
+// names battery dirs whose runs count for the entry WHATEVER THEIR CONTEXT (the n_ctx filter and the recorded agent window are
+// not applied to them; every other check is); `filter.exclude_batteries` names battery dirs whose runs never count for it.
+// Exact names only, for a decision about one run; an entry's context filter is never loosened in general. official-fill.py
+// CONFIGS carry the same two keys.
 // A VARIANT ENTRY (2026-11-27; Kyle 11-27: "let's move all tests and her kit to 1.2 + 4.2"; 11-26: "official rows will get the
 // upgraded v1.1 and 4.1 (or 4.2, etc.); we want them the strongest they can be"): `filter.level_suffix` + `filter.variant_env`
 // (e.g. "+sysprompt-v1-2+taskdriver-v4.2" + { CODEBENCH_SYSPROMPT: "v1-2", CODEBENCH_TASK_DRIVER: "v4.2" }) make an entry count
@@ -97,6 +103,10 @@ function normalise(raw) {
         const engine = str(f.engine, 200);
         if (engine) { try { new RegExp(engine); } catch { continue; } }   // an unreadable engine pattern: no entry (never "any engine")
         const filter = { model_path_like: strs(f.model_path_like), battery_like: strs(f.battery_like), n_ctx: nctx, kv: str(f.kv, 40), engine };
+        // per-battery overrides (2026-11-29): exact battery dirs, kept off an entry that has none
+        const inc = strs(f.include_batteries).map((x) => x.slice(0, 300)), exc = strs(f.exclude_batteries).map((x) => x.slice(0, 300));
+        if (inc.length) filter.include_batteries = inc;
+        if (exc.length) filter.exclude_batteries = exc;
         // a variant entry (2026-11-27): both its prompt-level suffix and the env values that make it, or no entry at all
         if (f.level_suffix != null || f.variant_env != null) {
             const suf = str(f.level_suffix, 120);
@@ -187,7 +197,7 @@ function queueEnvs(db) {
 
 /** The runs table's per-attempt columns a `detail` count reads (lib/officialgrid.js), each as itself or NULL when the table
  *  has no such column (an older database, a test fixture). */
-const DETAIL_COLS = ['tokens_in', 'tokens_out', 'assertions_passed', 'assertions_total'];
+const DETAIL_COLS = ['tokens_in', 'tokens_out', 'tool_calls', 'assertions_passed', 'assertions_total'];
 function detailColumns(db) {
     let have = new Set();
     try { have = new Set(db.prepare("SELECT name FROM pragma_table_info('runs')").all().map((c) => c.name)); } catch { /* none */ }
@@ -209,8 +219,11 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
     if (e.filter.model_path_like.length) { where.push('(' + e.filter.model_path_like.map(() => 'model_path LIKE ?').join(' OR ') + ')'); args.push(...e.filter.model_path_like); }
     if (e.filter.runner_model_like) { where.push('(' + e.filter.runner_model_like.map(() => 'runner_model LIKE ?').join(' OR ') + ')'); args.push(...e.filter.runner_model_like); }
     if (e.filter.battery_like.length) { where.push('(' + e.filter.battery_like.map(() => 'battery LIKE ?').join(' OR ') + ')'); args.push(...e.filter.battery_like); }
-    if (Array.isArray(e.filter.n_ctx)) { where.push('n_ctx BETWEEN ? AND ?'); args.push(...e.filter.n_ctx); }
-    else if (e.filter.n_ctx != null) { where.push('n_ctx = ?'); args.push(e.filter.n_ctx); }
+    // the context filter; a battery the entry includes by name (2026-11-29) counts whatever its context
+    const inc = new Set(e.filter.include_batteries || []), exc = new Set(e.filter.exclude_batteries || []);
+    const orInc = inc.size ? ` OR battery IN (${[...inc].map(() => '?').join(', ')})` : '';
+    if (Array.isArray(e.filter.n_ctx)) { where.push(`(n_ctx BETWEEN ? AND ?${orInc})`); args.push(...e.filter.n_ctx, ...inc); }
+    else if (e.filter.n_ctx != null) { where.push(`(n_ctx = ?${orInc})`); args.push(e.filter.n_ctx, ...inc); }
     // lc: the result's launch_command + its build_info (official-fill.py reads the same: a stock llama.cpp build is named only in
     // build_info, e.g. b11815)
     const runner = hasRunnerColumn(db) ? 'runner' : 'NULL';
@@ -225,6 +238,7 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
     const envs = own ? (qe || queueEnvs(db)) : null;
     const per = new Map();   // problem -> counted attempts, earliest first
     for (const r of rows) {
+        if (exc.has(r.battery)) continue;                                        // a battery the entry excludes by name (2026-11-29)
         let lvl = r.lvl;
         if (suf) { if (!lvl.endsWith(suf)) continue; lvl = lvl.slice(0, -suf.length); }   // a variant entry: exactly its prompt
         { const dm = DOCS_MARK.exec(lvl); if (dm) lvl = dm[1]; }               // with or without the offline docs: the same row (11-29)
@@ -240,7 +254,7 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         const list = per.get(pid) || []; if (list.length >= set.attempts) continue;
         const mem = rd.members(r.task);
         const data = e.filter.n_ctx != null || mem || detail ? rd.readResult(r.result_path) : null;
-        if (e.filter.n_ctx != null) { const eff = effectiveCtxOf(data); if (eff != null && !ctxIn(e.filter.n_ctx, eff)) continue; }   // another agent window
+        if (e.filter.n_ctx != null && !inc.has(r.battery)) { const eff = effectiveCtxOf(data); if (eff != null && !ctxIn(e.filter.n_ctx, eff)) continue; }   // another agent window
         // a single-bug problem that ran past the cap under a longer one is a fail at the cap; a composite counts by its own
         // result whatever its wall time (Kyle 2026-11-25: the composite cap is a sanity check)
         const late = !mem && (r.timeout_s || 0) > cap + 5 && (r.wall_s || 0) > cap;
@@ -250,7 +264,7 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         if (mem) bugs = composites.attemptBugs(status, (data && composites.runBugs(data, mem)) || { of: mem.length, fixed: null });
         list.push({ battery: r.battery, started_at: r.started_at, wall_s: r.wall_s, status, at_cap: late,
             fresh: (e.fresh_prefixes || [e.fresh_prefix]).some((p) => r.battery.startsWith(p)), solved, bugs, credit: bugs ? bugs.fixed / bugs.of : (solved ? 1 : 0),
-            ...(detail ? { result_path: r.result_path, task: r.task, tokens_in: r.tokens_in ?? null, tokens_out: r.tokens_out ?? null,
+            ...(detail ? { result_path: r.result_path, task: r.task, tokens_in: r.tokens_in ?? null, tokens_out: r.tokens_out ?? null, tool_calls: r.tool_calls ?? null,
                 assertions: r.assertions_total != null ? { passed: r.assertions_passed ?? 0, total: r.assertions_total } : null,
                 choice: driverChoiceOf(data) } : {}) });
         per.set(pid, list);
