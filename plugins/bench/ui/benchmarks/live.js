@@ -33,6 +33,43 @@ import { verifyNoteText } from './experiments.js';
 import { mountLiveChat } from '../livechat/index.js';
 import { parseTodos, renderTodosHtml } from '../shared/todos.js';
 import { difficultyBand, problemId } from '../shared/leaderboard.js';
+import { stripCards, stripHtml, STRIP_CSS } from './lanestrip.js';
+
+// The redesign's Live (2026-11-29): the lane strip on top (lanestrip.js), the run's head as a title and a row of numbers,
+// and on a wide screen the transcript box beside the task instead of inside it (sticky, the height of the window), so the
+// task's numbers, its accordions and the TASKS table scroll past it. Below 1280px it is one column in the old order.
+const LIVE_CSS = STRIP_CSS + `
+.lv-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:.75rem 1.5rem;margin-top:.75rem}
+.lv-head-main{min-width:0;flex:1 1 20rem}
+.lv-meta{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .6rem;font-size:11.5px;color:rgb(var(--c-gray-400))}
+.lv-badge{padding:.05rem .45rem;border-radius:4px;font-size:10.5px;font-weight:700;letter-spacing:.04em;background:rgb(var(--c-gray-800));color:rgb(var(--c-gray-300))}
+.lv-badge.is-run{background:rgb(var(--c-indigo-400) / .16);color:rgb(var(--c-indigo-300))}
+.lv-badge.is-paused{background:rgb(var(--c-amber-500) / .16);color:rgb(var(--c-amber-300))}
+.lv-title{margin:.2rem 0 0;font-size:20px;line-height:1.25;font-weight:650;color:rgb(var(--c-gray-50));overflow-wrap:anywhere}
+.lv-dir{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:rgb(var(--c-gray-500));overflow-wrap:anywhere;margin-top:.1rem}
+.lv-actions{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
+.lv-stats{display:flex;flex-wrap:wrap;gap:.5rem 2rem;margin-top:.75rem;padding:.6rem .1rem;border-top:1px solid rgb(var(--c-gray-800));border-bottom:1px solid rgb(var(--c-gray-800))}
+.lv-stat-k{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:rgb(var(--c-gray-400));font-weight:600}
+.lv-stat-v{font:600 18px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:rgb(var(--c-gray-100));white-space:nowrap}
+.lv-stat-v small{font-size:12px;font-weight:500;color:rgb(var(--c-gray-400))}
+.lv-box{display:block;margin-top:.5rem}
+.lv-box-body{height:min(32rem,60vh)}
+@media (min-width:1280px){
+  .lv-body.has-box{display:grid;grid-template-columns:minmax(0,1fr) minmax(26rem,42%);column-gap:1rem;
+    grid-template-areas:"above box" "cur box" "below box" "list box";grid-template-rows:auto auto auto 1fr}
+  .lv-body.has-box>.lv-above{grid-area:above}.lv-body.has-box>.lv-cur{grid-area:cur}.lv-body.has-box>.lv-below{grid-area:below}.lv-body.has-box>.lv-list{grid-area:list}
+  .lv-body.has-box>.lv-box{grid-area:box;align-self:start;position:sticky;top:4.25rem;margin-top:.75rem}
+  .lv-box .lv-box-body{height:calc(100vh - 9rem)}
+  .lv-box pre[data-key^="text:"]{max-height:calc(100vh - 9rem)}
+  .lv-box [data-key^="tailbox:"],.lv-box pre[data-key^="tailpre:"]{max-height:calc(100vh - 11rem)}
+}
+`;
+function ensureLiveCss() {
+    if (document.getElementById('lv-css')) return;
+    const st = document.createElement('style'); st.id = 'lv-css';
+    st.textContent = LIVE_CSS;   // colours are the palette's variables (tailwind.config.js), so the light theme needs no rules of its own
+    document.head.appendChild(st);
+}
 
 // The model's own plan -- its latest todo list -- shown OUTSIDE the transcript box, whichever of
 // "last text" / "live chat" is on: the quickest read of how it has framed the problem and where it
@@ -58,6 +95,7 @@ function planPanel(ts, tail, finished) {
 const POLL_MS = 3000;
 
 export function createLiveView(root, opts) {
+    ensureLiveCss();
     // (2026-10-06, Kyle's Back requirement, quoted in ui/shared/route.js) The clicks here that go somewhere -- a
     // finished task, back to the running one, another lane's battery -- are routes
     // (#bench/codebench/live[/<battery>[/<task>]]): they ask index.js for the route, and its route handler calls
@@ -333,14 +371,19 @@ export function createLiveView(root, opts) {
         const id = lane.replace(/^local-/, '');
         return id === 'gpu' ? 'GPU' : id.toUpperCase().replace(/TI$/, ' Ti');
     }
-    function switcherHtml(s, b) {
-        const list = s.batteries || [];
-        if (list.length < 2) return '';
-        return `<div class="flex flex-wrap items-center gap-1 text-[11px] mb-2"><span class="text-gray-500 mr-1">running now:</span>${list.map((x) => {
-            const on = x.dir === b.name;
-            const lane = x.lane === 'cloud' ? 'bg-indigo-600/20 text-blue-300' : 'bg-green-900/40 text-green-300';   // classes present in vendor/tailwind.css
-            return `<button type="button" data-battery="${esc(x.dir)}" class="px-2 py-0.5 rounded border ${on ? 'border-indigo-500 text-gray-100' : 'border-gray-700 text-gray-400 hover:text-gray-200'}" title="${esc(`lane ${x.lane} · ${x.runner || '?'} · ${x.model || '?'}${x.tasks != null ? ` · ${x.tasks} tasks` : ''}`)}"><span class="px-1 rounded text-[10px] font-semibold ${lane}">${esc(laneName(x.lane))}</span> <span class="font-mono">${esc(x.dir)}</span></button>`;
-        }).join('')}</div>`;
+    // The lane strip (lanestrip.js): one card per running battery. GET /api/models/running names each one (the catalog's
+    // display name, its level, the tasks still to come); asked every 10 s while a battery runs and this view is shown.
+    let runningList = null; let runningAt = 0;
+    function loadRunning() {
+        if (Date.now() - runningAt < 10000) return;
+        runningAt = Date.now();
+        api('/api/models/running').then((j) => { if (j && Array.isArray(j.running)) { runningList = j.running; if (shown) render(); } }).catch(() => { /* the cards fall back to the battery names */ });
+    }
+    const runningOf = (dir) => (dir && runningList ? runningList.find((r) => r.dir === dir) || null : null);
+    function stripNowHtml(s, selected) {
+        const L = lanesAnswer();
+        const lanes = L && Date.now() - L.at < 15000 ? L.lanes || [] : [];
+        return stripHtml(stripCards({ batteries: s.batteries || [], running: runningList || [], lanes, selected }), { laneName });
     }
     // What the running battery is FOR (2026-10-07, Kyle: "the 'notes' for the queue item being run on a given lane
     // should be prominently visible in the 'live' summary"): the queue item's question, Kyle's own note on it (both
@@ -373,9 +416,10 @@ export function createLiveView(root, opts) {
             // Lane names for the "running now" chips (laneName): the sidebar's lanes poll pauses in a hidden tab and
             // only runs while a lane is busy, so fetch them here too when the switcher is showing and they are stale.
             const known = lanesAnswer();
-            if ((j.batteries || []).length > 1 && !(known && Date.now() - known.at < 10000)) {
+            if ((j.batteries || []).length && !(known && Date.now() - known.at < 10000)) {
                 try { const L = await api('/api/lanes/live'); if (L && Array.isArray(L.lanes)) ownLanes = { ...L, at: Date.now() }; } catch { /* names fall back to the lane id */ }
             }
+            if ((j.batteries || []).length) loadRunning();
             if (j.error) setError(j); else {
                 await loadBaselines();
                 const c = j.current, dir = j.battery && j.battery.name;
@@ -661,7 +705,7 @@ export function createLiveView(root, opts) {
         wantOdds(Lb.name, ((Lb.config || {}).prompt_level) || '', [...new Set([...(L.tasks || []).map((t) => t.task), ...(Lb.tasks || []), ...(c && L === s ? [c.task] : [])])]);
         let agg = null;
         for (const t of (L.tasks || [])) if (t.assertions && !t.excluded && !['OVERFLOW', 'KILLED', 'PROVIDER_ERROR', 'ABORTED', 'CAP_TOO_LOW', 'HARNESS_ERROR', 'CONTAMINATED', 'TASK_INVALID', 'CUTOFF'].includes(t.status)) { agg = agg || { passed: 0, total: 0, tasks: 0 }; agg.passed += t.assertions.passed || 0; agg.total += t.assertions.total; agg.tasks += 1; }
-        const head = fin ? `${backBarHtml(vs)}
+        const head = fin ? `${snap ? stripNowHtml(snap, null) : ''}${backBarHtml(vs)}
             <div class="flex flex-wrap items-center gap-3 text-xs mt-2">
                 <span class="px-2 py-0.5 rounded font-semibold bg-gray-800 text-gray-300">FINISHED TASK</span>
                 <span class="font-mono text-gray-200">${esc(b.name)}</span>
@@ -673,18 +717,33 @@ export function createLiveView(root, opts) {
             ${s.command || (b.server && b.server.launch_command) ? `<details class="mt-1" data-key="raw-cmd"><summary class="text-[10px] text-gray-500 cursor-pointer">raw commands</summary>
                 ${b.server && b.server.launch_command ? `<div class="text-[10px] text-gray-500 mt-1">server</div><div class="text-[10px] font-mono text-gray-400 break-all">${esc(b.server.launch_command)}</div>` : ''}
                 ${s.command ? `<div class="text-[10px] text-gray-500 mt-1">harness</div><div class="text-[10px] font-mono text-gray-400 break-all">${esc(s.command)}</div>` : ''}
-            </details>` : ''}` : `${switcherHtml(s, b)}
-            <div class="flex flex-wrap items-center gap-3 text-xs">
-                <span class="px-2 py-0.5 rounded font-semibold ${s.running ? 'bg-indigo-900/60 text-indigo-200' : (s.startedAt ? 'bg-gray-800 text-gray-300' : 'bg-gray-800 text-gray-500')}">${s.running ? 'RUNNING' : (s.startedAt ? `finished${s.exitCode != null ? ` (exit ${s.exitCode})` : ''}` : 'idle')}</span>
-                ${b.name ? `<span class="font-mono text-gray-200">${esc(b.name)}</span>` : ''}
-                ${s.pid ? `<span class="text-gray-500">pid ${s.pid}</span>` : ''}
-                ${s.startedAt ? `<span class="text-gray-400">battery elapsed <b class="font-mono text-gray-200">${fmtS(s.running ? localElapsed(s.elapsed_s) : s.elapsed_s)}</b></span>` : ''}
-                <span class="text-gray-400">done <b class="font-mono text-gray-200">${s.done}/${s.total || '?'}</b> · solved <b class="font-mono text-gray-200" title="solved ÷ scored; excluded tasks (not model answers) sit outside the fraction, so done = scored + excluded">${s.solved}/${s.scored}</b> scored${s.excluded ? ` + ${s.excluded} excluded` : ''} · assertions <b class="font-mono ${xyClass(agg)}" title="hidden-test assertions passed/total, only over tasks whose tests report per-assertion counts (synthetic pass/fail checkers do not)">${xy(agg)}</b>${agg ? ` <span class="text-gray-500">over ${agg.tasks} of ${s.scored} scored task${s.scored === 1 ? '' : 's'}</span>` : ''}</span>
-                ${s.running ? `
-                    ${s.paused
+            </details>` : ''}` : `${stripNowHtml(s, b.name)}
+            ${(() => {
+                const row = runningOf(b.name);
+                const lane = ((s.batteries || []).find((x) => x.dir === b.name) || {}).lane || (s.queue_item && s.queue_item.lane) || null;
+                const word = s.running ? (s.paused ? 'PAUSED' : 'RUNNING') : (s.startedAt ? `FINISHED${s.exitCode != null ? ` (exit ${s.exitCode})` : ''}` : 'IDLE');
+                const stat = (k, v, small, extra = '') => `<div${extra}><div class="lv-stat-k">${k}</div><div class="lv-stat-v">${v}${small ? ` <small>${small}</small>` : ''}</div></div>`;
+                const rate = s.running ? liveTpsText(b.name) : '';
+                return `<div class="lv-head">
+                <div class="lv-head-main">
+                    <div class="lv-meta"><span class="lv-badge${s.running ? (s.paused ? ' is-paused' : ' is-run') : ''}">${word}</span>${s.running && s.queue_item ? `<span>queue #${s.queue_item.id}</span>` : ''}${lane ? `<span>${esc(laneName(lane))}</span>` : ''}${s.pid ? `<span>pid ${s.pid}</span>` : ''}</div>
+                    <h2 class="lv-title">${esc(b.name ? (row && row.modelDisplay) || b.name : 'Nothing running')}</h2>
+                    ${b.name && row && row.modelDisplay ? `<div class="lv-dir" title="the battery's directory">${esc(b.name)}</div>` : ''}
+                </div>
+                ${s.running ? `<div class="lv-actions">${s.paused
                         ? `<button type="button" class="${btn} text-green-300" data-act="resume" title="writes control.json {action:'run'}">Resume</button>`
                         : `<button type="button" class="${btn} text-yellow-300" data-act="pause" title="run.py polls control.json between tasks: the current task finishes and is scored first">Pause</button>`}
-                    <button type="button" class="${btn} text-red-300" data-act="stop">Stop…</button>` : ''}
+                    <button type="button" class="${btn} text-red-300" data-act="stop">Stop…</button></div>` : ''}
+            </div>
+            ${b.name ? `<div class="lv-stats">
+                ${stat('Tasks', `${s.done}`, `/ ${s.total || '?'} done`)}
+                ${stat('Solved', `${s.solved}`, `/ ${s.scored} scored${s.excluded ? ` + ${s.excluded} excluded` : ''}`, ' title="solved ÷ scored; excluded tasks (not model answers) sit outside the fraction, so done = scored + excluded"')}
+                ${stat('Hidden tests', `<span class="${xyClass(agg)}">${xy(agg)}</span>`, agg ? `over ${agg.tasks} of ${s.scored} scored` : '', ' title="hidden-test assertions passed/total, only over tasks whose tests report per-assertion counts (synthetic pass/fail checkers do not)"')}
+                ${s.startedAt ? stat('Elapsed', fmtS(s.running ? localElapsed(s.elapsed_s) : s.elapsed_s)) : ''}
+                ${rate ? stat('Now', esc(rate.replace(/^live:? /, '')), /\d$/.test(rate) ? 't/s' : '', ' title="what this battery\'s lane is doing right now: generation or prompt processing, at its live rate (lanes poll, 1 Hz)"') : ''}
+            </div>` : ''}`;
+            })()}
+            <div class="flex flex-wrap items-center gap-3 text-xs">
                 ${s.paused ? '<span class="px-2 py-0.5 rounded bg-yellow-900/60 text-yellow-200 text-[10px] font-semibold">PAUSED between tasks</span>' : ''}
                 ${s.pauseRequested && !s.paused ? '<span class="text-[10px] text-yellow-400">pause requested — it takes effect when the current task finishes</span>' : ''}
                 ${s.stopping ? `<span class="text-[10px] ${s.stopping.acked ? 'text-orange-300' : 'text-yellow-400'}">stop requested (${esc(s.stopping.mode === 'now' ? 'now' : 'after the current task')})${s.stopping.acked ? ' — the harness acknowledged it' : ' — waiting for the harness'}${s.stopping.fell_back ? ', fell back to signalling the process group' : ''}</span>` : ''}
@@ -703,6 +762,7 @@ export function createLiveView(root, opts) {
             </details>` : ''}`;
 
         let cur = '<div class="text-xs text-gray-500 mt-3">no task running</div>';
+        let box = '';   // the transcript box: beside the task on a wide screen (LIVE_CSS), under it otherwise
         accCtx = null;
         if (c) {
             const taskFile = fin ? viewing.task : (c.run > 1 ? `${c.task}__r${c.run}` : c.task);
@@ -801,17 +861,17 @@ export function createLiveView(root, opts) {
                 ${(c.repeated_reads || []).length ? `<div class="text-[10px] text-yellow-300">repeated reads: ${c.repeated_reads.map(esc).join(', ')}</div>` : ''}
                 ${c.compactions ? `<div class="text-[10px] text-gray-400">compactions: ${c.compactions}</div>` : ''}
                 ${planPanel(ts, tail, fin)}
-                <div>
+            </div>`;
+            box = `
                     <div class="flex items-center gap-2 mb-1">
                         <span class="flex rounded overflow-hidden border border-gray-700 shrink-0" title="the model's latest text, the whole conversation streamed live from the proxy tap, or the parsed transcript tail">${modeBtn('text', fin ? 'final text' : 'last text')}${modeBtn('chat', 'transcript')}${modeBtn('tail', 'transcript tail')}</span>
                         <span class="text-[10px] text-gray-500 truncate">${chatOn ? (fin ? 'the whole run, chat-style, from its transcript' : ['claude', 'agy'].includes(((b.config || {}).runner || '').toLowerCase()) ? 'the transcript as it is written (a cloud runner has no tap; polled every 3 s)' : tail && tail.subagents ? 'the transcript with its sub-agents inline, as they work (polled every 3 s; the proxy tap shows one conversation at a time)' : 'streamed from the proxy tap (connected only while shown)') : mode === 'tail' ? '<span class="text-gray-600">the latest transcript events</span>' : (tail && ts.last_text ? '<span class="text-gray-600">from the transcript</span>' : (c.snippet_t != null ? `part at ${fmtS(c.snippet_t)}` : ''))}</span>
                     </div>
                     ${chatOn
-                        ? '<div data-lc-host data-keep class="flex flex-col" style="height:min(32rem, 60vh)"></div>'
+                        ? '<div data-lc-host data-keep class="flex flex-col lv-box-body"></div>'
                         : mode === 'tail' ? renderParsedTail(c, tail, fin ? viewing.tailEv : tailEv, b.name)
                         : `<pre data-key="text:${esc(c.task)}" class="text-[11px] font-mono text-gray-300 bg-gray-950 border border-gray-800 rounded p-2 max-h-40 overflow-auto whitespace-pre-wrap">${esc(lastText || (tail ? '(no text from the model yet)' : '(nothing yet — waiting for the transcript tail)'))}</pre>`}
-                </div>
-            </div>`;
+`;
         }
         // TASKS (from L: the live battery, or the viewed task's battery). A finished row shows that task in
         // this same view (2026-09-30: no more separate Transcript page); the running row comes back to it.
@@ -866,7 +926,9 @@ export function createLiveView(root, opts) {
         // RE-RENDER SITE, every second: setHtml keeps <details> open/closed and scroll positions across the rebuild for this
         // view's own blocks. The transcript box's renderer (live chat / transcript view) lives in a data-keep host and keeps
         // its reader's choices itself, by stable key (util.js createOpenChoices -- read its rule before changing this).
-        setHtml(root, head + accordionsHtml(accCtx, 'above') + cur + accordionsHtml(accCtx, 'below') + list + dialogHtml());
+        setHtml(root, head + `<div class="lv-body${box ? ' has-box' : ''}"><div class="lv-above">${accordionsHtml(accCtx, 'above')}</div><div class="lv-cur">${cur}</div>`
+            + (box ? `<section class="lv-box" aria-label="Transcript">${box}</section>` : '')
+            + `<div class="lv-below">${accordionsHtml(accCtx, 'below')}</div><div class="lv-list">${list}</div></div>` + dialogHtml());
         attachAccBodies();
         for (const el of root.querySelectorAll('[data-follow]')) followScroll(el, follow.get(el.dataset.key));
         const host = root.querySelector('[data-lc-host]');

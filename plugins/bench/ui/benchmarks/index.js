@@ -115,6 +115,7 @@ function init() {
         }
         for (const k of VIEWS) card.querySelector('#cb-view-' + k).classList.toggle('hidden', k !== v);
         const t = card.querySelector('#cb-view-title'); if (t) t.innerHTML = TITLE[v] || '';
+        badge.classList.toggle('hidden', v === 'live');   // Live's own lane strip says it
         if (suitesEl) suitesEl.classList.toggle('hidden', v !== 'kickoff');   // New run: the public suites too
         if (v === 'runs') runs.refresh();
         if (v === 'live') live.show(); else live.hide();
@@ -133,6 +134,10 @@ function init() {
     function updateBadge(s) {
         if (!s) return;
         badge.textContent = s.running ? `live: ${s.battery ? s.battery.name : ''} ${s.current ? '· ' + s.current.task : ''} · ${s.done}/${s.total || '?'}` : (s.startedAt ? 'last battery finished' : '');
+        // the Lab nav's "Live 3": how many batteries are running (SSE snapshots carry no list: keep the last one's count)
+        const liveCount = document.getElementById('lab-live-count');
+        if (liveCount && Array.isArray(s.batteries)) liveCount.textContent = s.batteries.length ? String(s.batteries.length) : '';
+        else if (liveCount && !s.running) liveCount.textContent = '';
     }
     async function pollLive() { const s = await api('/api/codebench/live'); if (!s.error) { live.update(s); updateBadge(s); } else if (live.setError) live.setError(s); }
     function openSse() {
