@@ -46,13 +46,13 @@ async function setup() {
 test('queue view: every pending / running item shows its estimate, clock, question and a note box; the lane header its total; history is as it was', async (t) => {
     const { root, server, view, restore } = await setup(); t.after(restore);
     assert.equal(root.querySelectorAll('[data-meta-host] textarea').length, 3);
-    assert.equal(root.querySelector('[data-key="qv-history"] textarea'), null);
+    assert.equal(root.querySelector('[data-key="qv-finished"] textarea'), null);
     const row = root.querySelector('[data-item="2"]');
     assert.match(row.querySelector('.qv-est').textContent, /~6 h · starts ~\w{3} \d\d:\d\d · done ~\w{3} \d\d:\d\d/);
     assert.equal(row.querySelector('.qv-rough'), null);
     assert.equal(row.querySelector('.qv-q').textContent.replace('✎', '').trim(), 'Question 2?');
     assert.match(root.querySelector('[data-running="1"] .qv-est').textContent, /~6 h left · done ~/);
-    assert.match(root.querySelector('[data-lane="local-gpu"]').textContent, /~18 h queued · done ~\w{3} \d\d:\d\d/);
+    assert.match(root.querySelector('[data-col="local-gpu"]').textContent, /~18 h queued · done ~\w{3} \d\d:\d\d/, 'the lane\'s column (the redesign, 11-29)');
     // mostly fallback -> "rough"; no estimate -> said so, and what follows is "no earlier than"; held -> no clock
     server.queue = queue({ pending: [
         item(2, { est: { ...item(2).est, measured_tasks: 0, config_tasks: 2, measured_hours: 0, fallback_hours: 6, rough: true } }),
@@ -67,7 +67,7 @@ test('queue view: every pending / running item shows its estimate, clock, questi
     assert.match(est(4), /starts ≥ \w{3} \d\d:\d\d · done ≥ /);
     assert.match(est(5), /~6 h · held: not in the lane’s clock/);
     assert.match(root.querySelector('[data-item="3"] .qv-q').textContent, /no question recorded/);
-    assert.match(root.querySelector('[data-lane="local-gpu"]').textContent, /~18 h queued \+ 1 with no estimate · done ≥ /);
+    assert.match(root.querySelector('[data-col="local-gpu"]').textContent, /~18 h queued \+ 1 with no estimate · done ≥ /);
 });
 
 test('queue view: an estimate reads as an estimate -- rounded hours, a quarter-hour clock, and what it was timed from in the tooltip', async (t) => {
@@ -167,6 +167,8 @@ test('queue view: the note saves on blur through /api/queue/item/meta and says s
     assert.equal(root.querySelector('[data-meta-host="3"]'), null);
 });
 
+const click = (el) => el.dispatchEvent(new (el.ownerDocument.defaultView.Event)('click', { bubbles: true, cancelable: true }));
+const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 // ---- lanes and this machine's cards (2026-10-12): /api/queue lanes[].card and .parked, lib/queue.js laneCardInfo ----
 test('queue view: lanes show their cards; parked lanes fold away below the ones in use', async (t) => {
     const { root, server, view, restore } = await setup(); t.after(restore);
@@ -181,28 +183,32 @@ test('queue view: lanes show their cards; parked lanes fold away below the ones 
         machine: '2x RX 7900 XTX 24G | 63G RAM',
     });
     await view.refresh(true);
-    const order = [...root.querySelectorAll('[data-lane]')].map((el) => el.getAttribute('data-lane'));
-    assert.deepEqual(order, ['local-gpu', 'cloud', 'laptop-4090', 'local-rocm1', 'local-3060'], 'the parked lane is last, whatever the server order');
-    const fold = root.querySelector('[data-qv-parked]');
-    assert.ok(fold && !fold.hasAttribute('open'), 'folded by default');
-    assert.ok(fold.querySelector('[data-lane="local-3060"]'), 'and still there, with its controls');
-    assert.match(fold.querySelector('summary').textContent, /1 parked lane .*local-3060.*2x RX 7900 XTX 24G/);
-    assert.equal(root.querySelector('[data-lane="local-gpu"]').parentNode === fold.querySelector('div'), false);
+    // the redesign (11-29): a column per lane in use; a parked lane is hidden behind one "show" line, with what waits on it
+    const cols = () => [...root.querySelectorAll('[data-col]')].map((el) => el.getAttribute('data-col'));
+    assert.deepEqual(cols(), ['local-gpu', 'cloud', 'laptop-4090', 'local-rocm1'], 'the parked lane is hidden');
+    const show = root.querySelector('[data-qv-parked]');
+    assert.match(show.textContent, /1 parked lane hidden · show/);
+    assert.match(show.getAttribute('title'), /local-3060.*2x RX 7900 XTX 24G/);
     // card names come from the server's lane rows, never from the lane's name
-    assert.match(root.querySelector('[data-lane="local-gpu"]').textContent, /local-gpu\s+2x RX 7900 XTX/);
-    assert.match(root.querySelector('[data-lane="local-rocm1"]').textContent, /RX 7900 XTX #2/);
-    assert.match(root.querySelector('[data-lane="laptop-4090"]').textContent, /RTX 4090 Laptop \(remote\)/);
-    assert.doesNotMatch(root.querySelector('[data-lane="local-3060"]').textContent, /RTX|3060 \(/);
-    // items waiting on a parked lane stay folded with it, counted in the one line that is shown
+    assert.match(root.querySelector('[data-col="local-gpu"]').textContent, /local-gpu[\s\S]*2x RX 7900 XTX/);
+    assert.match(root.querySelector('[data-col="local-rocm1"]').textContent, /RX 7900 XTX #2/);
+    assert.match(root.querySelector('[data-col="laptop-4090"]').textContent, /RTX 4090 Laptop · remote/);
+    // items waiting on a parked lane are counted in the line that is shown
     server.queue = { ...server.queue, pending: [...server.queue.pending, item(77, { lane: 'local-3060', label: 'waits-for-a-card' })] };
     await view.refresh(true);
-    assert.match(root.querySelector('[data-qv-parked] summary').textContent, /local-3060 \(1 waiting\)/);
-    assert.ok(root.querySelector('[data-qv-parked] [data-lane="local-3060"] [data-item="77"]'));
+    assert.match(root.querySelector('[data-qv-parked]').getAttribute('title'), /local-3060 \(1 waiting\)/);
+    // "show" brings it in, with its controls, last
+    click(root.querySelector('[data-qv-parked]'));
+    assert.deepEqual(cols(), ['local-gpu', 'cloud', 'laptop-4090', 'local-rocm1', 'local-3060']);
+    assert.ok(root.querySelector('[data-col="local-3060"] [data-lane-toggle="local-3060"]'));
+    assert.ok(root.querySelector('[data-lane="local-3060"] [data-item="77"]'));
+    assert.doesNotMatch(root.querySelector('[data-col="local-3060"]').textContent, /RTX|3060 \(/);
+    click(root.querySelector('[data-qv-parked]'));
     // something RUNNING on it brings it back among the others
     server.queue = { ...server.queue, running: [...server.queue.running, item(78, { lane: 'local-3060', status: 'running', label: 'runs-anyway' })] };
     await view.refresh(true);
     assert.equal(root.querySelector('[data-qv-parked]'), null);
-    assert.ok(root.querySelector('[data-lane="local-3060"]'));
+    assert.ok(root.querySelector('[data-col="local-3060"]'));
 });
 
 test('queue view: an older server (no card, no parked) lists every lane as before', async (t) => {
@@ -210,14 +216,12 @@ test('queue view: an older server (no card, no parked) lists every lane as befor
     server.queue = queue({ laneNames: ['local-gpu', 'cloud', 'local-3060'], lanes: [{ lane: 'local-gpu', paused: 0, alive: true, runner_state: 'running' },
         { lane: 'cloud', paused: 0, alive: true }, { lane: 'local-3060', paused: 1, alive: false, runner_state: 'stopped' }] });
     await view.refresh(true);
-    assert.deepEqual([...root.querySelectorAll('[data-lane]')].map((el) => el.getAttribute('data-lane')), ['local-gpu', 'cloud', 'local-3060']);
+    assert.deepEqual([...root.querySelectorAll('[data-col]')].map((el) => el.getAttribute('data-col')), ['local-gpu', 'cloud', 'local-3060']);
     assert.equal(root.querySelector('[data-qv-parked]'), null);
 });
 
 // ---- 2026-10-26: lanes are accordions, closed when the page opens; an open lane scrolls in a box of its own; a paused
 // lane says who paused it, when and why, with a Resume button in its header; "again" queues at the top of the lane ----
-const click = (el) => el.dispatchEvent(new (el.ownerDocument.defaultView.Event)('click', { bubbles: true, cancelable: true }));
-const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 const lanesQueue = (o = {}) => queue({
     laneNames: ['local-gpu', 'cloud', 'laptop-3060'],
     lanes: [{ lane: 'local-gpu', paused: 0, alive: true, runner_state: 'running', runner_detail: 'item 1: leg-1' },
@@ -230,25 +234,25 @@ test('queue view (10-26): every lane opens closed, its header reading at a glanc
     const { root, server, view, restore } = await setup(); t.after(restore);
     server.queue = lanesQueue(); await view.refresh(true);
     for (const lane of ['local-gpu', 'cloud', 'laptop-3060']) {
-        const card = root.querySelector(`[data-lane="${lane}"]`);
-        assert.ok(card.querySelector(`[data-lane-body="${lane}"]`).hasAttribute('hidden'), `${lane} is closed`);
-        assert.equal(card.querySelector('[data-lane-toggle]').getAttribute('aria-expanded'), 'false');
+        assert.ok(root.querySelector(`[data-lane-body="${lane}"]`).hasAttribute('hidden'), `${lane} is closed`);
+        assert.equal(root.querySelector(`[data-col="${lane}"] [data-lane-toggle]`).getAttribute('aria-expanded'), 'false');
     }
-    const head = (lane) => root.querySelector(`[data-lane="${lane}"] [data-lane-toggle]`).textContent.replace(/\s+/g, ' ');
-    assert.match(head('local-gpu'), /local-gpu running 2 pending · 1 held ~18 h queued · done ~/);
-    assert.match(head('local-gpu'), /▶ #1 leg-1\s*0\/2 tasks done · ~6 h left/, 'the running item and its progress (est.tasks = what is left)');
-    assert.match(head('cloud'), /cloud idle nothing waiting/);
-    assert.match(head('laptop-3060'), /laptop-3060 paused 1 pending/);
-    // everything is still in the page, closed: the note boxes live in the bodies
+    // the redesign (11-29): the lane's column -- its state, what runs now and how far it got, what waits, its hours
+    const col = (lane) => root.querySelector(`[data-col="${lane}"]`).textContent.replace(/\s+/g, ' ');
+    assert.match(col('local-gpu'), /local-gpu .*2 next · 1 held · ~18 h queued · done ~/);
+    assert.match(col('local-gpu'), /Now .*#1 .*~6 h left/, 'the running item and its time left');
+    assert.match(col('cloud'), /cloud .*nothing waiting/);
+    assert.match(col('laptop-3060'), /laptop-3060 paused .*1 next/);
+    // everything is still in the page, closed: the note boxes live in the lanes' lists
     assert.equal(root.querySelectorAll('[data-meta-host] textarea').length, 5);
-    // progress counts what the battery scored: one of two done, the rest timed
+    // progress counts what the battery scored: on the second of two tasks, the rest timed
     server.queue = lanesQueue({ running: [item(1, { status: 'running', started_at: '2026-10-07T20:00:00Z', resolved_tasks: ['a', 'b'], est: { ...item(1).est, tasks: 1, hours: 0.5 } })] });
     await view.refresh(true);
-    assert.match(head('local-gpu'), /1\/2 tasks done · ~30 min left/);
-    // a lane with nothing running whose runner is waiting says why, on the second line
+    assert.match(col('local-gpu'), /task 2 of 2 · ~30 min left/);
+    // a lane with nothing running whose runner is waiting says why
     server.queue = lanesQueue({ running: [], lanes: [{ lane: 'local-gpu', paused: 0, alive: true, runner_state: 'waiting-gpu', runner_detail: 'ROCm1 in use by item 7 (local-rocm1: x)' }, ...lanesQueue().lanes.slice(1)] });
     await view.refresh(true);
-    assert.match(head('local-gpu'), /waiting-gpu .*ROCm1 in use by item 7/);
+    assert.match(col('local-gpu'), /ROCm1 in use by item 7/);
 });
 
 test('queue view (10-26): the header opens a lane into a scroll box of its own; it stays open through redraws (an empty lane too) and a new page opens closed', async (t) => {
@@ -301,10 +305,10 @@ test('queue view (10-26): drag-reordering works inside the scroll box', async (t
 test('queue view (10-26): a paused lane says who paused it, when and why; "Resume lane" sits in its header and resumes it after the confirm; pause is one click and clears the note', async (t) => {
     const { root, server, view, restore, window } = await setup(); t.after(restore);
     server.queue = lanesQueue(); await view.refresh(true);
-    const card = root.querySelector('[data-lane="laptop-3060"]');
+    const card = root.querySelector('[data-col="laptop-3060"]');
     const banner = card.querySelector('[data-lane-paused]');
     assert.ok(banner, 'shown with the lane closed');
-    assert.equal(card.querySelector('[data-lane-body]').contains(banner), false);
+    assert.equal(root.querySelector('[data-lane-body="laptop-3060"]').contains(banner), false);
     assert.match(banner.textContent.replace(/\s+/g, ' '), /Paused by card-handoff · 10-0[78] \d\d:\d\d \(.* ago\) PAUSED by card-handoff: the 3060 eGPU keeps locking up .*needs Kyle/);
     const resume = card.querySelector('[data-lane-resume="laptop-3060"]');
     assert.ok(resume && /Resume lane/.test(resume.textContent));
@@ -325,20 +329,23 @@ test('queue view (10-26): a paused lane says who paused it, when and why; "Resum
     // a paused lane whose runner is down says resuming alone starts nothing; one without a note says so
     server.queue = lanesQueue({ lanes: [...lanesQueue().lanes.slice(0, 2), { lane: 'laptop-3060', paused: 1, alive: false, paused_by: 'dashboard', paused_at: '2026-10-07T20:30:00Z', note: null }] });
     await view.refresh(true);
-    assert.match(root.querySelector('[data-lane="laptop-3060"] [data-lane-paused]').textContent, /Paused by dashboard[\s\S]*its runner is not running[\s\S]*no note/);
+    assert.match(root.querySelector('[data-col="laptop-3060"] [data-lane-paused]').textContent, /Paused by dashboard[\s\S]*its runner is not running[\s\S]*no note/);
 });
 
 test('queue view (10-26): "again" on a finished item asks for the top of its lane and says where the copy went; "dup" on a waiting one still copies right after it', async (t) => {
     const { root, server, view, restore } = await setup(); t.after(restore);
     server.reply = (url, body) => (url === '/api/queue/item/duplicate' ? { item: { id: 41, lane: 'local-gpu', label: 'old-r2', status: 'pending' } } : null);
-    const again = root.querySelector('[data-key="qv-history"] [data-again="9"]');
+    const again = root.querySelector('[data-key="qv-finished"] [data-again="9"]');
     assert.match(again.getAttribute('title'), /TOP of local-gpu/);
     click(again); await settle();
     assert.deepEqual(server.posts[0], ['/api/queue/item/duplicate', { id: 9, position: 'top' }]);
     assert.match(root.querySelector('[data-qv-status]').textContent, /#41 queued at the top of local-gpu/);
     click(root.querySelector('[data-item="2"] [data-dup="2"]')); await settle();
     assert.deepEqual(server.posts[1], ['/api/queue/item/duplicate', { id: 2 }]);
-    // history is a box of its own scroll too, open by default ("again" lives there)
-    const hist = root.querySelector('[data-key="qv-history"]');
-    assert.ok(hist.hasAttribute('open')); assert.match(hist.querySelector('[data-key="qv-history-box"]').className, /qv-scroll.*overflow-y-auto/);
+    // the redesign (11-29): recently finished is a table, filtered by outcome
+    const fin = root.querySelector('[data-key="qv-finished"]');
+    assert.ok(fin.querySelector('table.qv-hist [data-again="9"]'));
+    assert.deepEqual([...fin.querySelectorAll('[data-hist]')].map((b) => b.getAttribute('data-hist')), ['all', 'done', 'failed', 'cancelled']);
+    click(fin.querySelector('[data-hist="failed"]'));
+    assert.equal(root.querySelector('[data-key="qv-finished"] [data-again="9"]'), null, 'a done item is not a failure');
 });

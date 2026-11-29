@@ -1,4 +1,4 @@
-// Bench -> codebench -> Queue: the benchmark queue's rows (bench.sqlite queue_items, lib/queue.js), which
+// Lab › Queue (Bench -> codebench -> Queue until the redesign of 2026-11-29: lane columns, see "the redesign" below): the benchmark queue's rows (bench.sqlite queue_items, lib/queue.js), which
 // codebench/tools/queue_runner.py executes, one process per lane. Shows each lane's runner, the running
 // item (link to Live and to its battery), the pending items in order and recent history with outcome
 // counts; edits: reorder (arrows, or drag on a desktop), edit fields, insert from a model preset,
@@ -16,6 +16,7 @@
 // its header; and "again" on a finished item queues the copy at the TOP of its lane (/api/queue/item/duplicate
 // position 'top'), not at the end.
 import { esc, fmtDur, api, post, setHtml, harnessLabel, pollEvery, ctxLabel } from './util.js';
+import { describeRun } from './runname.js';
 
 const BTN = 'px-2 py-0.5 rounded border border-gray-700 text-[11px] text-gray-300 hover:bg-gray-800';
 const PRIMARY = 'px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-md text-xs font-semibold';
@@ -89,6 +90,39 @@ const CSS = `
 #cb-view-queue .qv-scroll{max-height:60vh;overflow-y:auto;margin-top:.35rem}
 #cb-view-queue .qv-scroll[hidden]{display:none}
 #cb-view-queue .qv-lbody>*+*{margin-top:.25rem}
+#cb-view-queue .qv-top{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .75rem}
+#cb-view-queue .qv-filter{flex:1 1 16rem;max-width:26rem;font-size:12px;padding:.35rem .6rem}
+#cb-view-queue .qv-cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:.75rem}
+#cb-view-queue .qv-col{display:flex;flex-direction:column;gap:.5rem;min-width:0;padding:.75rem;border:1px solid #262626;border-radius:10px;background:#111111}
+#cb-view-queue .qv-col.is-open{border-color:#4a4a4a}
+#cb-view-queue .qv-col-title{display:flex;align-items:center;gap:.45rem;min-width:0}
+#cb-view-queue .qv-dot{width:8px;height:8px;border-radius:999px;flex:none;background:#575757}
+#cb-view-queue .qv-dot.is-run{background:#34d399}#cb-view-queue .qv-dot.is-paused{background:#fbbf24}#cb-view-queue .qv-dot.is-dead{background:#f87171}
+#cb-view-queue .qv-col-sum{font-size:11px;color:#a1a1a1}
+#cb-view-queue .qv-col-card{font-size:11px;color:#808080}
+#cb-view-queue .qv-col-acts{display:flex;flex-wrap:wrap;gap:.25rem}
+#cb-view-queue .qv-sec{font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#808080;margin-top:.15rem}
+#cb-view-queue .qv-now{display:flex;flex-direction:column;gap:.35rem;padding:.55rem .6rem;border:1px solid #2e2e2e;border-radius:8px;background:#161616}
+#cb-view-queue .qv-pbar{height:4px;border-radius:999px;background:#262626;overflow:hidden}
+#cb-view-queue .qv-pbar>i{display:block;height:100%;background:#34d399;border-radius:999px}
+#cb-view-queue .qv-now-sub{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem .5rem;font-size:11px;color:#a1a1a1}
+#cb-view-queue .qv-link{color:rgb(var(--c-indigo-400));text-decoration:underline;text-underline-offset:2px;font-size:11px;background:none;border:0;padding:0;cursor:pointer}
+#cb-view-queue .qv-next{display:flex;flex-direction:column;gap:.1rem;padding:.4rem .1rem;border-top:1px solid #1f1f1f;min-width:0}
+#cb-view-queue .qv-next-meta{font-size:10.5px;color:#808080}
+#cb-view-queue .qv-empty{font-size:11px;color:#575757;padding:.2rem 0}
+#cb-view-queue .qv-more-btn{align-self:flex-start;font-size:11px;color:#a1a1a1;background:none;border:0;padding:.2rem 0;cursor:pointer}
+#cb-view-queue .qv-more-btn:hover{color:#ededed}
+#cb-view-queue .rn{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .3rem;min-width:0}
+#cb-view-queue .rn-model{font-size:12.5px;font-weight:600;color:#ededed;overflow-wrap:anywhere}
+#cb-view-queue .rn-chip{display:inline-block;padding:0 .35rem;border-radius:4px;font:500 10.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:#1f1f1f;color:#bdbdbd;border:1px solid #2a2a2a;max-width:16rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cb-view-queue .rn-tag{display:inline-block;padding:0 .35rem;border-radius:4px;font-size:10.5px;line-height:1.6;color:#808080;border:1px dashed #383838}
+#cb-view-queue .qv-group{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .75rem;padding:.55rem .7rem;border-radius:8px;border:1px solid rgba(248,113,113,.4);background:rgba(127,29,29,.18);font-size:12px;color:#fecaca}
+#cb-view-queue table.qv-hist{width:100%;border-collapse:collapse;font-size:11.5px}
+#cb-view-queue table.qv-hist th{text-align:left;font-weight:600;font-size:10px;letter-spacing:.05em;text-transform:uppercase;color:#808080;padding:.4rem .5rem;border-bottom:1px solid #262626;white-space:nowrap}
+#cb-view-queue table.qv-hist td{padding:.45rem .5rem;border-bottom:1px solid #1f1f1f;vertical-align:top;color:#bdbdbd}
+#cb-view-queue table.qv-hist td.qv-why{color:#a1a1a1;max-width:22rem;overflow-wrap:anywhere}
+#cb-view-queue .qv-panel{border-color:#4a4a4a}
+@media (max-width:760px){#cb-view-queue table.qv-hist .qv-hide-sm{display:none}}
 `;
 const META_MAX = 4000;   // characters, the server's cap on a question / a note (lib/queue.js)
 
@@ -183,7 +217,10 @@ function summary(it) {
 export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
     if (!document.getElementById('qv-css')) { const st = document.createElement('style'); st.id = 'qv-css'; st.textContent = (globalThis.ThemeCss ? globalThis.ThemeCss.withLight(CSS) : CSS);   /* + its light-theme rules (ui/shared/themecss.js) */ document.head.appendChild(st); }
     // lanesOpen: the lanes the reader opened, this page load only (see "lanes" below); flash: a one-line "where it went"
-    const st = { data: null, presets: null, open: new Set(), edit: null, err: null, previews: {}, timer: null, visible: false, busy: false, meta: new Map(), lanesOpen: new Set(), flash: null };
+    const st = { data: null, presets: null, open: new Set(), edit: null, err: null, previews: {}, timer: null, visible: false, busy: false, meta: new Map(), lanesOpen: new Set(), flash: null,
+        // the redesign (2026-11-29): the filter, which items the columns list (next | held | all), parked lanes shown,
+        // the finished items' outcome filter
+        filter: '', mode: 'next', showParked: false, hist: 'all' };
 
     async function refresh(force) {
         const j = await api('/api/queue');
@@ -342,7 +379,8 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
         if (sc) sc.scrollTop += dy; else window.scrollBy(0, dy);
     }
 
-    // ---------------------------------------------------------------- lanes (accordions since 2026-10-26)
+    // ---------------------------------------------------------------- lanes (accordions 2026-10-26 to 11-29; since the redesign a
+    // lane is a column, and its accordion body is the "all items" panel below the columns -- what follows still holds for it)
     // Kyle 10-26: "the queues should all be collapsed accordions when you open the page, and should open scrollable
     // windows--that page is so tall it feels impossible to navigate" (local-gpu alone held ~90 rows). Each lane is a
     // header that reads at a glance -- name, cards, paused / running, the running item and how far it has got, how many
@@ -364,19 +402,6 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
     // carries a green "Resume lane" button. Resume keeps the confirm it had (card-handoff and the thermal guards pause a
     // lane for crashed or hot hardware: the confirm repeats who paused it and why). Pause stays one click.
     const laneRow = (lane) => ((st.data && st.data.lanes) || []).find((x) => x.lane === lane) || null;
-    /** The running item in its lane's header: its label on one line (all of it in the tooltip) and how far it has got --
-     *  "2/5 tasks done · ~45 min left". est.tasks is what is LEFT of the item's tasks, the one in flight included
-     *  (lib/queue.js estimateFor counts the item's resolved tasks its battery has not scored); with no estimate (a shell
-     *  or wait item, no history), how long it has been running. */
-    function runLine(it) {
-        const all = it.resolved_tasks || it.tasks || null;
-        const left = it.est && it.est.tasks != null && Number.isFinite(Number(it.est.tasks)) ? Number(it.est.tasks) : null;
-        const bits = [];
-        if ((it.kind === 'run' || it.kind === 'stage') && all && all.length) bits.push(left != null ? `${Math.max(0, all.length - left)}/${all.length} tasks done` : `${all.length} tasks`);
-        bits.push(it.est ? `${fmtEst(it.est.hours)} left` : `running ${since(it.started_at)}`);
-        if (it.control) bits.push(`${it.control} requested`);
-        return `<span class="qv-lrun"><span class="qv-trunc" title="${esc(`#${it.id} ${it.label || ''}`)}">▶ #${it.id} ${esc(it.label || '')}</span><span class="qv-prog">${esc(bits.join(' · '))}</span></span>`;
-    }
     /** "Paused by card-handoff · 10-26 07:57 (35m 12s ago)" + the note in full: under a paused lane's header. */
     function pausedHtml(L) {
         const who = L.paused_by ? ` by <span title="who set it: &quot;dashboard&quot; is this page or the /api/queue/lane API; a watcher writes its own name">${esc(L.paused_by)}</span>` : '';
@@ -385,59 +410,17 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
         return `<div class="qv-lpause" data-lane-paused><b>Paused</b>${who}${when}${dead}
             ${L.note ? `<div class="qv-lnote">${esc(L.note)}</div>` : '<div class="qv-dim">no note</div>'}</div>`;
     }
-    function laneHtml(lane) {
-        const d = st.data;
-        const L = laneRow(lane) || { lane, paused: 0 };
-        const running = d.running.filter((i) => i.lane === lane);
-        const pending = d.pending.filter((i) => i.lane === lane);
-        const held = pending.filter((i) => i.status === 'paused').length; const waiting = pending.length - held;
-        const open = st.lanesOpen.has(lane);
-        // the lane's hours and clock: the running item's remainder + the pending items, back to back from now
-        const le = (d.lane_est || {})[lane];
-        // The lane's cards on this machine, from the server (/api/queue lanes[].card: the lane's device list read against
-        // the machine's topology, or a remote lane's own card name). A lane's NAME says nothing reliable about hardware.
-        const c = L.card && L.card.label ? L.card : null;
-        const card = c ? `<span class="text-[10px] text-gray-400" title="${esc(c.remote ? 'this lane serves on another machine; the card is the one its runner published' : c.here === false ? 'the card this lane was set up for is not in this machine' : 'the card(s) this lane runs on, in this machine')}">${esc(c.label)}${c.remote ? ' (remote)' : c.here === false ? ' (not in this machine)' : ''}</span>` : '';
-        const total = le && (le.items || le.unknown) ? `<span class="qv-est" title="what is left of the running item + the pending items, one after another from now; held items are not counted${L.paused ? '; the lane is paused: this assumes it resumes now' : ''}">${le.items ? `<b>${esc(fmtEst(le.hours))}</b> queued` : ''}${le.unknown ? `${le.items ? ' + ' : ''}${le.unknown} with no estimate` : ''}${le.done_at ? ` · done ${le.unknown ? '≥ ' : '~'}${esc(fmtWhen(le.done_at))}` : ''}${L.paused && le.done_at ? ' if resumed now' : ''}</span>` : '';
-        // paused or not, then what the runner says (its own words in the tooltip)
-        const runnerSays = `runner ${L.runner_state || 'up'}${L.runner_detail ? `: ${L.runner_detail}` : ''}`;
-        const state = [
-            L.paused ? '<span class="qv-chip qv-paused">paused</span>' : '',
-            !L.alive ? `<span class="qv-chip qv-failed" title="${esc(L.heartbeat_at ? `its runner was last seen ${ago(L.heartbeat_at)}` : 'no runner has reported for this lane')}">runner not running</span>`
-                : !L.paused ? `<span class="qv-chip ${running.length ? 'qv-running' : 'qv-pending'}" title="${esc(runnerSays)}">${esc(running.length ? 'running' : (L.runner_state || 'up'))}</span>` : '',
-        ].join('');
-        const counts = `<span class="qv-lcount">${waiting || held ? `${waiting} pending${held ? ` · ${held} held` : ''}` : 'nothing waiting'}</span>`;
-        // second line: the running item; else why a live runner is waiting (waiting-gpu: "ROCm1 in use by item 1465 ...")
-        const second = running.length ? running.map(runLine).join('')
-            : L.alive && !L.paused && L.runner_detail && L.runner_state !== 'idle' ? `<span class="qv-lrun qv-ldetail"><span class="qv-trunc" title="${esc(runnerSays)}">${esc(L.runner_detail)}</span></span>` : '';
-        const body = `${running.map(runningHtml).join('')}
-                <div data-list="${esc(lane)}">${pending.map((it, i) => pendingHtml(it, i)).join('') || '<div class="text-[11px] text-gray-600 py-1">nothing pending</div>'}</div>`;
-        return `<div class="${CARD}${open ? ' qv-lane-open' : ''}" data-lane="${esc(lane)}" data-key="qv-lane-${esc(lane)}">
-            <div class="qv-lhead">
-                <button type="button" class="qv-ltoggle" data-lane-toggle="${esc(lane)}" aria-expanded="${open}" aria-controls="qv-lbody-${esc(lane)}" title="${open ? 'hide' : 'show'} this lane's items">
-                    <span class="qv-lline"><span class="qv-caret" aria-hidden="true">▸</span><span class="qv-lname">${esc(lane)}</span> ${card} ${state} ${counts} ${total}</span>
-                    ${second}
-                </button>
-                <span class="qv-lacts">
-                    ${L.paused ? `<button type="button" class="qv-resume" data-lane-resume="${esc(lane)}" title="let the runner start this lane's next pending item">▶ Resume lane</button>`
-                        : `<button type="button" class="${BTN}" data-lane-pause="${esc(lane)}" title="the running item carries on; nothing new starts">⏸ pause lane</button>`}
-                    <button type="button" class="${BTN}" data-new="${esc(lane)}">＋ item</button></span>
-            </div>
-            ${L.paused ? pausedHtml(L) : ''}
-            <div class="qv-scroll qv-lbody overflow-y-auto" id="qv-lbody-${esc(lane)}" data-lane-body="${esc(lane)}" data-key="qv-lbody-${esc(lane)}"${open ? '' : ' hidden'}>
-                ${body}
-            </div>
-        </div>`;
-    }
     /** Open or close a lane in place (no redraw: a form being typed in at the top stays as it is); the next redraw
      *  draws the same thing from st.lanesOpen. A note box shown for the first time is sized now (fitNote measures only
      *  what is on screen). */
     function toggleLane(lane) {
         const open = !st.lanesOpen.has(lane);
         if (open) st.lanesOpen.add(lane); else st.lanesOpen.delete(lane);
+        if (!st.edit) { render(); return; }   // the columns and the lane's panel are drawn from st.lanesOpen
         for (const card of root.querySelectorAll('[data-lane]')) {
             if (card.dataset.lane !== lane) continue;
             card.classList.toggle('qv-lane-open', open);
+            card.classList.toggle('hidden', !open);   // the lane's panel below the columns (the redesign)
             const b = card.querySelector('[data-lane-toggle]'); if (b) { b.setAttribute('aria-expanded', String(open)); b.title = `${open ? 'hide' : 'show'} this lane's items`; }
             const body = card.querySelector('[data-lane-body]'); if (!body) continue;
             if (open) body.removeAttribute('hidden'); else body.setAttribute('hidden', '');
@@ -519,31 +502,156 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
         }
         return `<div class="text-[10px] space-y-0.5 mt-1 border-t border-gray-800 pt-1">${rows.join('')}</div>`;
     }
-    function historyHtml() {
-        const h = st.data.history || [];
-        if (!h.length) return '<div class="text-[11px] text-gray-600">no finished items yet</div>';
-        return h.map((it) => {
-            const oc = it.outcome || {};
-            const reason = oc.reason || oc.error || (oc.stopped ? `stopped: ${oc.stopped}` : '');
-            return `<div class="qv-row" style="grid-template-columns:minmax(0,1fr) auto">
-                <div class="min-w-0">
-                    <div class="flex flex-wrap items-center gap-1"><span class="${STATUS_CLS(it.status)}">${esc(it.status)}</span><span class="qv-chip qv-k-${esc(it.kind)}">${esc(it.kind)}</span>
-                        <span class="text-[11px] text-gray-200 font-mono break-all">${esc(it.label || `#${it.id}`)}</span><span class="text-[10px] text-gray-600">#${it.id} · ${esc(it.lane)}</span></div>
-                    <div class="text-[11px] text-gray-400">${summary(it)}</div>
-                    <div class="flex flex-wrap items-center gap-1 mt-0.5">${it.kind === 'run' || it.kind === 'stage' ? countChips(oc.counts) : ''}
-                        ${oc.server_died ? '<span class="qv-chip qv-failed">server died</span>' : ''}
-                        ${oc.failed_set ? `<span class="text-[10px] text-gray-500">→ ${oc.failed_set.length} to the next stage</span>` : ''}
-                        <span class="text-[10px] text-gray-500">${clock(it.finished_at)}${it.started_at ? ` · took ${since(it.started_at, it.finished_at)}` : ''}</span></div>
-                    ${reason ? `<div class="text-[10px] ${it.status === 'failed' || it.status === 'interrupted' ? 'text-red-300' : 'text-gray-500'} break-all">${esc(reason)}</div>` : ''}
-                    ${st.open.has(it.id) ? detailHtml(it) : ''}
-                </div>
-                <div class="qv-acts">
-                    ${it.result_dir && (it.outcome || {}).counts && Object.keys(it.outcome.counts).length ? `<button type="button" class="${BTN}" data-open-run="${esc(it.result_dir.split('/').pop())}">results →</button>` : ''}
-                    <button type="button" class="${BTN}" data-toggle="${it.id}">${st.open.has(it.id) ? '▴' : '▾'}</button>
-                    <button type="button" class="${BTN}" data-again="${it.id}" title="queue a copy at the TOP of ${esc(it.lane)}: it runs next, ahead of every waiting item">again ↑</button>
-                </div></div>`;
-        }).join('');
+    // ---------------------------------------------------------------- the redesign (2026-11-29, mockup board 2)
+    // "One column per lane: now, up next, held. Filter and drag to reorder; recent results below, with failures that
+    // happened together grouped." A column reads at a glance: the lane, its card, how much waits and when it is done,
+    // what runs NOW (the model, a progress bar, "watch" -> Live) and the next three items (or the held ones, or both).
+    // "all items" opens the lane's full list below the columns, with every control the queue had (reorder by drag or
+    // arrows, edit, hold / release, skip, cancel, notes, stop after task / stop now). Run names read as the model and
+    // chips (runname.js); the label is on hover.
+    const lc = (x) => String(x == null ? '' : x).toLowerCase();
+    function matches(it) {
+        const f = lc(st.filter).trim();
+        if (!f) return true;
+        const d = describeRun(it);
+        return [it.label, it.id, it.lane, d.model, d.tag, ...d.chips, it.notes, it.user_note, it.question].some((x) => lc(x).includes(f));
     }
+    function runHtml(it) {
+        const d = describeRun(it);
+        return `<span class="rn" title="${esc(`#${it.id} ${it.label || ''}`)}"><span class="rn-model">${esc(d.model)}</span> ${d.chips.map((c) => `<span class="rn-chip">${esc(c)}</span>`).join(' ')}${d.tag ? ` <span class="rn-tag">${esc(d.tag)}</span>` : ''}</span>`;
+    }
+    /** how far the running item has got, 0..100: its tasks, else its time against the estimate */
+    function progressPct(it) {
+        const all = it.resolved_tasks || it.tasks || null;
+        const left = it.est && Number.isFinite(Number(it.est.tasks)) ? Number(it.est.tasks) : null;
+        if (all && all.length > 1 && left != null) return Math.max(3, Math.min(100, Math.round(100 * (all.length - left) / all.length)));
+        if (it.started_at && it.est && it.est.hours) {
+            const el = (Date.now() - Date.parse(it.started_at)) / 3.6e6;
+            return Math.max(3, Math.min(97, Math.round(100 * el / (el + it.est.hours))));
+        }
+        return 5;
+    }
+    const battery = (it) => (it.result_dir ? String(it.result_dir).split('/').pop() : '');
+    function nowHtml(it) {
+        const all = it.resolved_tasks || it.tasks || null;
+        const left = it.est && it.est.tasks != null && Number.isFinite(Number(it.est.tasks)) ? Number(it.est.tasks) : null;
+        const bits = [];
+        if ((it.kind === 'run' || it.kind === 'stage') && all && all.length > 1) bits.push(left != null ? `task ${Math.min(all.length, all.length - left + 1)} of ${all.length}` : `${all.length} tasks`);
+        bits.push(it.est ? `${fmtEst(it.est.hours)} left` : `running ${since(it.started_at)}`);
+        const b = battery(it);
+        return `<div class="qv-now" data-key="qv-now-${it.id}">
+            <div>${runHtml(it)}</div>
+            <div class="qv-pbar"><i style="width:${progressPct(it)}%"></i></div>
+            <div class="qv-now-sub"><span>#${it.id}</span> <span>${esc(bits.join(' · '))}</span> ${it.control ? `<span class="${STATUS_CLS('paused')}">${esc(it.control)} requested</span>` : ''}
+                ${it.kind === 'run' || it.kind === 'stage' ? `<button type="button" class="qv-link" data-live="${esc(b)}">watch</button>` : ''}</div>
+        </div>`;
+    }
+    function nextHtml(it) {
+        const held = it.status === 'paused';
+        return `<div class="qv-next" data-key="qv-next-${it.id}">
+            <div>${runHtml(it)}</div>
+            <div class="qv-next-meta">${held ? '<span class="qv-chip qv-paused">held</span> ' : ''}#${it.id}${it.est ? ` · ${esc(fmtEst(it.est.hours))}` : ''}${it.created_by ? ` · ${esc(it.created_by)}` : ''}</div>
+        </div>`;
+    }
+    const laneItems = (lane) => {
+        const all = st.data.pending.filter((i) => i.lane === lane);
+        const held = all.filter((i) => i.status === 'paused');
+        return { all, held, next: all.filter((i) => i.status !== 'paused') };
+    };
+    const listFor = (L) => (st.mode === 'held' ? L.held : st.mode === 'all' ? L.all : L.next);
+    function colHtml(lane) {
+        const d = st.data;
+        const L = laneRow(lane) || { lane, paused: 0 };
+        const running = d.running.filter((i) => i.lane === lane);
+        const items = laneItems(lane);
+        const list = listFor(items).filter(matches);
+        const shown = list.slice(0, 3);
+        const open = st.lanesOpen.has(lane);
+        const le = (d.lane_est || {})[lane];
+        const c = L.card && L.card.label ? L.card : null;
+        const hours = le && (le.items || le.unknown) ? `<span class="qv-est" title="what is left of the running item + the pending items, one after another from now; held items are not counted${L.paused ? '; the lane is paused: this assumes it resumes now' : ''}">${le.items ? `<b>${esc(fmtEst(le.hours))}</b> queued` : ''}${le.unknown ? `${le.items ? ' + ' : ''}${le.unknown} with no estimate` : ''}${le.done_at ? ` · done ${le.unknown ? '≥ ' : '~'}${esc(fmtWhen(le.done_at))}` : ''}${L.paused && le.done_at ? ' if resumed now' : ''}</span>` : '';
+        const sum = `${items.next.length || items.held.length ? `${items.next.length} next${items.held.length ? ` · ${items.held.length} held` : ''}` : 'nothing waiting'}${hours ? ` · ${hours}` : ''}`;
+        const dot = !L.alive ? 'is-dead' : L.paused ? 'is-paused' : running.length ? 'is-run' : '';
+        const state = L.paused ? '<span class="qv-chip qv-paused">paused</span>'
+            : !L.alive ? `<span class="qv-chip qv-failed" title="${esc(L.heartbeat_at ? `its runner was last seen ${ago(L.heartbeat_at)}` : 'no runner has reported for this lane')}">runner not running</span>` : '';
+        const idle = L.alive && !L.paused && L.runner_detail && L.runner_state !== 'idle' ? esc(L.runner_detail) : L.paused ? 'paused: nothing new starts' : !L.alive ? 'no runner' : 'idle';
+        const label = { next: 'Up next', held: 'Held', all: 'Everything' }[st.mode];
+        const rest = list.length - shown.length;
+        return `<section class="qv-col${open ? ' is-open' : ''}" data-col="${esc(lane)}" data-key="qv-col-${esc(lane)}">
+            <div class="qv-col-title"><span class="qv-dot ${dot}"></span><span class="qv-lname">${esc(lane)}</span> ${state}</div>
+            ${c ? `<div class="qv-col-card">${esc(c.label)}${c.remote ? ' · remote' : c.here === false ? ' · not in this machine' : ' · this machine'}</div>` : ''}
+            <div class="qv-col-sum">${sum}</div>
+            <div class="qv-col-acts">${L.paused ? `<button type="button" class="qv-resume" data-lane-resume="${esc(lane)}" title="let the runner start this lane's next pending item">▶ Resume lane</button>`
+                : `<button type="button" class="${BTN}" data-lane-pause="${esc(lane)}" title="the running item carries on; nothing new starts">⏸ pause</button>`}
+                <button type="button" class="${BTN}" data-new="${esc(lane)}">＋ item</button></div>
+            ${L.paused ? pausedHtml(L) : ''}
+            <div class="qv-sec">Now</div>
+            ${running.length ? running.map(nowHtml).join('') : `<div class="qv-empty">${idle}</div>`}
+            <div class="qv-sec">${label}</div>
+            ${shown.map(nextHtml).join('') || `<div class="qv-empty">${st.filter ? 'nothing matches the filter' : 'nothing'}</div>`}
+            <button type="button" class="qv-more-btn" data-lane-toggle="${esc(lane)}" aria-expanded="${open}" aria-controls="qv-lbody-${esc(lane)}">${open ? 'hide the list ▴' : `${rest > 0 ? `+ ${rest} more · ` : ''}all items ▾`}</button>
+        </section>`;
+    }
+    /** A lane's full list (its "all items"), below the columns: every item in lane order (the filter applies) with every
+     *  control the queue had. In the page closed too (hidden): the note boxes live in it (attachMeta). */
+    function panelHtml(lane) {
+        const items = laneItems(lane);
+        const running = st.data.running.filter((i) => i.lane === lane);
+        const list = items.all.filter(matches);
+        const open = st.lanesOpen.has(lane);
+        return `<div class="${CARD} qv-panel${open ? ' qv-lane-open' : ' hidden'}" data-lane="${esc(lane)}" data-key="qv-panel-${esc(lane)}">
+            <div class="qv-lhead"><span class="qv-lline"><span class="qv-lname">${esc(lane)}</span><span class="qv-lcount">${items.next.length} pending${items.held.length ? ` · ${items.held.length} held` : ''}${st.filter ? ` · ${list.length} match the filter` : ''}</span></span>
+                <span class="qv-lacts"><button type="button" class="${BTN}" data-new="${esc(lane)}">＋ item</button><button type="button" class="${BTN}" data-lane-toggle="${esc(lane)}">close</button></span></div>
+            <div class="qv-scroll qv-lbody overflow-y-auto" id="qv-lbody-${esc(lane)}" data-lane-body="${esc(lane)}" data-key="qv-lbody-${esc(lane)}"${open ? '' : ' hidden'}>
+                ${running.map(runningHtml).join('')}
+                <div data-list="${esc(lane)}">${list.map((it, i) => pendingHtml(it, i)).join('') || `<div class="text-[11px] text-gray-600 py-1">${st.filter ? 'nothing matches the filter' : 'nothing pending'}</div>`}</div>
+            </div>
+        </div>`;
+    }
+    /** Finished items that failed together (within 10 minutes of each other): one cause, usually the machine. */
+    function failedGroups(h) {
+        const bad = h.filter((it) => (it.status === 'failed' || it.status === 'interrupted') && it.finished_at).sort((a, b) => Date.parse(a.finished_at) - Date.parse(b.finished_at));
+        const out = []; let g = null;
+        for (const it of bad) {
+            const t = Date.parse(it.finished_at);
+            if (g && t - g.last <= 10 * 60 * 1000) { g.items.push(it); g.last = t; } else { g = { items: [it], first: t, last: t }; out.push(g); }
+        }
+        return out.filter((x) => x.items.length >= 2).map((x) => {
+            const reasons = x.items.map((it) => { const oc = it.outcome || {}; return oc.server_died ? 'server died' : String(oc.reason || oc.error || it.status).slice(0, 80); });
+            const top = reasons.sort((a, b) => reasons.filter((r) => r === b).length - reasons.filter((r) => r === a).length)[0];
+            return { ...x, lanes: [...new Set(x.items.map((it) => it.lane))], reason: top };
+        }).reverse();
+    }
+    function finishedHtml() {
+        const h = st.data.history || [];
+        const n = (f) => h.filter(f).length;
+        const isFail = (it) => it.status === 'failed' || it.status === 'interrupted';
+        const isCancel = (it) => it.status === 'cancelled' || it.status === 'skipped';
+        const pick = { all: () => true, done: (it) => it.status === 'done', failed: isFail, cancelled: isCancel }[st.hist] || (() => true);
+        const rows = h.filter(pick).filter(matches);
+        const chip = (k, label, count) => `<button type="button" class="chip${st.hist === k ? ' is-on' : ''}" data-hist="${k}">${label}${count != null ? ` <span class="text-gray-500">${count}</span>` : ''}</button>`;
+        const groups = failedGroups(h).slice(0, 2).map((g) => `<div class="qv-group">${g.items.length} runs on ${g.lanes.length} lane${g.lanes.length === 1 ? '' : 's'} stopped together at ${esc(clock(new Date(g.first).toISOString()))} with “${esc(g.reason)}”.${g.lanes.length > 1 ? ' Several lanes at once points at the machine, not the models.' : ''}
+            <button type="button" class="${BTN}" data-requeue="${g.items.map((it) => it.id).join(',')}">Requeue all ${g.items.length} at the top</button></div>`).join('');
+        const tr = (it) => {
+            const oc = it.outcome || {};
+            const reason = oc.server_died ? 'server died' : oc.reason || oc.error || (oc.stopped ? `stopped: ${oc.stopped}` : '');
+            return `<tr data-key="qv-h-${it.id}">
+                <td class="whitespace-nowrap">${esc(clock(it.finished_at))}</td>
+                <td>${runHtml(it)}</td>
+                <td class="qv-hide-sm whitespace-nowrap">${esc(it.lane)}</td>
+                <td><span class="${STATUS_CLS(it.status)}">${esc(it.status)}</span> ${it.kind === 'run' || it.kind === 'stage' ? countChips(oc.counts) : ''}</td>
+                <td class="qv-hide-sm whitespace-nowrap">${it.started_at ? esc(since(it.started_at, it.finished_at)) : '—'}</td>
+                <td class="qv-why qv-hide-sm">${esc(reason)}</td>
+                <td class="whitespace-nowrap">${it.result_dir && oc.counts && Object.keys(oc.counts).length ? `<button type="button" class="${BTN}" data-open-run="${esc(battery(it))}">results →</button> ` : ''}<button type="button" class="${BTN}" data-again="${it.id}" title="queue a copy at the TOP of ${esc(it.lane)}: it runs next">again ↑</button></td>
+            </tr>`;
+        };
+        return `<div class="flex flex-wrap items-center gap-2"><span class="${H}">Recently finished</span>
+                <span class="chip-group">${chip('all', 'All')}${chip('done', 'Done')}${chip('failed', 'Failed', n(isFail))}${chip('cancelled', 'Cancelled', n(isCancel))}</span></div>
+            ${groups}
+            ${rows.length ? `<div class="overflow-x-auto"><table class="qv-hist"><thead><tr><th>Ended</th><th>Run</th><th class="qv-hide-sm">Lane</th><th>Outcome</th><th class="qv-hide-sm">Took</th><th class="qv-hide-sm">Why</th><th></th></tr></thead><tbody>${rows.map(tr).join('')}</tbody></table></div>`
+                : '<div class="text-[11px] text-gray-600">nothing finished matches</div>'}`;
+    }
+
     function renderStatus() {
         const el = root.querySelector('[data-qv-status]');
         // where the last "again" went, for a few seconds: its lane is usually closed, so the copy is not in sight
@@ -563,17 +671,25 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
         const parked = lanes.filter(isParked);
         const waiting = (n) => (st.data.pending || []).filter((i) => i.lane === n).length;
         const typing = metaFocus();
+        const shownLanes = [...lanes.filter((n) => !isParked(n)), ...(st.showParked ? parked : [])];   // parked lanes, when shown, last
+        const pend = st.data.pending || [];
+        const nNext = pend.filter((i) => i.status !== 'paused').length, nHeld = pend.length - nNext;
+        const modeChip = (k, label, count) => `<button type="button" class="chip${st.mode === k ? ' is-on' : ''}" data-mode="${k}">${label}${count != null ? ` <span class="text-gray-500">${count}</span>` : ''}</button>`;
         setHtml(root, `
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="${H}">Queue <span class="normal-case font-normal text-gray-500">— rows in bench.sqlite, run by codebench/tools/queue_runner.py (one runner per lane)</span></span>
-                <span class="flex flex-wrap items-center gap-2"><span class="text-[10px] text-gray-500" data-qv-status></span><button type="button" class="${BTN}" data-reload>reload</button></span>
+            <div class="qv-top">
+                <input type="search" class="field qv-filter" data-keep data-key="qv-filter" data-qv-filter placeholder="Filter the queue: a model, a task, a tag, #id…" aria-label="Filter the queue">
+                <span class="chip-group">${modeChip('next', 'Up next', nNext)}${modeChip('held', 'Held', nHeld)}${modeChip('all', 'Everything')}</span>
+                ${parked.length ? `<button type="button" class="qv-more-btn" data-qv-parked title="${esc(`${parked.map((n) => (waiting(n) ? `${n} (${waiting(n)} waiting)` : n)).join(', ')}: paused with no runner, or set up for a card that is not in this machine${st.data.machine ? ` (${st.data.machine})` : ''}`)}">${st.showParked ? `hide the ${parked.length} parked lane${parked.length === 1 ? '' : 's'}` : `${parked.length} parked lane${parked.length === 1 ? '' : 's'} hidden · show`}</button>` : ''}
+                <span class="flex flex-wrap items-center gap-2 ml-auto"><span class="text-[10px] text-gray-500" data-qv-status></span><button type="button" class="${BTN}" data-reload>reload</button></span>
             </div>
             ${st.err ? `<div class="text-[11px] text-red-300">${esc(st.err)}</div>` : ''}
             ${st.data.est_error ? `<div class="text-[11px] text-yellow-300">no estimates: ${esc(st.data.est_error)}</div>` : ''}
             <div data-qv-form></div>
-            ${lanes.filter((n) => !isParked(n)).map(laneHtml).join('')}
-            ${parked.length ? `<details data-key="qv-parked" data-qv-parked class="${CARD}"><summary class="${H}">▸ ${parked.length} parked lane${parked.length === 1 ? '' : 's'} <span class="normal-case font-normal text-gray-500">— ${esc(parked.map((n) => (waiting(n) ? `${n} (${waiting(n)} waiting)` : n)).join(', '))}: paused with no runner, or set up for a card that is not in this machine${st.data.machine ? ` (${esc(st.data.machine)})` : ''}</span></summary><div class="mt-1 space-y-1">${parked.map(laneHtml).join('')}</div></details>` : ''}
-            <details data-key="qv-history" open class="${CARD}"><summary class="${H}">▸ recent history <span class="normal-case font-normal text-gray-500">— “again ↑” queues a copy at the top of its lane</span></summary><div class="qv-scroll overflow-y-auto" data-key="qv-history-box">${historyHtml()}</div></details>`);
+            <div class="qv-cols">${shownLanes.map(colHtml).join('')}</div>
+            ${shownLanes.map(panelHtml).join('')}
+            <div class="${CARD} space-y-2" data-key="qv-finished">${finishedHtml()}</div>`);
+        const fin = root.querySelector('[data-qv-filter]');
+        if (fin && fin.value !== st.filter && document.activeElement !== fin) fin.value = st.filter;
         attachMeta();
         restoreMetaFocus(typing);
         renderStatus();
@@ -731,7 +847,24 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
         on('[data-status]', (b) => act('/api/queue/item/status', { id: Number(b.dataset.id), action: b.dataset.status }, b.dataset.status === 'cancel' ? 'Cancel this item? (It stays in history.)' : null));
         on('[data-ctl]', (b) => act('/api/queue/item/control', { id: Number(b.dataset.id), action: b.dataset.ctl },
             b.dataset.ctl === 'stop-now' ? 'Stop NOW? The task in flight is killed and recorded ABORTED; the lane then moves on.' : null));
-        on('[data-live]', () => onOpenLive && onOpenLive());
+        on('[data-live]', (b) => onOpenLive && onOpenLive(b.dataset.live || null));
+        on('[data-mode]', (b) => { st.mode = b.dataset.mode; render(); });
+        on('[data-hist]', (b) => { st.hist = b.dataset.hist; render(); });
+        on('[data-qv-parked]', () => { st.showParked = !st.showParked; render(); });
+        // a group of runs that failed together: a copy of each at the top of its lane, in the order they ran
+        on('[data-requeue]', async (b) => {
+            const ids = b.dataset.requeue.split(',').map(Number).filter(Boolean);
+            if (!window.confirm(`Queue a copy of these ${ids.length} runs at the top of their lanes?`)) return;
+            for (const id of ids.slice().reverse()) { const r = await post('/api/queue/item/duplicate', { id, position: 'top' }); if (r.error) { st.err = r.error; break; } }
+            st.flash = { text: `${ids.length} runs queued at the top of their lanes`, until: Date.now() + 15000 };
+            await refresh(true);
+        });
+        const fin = root.querySelector('[data-qv-filter]');
+        if (fin && !fin.dataset.wired) {
+            fin.dataset.wired = '1';
+            let t = null;
+            fin.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { st.filter = fin.value; render(); }, 150); });
+        }
         on('[data-open-run]', (b) => onOpenRun && onOpenRun(b.dataset.openRun));
         on('[data-toggle]', async (b) => {
             const id = Number(b.dataset.toggle);

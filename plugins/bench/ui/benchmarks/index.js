@@ -90,7 +90,7 @@ function init() {
     function loadQueue() {
         const el = card.querySelector('#cb-view-queue');
         (queueView ? Promise.resolve(queueView) : import('./queue.js').then((m) => (queueView = m.createQueueView(el, {
-            onOpenLive: () => go({ view: 'live' }), onOpenRun: (dir) => go({ view: 'runs', dir }) }))))
+            onOpenLive: (dir) => go(dir ? { view: 'live', dir } : { view: 'live' }), onOpenRun: (dir) => go({ view: 'runs', dir }) }))))
             .then((v) => v.load())
             .catch((e) => { el.innerHTML = `<div class="text-xs text-red-300">Queue failed to load: ${String(e && e.message).replace(/</g, '&lt;')}</div>`; });
     }
