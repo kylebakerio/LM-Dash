@@ -499,8 +499,17 @@ export const CURATED_METHOD = 'One row per model (a local model + quant, or a cl
 export const CURATED_NARROW_PX = 640;
 export const CURATED_LAYOUT_CSS = `#cu-board .cu-narrow { display: none; }
 @media (max-width: ${CURATED_NARROW_PX - 0.02}px) { #cu-board .cu-wide { display: none; } #cu-board .cu-narrow { display: block; } }
-@media (min-width: ${CURATED_NARROW_PX}px) { #cu-board .cu-how[open] > summary { display: none; } }
-#cu-board .cu-how > summary { cursor: pointer; color: #a1a1a1; text-decoration: underline dotted; list-style-position: inside; }`;
+#cu-board .cu-how > summary { cursor: pointer; color: #a1a1a1; text-decoration: underline dotted; list-style-position: inside; }
+#cu-board .cu-find { width: min(18rem, 100%); padding: .35rem .6rem; border-radius: 6px; font-size: 12px; background: var(--surface-1, #131313); color: inherit; border: 1px solid var(--border, #262626); }
+#cu-board .cu-bar { width: 8rem; height: 12px; flex: none; overflow: visible; }
+#cu-board .cu-key { width: 24px; height: 10px; flex: none; }
+#cu-board .cu-bar-axis { fill: rgb(var(--c-gray-800, 38 38 38)); }
+#cu-board .cu-bar-off { fill: rgb(var(--c-indigo-400, 129 140 248)); }
+#cu-board .cu-bar-pre { fill: rgb(var(--c-indigo-400, 129 140 248) / .12); stroke: rgb(var(--c-indigo-400, 129 140 248)); stroke-width: 1.2px; stroke-dasharray: 3 2; }
+#cu-board .cu-bar-mid { fill: rgb(var(--c-gray-100, 237 237 237)); }
+#cu-board tr.cu-sel { background: rgb(var(--c-indigo-400, 129 140 248) / .08); box-shadow: inset 3px 0 0 rgb(var(--c-indigo-400, 129 140 248)); }
+#cu-board .cu-drawer { position: fixed; z-index: 40; top: 4.5rem; right: 1rem; bottom: 1rem; width: min(30rem, calc(100vw - 2rem)); overflow-y: auto; padding: 1rem 1.1rem; box-shadow: 0 12px 40px rgba(0, 0, 0, .45); }
+@media (max-width: ${CURATED_NARROW_PX - 0.02}px) { #cu-board .cu-drawer { display: none; } #cu-board .cu-legend { display: none; } #cu-board .cu-find { font-size: 16px; } }`;
 
 /** One Leaderboard row as a phone-width block. `h` = the page's own pieces: { rank, esc, n1, badge(r), configLine(r),
  *  facts(r) (one small line: problems, tested, speed), detail(r) (what a tap opens), conf(r) (beneath the range: how sure

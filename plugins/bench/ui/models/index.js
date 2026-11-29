@@ -12,7 +12,7 @@ import { esc, fmtDur, fmtN, harnessLabel, pollEvery, ctxLabel, catalogStore, sta
 const condChip = (t) => conditionalChip(t && t.conditional, t ? Math.max(0, (t.attempts || 0) - (t.passes || 0)) : 0);
 import { promptVariant, problemId, LEVEL_MIN_CONFIGS, STATUS_COLOR, createLeaderboard, QUALITY_COLUMNS, commonTaskSet, weightsOf, weightsLabel, configText, ctxText, FACETS, shownFacets, FACET_DEFAULTS, groupConfigs, relSolveTimes, groupMetrics, facetBar, mergeTasks, mergeUnfinished, foldTensorRun, foldFileRun, fileVariantRows, timeKeepWith, fileSpeedModels, FILE_FACET, FILE_FACET_LABEL, overviewCatalog, inQualityFit, difficultyAdjusted, ADJ_COLUMN, strengthByDir, qualityMetricsFor, wilson, showPopover, hidePopover, ladderSteps, ladderStepText, LADDER_MIN_PTS, LADDER_MIN_SPEEDUP, LADDER_MIN_N, fitFor, ladderPointOf, bestConfigOf, BEST_CONFIG_MIN_N, BEST_CONFIG_MIN_FRAC, strengthRank, HIGHLIGHT, modelMatcher, ensureHighlightStyle, SERIES, compareRows, compareMany, compareTag, compareColor, likeSegments, manySegments, taskOutcome, taskFamily, overlaps, reportCard, REPORT_CARD_THIN, speedOf, partialCreditOf, fastSpeedOf, speedConfigShare, relIndexOf, SPEED_BANDS, SPEED_MIN_REQ, strengthGap, rangeNote , bugsText } from '../shared/leaderboard.js';
 import { createLoadPanel, nextPaint, RESULTS_STEPS, RESULTS_TITLE } from '../shared/loadbar.js';
-import { curatedBoard, curatedNarrowItemHtml, CURATED_LAYOUT_CSS, CURATED_NARROW_PX, curatedConfidence, confidenceText, curatedBootStatus, curatedRangeNote, compositesOf } from '../shared/curated.js';   // the Leaderboard (2026-11-22 "curated board"; 11-23: one row per model, one config each)
+import { curatedBoard, curatedNarrowItemHtml, CURATED_LAYOUT_CSS, curatedConfidence, confidenceText, curatedBootStatus, curatedRangeNote, compositesOf } from '../shared/curated.js';   // the Leaderboard (2026-11-22 "curated board"; 11-23: one row per model, one config each)
 // The overview fit by battery dir, for the detail page's strength column; recomputed when the catalog object changes.
 const strengthDirCache = { at: null, k: null, v: null };
 // Batteries running now and their current task (GET /api/models/running), for the grid's glowing cells; polled while
@@ -1826,6 +1826,7 @@ function init() {
     // composites of our existing data, weighted as best we can. These will stand in lieu of and be superceded by official
     // runs when we have them." #results/curated, a page of its own like a comparison; the public site shares it.
     let curatedSuperseded = false;   // also list the preliminary rows that official rows superseded
+    let curatedFind = '', curatedProv = 'all';   // the board's filters (2026-11-29): kept while the page lives
     function openCurated(fromHistory) {
         if (!fromHistory && NAV) { routeTo({ tab: 'models', curated: true }); return; }
         if (!fromHistory) {
@@ -1877,8 +1878,9 @@ function init() {
         const isTop = (r) => !r.historyOf && B.rows.indexOf(r) === 0;
         const badge = (r) => (r.kind === 'official'
             ? `<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-green-900/60 text-green-200" title="official: one exact quality config on official set ${esc(r.setId)}, every problem at its attempts">OFFICIAL · ${esc(r.setId)}</span>`
-            : `<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-amber-900/60 text-amber-200" title="a preliminary composite of every run so far; a complete official entry will supersede it">${r.historyOf ? 'SUPERSEDED · ' : ''}PRELIMINARY · composite</span>`
-              + (r.official && !r.historyOf ? `<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-green-900/60 text-green-200" title="${esc(r.official.label)}: ${r.official.leveraged} attempts leveraged from earlier runs, ${r.official.fresh} run fresh">official in progress (${r.official.counted}/${r.official.needed})</span>` : ''));
+            // preliminary is the default (2026-11-29, the redesign): its range bar is dashed, and only a superseded row says so
+            : (r.historyOf ? '<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-amber-900/60 text-amber-200" title="the preliminary composite an official entry superseded">SUPERSEDED</span>' : '')
+              + (r.official && !r.historyOf ? `<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-green-900/60 text-green-200" title="${esc(r.official.label)}: ${r.official.leveraged} attempts leveraged from earlier runs, ${r.official.fresh} run fresh">official ${r.official.counted}/${r.official.needed}</span>` : ''));
         // a Strata config's cards lead its (truncated, 15rem) line: a two-card number is visibly two cards (2026-11-24)
         const cardsLead = (sp) => (sp && 'cards' in sp ? `<span class="text-gray-400">${sp.cards == null ? 'cards not known' : `${sp.cards} card${sp.cards === 1 ? '' : 's'}`}</span> · ` : '');
         const speedCell = (r) => (r.speed
@@ -1936,7 +1938,7 @@ function init() {
         // phone width (2026-11-24, ui/shared/curated.js curatedNarrowItemHtml): short badges, one line of facts, the rest on tap
         const badgeShort = (r) => (r.kind === 'official'
             ? `<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-green-900/60 text-green-200" title="official: one exact quality config on official set ${esc(r.setId)}">OFFICIAL</span>`
-            : `<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-amber-900/60 text-amber-200" title="a preliminary composite of every run so far; a complete official entry will supersede it">${r.historyOf ? 'SUPERSEDED' : 'PRELIMINARY'}</span>`
+            : (r.historyOf ? '<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-amber-900/60 text-amber-200" title="the preliminary composite an official entry superseded">SUPERSEDED</span>' : '')
               + (r.official && !r.historyOf ? `<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-green-900/60 text-green-200" title="${esc(r.official.label)}">official ${r.official.counted}/${r.official.needed}</span>` : ''));
         const facts = (r) => [`${r.problems}/${r.kind === 'official' ? r.setProblems : B.total} problems`,
             r.coverage != null ? `${Math.round(r.coverage * 100)}% tested` : null,
@@ -1947,7 +1949,21 @@ function init() {
                 + (isTop(r) && c.first != null ? `<div class="text-[10px] text-gray-400 whitespace-nowrap" title="${esc(confTitle(r))}">#1 ${pct(c.first)}</div>` : '');
         };
         const narrowDetail = (r) => `${confTitle(r) ? `<div class="text-[11px] text-gray-300 pt-1">${esc(confTitle(r))}</div>` : ''}<div class="text-[10px] text-gray-400 pt-1">${esc(mixLine(r))}</div>${r.speed ? `<div class="text-[10px] text-gray-500 break-words">speed: ${esc(r.speed.config)}</div>` : ''}${detailHtml(r)}`;
-        const wide = typeof window === 'undefined' || !window.matchMedia || window.matchMedia(`(min-width: ${CURATED_NARROW_PX}px)`).matches;
+        // THE RANGE BAR (2026-11-29, the redesign): each row's 95% range on one scale for the whole table, its strength a tick;
+        // solid for an official row, dashed for a preliminary one (the badge every row used to carry)
+        // the scale follows the STRENGTHS with room for a typical range (a thin row's range can reach 0 and would squeeze
+        // every other bar against one edge); a range wider than the scale runs off its edge
+        const ends = list.map((r) => r.strength).filter((v) => Number.isFinite(v));
+        const sLo = ends.length ? Math.max(0, Math.floor((Math.min(...ends) - 15) / 10) * 10) : 0, sHi = ends.length ? Math.min(100, Math.max(sLo + 10, Math.ceil((Math.max(...ends) + 12) / 10) * 10)) : 100;
+        const xOf = (v) => Math.max(0, Math.min(100, ((v - sLo) / (sHi - sLo)) * 100));
+        const rangeBar = (r) => {
+            if (!Number.isFinite(r.strength)) return '';
+            const lo = xOf(r.lo ?? r.strength), hi = xOf(r.hi ?? r.strength), mid = xOf(r.strength), off = r.kind === 'official';
+            return `<svg class="cu-bar" viewBox="0 0 100 12" preserveAspectRatio="none" role="img" aria-label="${esc(`${off ? 'official' : 'preliminary'}: strength ${n1(r.strength)}${r.lo != null ? `, 95% range ${n1(r.lo)} to ${n1(r.hi)}` : ''}`)}">`
+                + `<rect class="cu-bar-axis" x="0" y="5.5" width="100" height="1"></rect>`
+                + `<rect class="${off ? 'cu-bar-off' : 'cu-bar-pre'}" x="${lo.toFixed(2)}" y="2.5" width="${Math.max(1.2, hi - lo).toFixed(2)}" height="7" rx="1.5" vector-effect="non-scaling-stroke"></rect>`
+                + `<rect class="cu-bar-mid" x="${Math.max(0, mid - 0.6).toFixed(2)}" y="0" width="1.2" height="12"></rect></svg>`;
+        };
         detailEl.innerHTML = `
           <style>${CURATED_LAYOUT_CSS}</style>
           <div id="cu-board" class="space-y-3 max-w-[1600px] mx-auto">
@@ -1959,7 +1975,17 @@ function init() {
               ${B.set ? `<span class="stat-chip">official set <b>${esc(B.set.id)}</b>: ${fmtN(B.set.problems.length)} problems${B.set.harness ? ' · ' + esc(B.set.harness) : ''}</span>` : '<span class="stat-chip">no official set yet: every row is preliminary</span>'}
               ${B.drafts.map((d) => `<span class="stat-chip" title="${esc(d.note || '')}">draft set <b>${esc(d.id)}</b>: ${fmtN(d.problems)} problems (not official yet)</span>`).join('')}
             </div>
-            <details class="cu-how text-xs text-gray-400 max-w-3xl" ${wide ? 'open' : ''}><summary>how this table works</summary><div class="mt-1">${esc(B.method)} An official row (one exact config on the current official set) supersedes its model's preliminary row. Tap a row for its details.</div></details>
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="cu-find" type="search" class="cu-find" placeholder="Find a model" aria-label="Find a model" value="${esc(curatedFind)}">
+              <div class="flex gap-1" role="group" aria-label="Which models">${[['all', 'All'], ['local', 'Local'], ['cloud', 'Cloud']].map(([k, w]) => `<button type="button" class="seg-btn${curatedProv === k ? ' is-on' : ''}" data-cu-prov="${k}" aria-pressed="${curatedProv === k}">${w}</button>`).join('')}</div>
+              <span class="text-[11px] text-gray-500" data-cu-shown></span>
+            </div>
+            <div class="cu-legend flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-400">
+              <span class="inline-flex items-center gap-1.5"><svg class="cu-key" viewBox="0 0 24 10" aria-hidden="true"><rect class="cu-bar-off" x="1" y="1.5" width="22" height="7" rx="1.5"></rect></svg>official: one exact config on the full official set</span>
+              <span class="inline-flex items-center gap-1.5"><svg class="cu-key" viewBox="0 0 24 10" aria-hidden="true"><rect class="cu-bar-pre" x="1" y="1.5" width="22" height="7" rx="1.5"></rect></svg>preliminary: every run so far, until its official run is complete</span>
+              <span>strength /100 with its 95% range${ends.length ? ` (bar scale ${sLo}–${sHi})` : ''}</span>
+            </div>
+            <details class="cu-how text-xs text-gray-400 max-w-3xl"><summary>How to read this</summary><div class="mt-1">${esc(B.method)} An official row (one exact config on the current official set) supersedes its model's preliminary row. Tap a row for its details.</div></details>
             <div class="text-[11px] text-gray-500 max-w-3xl" data-cu-bootnote>${esc(curatedBootStatus(lbBoot, conf))}</div>
             ${anyOfficial ? `<label class="text-xs text-gray-400 flex items-center gap-1.5"><input id="cu-superseded" type="checkbox" ${curatedSuperseded ? 'checked' : ''}> also list the preliminary rows official runs superseded</label>` : ''}
             <div class="cu-narrow card" style="padding:4px 10px">${list.map((r, i) => curatedNarrowItemHtml(r, i, {
@@ -1980,7 +2006,7 @@ function init() {
                   <tr class="border-b border-gray-800/60 hover:bg-gray-800/50 cursor-pointer ${r.historyOf ? 'opacity-60' : ''}" data-curated-row="${i}">
                     <td class="px-2 py-1.5 text-gray-500">${r.historyOf ? '' : B.rows.indexOf(r) + 1}</td>
                     <td class="px-2 py-1.5"><span class="text-gray-100 font-medium">${esc(r.label)}</span>${badge(r)}${configLine(r)}</td>
-                    <td class="px-2 py-1.5" data-cu-strength${r.lo != null ? ` title="${esc(curatedRangeNote(r))}"` : ''}><b class="font-mono text-gray-100">${n1(r.strength)}</b><div class="text-[10px] text-gray-500 font-mono whitespace-nowrap">${r.lo != null ? `${n1(r.lo)}–${n1(r.hi)}` : ''}</div></td>
+                    <td class="px-2 py-1.5" data-cu-strength${r.lo != null ? ` title="${esc(curatedRangeNote(r))}"` : ''}><div class="flex items-center gap-2"><b class="font-mono text-gray-100 w-9">${n1(r.strength)}</b>${rangeBar(r)}</div><div class="text-[10px] text-gray-500 font-mono whitespace-nowrap">${r.lo != null ? `${n1(r.lo)}–${n1(r.hi)}` : ''}</div></td>
                     <td class="px-2 py-1.5 font-mono" data-cu-conf title="${esc(confTitle(r))}">${confOf(r).ahead != null ? pct(confOf(r).ahead) : '—'}${isTop(r) && confOf(r).first != null ? `<div class="text-[10px] text-gray-500 whitespace-nowrap">#1: ${pct(confOf(r).first)}</div>` : ''}</td>
                     <td class="px-2 py-1.5 font-mono">${r.coverage != null ? Math.round(r.coverage * 100) + '%' : '—'}</td>
                     <td class="px-2 py-1.5 font-mono">${r.problems}/${r.kind === 'official' ? r.setProblems : B.total}<div class="text-[10px] text-gray-500">${fmtN(r.attempts)} attempts</div></td>
@@ -1992,14 +2018,74 @@ function init() {
                 </tbody>
               </table>
             </div>
+            <aside id="cu-drawer" class="cu-drawer card hidden" role="dialog" aria-modal="false" aria-labelledby="cu-drawer-title"></aside>
           </div>`;
         detailEl.querySelector('#cu-back').addEventListener('click', curatedBack);
         const sup = detailEl.querySelector('#cu-superseded');
         if (sup) sup.addEventListener('change', () => { curatedSuperseded = sup.checked; drawCurated(); });
-        detailEl.querySelectorAll('[data-curated-row]').forEach((tr) => tr.addEventListener('click', () => {
-            const d = detailEl.querySelector(`[data-curated-detail="${tr.dataset.curatedRow}"]`);
-            if (d) d.classList.toggle('hidden');
+        // A ROW'S DRAWER (2026-11-29, the redesign: "the row -> side drawer"): the row's details beside the table instead of a
+        // row opening under it; the same details (detailHtml), with its place, strength, confidence and speed on top.
+        const drawer = detailEl.querySelector('#cu-drawer');
+        let drawerRow = null;
+        const closeDrawer = () => { drawer.classList.add('hidden'); drawerRow = null; for (const t of detailEl.querySelectorAll('tr.cu-sel')) t.classList.remove('cu-sel'); };
+        const openDrawer = (i, tr) => {
+            const r = list[i];
+            if (!r) return;
+            if (drawerRow === i) { closeDrawer(); return; }
+            drawerRow = i;
+            for (const t of detailEl.querySelectorAll('tr.cu-sel')) t.classList.remove('cu-sel');
+            tr.classList.add('cu-sel');
+            const c = confOf(r), rank = r.historyOf ? null : B.rows.indexOf(r) + 1;
+            const stat = (k, v, sub) => `<div><div class="text-[10px] uppercase tracking-wider text-gray-500 font-semibold">${k}</div><div class="font-mono text-gray-100 text-[18px] leading-tight">${v}</div>${sub ? `<div class="text-[10px] text-gray-500 font-mono">${sub}</div>` : ''}</div>`;
+            drawer.innerHTML = `
+              <div class="flex items-center gap-2 text-[11px] text-gray-500"><span>${rank ? `#${rank} on the leaderboard` : `superseded row of ${esc(r.historyOf)}`}</span><span class="flex-1"></span><button type="button" class="btn btn-sm" data-cu-close aria-label="Close">✕</button></div>
+              <h3 id="cu-drawer-title" class="text-[17px] font-semibold text-white leading-snug mt-1">${esc(r.label)}${badge(r)}</h3>
+              ${configLine(r).replace('style="max-width:24rem"', 'style="max-width:100%"')}
+              <div class="grid grid-cols-3 gap-3 mt-3">
+                ${stat('Strength', n1(r.strength), r.lo != null ? `${n1(r.lo)}–${n1(r.hi)}` : '')}
+                ${stat('Ahead of next', c.ahead != null ? pct(c.ahead) : '—', isTop(r) && c.first != null ? `#1: ${pct(c.first)}` : '')}
+                ${stat('Gen speed', r.speed ? n1(r.speed.genTps) : '—', r.speed ? `t/s @${esc(r.speed.band)}` : 'no single config')}
+              </div>
+              <div class="mt-2">${rangeBar(r)}</div>
+              ${confTitle(r) ? `<p class="text-[11px] text-gray-400 mt-2">${esc(confTitle(r))}</p>` : ''}
+              <div class="text-[11px] text-gray-400 mt-2"><span class="text-gray-500">problems:</span> ${r.problems}/${r.kind === 'official' ? r.setProblems : B.total} · ${fmtN(r.attempts)} attempts${r.coverage != null ? ` · ${Math.round(r.coverage * 100)}% tested` : ''}${r.rawRate != null ? ` · raw pass rate ${Math.round(r.rawRate * 100)}%` : ''}</div>
+              ${r.speed ? `<div class="text-[11px] text-gray-500 mt-1 break-words">speed: ${cardsLead(r.speed)}${esc(r.speed.config)}</div>` : ''}
+              <div class="text-[11px] text-gray-500 mt-1">${esc(mixLine(r))}</div>
+              <div class="border-t border-gray-800 mt-3 pt-2">${detailHtml(r)}</div>`;
+            drawer.classList.remove('hidden');
+            drawer.scrollTop = 0;
+            const x = drawer.querySelector('[data-cu-close]');
+            x.addEventListener('click', closeDrawer);
+            try { x.focus({ preventScroll: true }); } catch { /* an old browser: no focus options */ }
+            drawer.querySelectorAll('[data-curated-model]').forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openModel(b.dataset.curatedModel); }));
+        };
+        detailEl.querySelectorAll('[data-curated-row]').forEach((tr) => tr.addEventListener('click', (e) => {
+            if (e.target.closest && e.target.closest('a, button')) return;   // the model page link
+            openDrawer(Number(tr.dataset.curatedRow), tr);
         }));
+        drawer.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+        // FIND / LOCAL / CLOUD (2026-11-29): rows that do not match are hidden, both layouts; a row keeps its place number
+        const applyFilter = () => {
+            const q = curatedFind.trim().toLowerCase();
+            let shown = 0;
+            list.forEach((r, i) => {
+                const hay = `${r.label} ${(r.config && r.config.label) || ''} ${(r.mix && r.mix.models || []).join(' ')}`.toLowerCase();
+                const ok = (curatedProv === 'all' || r.provider === curatedProv) && (!q || q.split(/\s+/).every((w) => hay.includes(w)));
+                if (ok && !r.historyOf) shown++;
+                for (const el of detailEl.querySelectorAll(`[data-curated-row="${i}"], [data-curated-nrow="${i}"]`)) el.classList.toggle('hidden', !ok);
+                if (!ok) { const d = detailEl.querySelector(`[data-curated-detail="${i}"]`); if (d) d.classList.add('hidden'); if (drawerRow === i) closeDrawer(); }
+            });
+            const n = detailEl.querySelector('[data-cu-shown]');
+            if (n) n.textContent = shown === B.rows.length ? '' : `${shown} of ${B.rows.length} shown`;
+        };
+        const find = detailEl.querySelector('#cu-find');
+        if (find) find.addEventListener('input', () => { curatedFind = find.value; applyFilter(); });
+        detailEl.querySelectorAll('[data-cu-prov]').forEach((b) => b.addEventListener('click', () => {
+            curatedProv = b.dataset.cuProv;
+            for (const x of detailEl.querySelectorAll('[data-cu-prov]')) { const on = x.dataset.cuProv === curatedProv; x.classList.toggle('is-on', on); x.setAttribute('aria-pressed', String(on)); }
+            applyFilter();
+        }));
+        applyFilter();
         detailEl.querySelectorAll('[data-curated-nrow]').forEach((el) => el.addEventListener('click', (e) => {
             if (e.target.closest && e.target.closest('a, button, input, [data-curated-ndetail]')) return;   // links, and taps inside the open details
             const d = detailEl.querySelector(`[data-curated-ndetail="${el.dataset.curatedNrow}"]`);

@@ -367,7 +367,9 @@ test('phone width: each row is one compact block with the strength and its range
     assert.equal(C.CURATED_NARROW_PX, 640);
     assert.match(C.CURATED_LAYOUT_CSS, /#cu-board \.cu-narrow \{ display: none; \}/);
     assert.match(C.CURATED_LAYOUT_CSS, /@media \(max-width: 639\.98px\) \{ #cu-board \.cu-wide \{ display: none; \} #cu-board \.cu-narrow \{ display: block; \} \}/);
-    assert.match(C.CURATED_LAYOUT_CSS, /@media \(min-width: 640px\) \{ #cu-board \.cu-how\[open\] > summary \{ display: none; \} \}/);
+    // the method is folded at every width since the redesign (2026-11-29): "How to read this"
+    assert.doesNotMatch(C.CURATED_LAYOUT_CSS, /\.cu-how\[open\] > summary \{ display: none; \}/);
+    assert.match(C.CURATED_LAYOUT_CSS, /@media \(max-width: 639\.98px\) \{ #cu-board \.cu-drawer \{ display: none; \}/, 'no drawer on a phone: its rows open in place');
 });
 
 test('the Leaderboard page: both layouts drawn; no never-wrapping cell left uncapped (the tall-row cause at every width)', () => {
@@ -377,7 +379,11 @@ test('the Leaderboard page: both layouts drawn; no never-wrapping cell left unca
     assert.match(draw, /id="cu-board"/);
     assert.match(draw, /class="cu-narrow card"[^`]*curatedNarrowItemHtml\(/, 'the phone blocks');
     assert.match(draw, /class="cu-wide card overflow-x-auto"/, 'the table');
-    assert.match(draw, /<details class="cu-how[^"]*" \$\{wide \? 'open' : ''\}><summary>how this table works<\/summary>/, 'the method folds on a phone');
+    assert.match(draw, /<details class="cu-how[^"]*"><summary>How to read this<\/summary>/, 'the method folded behind "How to read this" (the redesign, 2026-11-29)');
+    assert.match(draw, /id="cu-drawer"/, 'a row opens its drawer on a wide screen');
+    assert.match(draw, /data-cu-prov="\$\{k\}"/, 'All / Local / Cloud');
+    assert.match(draw, /id="cu-find"/, 'find a model');
+    assert.doesNotMatch(draw, /PRELIMINARY · composite/, 'no badge on every preliminary row: its range bar is dashed');
     // every `truncate` (white-space: nowrap) line in a table cell needs a max width, else its column takes the whole
     // line's width and squeezes "mixes" into a word per line (190-290 px rows before 11-24)
     for (const m of draw.matchAll(/<div class="[^"]*\btruncate\b[^"]*"([^>]*)>/g)) assert.match(m[1], /style="max-width:\d+rem"/, `capped: ${m[0].slice(0, 80)}`);
