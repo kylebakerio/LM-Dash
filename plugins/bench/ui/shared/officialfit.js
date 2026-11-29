@@ -28,7 +28,7 @@
 // (lib/strengthboot.js codeHash), and a change to them would rerun its refits. The server imports this (lib/officialgrid.js
 // callers); a page never needs it.
 import { curatedPrepare, curatedBoard } from './curated.js';
-import { difficultyAdjusted } from './leaderboard.js';
+import { difficultyAdjusted, bugShares } from './leaderboard.js';
 
 export const GRID_WIDEN = 1;   // the Leaderboard's own range (no widening); kept as a knob, widened() applies it
 
@@ -49,7 +49,7 @@ const officialCredit = (p) => (p.credit != null ? p.credit : p.passes) / p.attem
 export function entryGroup(key, e) {
     const cells = Object.entries((e && e.problems) || {}).filter(([, p]) => p && p.attempts > 0);
     if (!cells.length) return null;
-    return { key, m: { key }, c: {}, tasks: Object.fromEntries(cells.map(([id, p]) => [id, { attempts: 1, credit: officialCredit(p), excluded: false }])) };
+    return { key, m: { key }, c: {}, tasks: Object.fromEntries(cells.map(([id, p]) => { const b = bugShares(p.bugItems); return [id, { attempts: 1, credit: officialCredit(p), excluded: false, ...(b ? { bugItems: b } : {}) }]; })) };
 }
 
 /** A fit record (difficultyAdjusted: lo / hi on 0..1) -> { strength, lo, hi (the posterior, /100), loW, hiW (the range shown:

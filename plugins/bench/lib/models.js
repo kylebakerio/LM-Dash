@@ -2199,6 +2199,11 @@ function bugsOfRuns(scored) {
     const t = (r) => r.row.ran_at || r.ended || 0;
     return composites.sumBugs(scored.slice().sort((a, b) => t(a) - t(b)).map((r) => composites.attemptBugs(r.row.status, r.row.bugs)));
 }
+/** ... and which bugs, by position: { n, fixed: [per bug] } (lib/composites.js sumItems), beside `bugs` and summing to it; null as `bugs` is. */
+function bugItemsOfRuns(scored) {
+    if (!scored.length || !scored.every((r) => r.row && r.row.bugs && r.row.bugs.of > 0)) return null;
+    return composites.sumItems(scored.map((r) => composites.attemptItems(r.row.status, r.row.bugs.of, r.row.bugFlags || null)));
+}
 function foldRows(entries, taskMeta) {
     // All runs of a task are one sample, and the sample's value is the FRACTION of its scored
     // attempts that passed: 4 passes of 5 is 0.8 of a solve, 1 of 1 is a whole one. Latest-wins
@@ -2231,6 +2236,8 @@ function foldRows(entries, taskMeta) {
         // a pass is every bug, any other run its own cases, at most bugs - 1). Read by the Leaderboard (ui/shared/curated.js)
         // only: credit / passes / solved above stay pass/fail for every other page and fit. null for a single-bug task.
         g.bugs = bugsOfRuns(scored);
+        // which of them, by position (2026-11-29): each bug is an item of the Leaderboard's fit (ui/shared/leaderboard.js difficultyAdjusted)
+        g.bugItems = bugItemsOfRuns(scored);
         // PASSES AFTER A RE-SENT PROMPT (2026-10-19, Kyle): the harness put the original task back into the session once
         // after an early stop (taskRow `resent`). Display only, as pass* is: the credit above is untouched. The first such
         // pass's moment and reason, and how many of the passes it covers.
@@ -3148,7 +3155,7 @@ function taskMap(m) {
             tier: s.tier, sample_group: s.sample_group, folded: s.folded,
             tokens_out: s.row.tokens_out, wall_s: s.row.wall_s, tool_calls: s.row.tool_calls,
             assertions: s.row.assertions, progress: s.progressAll || null, dir: s.dir,
-            ...(s.bugs ? { bugs: s.bugs } : {}),   // a composite's runs by bugs fixed (foldRows bugsOfRuns; display + the Leaderboard)
+            ...(s.bugs ? { bugs: s.bugs } : {}), ...(s.bugItems ? { bugItems: s.bugItems } : {}),   // a composite's runs by bugs fixed (foldRows bugsOfRuns; display + the Leaderboard)
             ...(s.resentPass ? { resent: s.resentPass } : {}),   // passed after a re-sent prompt (display only)
             ...(s.answered ? { answered: s.answered } : {}),   // answered with the original prompt (display only; answeredOfRuns)
             ...(s.overflowed ? { overflowed: s.overflowed } : {}),   // passed after outgrowing the context (display only; overflowedOfRuns)
@@ -3249,7 +3256,7 @@ function configsFor(m, policy = 'full') {
                 wall_s: s.row.wall_s, tokens_out: s.row.tokens_out, tool_calls: s.row.tool_calls,
                 assertions: s.row.assertions, assertionsAll: s.assertionsAll || null, progressAll: s.progressAll || null, tier: s.tier,
                 // a composite's runs by bugs fixed (foldRows bugsOfRuns): counts only; the Leaderboard's credit for it
-                ...(s.bugs ? { bugs: s.bugs } : {}),
+                ...(s.bugs ? { bugs: s.bugs } : {}), ...(s.bugItems ? { bugItems: s.bugItems } : {}),
                 // when the latest run of it ran (the task page's date column)
                 ran_at: s.row.ran_at || s.ended || null,
                 // passed after a re-sent prompt (foldQualityRows resentPass): the Solve map marks it; display only

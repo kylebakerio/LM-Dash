@@ -277,8 +277,9 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         const solved = status === 'pass' || status === 'pass*';
         let bugs = null;
         if (mem) bugs = composites.attemptBugs(status, (data && composites.runBugs(data, mem)) || { of: mem.length, fixed: null });
+        const items = mem ? composites.attemptItems(status, mem.length, data ? composites.runFlags(data, mem) : null) : null;   // per bug, by position
         list.push({ battery: r.battery, started_at: r.started_at, wall_s: r.wall_s, status, at_cap: late, result_path: r.result_path,
-            fresh: (e.fresh_prefixes || [e.fresh_prefix]).some((p) => r.battery.startsWith(p)), solved, bugs, credit: bugs ? bugs.fixed / bugs.of : (solved ? 1 : 0),
+            fresh: (e.fresh_prefixes || [e.fresh_prefix]).some((p) => r.battery.startsWith(p)), solved, bugs, items, credit: bugs ? bugs.fixed / bugs.of : (solved ? 1 : 0),
             ...(detail ? { task: r.task, tokens_in: r.tokens_in ?? null, tokens_out: r.tokens_out ?? null, tool_calls: r.tool_calls ?? null,
                 assertions: r.assertions_total != null ? { passed: r.assertions_passed ?? 0, total: r.assertions_total } : null,
                 choice: driverChoiceOf(data) } : {}) });
@@ -293,6 +294,8 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         problems[pid] = { attempts: l.length, passes: l.filter((a) => a.solved).length, fresh: l.filter((a) => a.fresh).length };
         const b = composites.sumBugs(l.map((a) => a.bugs));
         if (b) Object.assign(problems[pid], { credit: l.reduce((s, a) => s + a.credit, 0), bugs: b });
+        const bi = b ? composites.sumItems(l.map((a) => a.items)) : null;   // which bugs, by position: the fit's items (officialfit.js, curated.js)
+        if (bi) problems[pid].bugItems = bi;
     }
     const times = all.map((a) => a.started_at).filter(Boolean).sort();
     const change = set.harness_change_at;

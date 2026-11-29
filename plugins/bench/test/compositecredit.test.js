@@ -227,7 +227,7 @@ test('official board: a composite attempt counts bugs fixed / bugs, past 2 h und
         const readers = { readResult: (rp) => results.get(rp) || null, members: (t) => (t === 'multi9' ? MEMBERS9 : null) };
         const e = OB.compute(OB.load(boardFile(dir)), db, readers).entries[0];
         assert.equal(e.error, undefined, String(e.error));
-        assert.deepEqual(e.problems.multi9, { attempts: 3, passes: 0, fresh: 0, credit: 8 / 9 + 5 / 9 + 7 / 9, bugs: { fixed: 20, of: 27, runs: [[8, 9], [5, 9], [7, 9]], byStatus: 0 } });
+        assert.deepEqual(e.problems.multi9, { attempts: 3, passes: 0, fresh: 0, credit: 8 / 9 + 5 / 9 + 7 / 9, bugs: { fixed: 20, of: 27, runs: [[8, 9], [5, 9], [7, 9]], byStatus: 0 }, bugItems: { n: 3, fixed: [3, 3, 3, 3, 3, 2, 2, 1, 0] } });
         assert.deepEqual(e.problems.t1, { attempts: 2, passes: 1, fresh: 0 }, 'a single-bug problem: pass/fail, no bugs');
         assert.ok(Math.abs(e.score - (20 / 9 + 1) / 6) < 1e-12, `score ${e.score}`);
         assert.equal(e.atCap, 0);
@@ -296,6 +296,6 @@ test('official board, default readers: the stored result and the task\'s members
         db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run('results/ref-demo/demo-multi3.json', 'ref-demo', 'demo-multi3', 'L2', 'fail', 3000, 7200,
             '2026-10-01T00:00:00Z', 'strata --config x.json', '/m/FN-IQ3.gguf', 262144, 0, 'Strata 1', 'opencode');
         const e = OB.compute(OB.load(boardFile(dir, { problems: ['demo-multi3'] })), db).entries[0];
-        assert.deepEqual(e.problems['demo-multi3'], { attempts: 1, passes: 0, fresh: 0, credit: 2 / 3, bugs: { fixed: 2, of: 3, runs: [[2, 3]], byStatus: 0 } });
+        assert.deepEqual(e.problems['demo-multi3'], { attempts: 1, passes: 0, fresh: 0, credit: 2 / 3, bugs: { fixed: 2, of: 3, runs: [[2, 3]], byStatus: 0 }, bugItems: { n: 1, fixed: [1, 1, 0] } });
     } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

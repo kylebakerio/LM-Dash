@@ -754,6 +754,8 @@ export function mergeTasks(maps) {
         // only when every one of them has it (the Leaderboard reads it as the problem's credit; never part of the fit here)
         const bugs = mergeBugs(list);
         if (bugs) out[id].bugs = bugs; else delete out[id].bugs;
+        const bugItems = bugs ? mergeBugItems(list) : null;   // ... and which bugs, by position (2026-11-29)
+        if (bugItems) out[id].bugItems = bugItems; else delete out[id].bugItems;
         // passes that came after a re-sent prompt (lib/models.js resentPass): counted over every member, display only
         const rs = list.map((t) => t.resent).filter(Boolean);
         if (rs.length) out[id].resent = { ...rs[0], n: rs.reduce((a, x) => a + (x.n || 0), 0) }; else delete out[id].resent;
@@ -775,6 +777,14 @@ export function mergeBugs(list) {
     return { fixed: xs.reduce((a, t) => a + t.bugs.fixed, 0), of: xs.reduce((a, t) => a + t.bugs.of, 0),
         runs: xs.flatMap((t) => t.bugs.runs || []), byStatus: xs.reduce((a, t) => a + (t.bugs.byStatus || 0), 0) };
 }
+/** ... -> their `bugItems` summed ({ n, fixed: [per bug] }), or null unless every cell with attempts has the same bugs. */
+export function mergeBugItems(list) {
+    const xs = list.filter((t) => t.attempts > 0).map((t) => t.bugItems);
+    if (!xs.length || !xs.every((b) => b && b.n > 0 && Array.isArray(b.fixed) && b.fixed.length === xs[0].fixed.length)) return null;
+    return { n: xs.reduce((a, b) => a + b.n, 0), fixed: xs[0].fixed.map((_, i) => xs.reduce((a, b) => a + b.fixed[i], 0)) };
+}
+/** A cell's `bugItems` as the fit takes it: each bug's fixed share over the attempts, or null. */
+export const bugShares = (b) => (b && b.n > 0 && Array.isArray(b.fixed) && b.fixed.length > 1 ? b.fixed.map((f) => f / b.n) : null);
 /** A composite cell's bugs in words, always with the denominator: "8/9 bugs" for one attempt, "23/27 bugs over 3 attempts
  *  (9/9, 8/9, 6/9)" for several; '' for no composite. */
 export function bugsText(b, { each = true } = {}) {
@@ -1624,6 +1634,13 @@ export function hierFacetKeys(g) {
     return out;
 }
 
+/** How alike the bugs of ONE composite run are beyond ability (the average residual correlation between two of them): 0.15 /
+ *  0.28 / 0.12 on the three composites with enough stored runs (43 / 47 / 49 runs, 95% 0.02-0.29, 0.14-0.40, 0.02-0.20;
+ *  2026-11-29). One value for all. */
+export const COMPOSITE_RHO = 0.2;
+/** The weight of each of `m` bugs of one run toward an ability (the design effect 1 + (m - 1) rho, shared out). */
+export const bugWeight = (m, rho = COMPOSITE_RHO) => 1 / (1 + (m - 1) * rho);
+
 /**
  * A Rasch (one-parameter item-response) fit over groups x tasks: every group has an ability theta,
  * every task a difficulty b, and P(solve) = sigmoid(theta - b) (since 2026-10-14 a 2PL fit: sigmoid(a * (theta - b)),
@@ -1637,6 +1654,17 @@ export function hierFacetKeys(g) {
  * prior on theta and b keeps a 3/3 record finite instead of "infinitely able".
  *
  * groups: [{key, tasks: {taskId: {attempts, credit, excluded}}}] -> Map key -> {rate, lo, hi, theta, se, n}
+ *
+ * A COMPOSITE'S BUGS AS ITEMS (2026-11-29, Kyle: composites weighted by bug). A cell may carry `bugItems` ([0..1 per bug], by
+ * position; only the Leaderboard's and the grid's groups do: ui/shared/curated.js, officialfit.js). Such a problem is then one
+ * item PER BUG, each with its own difficulty and discrimination, nothing shared with a single-bug task of the same bug (solo
+ * and in-composite results of one bug correlate only ~0.11 beyond ability). Bugs of one run are correlated (bugWeight), so
+ * toward an ability -- its estimate, its range, the model's information -- each bug weighs 1 / (1 + (bugs - 1) x
+ * COMPOSITE_RHO), and toward the strength's 100 points it is that same fraction of an item. Across configs the runs are
+ * independent, so a bug's own difficulty is fitted at weight 1. A cell is still ONE cell: attempts 2 and 3 move the bugs' shares,
+ * not the weight. Outside: a composite stays one problem (n, coverage, the maps' ids); its points are its bugs' sum, its
+ * difficulty the ability that fixes half its bugs. A problem whose cells do not all carry the same number of bugs is one item
+ * (`compositeOneItem`). `bugItems` on the result: pid -> { weight, items: [{ a, b }] }.
  */
 export function difficultyAdjusted(groups, { minConfigs = LEVEL_MIN_CONFIGS, credit = 'binary', ranges = true, hier = HIER } = {}) {
     // `ranges: false` (the strength bootstrap's refits, 2026-10-25): every number as usual but no 95% range (lo / hi null);
@@ -1644,8 +1672,20 @@ export function difficultyAdjusted(groups, { minConfigs = LEVEL_MIN_CONFIGS, cre
     // no scored task in THIS fit -- a resample that drew none of its task groups -- then still gets the strength its
     // fitted ability gives (its model + facets, the priors: what the fit says about it without its results), n 0.
     const respond = responseOf(credit);
-    const obs = [];                       // [gi, ti, y, w]
-    const tIndex = new Map();
+    const obs = [];                       // [gi, ti, y, w toward abilities, 1 = counts as a scored problem, w toward the item]
+    const tIndex = new Map();             // item key -> index: the problem id, a composite's bugs each `<id>\u0000<position>`
+    // the composites whose every scored cell carries the same bugs: pid -> how many
+    const bugsOf = new Map(), noBugs = new Set();
+    for (const g of groups) for (const [t, r] of Object.entries(g.tasks || {})) {
+        if (!r || r.excluded || r.credit == null || !(r.attempts > 0)) continue;
+        const m = Array.isArray(r.bugItems) && r.bugItems.length > 1 && r.bugItems.every((y) => y >= 0 && y <= 1) ? r.bugItems.length : 0;
+        if (!m || (bugsOf.has(t) && bugsOf.get(t) !== m)) noBugs.add(t); else bugsOf.set(t, m);
+    }
+    const compositeOneItem = [...bugsOf.keys()].filter((t) => noBugs.has(t));
+    for (const t of compositeOneItem) bugsOf.delete(t);
+    const bugKey = (t, i) => `${t}\u0000${i}`;
+    const problemsFit = new Map();        // problem id -> its item indexes, in order of first appearance
+    const itemOf = (key, t) => { let j = tIndex.get(key); if (j === undefined) { j = tIndex.size; tIndex.set(key, j); if (!problemsFit.has(t)) problemsFit.set(t, []); problemsFit.get(t).push(j); } return j; };
     // MINIMUM CONFIGS FIRST (2026-10-17): a level problem (`T@L3`) scored by fewer than `minConfigs` of these groups is
     // HELD: not in the joint fit (so it moves no ability, no other difficulty and no points), worth 0 points, and given a
     // difficulty of its own afterwards, from its own results at the fitted abilities (for its task page and the grid's
@@ -1662,8 +1702,10 @@ export function difficultyAdjusted(groups, { minConfigs = LEVEL_MIN_CONFIGS, cre
             if (!r || r.excluded || r.credit == null || !(r.attempts > 0)) continue;
             const [y, w] = respond(r);
             if (held.has(t)) { heldObs.push([gi, t, y, w]); continue; }
-            if (!tIndex.has(t)) tIndex.set(t, tIndex.size);
-            obs.push([gi, tIndex.get(t), y, w]);
+            const m = bugsOf.get(t);
+            if (!m) { obs.push([gi, itemOf(t, t), y, w, 1, w]); continue; }
+            const bw = bugWeight(m);
+            r.bugItems.forEach((yb, i) => obs.push([gi, itemOf(bugKey(t, i), t), yb, bw, i === 0 ? 1 : 0, 1]));
         }
     });
     const G = groups.length, T = tIndex.size, PRIOR = 1 / (1.5 * 1.5);
@@ -1673,8 +1715,12 @@ export function difficultyAdjusted(groups, { minConfigs = LEVEL_MIN_CONFIGS, cre
     const sig = (x) => 1 / (1 + Math.exp(-x));
     // the observations again as flat columns, for the two iterated loops below (2026-10-06: the same numbers in the
     // same order, without destructuring a 4-element array a few million times)
-    const NO = obs.length, oG = new Int32Array(NO), oT = new Int32Array(NO), oY = new Float64Array(NO), oW = new Float64Array(NO);
-    obs.forEach((o, i) => { oG[i] = o[0]; oT[i] = o[1]; oY[i] = o[2]; oW[i] = o[3]; });
+    const NO = obs.length, oG = new Int32Array(NO), oT = new Int32Array(NO), oY = new Float64Array(NO), oW = new Float64Array(NO), oWI = new Float64Array(NO);
+    obs.forEach((o, i) => { oG[i] = o[0]; oT[i] = o[1]; oY[i] = o[2]; oW[i] = o[3]; oWI[i] = o[5]; });
+    // how much of an item each item is (a composite's bug: its weight; anything else 1): the points and the mean difficulty
+    const size = new Float64Array(T).fill(1);
+    for (const [t, m] of bugsOf) for (const j of problemsFit.get(t) || []) size[j] = bugWeight(m);
+    const sizeSum = size.reduce((a, x) => a + x, 0);
     // 2PL (2026-10-14, Kyle: "install the recommended method"): each task also gets a discrimination a_j = exp(la_j),
     // P(solve) = sigmoid(a_j * (theta - b_j)), with a tight prior log a_j ~ N(0, 0.25^2) (fitted a ~0.9-1.6). Held-out
     // prediction on our own data (reviews/predictor-eval-20261014): log loss -4% overall and -6% on the hard tail against
@@ -1687,7 +1733,7 @@ export function difficultyAdjusted(groups, { minConfigs = LEVEL_MIN_CONFIGS, cre
         const K = which === 0 ? G : T;
         gr.fill(0, 0, K); hs.fill(0, 0, K);
         for (let i = 0; i < NO; i++) {
-            const gi = oG[i], ti = oT[i], w = oW[i], a = aj[ti], d = theta[gi] - b[ti];
+            const gi = oG[i], ti = oT[i], w = which === 0 ? oW[i] : oWI[i], a = aj[ti], d = theta[gi] - b[ti];
             const p = sig(a * d), r = w * (oY[i] - p), h = w * p * (1 - p);
             if (which === 0) { gr[gi] += a * r; hs[gi] += a * a * h; }
             else if (which === 1) { gr[ti] -= a * r; hs[ti] += a * a * h; }
@@ -1764,7 +1810,7 @@ export function difficultyAdjusted(groups, { minConfigs = LEVEL_MIN_CONFIGS, cre
     fitAbilities(1 / (1.5 * 1.5));
     {   // empirical Bayes for the model level: mu/tau from models with >= 20 scored tasks
         const hA = new Float64Array(Mn), cntM = new Float64Array(Mn);
-        for (const [gi, ti, , w] of obs) { const p = P(thOf(gi), ti); hA[gModel[gi]] += w * aj[ti] * aj[ti] * p * (1 - p); cntM[gModel[gi]] += 1; }
+        for (const [gi, ti, , w, first] of obs) { const p = P(thOf(gi), ti); hA[gModel[gi]] += w * aj[ti] * aj[ti] * p * (1 - p); cntM[gModel[gi]] += first; }
         const well = []; for (let k = 0; k < Mn; k++) if (cntM[k] >= 20) well.push([alpha[k], 1 / (hA[k] + 1 / 2.25)]);
         if (well.length >= 3) {
             muT = well.reduce((a, x) => a + x[0], 0) / well.length;
@@ -1775,9 +1821,9 @@ export function difficultyAdjusted(groups, { minConfigs = LEVEL_MIN_CONFIGS, cre
     }
     for (let gi = 0; gi < G; gi++) theta[gi] = thOf(gi);
     const PRIOR_T = 1 / (tauT * tauT);
-    const meanB = T ? b.reduce((a, x) => a + x, 0) / T : 0;
+    const meanB = T ? b.reduce((a, x, j) => a + x * size[j], 0) / sizeSum : 0;
     const info = new Float64Array(G), n = new Float64Array(G);
-    for (const [gi, ti, , w] of obs) { const p = P(theta[gi], ti); info[gi] += w * aj[ti] * aj[ti] * p * (1 - p); n[gi] += 1; }
+    for (const [gi, ti, , w, first] of obs) { const p = P(theta[gi], ti); info[gi] += w * aj[ti] * aj[ti] * p * (1 - p); n[gi] += first; }
     // the model level's information: info_g summed over the model's configs (the same terms, at the same abilities)
     const hAfin = new Float64Array(Mn); for (const [gi, ti, , w] of obs) { const p = P(theta[gi], ti); hAfin[gModel[gi]] += w * aj[ti] * aj[ti] * p * (1 - p); }
     const out = new Map();
@@ -1785,8 +1831,21 @@ export function difficultyAdjusted(groups, { minConfigs = LEVEL_MIN_CONFIGS, cre
     // learned rather than by raw solve counts (a task only weak models tried is not "hard").
     out.abilityPrior = { mu: muT, tau: tauT };
     out.facetEffects = new Map([...fIndex.entries()].map(([k, j]) => [k, beta[j]]));
-    out.taskDifficulty = new Map([...tIndex.entries()].map(([t, j]) => [t, b[j] - meanB]));
-    out.taskDiscrimination = new Map([...tIndex.entries()].map(([t, j]) => [t, aj[j]]));
+    // A composite (its bugs the items): one curve for the problem, the mean share of its bugs fixed -- its difficulty the
+    // ability that fixes half, its discrimination that curve's slope there (pSolve's one logistic through the same point).
+    const curveOf = (js) => {
+        if (js.length === 1) return [aj[js[0]], b[js[0]]];
+        const share = (th) => js.reduce((s, j) => s + P(th, j), 0) / js.length;
+        let lo = Math.min(...js.map((j) => b[j])), hi = Math.max(...js.map((j) => b[j]));
+        for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (share(mid) < 0.5) lo = mid; else hi = mid; }
+        const th = (lo + hi) / 2, slope = js.reduce((s, j) => { const p = P(th, j); return s + aj[j] * p * (1 - p); }, 0) / js.length;
+        return [4 * slope, th];
+    };
+    const curves = new Map([...problemsFit].map(([t, js]) => [t, curveOf(js)]));
+    out.taskDifficulty = new Map([...curves].map(([t, [, bt]]) => [t, bt - meanB]));
+    out.taskDiscrimination = new Map([...curves].map(([t, [at]]) => [t, at]));
+    out.bugItems = new Map([...bugsOf].filter(([t]) => problemsFit.has(t)).map(([t, m]) => [t, { weight: bugWeight(m), items: problemsFit.get(t).map((j) => ({ a: aj[j], b: b[j] })) }]));
+    out.compositeOneItem = compositeOneItem;
     // the held level problems: a difficulty from their own results at the fitted abilities (1PL, the fit's N(0, 1.5^2)
     // prior on b, a = 1), on the same centred scale; 0 points
     out.levelUnscored = held;
@@ -1864,9 +1923,9 @@ export function difficultyAdjusted(groups, { minConfigs = LEVEL_MIN_CONFIGS, cre
     used.sort((x, y) => x - y);
     const thRef = used.length ? used[Math.floor(used.length / 2)] : 0;
     const w = new Float64Array(T); let W = 0;
-    for (let j = 0; j < T; j++) { w[j] = 1 - P(thRef, j); W += w[j]; }
+    for (let j = 0; j < T; j++) { w[j] = size[j] * (1 - P(thRef, j)); W += w[j]; }
     const scale = W > 0 ? 100 / W : 0;
-    out.taskPoints = new Map([...tIndex.entries()].map(([t, j]) => [t, w[j] * scale]));
+    out.taskPoints = new Map([...problemsFit].map(([t, js]) => [t, js.reduce((s, j) => s + w[j], 0) * scale]));
     for (const t of held.keys()) out.taskPoints.set(t, 0);   // not scored yet: no points
     // DIFFICULTY /100 (Kyle, 2026-10-24: "a general linear 1-100 difficulty score ... a model that scores 30 would have a
     // 50/50 chance of solving a test with difficulty score 30"): the strength a config would have at the ability that
@@ -1932,6 +1991,9 @@ export function difficultyAdjusted(groups, { minConfigs = LEVEL_MIN_CONFIGS, cre
         }
         return { th, settings: [...at].sort((x, y) => y[1] - x[1]) };
     };
+    // how many PROBLEMS a set of items is (a composite's bugs are one)
+    const itemProblem = new Map([...problemsFit].flatMap(([t, js]) => js.map((j) => [j, t])));
+    const probsOfItems = (set) => (bugsOf.size ? new Set([...set].map((j) => itemProblem.get(j))).size : set.size);
     const mRan = Array.from({ length: Mn }, () => new Set());
     for (const [gi, ti] of obs) mRan[gModel[gi]].add(ti);
     for (const [mk, mi] of mIndex.entries()) {
@@ -1940,7 +2002,7 @@ export function difficultyAdjusted(groups, { minConfigs = LEVEL_MIN_CONFIGS, cre
         let cov = 0; for (const j of mRan[mi]) cov += w[j];
         const { th, settings } = asRun(mi), st = strengthAt(th);
         out.models.set(mk, { strength: st, rate: st / 100, lo: ranges ? strengthAt(th - 1.96 * sd) / 100 : null, hi: ranges ? strengthAt(th + 1.96 * sd) / 100 : null,
-            coverage: cov * scale / 100, n: mRan[mi].size, theta: th, alpha: alpha[mi], settings });
+            coverage: cov * scale / 100, n: probsOfItems(mRan[mi]), theta: th, alpha: alpha[mi], settings });
     }
     return out;
 }

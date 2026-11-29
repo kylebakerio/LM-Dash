@@ -220,6 +220,8 @@ function taskRow(entry) {
         progress: EXCLUDED.has(status) ? null : progressOf(d, readBaselines().get(String(d.task || entry.file.replace(/\.json$/, '')).replace(/__r\d+$/, ''))),
         // a COMPOSITE's grading by bugs (2026-11-25, lib/composites.js): { of, fixed } -- counts only; null for any other task
         bugs: compositeBugsOf(d, entry.file),
+        // ... and which of them it fixed, by position (2026-11-29, lib/composites.js bugFlags): never a name; absent for any other task
+        ...flagsField(compositeFlagsOf(d, entry.file)),
         wall_s: num(run.wall_s),
         tokens_in: num(run.tokens_in), tokens_out: num(run.tokens_out),
         tool_calls: num(run.tool_calls) ?? num(tl.tool_calls),
@@ -481,6 +483,12 @@ function compositeBugsOf(d, file, root) {
     const id = String((d && d.task) || String(file || '').replace(/\.json$/, '')).replace(/__r\d+$/, '');
     return composites.runBugs(d, compositeMembers(root).get(id));
 }
+/** One result's bugs by position ([1, 0, 1] | null: no case list, or no composite). */
+function compositeFlagsOf(d, file, root) {
+    const id = String((d && d.task) || String(file || '').replace(/\.json$/, '')).replace(/__r\d+$/, '');
+    return composites.runFlags(d, compositeMembers(root).get(id));
+}
+const flagsField = (f) => (f ? { bugFlags: f } : {});
 /** A stored result by its runs-table path (`results/<battery>/<file>.json`, relative to the codebench root) -> its data as the
  *  per-dir cache holds it (slimForCache: cases, manifest and agent_window kept), or null. `memo` (a Map) keeps one dir's
  *  entries for a caller's loop: the dir's signature is checked once per memo. lib/officialboard.js reads its attempts so. */

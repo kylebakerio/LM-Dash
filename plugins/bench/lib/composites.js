@@ -4,8 +4,9 @@
 // A composite task (codebench tools/build-multitask.py) lists its bugs in task.yaml `members`: bug -> its hidden-test files.
 // A bug is FIXED in a run when every case of its own files passed -- codebench tools/multitask-report.py's rule, kept exactly:
 // a case belongs to file p when its name starts "p >" (vitest) or "p::" (pytest); a bug with no case of its own is not fixed.
-// What leaves this module is COUNTS ONLY ({ fixed, of }): the member names and their test files are the answer key and never
-// reach a catalog or a page.
+// What leaves this module is COUNTS ({ fixed, of }) and, since 2026-11-29, which bugs a run fixed BY POSITION (bugFlags: [1, 0,
+// 1], in the task.yaml's order; the Leaderboard's fit has an item per bug). Never a name or a file: the member names and their
+// test files are the answer key and never reach a catalog or a page.
 //
 // PER ATTEMPT (attemptBugs), the rule every reader shares:
 //   pass / pass*            every bug (of / of), whatever the cases say -- a conditional pass or a hand verdict included
@@ -45,15 +46,18 @@ function parseMembers(text) {
     return members.length ? members : null;
 }
 
-/** score.fail_to_pass.cases + members -> how many bugs are fixed; null when the run recorded no case list. */
-function bugsFixed(cases, members) {
+/** score.fail_to_pass.cases + members -> [1 fixed | 0 not, per bug in the members' order]; null when no case list was recorded. */
+function bugFlags(cases, members) {
     if (!Array.isArray(cases) || !Array.isArray(members)) return null;
-    let k = 0;
-    for (const [, files] of members) {
+    return members.map(([, files]) => {
         const mine = cases.filter((c) => c && typeof c.name === 'string' && files.some((p) => c.name.startsWith(p + ' >') || c.name.startsWith(p + '::')));
-        if (mine.length && mine.every((c) => c.status === 'pass')) k++;
-    }
-    return k;
+        return mine.length && mine.every((c) => c.status === 'pass') ? 1 : 0;
+    });
+}
+/** ... -> how many bugs are fixed; null when the run recorded no case list. */
+function bugsFixed(cases, members) {
+    const f = bugFlags(cases, members);
+    return f ? f.reduce((a, x) => a + x, 0) : null;
 }
 
 /** One result's raw grading by bugs: { of, fixed } (fixed null: no case list recorded), or null for a task that is no
@@ -62,6 +66,30 @@ function runBugs(data, members) {
     if (!Array.isArray(members) || !members.length) return null;
     const f2p = data && data.score && data.score.fail_to_pass;
     return { of: members.length, fixed: bugsFixed(f2p && typeof f2p === 'object' ? f2p.cases : null, members) };
+}
+
+/** One result's bugs by position ([1, 0, 1] | null: no case list, or no composite). */
+function runFlags(data, members) {
+    if (!Array.isArray(members) || !members.length) return null;
+    const f2p = data && data.score && data.score.fail_to_pass;
+    return bugFlags(f2p && typeof f2p === 'object' ? f2p.cases : null, members);
+}
+
+/** A scored attempt's outcome per bug ([0..1] x `of`), by the same rule as attemptBugs and always summing to its `fixed`: a
+ *  pass is every bug; no case list none; else its flags. A non-pass whose cases show every bug fixed is of - 1 bugs, and
+ *  which one it missed is not known, so each bug reads (of - 1) / of. */
+function attemptItems(status, of, flags) {
+    if (!(of > 0)) return null;
+    if (SOLVED.has(status)) return new Array(of).fill(1);
+    if (!Array.isArray(flags) || flags.length !== of) return new Array(of).fill(0);
+    return flags.every((x) => x === 1) ? new Array(of).fill((of - 1) / of) : flags.slice();
+}
+
+/** [[per bug] per attempt] -> { n: attempts, fixed: [summed per bug] }; null with none, or when they disagree on the bugs. */
+function sumItems(list) {
+    const xs = (list || []).filter(Boolean);
+    if (!xs.length || xs.some((x) => x.length !== xs[0].length)) return null;
+    return { n: xs.length, fixed: xs[0].map((_, i) => xs.reduce((a, x) => a + x[i], 0)) };
 }
 
 /** A scored attempt's bugs by the rule above: { fixed, of, byStatus } ; null for no composite. */
@@ -80,4 +108,4 @@ function sumBugs(list) {
         runs: xs.map((x) => [x.fixed, x.of]), byStatus: xs.filter((x) => x.byStatus).length };
 }
 
-module.exports = { parseMembers, bugsFixed, runBugs, attemptBugs, sumBugs };
+module.exports = { parseMembers, bugFlags, bugsFixed, runBugs, runFlags, attemptBugs, attemptItems, sumBugs, sumItems };

@@ -33,7 +33,7 @@
 // effort picks its config (2026-11-25, Gemini 4 Carbon high).
 // CONFIDENCE ("ahead of next", "#1"; 2026-11-24): a cluster bootstrap of THIS fit, computed on the server (lib/strengthboot.js)
 // and carried by the catalog as strengthBootstrap.leaderboard -- see "how sure a row's place is" at the end of this file.
-import { qualityEntries, mergeTasks, difficultyAdjusted, problemOf, promptVariant, SPEED_MIN_REQ, taskGroupOf, bootGroups } from './leaderboard.js';
+import { qualityEntries, mergeTasks, difficultyAdjusted, problemOf, promptVariant, SPEED_MIN_REQ, taskGroupOf, bootGroups, bugShares } from './leaderboard.js';
 
 // COMPOSITES BY BUGS FIXED (2026-11-25). Kyle 11-24: the Leaderboard includes composites, "scored by bugs fixed (member-level
 // pass/fail), not all-or-nothing"; single-bug problems stay pass/fail (on 210 single-bug problems x 14 configs split-half rank
@@ -43,15 +43,20 @@ import { qualityEntries, mergeTasks, difficultyAdjusted, problemOf, promptVarian
 // problem carries the same from lib/officialboard.js (`credit` summed over its attempts).
 // THE FIT is unchanged: the Results page's 2PL with a fractional outcome at weight 1 per problem (leaderboard.js responseOf:
 // a Bernoulli log-likelihood with y in [0, 1], which every Leaderboard cell already is -- a pass rate over attempts). So a
-// composite stays ONE problem at its bugs-fixed share, the way 2 passes of 3 attempts is one problem at 0.67. Not chosen:
-// weighting a composite by its bugs (a binomial with n = bugs: one 9-bug composite would weigh as nine problems, and bugs
-// fixed in one session are not independent trials) or splitting it into its members as problems of their own (they would
-// change the problem counts and coverage, and share names with the single-bug tasks of those bugs). Only the Leaderboard
-// reads it: the Results page, the Solve map and every count keep pass/fail.
+// composite stayed ONE problem at its bugs-fixed share, the way 2 passes of 3 attempts is one problem at 0.67.
+// SINCE 2026-11-29 (Kyle: composites weighted by bug) EACH BUG IS ITS OWN ITEM of the fit (leaderboard.js difficultyAdjusted,
+// `bugItems`: a bug's fixed share over the cell's attempts, by position, never a name). The 11-25 reasons against it are met so:
+// bugs fixed in one session are not independent trials -> each weighs 1 / (1 + (bugs - 1) x COMPOSITE_RHO), so a 9-bug composite
+// is ~3.5 items, not nine; the counts and the coverage -> a composite still is one problem in both; the single-bug tasks'
+// names -> the bugs are items of the composite's own and share nothing with them. `credit` (bugs fixed / bugs) is what the raw
+// rate, the cells and the official score show, as before. Only the Leaderboard and the grid do this: the Results page, the
+// Solve map and every count keep pass/fail.
 /** A Leaderboard cell's credit: a composite's bugs fixed / bugs, else its pass rate. */
 export const curatedCredit = (t) => (t && t.bugs && t.bugs.of > 0 ? t.bugs.fixed / t.bugs.of : t ? t.credit : null);
 /** An official entry's problem -> its credit per attempt (composites by bugs: lib/officialboard.js `credit`). */
 const officialCredit = (p) => (p.credit != null ? p.credit : p.passes) / p.attempts;
+/** A cell's part of a fit group for a composite: its per-bug shares, or nothing (a single-bug problem, an older catalog). */
+const itemsField = (x) => { const b = bugShares(x && x.bugItems); return b ? { bugItems: b } : {}; };
 
 /** Key parts (`~part`) that are how a model was deployed: pooled into its model + quant row. */
 export const CURATED_DEPLOY = Object.freeze([
@@ -346,7 +351,7 @@ export function curatedPrepare(catalog) {
             g.cells = Object.entries(g.tasks).filter(([, t]) => scored(t));
             g.attempts = g.cells.reduce((s, [, t]) => s + (t.attempts || 0), 0);
             g.fitKey = `config|${r.id.key}|${g.x.key}`;
-            if (g.cells.length) groups.push({ key: g.fitKey, m: { key: g.fitKey }, c: {}, tasks: Object.fromEntries(g.cells.map(([id, t]) => [id, { attempts: 1, credit: curatedCredit(t), excluded: false }])) });
+            if (g.cells.length) groups.push({ key: g.fitKey, m: { key: g.fitKey }, c: {}, tasks: Object.fromEntries(g.cells.map(([id, t]) => [id, { attempts: 1, credit: curatedCredit(t), excluded: false, ...itemsField(t) }])) });
         }
     }
     // the config a row shows: its official entry's (the most complete entry when several), else the most problems
@@ -372,7 +377,7 @@ export function curatedPrepare(catalog) {
         const e = r.entry;
         if (!e || !e.complete) continue;
         const cells = Object.entries(e.problems || {}).filter(([, p]) => p.attempts > 0);
-        officialGroups.push({ key: officialKey(r), m: { key: officialKey(r) }, c: {}, tasks: Object.fromEntries(cells.map(([id, p]) => [id, { attempts: 1, credit: officialCredit(p), excluded: false }])) });
+        officialGroups.push({ key: officialKey(r), m: { key: officialKey(r) }, c: {}, tasks: Object.fromEntries(cells.map(([id, p]) => [id, { attempts: 1, credit: officialCredit(p), excluded: false, ...itemsField(p) }])) });
     }
     const replaced = new Set([...rows.values()].filter((r) => r.entry && r.entry.complete && r.chosen).map((r) => r.chosen.fitKey));
     return { rows, groups, officialGroups, replaced, set, sets, board, total, keepProblem };
@@ -495,7 +500,7 @@ export function curatedBoard(catalog) {
     return { rows: out, total, set, sets: setList, drafts, method: CURATED_METHOD };
 }
 
-export const CURATED_METHOD = 'One row per model (a local model + quant, or a cloud model; thinking off and refusal projection on are rows of their own), showing ONE config: its official entry\'s config when it has one, else the config with the most problems covered. A config is one engine version, context, KV type, output settings and (cloud) effort; within it, cards, prompt levels, caps and dates pool, and each problem counts once at its pass rate over its attempts (a composite task -- several bugs in one task -- at its share of bugs fixed: 8 of 9 bugs is 0.89). The other configs are on the Solve map and the model\'s page. Strength is the Results page\'s difficulty-adjusted fit, over every config as a group of its own. Each end of a row\'s 95% range is the wider of two: the fit\'s own range, and how far the row moves when the table is refitted on redrawn problems (that spread includes the shift every row shares when the problems are harder or easier; a row with too few problems for the refits shows the fit\'s range). Ahead of next (and the top row\'s #1) is how often the row comes out above the next one (or on top) when the table is refitted on redrawn problems: whole problem groups are resampled, every row is refitted together, and a row\'s own range is added where it has too few problems for the refits to show its uncertainty. It cannot see repeats that were chosen after seeing a result, which can lift a row.';
+export const CURATED_METHOD = 'One row per model (a local model + quant, or a cloud model; thinking off and refusal projection on are rows of their own), showing ONE config: its official entry\'s config when it has one, else the config with the most problems covered. A config is one engine version, context, KV type, output settings and (cloud) effort; within it, cards, prompt levels, caps and dates pool, and each problem counts once at its pass rate over its attempts (a composite task -- several bugs in one task -- at its share of bugs fixed: 8 of 9 bugs is 0.89; in the strength fit each of its bugs is an item of its own, weighted down because the bugs of one run go together: nine bugs weigh about as much as three and a half problems). The other configs are on the Solve map and the model\'s page. Strength is the Results page\'s difficulty-adjusted fit, over every config as a group of its own. Each end of a row\'s 95% range is the wider of two: the fit\'s own range, and how far the row moves when the table is refitted on redrawn problems (that spread includes the shift every row shares when the problems are harder or easier; a row with too few problems for the refits shows the fit\'s range). Ahead of next (and the top row\'s #1) is how often the row comes out above the next one (or on top) when the table is refitted on redrawn problems: whole problem groups are resampled, every row is refitted together, and a row\'s own range is added where it has too few problems for the refits to show its uncertainty. It cannot see repeats that were chosen after seeing a result, which can lift a row.';
 
 // ---------------------------------------------------------------- the Leaderboard's layout (2026-11-24)
 // Kyle: "The leaderboard layout: rows are too tall on mobile and not readable". Two causes, both fixed in
@@ -593,7 +598,7 @@ export function curatedBootInputs(catalog, P = curatedPrepare(catalog)) {
     const groupOf = taskGroupOf(catalog && catalog.taskMeta);
     const parts = [];
     for (const g of [...P.groups, ...P.officialGroups]) {
-        const cells = Object.entries(g.tasks).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map(([pid, t]) => `${pid}:${groupOf(pid)}:${t.credit}`);
+        const cells = Object.entries(g.tasks).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map(([pid, t]) => `${pid}:${groupOf(pid)}:${t.credit}${t.bugItems ? ':' + t.bugItems.join(',') : ''}`);
         parts.push(g.key + '|' + cells.join('|'));
     }
     return [parts.join('\n'), [...P.replaced].sort().join('|'), shownFits(P).map((s) => s.fit + s.key).join('|')].join('\n#\n');

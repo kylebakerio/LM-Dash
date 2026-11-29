@@ -70,7 +70,9 @@ test('official board: a composite attempt past 2 h under a longer cap counts by 
         run('ref-b', 't1', 'pass', '2026-10-02T00:00:00Z', { wall: 6000, cap: 10800 });                            // finished inside 2 h: its status
         const e = OB.compute(OB.load(boardFile(dir)), db, readersFor(results)).entries[0];
         assert.equal(e.error, undefined, String(e.error));
-        assert.deepEqual(e.problems.multi9, { attempts: 3, passes: 1, fresh: 0, credit: 7 / 9 + 1 + 8 / 9, bugs: { fixed: 24, of: 27, runs: [[7, 9], [9, 9], [8, 9]], byStatus: 0 } });
+        assert.deepEqual(e.problems.multi9, { attempts: 3, passes: 1, fresh: 0, credit: 7 / 9 + 1 + 8 / 9, bugs: { fixed: 24, of: 27, runs: [[7, 9], [9, 9], [8, 9]], byStatus: 0 },
+            // by position (2026-11-29): 7/9 by its cases, a pass is every bug, a non-pass showing all nine is 8/9 of each (which one it missed is not known)
+            bugItems: { n: 3, fixed: [...Array(7).fill(1 + 1 + 8 / 9), ...Array(2).fill(1 + 8 / 9)] } });
         assert.deepEqual(e.problems.t1, { attempts: 2, passes: 1, fresh: 0 });
         assert.equal(e.atCap, 1, 'only the single-bug attempt is judged at the 2 h cap');
         assert.ok(Math.abs(e.score - (24 / 9 + 1) / 6) < 1e-12, `score ${e.score}`);
