@@ -1903,10 +1903,11 @@ function init() {
         // which attempts of an official entry were leveraged and which run fresh, and when (Kyle 11-22: label them; the older
         // ones predate the 11-21 harness changes)
         const officialLine = (e) => {
-            const bits = [`${fmtN(e.counted)}/${fmtN(e.needed)} counted (the earliest ${B.set ? B.set.attempts : '?'} per problem, cap judged at ${B.set ? Math.round(B.set.cap_s / 60) : 120} min)`,
+            const S = ((B.sets || []).find((x) => x.id === e.set)) || B.set;   // the entry's OWN set (several official sets, 2026-11-29)
+            const bits = [`${fmtN(e.counted)}/${fmtN(e.needed)} counted (the earliest ${S ? S.attempts : '?'} per problem, cap judged at ${S ? Math.round(S.cap_s / 60) : 120} min)`,
                 `${fmtN(e.leveraged)} leveraged from earlier runs`, `${fmtN(e.fresh)} run fresh for ${esc(e.set)}`];
             if (e.from) bits.push(`${day(Date.parse(e.from))} → ${day(Date.parse(e.to))}`);
-            if (e.predates) bits.push(`${fmtN(e.predates)} predate ${esc((B.set && B.set.harness_change) || 'the harness changes')}${B.set && B.set.harness_change_at ? ' (' + day(Date.parse(B.set.harness_change_at)) + ')' : ''}`);
+            if (e.predates) bits.push(`${fmtN(e.predates)} predate ${esc((S && S.harness_change) || 'the harness changes')}${S && S.harness_change_at ? ' (' + day(Date.parse(S.harness_change_at)) + ')' : ''}`);
             if (e.atCap) bits.push(`${fmtN(e.atCap)} counted as fails at the cap (ran longer under a 3 h cap)`);
             return bits.join(' · ');
         };
@@ -1917,7 +1918,7 @@ function init() {
             const m = r.mix;
             const li = (k, v) => (v ? `<div><span class="text-gray-500">${esc(k)}:</span> ${v}</div>` : '');
             return `<div class="text-[11px] text-gray-300 space-y-0.5 py-1">
-              ${r.kind === 'official' ? li('official score', `${(r.setScore * 100).toFixed(0)}% of ${esc(r.setId)}'s ${fmtN(r.official.needed)} attempts (${r.setProblems} problems x ${B.set ? B.set.attempts : '?'}; an attempt on a composite task counts its share of bugs fixed)`) : ''}
+              ${r.kind === 'official' ? li('official score', `${(r.setScore * 100).toFixed(0)}% of ${esc(r.setId)}'s ${fmtN(r.official.needed)} attempts (${r.setProblems} problems x ${(((B.sets || []).find((x) => x.id === r.setId)) || B.set || {}).attempts ?? '?'}; an attempt on a composite task counts its share of bugs fixed)`) : ''}
               ${r.official && !r.historyOf ? li(r.kind === 'official' ? 'official attempts' : 'official in progress', officialLine(r.official)) : ''}
               ${r.official && !r.historyOf ? li(r.kind === 'official' ? 'official composite tasks (bugs fixed)' : 'official composite tasks so far (bugs fixed)', compositesLine(entryComposites(r.official))) : ''}
               ${r.kind !== 'official' ? li('composite tasks (bugs fixed: each counts its share)', compositesLine(r.composites)) : ''}
@@ -1972,7 +1973,7 @@ function init() {
               <button id="cu-back" class="btn btn-sm" title="every config of every model, problem by problem">Solve map →</button>
               <span class="stat-chip"><b>${fmtN(B.rows.length)}</b> models, one config each</span>
               <span class="stat-chip"><b>${fmtN(B.total)}</b> problems a row can hold</span>
-              ${B.set ? `<span class="stat-chip">official set <b>${esc(B.set.id)}</b>: ${fmtN(B.set.problems.length)} problems${B.set.harness ? ' · ' + esc(B.set.harness) : ''}</span>` : '<span class="stat-chip">no official set yet: every row is preliminary</span>'}
+              ${(B.sets || []).length ? B.sets.map((x) => `<span class="stat-chip" title="${x.current ? 'the current official set' : 'an official set: its entries are judged on it'}">official set <b>${esc(x.id)}</b>: ${fmtN(x.problems)} problems</span>`).join('') : '<span class="stat-chip">no official set yet: every row is preliminary</span>'}
               ${B.drafts.map((d) => `<span class="stat-chip" title="${esc(d.note || '')}">draft set <b>${esc(d.id)}</b>: ${fmtN(d.problems)} problems (not official yet)</span>`).join('')}
             </div>
             <div class="flex flex-wrap items-center gap-2">

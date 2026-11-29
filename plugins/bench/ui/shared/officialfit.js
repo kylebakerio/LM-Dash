@@ -68,16 +68,22 @@ function fromLeaderboard(row) {
 }
 
 /**
+ * SEVERAL OFFICIAL SETS (2026-11-29): a grid entry is fitted whatever official set it is on (each entry's counts are its own set's);
+ * the column points and held problems are over the GRID's set -- `setId` (lib/officialgrid.js gridSetId), else the set the ids'
+ * entries are on (when they share one), else the board's current set.
+ *
  * catalog (with officialBoard, as /api/models/catalog serves it) + the grid's entry ids -> { strengths: { <entry id>: widened()
  * record | null (no attempt yet, or not on the board) }, points: { <set problem>: its points of the strength's 100 | 0 (held) }
  * (a problem no group ran: absent) | null (no fit), held: [problem ids the fit holds] }. One fit; the caller caches it.
  */
-export function gridFit(catalog, ids, { widen = GRID_WIDEN } = {}) {
+export function gridFit(catalog, ids, { widen = GRID_WIDEN, setId = null } = {}) {
     const P = curatedPrepare(catalog);
     const out = Object.fromEntries((ids || []).map((id) => [id, null]));
     const none = { strengths: out, points: null, held: [] };
-    if (!P.set) return none;
-    const entries = ((P.board && P.board.entries) || []).filter((e) => e.set === P.set.id && !e.error && e.row);
+    const entries = ((P.board && P.board.entries) || []).filter((e) => P.sets[e.set] && !e.error && e.row);
+    const onIds = [...new Set(entries.filter((e) => (ids || []).includes(e.id)).map((e) => e.set))];
+    const gset = (setId && P.sets[setId]) || (onIds.length === 1 ? P.sets[onIds[0]] : null) || P.set;
+    if (!gset) return none;
     const replaced = new Set(P.replaced);
     const mine = [];
     const keyOf = new Map();
@@ -100,8 +106,8 @@ export function gridFit(catalog, ids, { widen = GRID_WIDEN } = {}) {
     const adj = difficultyAdjusted(groups);
     for (const [id, key] of keyOf) out[id] = widened(adj.get(key) || null, widen);
     const points = {};
-    for (const pid of P.set.problems || []) if (adj.taskPoints && adj.taskPoints.has(pid)) points[pid] = adj.taskPoints.get(pid);
-    const held = (P.set.problems || []).filter((pid) => adj.levelUnscored && adj.levelUnscored.has(pid));
+    for (const pid of gset.problems || []) if (adj.taskPoints && adj.taskPoints.has(pid)) points[pid] = adj.taskPoints.get(pid);
+    const held = (gset.problems || []).filter((pid) => adj.levelUnscored && adj.levelUnscored.has(pid));
     // a complete entry the Leaderboard shows: its row there, exactly (strength and the shown range with the refits)
     if ([...keyOf.values()].some((k) => k.startsWith('official|'))) {
         const lb = curatedBoard(catalog).rows.filter((r) => r.kind === 'official' && r.official);

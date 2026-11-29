@@ -300,9 +300,14 @@ export function curatedPrepare(catalog) {
     const models = (catalog && catalog.models) || [];
     const keepProblem = curatedProblemFilter(catalog);
     const board = (catalog && catalog.officialBoard) || null;
-    const setId = board && board.current && board.sets && board.sets[board.current] ? board.current : null;
-    const set = setId ? { id: setId, ...board.sets[setId] } : null;
-    const entries = setId ? (board.entries || []).filter((e) => e.set === setId && !e.error && e.row) : [];
+    // SEVERAL OFFICIAL SETS (2026-11-29; Kyle 11-29 approved a new problem set, official-v1.1, for the 8 official rows only -- the
+    // other entries stay on official-v1): every official set (status 'current') counts, and each entry is judged on its OWN set (its
+    // counts, needed attempts and completeness are lib/officialboard.js compute's, on that set). `current` is only the set the page
+    // names first; it no longer filters the entries.
+    const sets = Object.fromEntries(Object.entries((board && board.sets) || {}).filter(([, s]) => s && s.status === 'current').map(([id, s]) => [id, { id, ...s }]));
+    const setId = board && board.current && sets[board.current] ? board.current : null;
+    const set = setId ? sets[setId] : null;
+    const entries = ((board && board.entries) || []).filter((e) => sets[e.set] && !e.error && e.row);
     // an entry's row key is "<model key>|<engine key>" (local|family|quant|engine): the model part picks the row
     const modelOfEntry = (e) => { const s = String(e.row).split('|'); return s[0] === 'local' ? s.slice(0, 3).join('|') : s.slice(0, 2).join('|'); };
     const engineOfEntry = (e) => { const s = String(e.row).split('|'); return s[0] === 'local' ? s.slice(3).join('|') : null; };
@@ -370,7 +375,7 @@ export function curatedPrepare(catalog) {
         officialGroups.push({ key: officialKey(r), m: { key: officialKey(r) }, c: {}, tasks: Object.fromEntries(cells.map(([id, p]) => [id, { attempts: 1, credit: officialCredit(p), excluded: false }])) });
     }
     const replaced = new Set([...rows.values()].filter((r) => r.entry && r.entry.complete && r.chosen).map((r) => r.chosen.fitKey));
-    return { rows, groups, officialGroups, replaced, set, board, total, keepProblem };
+    return { rows, groups, officialGroups, replaced, set, sets, board, total, keepProblem };
 }
 /** [[problem, cell]] -> the composites among them, by bugs fixed: [{ id, fixed, of, attempts, runs, byStatus }] (id order). */
 export function compositesOf(cells) {
@@ -397,10 +402,12 @@ const officialKey = (r) => `official|${r.id.key}`;
  *          lo / hi (the SHOWN 95% range: per end the wider of the fit's posterior and the refits' spread, see
  *          curatedApplyBootRanges), postLo / postHi (the posterior alone), rangeFrom ({ lo, hi }: 'refits' | 'fit') }
  *   total  how many problems a row could hold (active tasks at L2, and the L3 problems any config has)
- *   set    the current official set | null;  drafts [{ id, problems, note }]
+ *   set    the current official set | null (the one the page names first);  drafts [{ id, problems, note }]
+ *   sets   every official set: [{ id, problems (count), attempts, cap_s, harness_change, harness_change_at, current }], the current
+ *          one first -- an official row is judged on its own (its setId)
  */
 export function curatedBoard(catalog) {
-    const { rows, groups, officialGroups, replaced, set, board, total, keepProblem } = curatedPrepare(catalog);
+    const { rows, groups, officialGroups, replaced, set, sets, board, total, keepProblem } = curatedPrepare(catalog);
     const byKey = new Map(((catalog && catalog.models) || []).map((m) => [m.key, m]));   // the models requests are filed under
     // which rows' runs each serving config served ('<model>\u0000<id>' -> Set of row keys; a run outside every row -- a
     // left-out variant, a prompt variant -- under its model's own key): a config another row's runs used is that row's
@@ -468,7 +475,7 @@ export function curatedBoard(catalog) {
             config: p ? p.config : { key: e.row, label: e.label }, effort: p ? p.effort : null,
             engine: p ? p.engine : null, engineKey: p ? p.engineKey : null, engineReported: p ? p.engineReported : null,
             ...scoreOf(a), fitKey: officialKey(r), rec: recOf.get(officialKey(r)) || null,
-            problems: cells.length, attempts: e.counted, setProblems: set.problems.length, setScore: e.score,
+            problems: cells.length, attempts: e.counted, setProblems: sets[e.set].problems.length, setScore: e.score,
             rawRate: rates.length ? rates.reduce((s, x) => s + x, 0) / rates.length : null,
             composites: compositesOf(Object.entries(e.problems || {}).filter(([, x]) => x.attempts > 0)),
             mix: p ? p.mix : { models: [], configs: 0, engines: [], contexts: [], caps: [], runners: [], from: null, to: null },
@@ -481,7 +488,11 @@ export function curatedBoard(catalog) {
     out.sort((a, b) => ((b.strength ?? -1) - (a.strength ?? -1)) || a.label.localeCompare(b.label));
     const drafts = Object.entries((board && board.sets) || {}).filter(([, s]) => s.status === 'draft').map(([id, s]) => ({ id, problems: s.problems.length, note: s.note || null }));
     curatedApplyBootRanges(out, catalog && catalog.strengthBootstrap && catalog.strengthBootstrap.leaderboard);
-    return { rows: out, total, set, drafts, method: CURATED_METHOD };
+    const curId = set ? set.id : null;
+    const setList = Object.values(sets).sort((a, b) => (Number(b.id === curId) - Number(a.id === curId)) || a.id.localeCompare(b.id))
+        .map((s) => ({ id: s.id, problems: s.problems.length, attempts: s.attempts, cap_s: s.cap_s, harness_change: s.harness_change || null,
+            harness_change_at: s.harness_change_at || null, current: s.id === curId }));
+    return { rows: out, total, set, sets: setList, drafts, method: CURATED_METHOD };
 }
 
 export const CURATED_METHOD = 'One row per model (a local model + quant, or a cloud model; thinking off and refusal projection on are rows of their own), showing ONE config: its official entry\'s config when it has one, else the config with the most problems covered. A config is one engine version, context, KV type, output settings and (cloud) effort; within it, cards, prompt levels, caps and dates pool, and each problem counts once at its pass rate over its attempts (a composite task -- several bugs in one task -- at its share of bugs fixed: 8 of 9 bugs is 0.89). The other configs are on the Solve map and the model\'s page. Strength is the Results page\'s difficulty-adjusted fit, over every config as a group of its own. Each end of a row\'s 95% range is the wider of two: the fit\'s own range, and how far the row moves when the table is refitted on redrawn problems (that spread includes the shift every row shares when the problems are harder or easier; a row with too few problems for the refits shows the fit\'s range). Ahead of next (and the top row\'s #1) is how often the row comes out above the next one (or on top) when the table is refitted on redrawn problems: whole problem groups are resampled, every row is refitted together, and a row\'s own range is added where it has too few problems for the refits to show its uncertainty. It cannot see repeats that were chosen after seeing a result, which can lift a row.';

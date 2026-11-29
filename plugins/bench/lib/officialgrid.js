@@ -6,7 +6,8 @@
 // WHICH ROWS: a small file beside the official board, logs/official-grid.json (OFFICIAL_GRID_FILE overrides; never in the
 // public repo): { "set": "official-v1", "title": "...", "note": "...", "rows": [ { "entry": "<board entry id>", "model": "<plain
 // name>", "detail": "<engine, context, KV ...>", "arm": "upgraded" | "plain", "armLabel": "<what the arm is>" } ] }. The rows
-// are shown in the file's order. The board's entries themselves (logs/official-board.json) are only read.
+// are shown in the file's order. The board's entries themselves (logs/official-board.json) are only read. The grid's set
+// (gridSetId, 2026-11-29: the board can hold several official sets): its `set`, else the one its rows' entries are on, else current.
 //
 // WHAT A CELL HOLDS: the entry's COUNTED attempts on that problem, exactly the ones lib/officialboard.js counts (countEntry with
 // `detail`: the earliest `attempts` scored runs of its config at its prompt, a single-bug problem's cap judged at 2 h), each with
@@ -277,7 +278,7 @@ function attemptRecord(a, n, modelOf, totals = null) {
  */
 function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths = null, points = null, held = null, pointsId = (id) => id, order = undefined, now = Date.now() }) {
     if (!board || !cfg) return null;
-    const setId = cfg.set && board.sets[cfg.set] ? cfg.set : board.current;
+    const setId = gridSetId(board, cfg);
     const set = setId ? board.sets[setId] : null;
     if (!set) return null;
     const rd = { ...OB.defaultReaders(), ...(readers || {}) };
@@ -355,6 +356,17 @@ function publicGrid(g) {
     };
 }
 
+/** THE GRID'S SET (2026-11-29: several official sets -- official-v1.1 for the 8 official rows, official-v1 for the rest): the
+ *  file's own `set` when the board has it; else the one set its rows' entries are on; else the board's current set (null: none).
+ *  The columns are that set's problems, and a row whose entry is on another set is an error (never judged on a set not its own). */
+function gridSetId(board, cfg) {
+    if (!board || !cfg) return null;
+    if (cfg.set && board.sets[cfg.set]) return cfg.set;
+    const on = [...new Set(cfg.rows.map((rc) => board.entries.find((x) => x.id === rc.entry)).filter(Boolean).map((e) => e.set))];
+    if (on.length === 1 && board.sets[on[0]]) return on[0];
+    return board.current && board.sets[board.current] ? board.current : null;
+}
+
 /** The ids gridStrengths() fits: the rows whose entry is on the board. */
 const entryIds = (cfg) => (cfg ? cfg.rows.map((r) => r.entry) : []);
 
@@ -380,5 +392,5 @@ function signature({ db, boardFile = OB.FILE, file = FILE, orderFile = ORDER_FIL
     return [mt(boardFile), mt(file), mt(orderFile), runs, queue, catalogTag].join('|');
 }
 
-module.exports = { loadConfig, normaliseConfig, buildGrid, publicGrid, compute, signature, orderProblems, completionOrder, queueState, continuationLegs, chainTotals, priorLegs, liveGrid,
+module.exports = { loadConfig, normaliseConfig, buildGrid, gridSetId, publicGrid, compute, signature, orderProblems, completionOrder, queueState, continuationLegs, chainTotals, priorLegs, liveGrid,
     loadOrder, normaliseOrder, infoOrder, problemOf, batteryModels, entryIds, FILE, ORDER_FILE, PUBLIC_ATTEMPT, PUBLIC_ROW };

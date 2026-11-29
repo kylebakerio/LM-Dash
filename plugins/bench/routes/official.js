@@ -31,10 +31,11 @@ module.exports = function officialRoutes(ctx, state) {
             const sig = OG.signature({ db, catalogTag: state.aqCatalogEtag() || '' });
             if (kept.sig && kept.sig === sig) return kept;
             // the fit reruns only on a new catalog; the queue's moves (running, plan) rebuild the cheap rest
-            const fitKey = `${state.aqCatalogEtag() || ''}|${OG.entryIds(cfg).join(',')}`;
+            const setId = OG.gridSetId(board, cfg);   // the grid's set: its columns' points (several official sets, 2026-11-29)
+            const fitKey = `${state.aqCatalogEtag() || ''}|${setId}|${OG.entryIds(cfg).join(',')}`;
             if (fitKept.key !== fitKey) {
                 let strengths = null, points = null, held = null, error = null;   // the rows' strengths and each problem's points of the 100
-                try { ({ strengths, points, held } = (await fit()).gridFit(catalog, OG.entryIds(cfg))); } catch (err) { error = String((err && err.message) || err); }
+                try { ({ strengths, points, held } = (await fit()).gridFit(catalog, OG.entryIds(cfg), { setId })); } catch (err) { error = String((err && err.message) || err); }
                 fitKept = { key: fitKey, strengths, points, held, error };
             }
             const g = OG.buildGrid({ board, db, cfg, catalog, strengths: fitKept.strengths, points: fitKept.points, held: fitKept.held });

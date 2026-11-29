@@ -16,6 +16,12 @@
 //   A CLOUD entry (2026-11-25, Gemini 4 Carbon on agy) names no weights: its filter is { "runner": "agy",
 //   "runner_model_like": ["gemini-4-carbon-high"] } (runs.runner and runs.runner_model; the effort is in agy's model id).
 // The filters are sweeps/official-set-1122/official-fill.py's CONFIGS, written as data (no SQL text is read from the file).
+// SEVERAL OFFICIAL SETS (2026-11-29; Kyle 11-29 approved a new problem set, official-v1.1 = "hybrid A'", for the 8 official rows and
+// the 9th only, the other entries staying on official-v1): every set with status "current" is official, and each entry is judged on
+// its OWN set (compute below, as always: problems, needed attempts, completeness) -- by the Leaderboard (ui/shared/curated.js
+// curatedPrepare), the grid's strengths (ui/shared/officialfit.js gridFit) and the grid (lib/officialgrid.js gridSetId) too.
+// `current` names the set the Leaderboard lists first and a grid with no set of its own (and no rows on the board) falls back
+// to; it filters nothing. An entry's queued items keep their label prefix whatever its set (official-v1-<slug>-: fresh_prefix).
 // ENGINE (Kyle 11-22: "In this new board, engine version DOES count"): `engine` is official-fill.py's regex, matched against
 // the battery's queue item launch_cmd + env (LAPTOP_LANE_BIN names the laptop's build), the result's launch_command and its
 // build_info; a run it does not match -- or whose engine nothing records -- does not count. Kyle 11-22: "you can build an
