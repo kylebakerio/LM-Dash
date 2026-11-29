@@ -1,0 +1,226 @@
+'use strict';
+// THE OFFICIAL GRID (2026-11-28). Kyle 11-28: "a table with these eight rows as rows and the tests as columns, with each box
+// holding time tokens, result, with a click bringing up details on the run ... estimated strength numbers and confidence numbers
+// by the row header on the left." lib/officialgrid.js (the data: each box an entry's COUNTED attempts, exactly the board's),
+// ui/shared/officialfit.js (the strengths: the Leaderboard's fit with each entry a group of its own), ui/official/grid.js (the page).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const SUF = '+sysprompt-v1-3+taskdriver-v4.3-2';
+const V13 = { CODEBENCH_SYSPROMPT: 'v1-3', CODEBENCH_TASK_DRIVER: 'v4.3-2' };
+const FILTER = { model_path_like: ['%hipfire/qwen3.8-27b.mq4-xts'], n_ctx: [128000, 131072], engine: 'hipfire-b5fd621d3c' };
+const SECRET = 'A made-up task title from the driver state';   // the driver's state quotes the task: never in the grid
+
+function boardFile(dir) {
+    const f = path.join(dir, 'official-board.json');
+    fs.writeFileSync(f, JSON.stringify({ current: 'official-v1',
+        sets: { 'official-v1': { status: 'current', problems: ['t2@L3', 'comp', 't1'], attempts: 3, cap_s: 7200 } },
+        entries: [
+            { set: 'official-v1', id: 'q27-plain', label: 'hipfire plain (lab label)', row: 'local|qwen3.8-27b.mq4-xts||hipfire:v0.4.8', fresh_prefix: 'official-v1-q27-plain-', filter: FILTER },
+            { set: 'official-v1', id: 'q27-v13', label: 'hipfire + v1.3 + 4.3-2 (lab label)', row: `local|qwen3.8-27b.mq4-xts|~${SUF.slice(1)}|hipfire:v0.4.8`,
+                fresh_prefix: 'official-v1-q27-v13-', filter: { ...FILTER, level_suffix: SUF, variant_env: V13 } }] }));
+    return f;
+}
+const GRID = { set: 'official-v1', title: 'Official runs', rows: [
+    { entry: 'q27-v13', model: 'Qwen3.8-27B MQ4', arm: 'upgraded', armLabel: 'v1.3 + 4.3-2', detail: 'hipfire 0.4.8, 131K' },
+    { entry: 'q27-plain', model: 'Qwen3.8-27B MQ4', arm: 'plain', armLabel: 'stock opencode', detail: 'hipfire 0.4.8, 131K' },
+    { entry: 'gone', model: 'Nobody', arm: 'plain' }] };
+
+function fixture() {
+    const Database = require('better-sqlite3');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'official-grid-'));
+    const db = new Database(path.join(dir, 'bench.sqlite'));
+    db.exec(`CREATE TABLE runs (result_path TEXT, battery TEXT, task TEXT, prompt_level TEXT, status TEXT, wall_s REAL, timeout_s REAL, started_at TEXT,
+        launch_command TEXT, model_path TEXT, n_ctx INTEGER, excluded INTEGER, build_info TEXT, runner TEXT,
+        tokens_in INTEGER, tokens_out INTEGER, assertions_passed INTEGER, assertions_total INTEGER, indexed_at TEXT);
+        CREATE TABLE requests (completed_at TEXT, model_path TEXT, prompt_tokens INTEGER, depth_end INTEGER, gen_tokens INTEGER, prefill_tps REAL, gen_tps REAL, aborted INTEGER);
+        CREATE TABLE queue_items (label TEXT, launch_cmd TEXT, env_json TEXT);`);
+    const launch = 'hipfire_shim.py -m /m/hipfire/qwen3.8-27b.mq4-xts -c 131072 --kv-mode q8 --bin /h/hipfire-b5fd621d3c-rocm10.2-home/bin/hipfire';
+    const qi = db.prepare('INSERT INTO queue_items VALUES (?,?,?)');
+    const ins = db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    let n = 0;
+    const run = (bat, task, lvl, env, at, o = {}) => {
+        qi.run(bat, launch, JSON.stringify({ CODEBENCH_DEVICES: 'ROCm0', ...env }));
+        ins.run(`results/${bat}/${task}${o.suffix || ''}.json`, bat, task, lvl, o.status || 'fail', o.wall ?? 600, 7200, at, `/usr/bin/python3 ${launch}`,
+            '/m/hipfire/qwen3.8-27b.mq4-xts', 131072, 0, 'hipfire v0.4.8 b5fd621d3c', 'opencode', o.tin ?? 30000 + n, o.tout ?? 9000 + n,
+            o.ap ?? null, o.at ?? null, `2026-11-29T00:00:0${n++ % 10}Z`);
+    };
+    return { dir, db, run };
+}
+// the stored results (lib/codebench.js storedResult's place): the variant's runs record the driver's start choice
+const READERS = {
+    members: (t) => (t === 'comp' ? ['a', 'b', 'c'] : null),
+    readResult: (rp) => (/q27-v13/.test(rp) ? { run: { task_driver: { state: { start_choice: { choice: 'single', tool: 'start_single_task' }, tasks: [{ title: SECRET }] } } } } : null),
+};
+
+test('official grid: each box is the entry\'s counted attempts (time, tokens, assertions, the driver\'s choice); columns L2 then L3; composites marked', () => {
+    const OB = require('../lib/officialboard');
+    const OG = require('../lib/officialgrid');
+    const { dir, db, run } = fixture();
+    try {
+        // the plain entry: t1 four times (the earliest three count), t2@L3 a TIMEOUT, the composite once
+        run('official-v1-q27-plain-a', 't1', 'L2', {}, '2026-11-29T01:00:00Z', { status: 'pass', wall: 200.24, tin: 34811, tout: 15086, ap: 1, at: 1 });
+        run('official-v1-q27-plain-b', 't1', 'L2', {}, '2026-11-29T02:00:00Z', { ap: 0, at: 1 });
+        run('official-v1-q27-plain-c', 't1', 'L2', {}, '2026-11-29T03:00:00Z', { status: 'pass', ap: 1, at: 1 });
+        run('official-v1-q27-plain-d', 't1', 'L2', {}, '2026-11-29T04:00:00Z', { status: 'pass', ap: 1, at: 1 });   // a 4th: never counted
+        run('official-v1-q27-plain-e', 't2', 'L3', {}, '2026-11-29T05:00:00Z', { status: 'TIMEOUT', wall: 7200 });
+        run('earlier-q27', 'comp', 'L2', {}, '2026-11-20T05:00:00Z', { ap: 4, at: 9 });                              // leveraged
+        // the variant: its own prompt only
+        run('official-v1-q27-v13-a', 't1', `L2${SUF}`, V13, '2026-11-29T01:30:00Z', { status: 'pass', ap: 1, at: 1 });
+        const board = OB.load(boardFile(dir));
+        const g = OG.buildGrid({ board, db, cfg: OG.normaliseConfig(GRID), readers: READERS,
+            catalog: { models: [{ key: 'local:qwen3.8-27b.mq4-xts:unknown', batteries: [{ dir: 'official-v1-q27-plain-a' }] }] },
+            strengths: { 'q27-v13': { strength: 50, lo: 30, hi: 70, loW: 16, hiW: 84, widen: 1.7, n: 1 } }, now: 1 });
+        assert.deepEqual(g.set.problems.map((p) => [p.id, p.level, p.composite]), [['comp', 'L2', 3], ['t1', 'L2', null], ['t2@L3', 'L3', null]]);
+        const [v, p, gone] = g.rows;
+        assert.match(gone.error, /no board entry gone/);
+        assert.equal(v.label, 'hipfire + v1.3 + 4.3-2 (lab label)');
+        assert.deepEqual([v.counted, v.passes, v.problemsRun, v.needed], [1, 1, 1, 9]);
+        assert.equal(v.cells.t1[0].choice, 'single', 'the driver\'s start choice, one word');
+        assert.deepEqual(v.strength, { strength: 50, lo: 30, hi: 70, loW: 16, hiW: 84, widen: 1.7, n: 1 });
+        assert.deepEqual([p.counted, p.passes, p.problemsRun, p.problemsPassed], [5, 2, 3, 1]);
+        assert.equal(p.strength, null);
+        assert.deepEqual(p.cells.t1.map((a) => [a.n, a.status, a.solved, a.dir]),
+            [[1, 'pass', true, 'official-v1-q27-plain-a'], [2, 'fail', false, 'official-v1-q27-plain-b'], [3, 'pass', true, 'official-v1-q27-plain-c']], 'the earliest three, in order');
+        const a1 = p.cells.t1[0];
+        assert.deepEqual([a1.wall_s, a1.tokens_in, a1.tokens_out, a1.assertions, a1.fresh, a1.file, a1.modelKey, a1.choice],
+            [200.2, 34811, 15086, { passed: 1, total: 1 }, true, 't1', 'local:qwen3.8-27b.mq4-xts:unknown', null]);
+        assert.equal(p.cells['t2@L3'][0].status, 'TIMEOUT');
+        const c = p.cells.comp[0];
+        assert.deepEqual([c.bugs, c.credit, c.fresh, c.assertions], [{ fixed: 0, of: 3 }, 0, false, { passed: 4, total: 9 }], 'a composite: bugs, its credit; leveraged');
+        assert.ok(!JSON.stringify(g).includes(SECRET), 'no task text from the driver\'s state');
+        // the board itself is unchanged by the detail mode: no attempt details, no _per
+        const out = OB.compute(board, db, READERS);
+        const s = JSON.stringify(out);
+        for (const k of ['_per', 'tokens_in', 'assertions', 'choice', 'result_path']) assert.ok(!s.includes(`"${k}"`), k);
+        assert.deepEqual(out.entries.find((e) => e.id === 'q27-plain').problems.t1, { attempts: 3, passes: 2, fresh: 3 });
+    } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('official grid: a runs table without the detail columns still counts (they read as null)', () => {
+    const OB = require('../lib/officialboard');
+    const OG = require('../lib/officialgrid');
+    const Database = require('better-sqlite3');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'official-grid-'));
+    const db = new Database(path.join(dir, 'bench.sqlite'));
+    try {
+        db.exec(`CREATE TABLE runs (result_path TEXT, battery TEXT, task TEXT, prompt_level TEXT, status TEXT, wall_s REAL, timeout_s REAL, started_at TEXT,
+            launch_command TEXT, model_path TEXT, n_ctx INTEGER, excluded INTEGER, build_info TEXT, runner TEXT);`);
+        db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run('results/official-v1-q27-plain-a/t1.json', 'official-v1-q27-plain-a', 't1', 'L2', 'pass', 300, 7200,
+            '2026-11-29T01:00:00Z', 'x hipfire-b5fd621d3c y', '/m/hipfire/qwen3.8-27b.mq4-xts', 131072, 0, '', 'opencode');
+        const g = OG.buildGrid({ board: OB.load(boardFile(dir)), db, cfg: OG.normaliseConfig(GRID), readers: READERS });
+        const a = g.rows[1].cells.t1[0];
+        assert.deepEqual([a.status, a.tokens_in, a.tokens_out, a.assertions], ['pass', null, null, null]);
+    } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('official grid file: rows by entry, once each, in order; nothing usable is no grid', () => {
+    const OG = require('../lib/officialgrid');
+    assert.equal(OG.normaliseConfig(null), null);
+    assert.equal(OG.normaliseConfig({ rows: [] }), null);
+    assert.equal(OG.normaliseConfig({ rows: [{ model: 'no entry' }] }), null);
+    const c = OG.normaliseConfig({ set: 'official-v1', rows: [{ entry: 'a', model: 'A', arm: 'upgraded' }, { entry: 'a', model: 'dup' }, { entry: 'b', arm: 'sideways' }] });
+    assert.deepEqual(c.rows.map((r) => [r.entry, r.model, r.arm]), [['a', 'A', 'upgraded'], ['b', 'b', null]]);
+    assert.deepEqual(OG.entryIds(c), ['a', 'b']);
+    assert.equal(OG.loadConfig(path.join(os.tmpdir(), 'no-such-official-grid.json')), null);
+});
+
+test('publicGrid: a whitelist -- no battery dirs, result files, lab labels, driver choice or catalog stamp; entries by place', () => {
+    const OG = require('../lib/officialgrid');
+    const g = { v: 1, title: 'T', note: 'N', generatedAt: 5, catalogAt: 9, set: { id: 's', attempts: 3, cap_s: 7200, problems: [{ id: 't1', task: 't1', level: 'L2', composite: null, extra: 1 }] },
+        rows: [{ entry: 'inkling2mini-x', model: 'M', detail: 'D', arm: 'plain', armLabel: 'A', label: 'LAB LABEL', counted: 1, needed: 3, complete: false, passes: 1, credit: 1,
+            problemsRun: 1, problemsPassed: 1, strength: { strength: 50 }, from: 'f', to: 't', secret: 'x',
+            cells: { t1: [{ n: 1, status: 'pass', solved: true, credit: 1, bugs: null, wall_s: 9, tokens_in: 1, tokens_out: 2, assertions: { passed: 1, total: 1 },
+                started_at: 'z', fresh: true, at_cap: false, choice: 'single', dir: 'BATTERY-DIR', file: 'FILE', modelKey: 'k', more: 'y' }] } }] };
+    const p = OG.publicGrid(g);
+    const s = JSON.stringify(p);
+    for (const bad of ['BATTERY-DIR', 'FILE', 'LAB LABEL', 'single', 'inkling2mini-x', 'catalogAt', 'secret', 'more', 'extra']) assert.ok(!s.includes(bad), bad);
+    assert.equal(p.rows[0].entry, 'r1');
+    assert.deepEqual(Object.keys(p.rows[0].cells.t1[0]).sort(), [...OG.PUBLIC_ATTEMPT].sort());
+    assert.equal(p.rows[0].cells.t1[0].modelKey, 'k', 'the model page link stays');
+});
+
+// ---------------------------------------------------------------- the strengths (ui/shared/officialfit.js)
+let uiDir = null;
+async function ui(rel) {
+    if (!uiDir) {
+        uiDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ui-officialgrid-'));
+        require('./uicopy')(path.join(uiDir, 'ui'), { recursive: true, filter: (s) => !/\.bak/.test(s) });
+        fs.writeFileSync(path.join(uiDir, 'package.json'), JSON.stringify({ type: 'module' }));
+        if (globalThis.window === undefined) globalThis.window = { addEventListener() {} };
+    }
+    return import(`file://${path.join(uiDir, 'ui', rel)}`);
+}
+test.after(() => { if (uiDir) fs.rmSync(uiDir, { recursive: true, force: true }); });
+
+const cell = (passes, attempts) => ({ status: passes ? 'pass' : 'fail', solved: passes > 0, excluded: false, attempts, passes, credit: passes / attempts, ran_at: 1790000000000 });
+const cfg = (tasks, pl = 'L2') => ({ key: JSON.stringify(Math.random()), facets: { harness: { prompt_level: pl, harness_mode: 'agentic', timeout_s: 7200 }, build: { build_info: 'b11815-b11815-tarball', dir: 'llama.cpp-b11815/build-hip' }, output: ['--jinja'] },
+    prompt_level: pl, harness_mode: 'agentic', timeout_s: 7200, n_ctx: 131072, ctx_label: '128k', runner: 'opencode', dirs: ['some-battery'], agg: { attempted: Object.keys(tasks).length, scored: Object.keys(tasks).length }, tasks });
+const model = (key, family, quant, configs) => ({ key, display: `${family} ${quant}`, family, quant, provider: 'local', efforts: [], counts: { qualityTasks: 1, requests: 0 }, quality: {}, configs, speedConfigs: [] });
+const ALL = ['t1', 't2', 't3', 't4'];
+const probs = (o) => Object.fromEntries(Object.entries(o).map(([k, [passes, attempts]]) => [k, { passes, attempts, fresh: 0 }]));
+const entry = (id, row, problems) => ({ set: 'official-v1', id, label: id, row, needed: 12, counted: Object.values(problems).reduce((s, p) => s + p.attempts, 0),
+    complete: Object.values(problems).every((p) => p.attempts >= 3), problems, score: 0, leveraged: 0, fresh: 0, atCap: 0, freshBatteries: [], speed: null });
+
+test('gridStrengths: a complete entry is the Leaderboard\'s own official row; a filling one gets its own group; ranges widened x1.7', async () => {
+    const { curatedBoard } = await ui('shared/curated.js');
+    const F = await ui('shared/officialfit.js');
+    const set = { status: 'current', problems: ALL, attempts: 3, cap_s: 7200, note: null };
+    const A = model('local:qwen3.8-27b:q4-k-xl', 'Qwen3.8-27B', 'Q4_K_XL', [cfg({ t1: cell(1, 1), t2: cell(0, 1), t3: cell(0, 1), t4: cell(0, 1) })]);
+    const B = model('local:other:q8', 'Other', 'Q8_0', [cfg({ t1: cell(1, 1), t2: cell(1, 1), t3: cell(1, 1), t4: cell(0, 1) })]);
+    const done = entry('q27', 'local|Qwen3.8-27B|Q4_K_XL|llama.cpp:b11815', probs({ t1: [3, 3], t2: [1, 3], t3: [1, 3], t4: [0, 3] }));
+    const filling = entry('q27-v13', `local|Qwen3.8-27B|Q4_K_XL~${SUF.slice(1)}|llama.cpp:b11815`, probs({ t1: [1, 1], t2: [1, 1] }));
+    const empty = entry('q27-empty', 'local|Qwen3.8-27B|Q4_K_XL~x|llama.cpp:b11815', probs({ t1: [0, 0] }));
+    const catalog = { models: [A, B], allTaskIds: ALL, diagnosticTaskIds: [], taskTotal: 4,
+        officialBoard: { current: 'official-v1', sets: { 'official-v1': set }, entries: [done, filling, empty] } };
+    const lb = curatedBoard(catalog).rows.find((r) => r.kind === 'official');
+    assert.equal(lb.official.id, 'q27');
+    const only = F.gridStrengths(catalog, ['q27']);
+    assert.ok(Math.abs(only.q27.strength - lb.strength) < 1e-9, `the Leaderboard's number: ${only.q27.strength} vs ${lb.strength}`);
+    assert.ok(Math.abs(only.q27.lo - lb.postLo) < 1e-9 || Math.abs(only.q27.lo - lb.lo) < 1e-9, 'its posterior range');
+    const s = F.gridStrengths(catalog, ['q27', 'q27-v13', 'q27-empty', 'nope']);
+    assert.equal(s['q27-empty'], null, 'no attempt yet: no estimate');
+    assert.equal(s.nope, null, 'not on the board');
+    const f = s['q27-v13'];
+    assert.ok(Number.isFinite(f.strength) && f.lo <= f.strength && f.strength <= f.hi, JSON.stringify(f));
+    assert.equal(f.widen, 1.7);
+    assert.ok(Math.abs((f.strength - f.loW) - Math.min(f.strength, 1.7 * (f.strength - f.lo))) < 1e-9, 'lo widened x1.7 about the strength (clamped at 0)');
+    assert.ok(Math.abs((f.hiW - f.strength) - Math.min(100 - f.strength, 1.7 * (f.hi - f.strength))) < 1e-9, 'hi widened x1.7 (clamped at 100)');
+    assert.ok(f.loW >= 0 && f.hiW <= 100);
+    assert.equal(f.n, 2, 'fitted on its own two problems');
+    assert.deepEqual(F.widened(null), null);
+    assert.deepEqual(F.widened({ strength: 90, lo: 0.8, hi: 0.98 }, 1.7).hiW, 100, 'clamped');
+});
+
+// ---------------------------------------------------------------- the page (ui/official/grid.js)
+test('the grid page: compact boxes, the strength with its widened range and denominators, a panel that keeps the lab\'s fields in the lab', async () => {
+    const G = await ui('official/grid.js');
+    assert.deepEqual(['fmtWall', 'fmtTok'].map((f) => typeof G[f]), ['function', 'function']);
+    assert.equal(G.fmtWall(42), '42s'); assert.equal(G.fmtWall(555.7), '9m'); assert.equal(G.fmtWall(3900), '1h05'); assert.equal(G.fmtWall(null), '—');
+    assert.equal(G.fmtTok(43268), '43k'); assert.equal(G.fmtTok(850), '850'); assert.equal(G.fmtTok(1.25e6), '1.3M');
+    assert.equal(G.resultText({ solved: true, status: 'pass', assertions: { passed: 1, total: 1 } }), '✓ 1/1');
+    assert.equal(G.resultText({ solved: false, status: 'fail', bugs: { fixed: 5, of: 9 } }), '◐ 5/9');
+    assert.equal(G.attemptKind({ solved: false, status: 'TIMEOUT' }), 'timeout');
+    const strength = { strength: 52.6, lo: 27.7, hi: 79, loW: 10.2, hiW: 97.5, widen: 1.7, n: 1 };
+    const t = G.strengthText(strength, { problems: 46 });
+    assert.equal(t.big, '52.6'); assert.equal(t.range, '10–98');
+    assert.match(t.title, /widened x1\.7/); assert.match(t.title, /fit's own 95% range is 28–79/); assert.match(t.title, /1 problem of 46/);
+    const a = { n: 1, status: 'fail', solved: false, credit: 0, wall_s: 555.7, tokens_in: 43268, tokens_out: 41926, assertions: { passed: 0, total: 1 }, started_at: '2026-11-29T06:19:39Z',
+        fresh: true, choice: 'single', dir: 'official-v1-battery', file: 'pw', modelKey: 'local:x' };
+    const data = { set: { id: 'official-v1', attempts: 3, problems: [{ id: 'p<1>', task: 'p<1>', level: 'L2' }, { id: 'q@L3', task: 'q', level: 'L3' }] },
+        rows: [{ entry: 'e', model: 'M <b>', arm: 'upgraded', armLabel: 'v1.3', detail: 'D', counted: 1, needed: 6, passes: 0, problemsRun: 1, strength, cells: { 'p<1>': [a] } }] };
+    const html = G.gridHtml(data);
+    assert.ok(!html.includes('M <b>') && html.includes('M &lt;b&gt;') && html.includes('p&lt;1&gt;') && !html.includes('p<1>'), 'escaped');
+    assert.match(html, /pass 0\/1 · ran 1\/2 · 1\/6/, 'counts with denominators');
+    assert.match(html, /✗ 0\/1/); assert.match(html, /9m/); assert.match(html, /43k\/42k/);
+    assert.match(html, /is-empty/, 'a box with no attempt yet');
+    const lab = G.panelHtml(data.rows[0], data.set.problems[0], [a], data.set, { runHref: (x) => `#live/${x.dir}`, modelHref: (k) => `#m/${k}` });
+    assert.match(lab, /driver chose/); assert.match(lab, /official-v1-battery/); assert.match(lab, /open this run in Live/);
+    const pub = G.panelHtml(data.rows[0], data.set.problems[0], [{ ...a, choice: undefined, dir: undefined }], data.set, { publicSite: true, modelHref: (k) => `/results#results/${k}` });
+    assert.ok(!/driver chose|battery|Live/.test(pub), 'the public panel: no driver choice, battery or Live link');
+    assert.match(pub, /results#results\/local:x/);
+    assert.match(pub, /0 of 1 hidden-test assertions passed/);
+});

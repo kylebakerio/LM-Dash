@@ -179,8 +179,26 @@ function queueEnvs(db) {
     return out;
 }
 
-/** One entry's counted attempts from the runs table (`db`: a better-sqlite3 handle; `ql`: queueLaunches; `qe`: queueEnvs). */
-function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, members: () => null }, qe = null) {
+/** The runs table's per-attempt columns a `detail` count reads (lib/officialgrid.js), each as itself or NULL when the table
+ *  has no such column (an older database, a test fixture). */
+const DETAIL_COLS = ['tokens_in', 'tokens_out', 'assertions_passed', 'assertions_total'];
+function detailColumns(db) {
+    let have = new Set();
+    try { have = new Set(db.prepare("SELECT name FROM pragma_table_info('runs')").all().map((c) => c.name)); } catch { /* none */ }
+    return DETAIL_COLS.map((c) => `${have.has(c) ? c : 'NULL'} AS ${c}`).join(', ');
+}
+/** The task driver's start choice a stored result records (run.task_driver.state.start_choice.choice: 'single' / 'multi'),
+ *  a bare word or null. Nothing else of the driver's state is read: its task titles and reports quote the prompt. */
+function driverChoiceOf(d) {
+    const td = d && d.run && d.run.task_driver;
+    const c = td && td.state && td.state.start_choice && td.state.start_choice.choice;
+    return typeof c === 'string' && /^[a-z][a-z0-9_-]{0,23}$/.test(c) ? c : null;
+}
+
+/** One entry's counted attempts from the runs table (`db`: a better-sqlite3 handle; `ql`: queueLaunches; `qe`: queueEnvs).
+ *  `detail` (2026-11-28, lib/officialgrid.js): every counted attempt also keeps its result file, tokens, assertions and the
+ *  task driver's start choice, and the answer carries them per problem as `_per` (never in compute()'s output). */
+function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, members: () => null }, qe = null, { detail = false } = {}) {
     const where = [], args = [];
     if (e.filter.model_path_like.length) { where.push('(' + e.filter.model_path_like.map(() => 'model_path LIKE ?').join(' OR ') + ')'); args.push(...e.filter.model_path_like); }
     if (e.filter.runner_model_like) { where.push('(' + e.filter.runner_model_like.map(() => 'runner_model LIKE ?').join(' OR ') + ')'); args.push(...e.filter.runner_model_like); }
@@ -191,7 +209,7 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
     // build_info, e.g. b11815)
     const runner = hasRunnerColumn(db) ? 'runner' : 'NULL';
     const rows = db.prepare(`SELECT battery, task, coalesce(prompt_level, 'L2') AS lvl, status, wall_s, timeout_s, started_at,
-            coalesce(launch_command, '') || ' ' || coalesce(build_info, '') AS lc, result_path, ${runner} AS runner FROM runs
+            coalesce(launch_command, '') || ' ' || coalesce(build_info, '') AS lc, result_path, ${runner} AS runner${detail ? ', ' + detailColumns(db) : ''} FROM runs
         WHERE ${where.join(' AND ')} AND excluded = 0 AND battery NOT LIKE 'INVALID-%' AND task NOT LIKE '%+bonus'
           AND status IN ('pass', 'pass*', 'fail', 'TIMEOUT') ORDER BY started_at, result_path`).all(...args);
     const want = new Set(set.problems), cap = set.cap_s;
@@ -214,7 +232,7 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         if (e.filter.engine && !new RegExp(e.filter.engine).test(`${ql.get(r.battery) || ''} ${r.lc}`)) continue;   // another engine build
         const list = per.get(pid) || []; if (list.length >= set.attempts) continue;
         const mem = rd.members(r.task);
-        const data = e.filter.n_ctx != null || mem ? rd.readResult(r.result_path) : null;
+        const data = e.filter.n_ctx != null || mem || detail ? rd.readResult(r.result_path) : null;
         if (e.filter.n_ctx != null) { const eff = effectiveCtxOf(data); if (eff != null && !ctxIn(e.filter.n_ctx, eff)) continue; }   // another agent window
         // a single-bug problem that ran past the cap under a longer one is a fail at the cap; a composite counts by its own
         // result whatever its wall time (Kyle 2026-11-25: the composite cap is a sanity check)
@@ -224,7 +242,10 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         let bugs = null;
         if (mem) bugs = composites.attemptBugs(status, (data && composites.runBugs(data, mem)) || { of: mem.length, fixed: null });
         list.push({ battery: r.battery, started_at: r.started_at, wall_s: r.wall_s, status, at_cap: late,
-            fresh: (e.fresh_prefixes || [e.fresh_prefix]).some((p) => r.battery.startsWith(p)), solved, bugs, credit: bugs ? bugs.fixed / bugs.of : (solved ? 1 : 0) });
+            fresh: (e.fresh_prefixes || [e.fresh_prefix]).some((p) => r.battery.startsWith(p)), solved, bugs, credit: bugs ? bugs.fixed / bugs.of : (solved ? 1 : 0),
+            ...(detail ? { result_path: r.result_path, task: r.task, tokens_in: r.tokens_in ?? null, tokens_out: r.tokens_out ?? null,
+                assertions: r.assertions_total != null ? { passed: r.assertions_passed ?? 0, total: r.assertions_total } : null,
+                choice: driverChoiceOf(data) } : {}) });
         per.set(pid, list);
     }
     const all = [...per.values()].flat();
@@ -251,6 +272,7 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         predates: change ? all.filter((a) => a.started_at && a.started_at < change).length : null,
         freshBatteries: [...new Set(all.filter((a) => a.fresh).map((a) => a.battery))],
         _fresh: all.filter((a) => a.fresh),
+        ...(detail ? { _per: Object.fromEntries(per) } : {}),
     };
 }
 
@@ -312,4 +334,4 @@ function attach(catalog, file = FILE, db = null) {
     return catalog;
 }
 
-module.exports = { load, attach, compute, normalise, FILE, effectiveCtxOf };
+module.exports = { load, attach, compute, normalise, FILE, effectiveCtxOf, countEntry, queueLaunches, queueEnvs, defaultReaders, driverChoiceOf };

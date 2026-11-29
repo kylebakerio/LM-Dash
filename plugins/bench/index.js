@@ -156,6 +156,9 @@ exports.register = (ctx) => {
     ctx.tab({ id: 'bench', label: 'Bench', order: 10, icon: ui('ui/bench/icon.svg'), html: 'ui/bench/view.html',
               early: 'ui/routes.js', scripts: 'ui/bench/bench.js', modules: ['ui/benchmarks/index.js', 'ui/leaderboards/index.js'] });
     ctx.tab({ id: 'models', label: 'Results', order: 20, icon: ui('ui/models/icon.svg'), html: 'ui/models/view.html', modules: 'ui/models/index.js' });
+    // the official grid (2026-11-28, Kyle: "a table with these eight rows as rows and the tests as columns"): ui/official/,
+    // fed by GET /api/official-grid (routes/official.js, lib/officialgrid.js)
+    ctx.tab({ id: 'official', label: 'Official', order: 25, icon: ui('ui/official/icon.svg'), html: 'ui/official/view.html', modules: 'ui/official/index.js' });
     ctx.page({ scripts: ['ui/livechat/model.js', 'ui/bench/postslink.js'], modules: ['ui/modelpicker/index.js', 'ui/profilepicker/rank.js'] });
 
     // Routes (moved from server4.js a cluster at a time)
@@ -164,6 +167,7 @@ exports.register = (ctx) => {
     require('./routes/llamabench')(ctx, llamaBench);
     require('./routes/queue')(ctx, state);
     require('./routes/models')(ctx, state);
+    require('./routes/official')(ctx, state);
     require('./routes/codebench')(ctx, state, lanes);
     require('./routes/lanes')(ctx, lanes);
     require('./routes/takeover')(ctx, takeover);
