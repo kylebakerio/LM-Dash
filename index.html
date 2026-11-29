@@ -63,6 +63,19 @@
         .topbar-engine .label { overflow: hidden; text-overflow: ellipsis; }
         body[data-layout="chat"] .topbar-engine { display: none; }
         @media (max-width: 640px) { .topbar-engine .label { display: none; } .topbar-engine { padding: 0 0.5rem; } }
+        /* Phones (2026-11-29): six tabs and the right-hand buttons left the tab strip ~150px at 390px -- "Chat Monit",
+           the tab you were on scrolled out of sight. The tabs get a row of their own, full width, and only the active
+           one keeps its word (the others are their icons; the word stays in the button for its accessible name). */
+        @media (max-width: 900px) {
+            .app-topbar { flex-wrap: wrap; height: auto; row-gap: 6px; padding-top: 6px; padding-bottom: 6px; }
+            .app-topbar > .tab-strip { order: 10; flex: 1 0 100%; }
+            .app-topbar > .tab-strip > .nav-tabs { width: 100%; justify-content: space-between; }
+            #topbar-engine, body[data-layout="chat"] #theme-toggle { margin-left: auto; }
+        }
+        @media (max-width: 640px) {
+            .nav-tab:not(.is-active) { font-size: 0; gap: 0; padding: 0.42rem 0.62rem; }
+            .nav-tab:not(.is-active) svg { width: 17px; height: 17px; }
+        }
         .fade-bottom { mask-image: linear-gradient(to bottom, black 40%, transparent 100%); -webkit-mask-image: linear-gradient(to top, black 40%, transparent 100%); }
         /* "show thinking" toggle: hide the reasoning blocks transcript-wide */
         .hide-thinking .reasoning-container { display: none !important; }
