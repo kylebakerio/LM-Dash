@@ -30,7 +30,7 @@ const CSS = `
 `;
 function injectCss() {
     if (document.getElementById('aq-style')) return;
-    const st = document.createElement('style'); st.id = 'aq-style'; st.textContent = CSS; document.head.appendChild(st);
+    const st = document.createElement('style'); st.id = 'aq-style'; st.textContent = (globalThis.ThemeCss ? globalThis.ThemeCss.withLight(CSS) : CSS);   /* + its light-theme rules (ui/shared/themecss.js) */ document.head.appendChild(st);
 }
 
 const pct = (p) => `${Math.round(p * 100)}%`;

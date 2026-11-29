@@ -374,7 +374,7 @@ function ensureFocusLegendStyle() {
     if (typeof document === 'undefined' || !document.head || document.getElementById('fl-style')) return;
     const st = document.createElement('style');
     st.id = 'fl-style';
-    st.textContent = FL_STYLE;
+    st.textContent = (globalThis.ThemeCss ? globalThis.ThemeCss.withLight(FL_STYLE) : FL_STYLE);   // + its light-theme rules (ui/shared/themecss.js)
     document.head.appendChild(st);
 }
 const swatchSvg = (color, dash) => `<svg class="lp-sw" width="22" height="12" viewBox="0 0 22 12" aria-hidden="true"><line x1="1" y1="6" x2="21" y2="6" stroke="${esc(color)}" stroke-width="2.5" stroke-linecap="round"${dash && dash.length ? ` stroke-dasharray="${dash.map(Number).join(' ')}"` : ''}/><circle cx="11" cy="6" r="2.6" fill="${esc(color)}"/></svg>`;
@@ -1545,6 +1545,7 @@ function gridCanvas(canvasId, { nRows, nCols, labelWidth, padTop, padRight, pain
     const stray = window.Chart && window.Chart.getChart && window.Chart.getChart(cv);   // a Chart.js chart left on this canvas
     if (stray) { try { stray.destroy(); } catch { /* gone */ } }
     const ctx = cv.getContext('2d');
+    if (globalThis.ChartTheme && globalThis.ChartTheme.themeCanvas) globalThis.ChartTheme.themeCanvas(ctx);   // the light theme's colours (ui/shared/theme.js)
     const G = { canvas: cv, ctx, width: 0, height: 0, chartArea: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }, scales: {} };
     let dpr = 1, alive = true, raf = 0;
     cv.style.display = 'block'; cv.style.boxSizing = 'border-box'; cv.style.width = '100%'; cv.style.height = '100%';

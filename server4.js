@@ -3017,7 +3017,8 @@ const server = http.createServer(async (req, res) => {
         if (plugins.routes.length && await plugins.route(req, res)) return;
 
         // --- UI ---
-        if (req.url === '/' || req.url === '/index.html') {
+        // (a query string is the page's own: ?theme=light, 2026-11-28 -- ui/shared/themepref.js reads it)
+        if (/^\/(index\.html)?(\?|$)/.test(req.url)) {
             let content = await fs.readFile(path.join(__dirname, 'index.html'), 'utf-8');
             // Cache-busting: no-store alone proved insufficient -- browsers
             // still served a stale script.js (silently running old code against

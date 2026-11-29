@@ -181,7 +181,7 @@ function summary(it) {
 }
 
 export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
-    if (!document.getElementById('qv-css')) { const st = document.createElement('style'); st.id = 'qv-css'; st.textContent = CSS; document.head.appendChild(st); }
+    if (!document.getElementById('qv-css')) { const st = document.createElement('style'); st.id = 'qv-css'; st.textContent = (globalThis.ThemeCss ? globalThis.ThemeCss.withLight(CSS) : CSS);   /* + its light-theme rules (ui/shared/themecss.js) */ document.head.appendChild(st); }
     // lanesOpen: the lanes the reader opened, this page load only (see "lanes" below); flash: a one-line "where it went"
     const st = { data: null, presets: null, open: new Set(), edit: null, err: null, previews: {}, timer: null, visible: false, busy: false, meta: new Map(), lanesOpen: new Set(), flash: null };
 

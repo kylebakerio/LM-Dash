@@ -448,7 +448,7 @@ export function createLiveView(root, opts) {
         if (document.getElementById('lp-style')) return;
         const st = document.createElement('style');
         st.id = 'lp-style';   // vendor/tailwind.css is prebuilt: only pulse / spin / ping exist there
-        st.textContent = `.lp-foot{padding:.35rem .5rem .4rem;border:1px solid #1f2937;border-top:0;border-radius:0 0 .25rem .25rem;background:#0b0f19}
+        const css = `.lp-foot{padding:.35rem .5rem .4rem;border:1px solid #1f2937;border-top:0;border-radius:0 0 .25rem .25rem;background:#0b0f19}
 .lp-foot[hidden]{display:none}
 .lp-track{position:relative;height:4px;border-radius:9999px;background:rgba(129,140,248,.14);overflow:hidden;margin-bottom:.3rem}
 .lp-fill{position:absolute;inset:0 auto 0 0;width:0;border-radius:9999px;background:linear-gradient(90deg,#6366f1,#a5b4fc,#6366f1);background-size:200% 100%;animation:lp-sheen 1.1s linear infinite;transition:width .9s ease-out}
@@ -464,6 +464,7 @@ export function createLiveView(root, opts) {
 @keyframes lp-slide{0%{transform:translateX(-110%)}100%{transform:translateX(330%)}}
 @keyframes lp-pulse{0%,100%{opacity:.35;transform:scale(.8)}50%{opacity:1;transform:scale(1.15)}}
 @media (prefers-reduced-motion: reduce){.lp-fill,.lp-dot{animation:none!important}}`;
+        st.textContent = globalThis.ThemeCss ? globalThis.ThemeCss.withLight(css) : css;   // + its light-theme rules (ui/shared/themecss.js)
         document.head.appendChild(st);
     }
     // name: the battery on screen; host: the transcript box (null = not showing: the strip leaves with it)

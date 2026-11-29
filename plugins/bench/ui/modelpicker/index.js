@@ -102,12 +102,13 @@ function createPicker(sel, onClose) {
     const style = document.createElement('style');
     // Phone: a full-screen sheet. From md up: a centred panel. Written here rather than as Tailwind
     // classes because the vendored build is static and lacks most sizing utilities.
-    style.textContent = `
+    const css = `
       #mp-modal .mp-panel { position: absolute; inset: 0; }
       @media (min-width: 768px) { #mp-modal .mp-panel { inset: auto; left: 50%; top: 5vh; transform: translateX(-50%); width: min(960px, 94vw); max-height: 90vh; border-radius: 0.75rem; } }
       #mp-modal .mp-list { min-height: 0; }
       #mp-modal .mp-row[data-mp-current="1"] { background: rgba(99, 102, 241, 0.12); box-shadow: inset 3px 0 0 #6366f1; }
       #mp-modal .mp-row[data-active="1"] { background: rgba(79, 70, 229, 0.22); box-shadow: inset 3px 0 0 #818cf8; }`;
+    style.textContent = globalThis.ThemeCss ? globalThis.ThemeCss.withLight(css) : css;   // + its light-theme rules (ui/shared/themecss.js)
     document.head.appendChild(style);
     const root = document.createElement('div');
     root.id = 'mp-modal';

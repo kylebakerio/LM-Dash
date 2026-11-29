@@ -39,6 +39,40 @@
         --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
     }
 
+    /* LIGHT (2026-11-28, Kyle: "the dark mode looks terrible on e-ink"). ui/shared/themepref.js sets data-theme on
+       <html> before the first paint (Auto / Dark / Light / E-ink, kept per device). The palette's own variables are
+       swapped in tailwind.config.js; these are the tokens the hand-written rules and the charts read. E-ink first:
+       paper-white surfaces, near-black ink, muted text still dark, borders that survive a grayscale panel. */
+    :root[data-theme="light"] {
+        color-scheme: light;
+        --bg: #f5f6f8;
+        --surface-1: #ffffff;
+        --surface-2: #eceef1;
+        --surface-3: #d4d6db;
+        --border: #d4d6db;
+        --border-strong: #9ea2ab;
+        --text-1: #0b0c0e;
+        --text-2: #1c1e22;
+        --text-3: #2e3137;
+        --text-muted: #474b53;
+        --accent: #4e4ac9;
+        --accent-strong: #3e3ba1;
+        --accent-soft: rgba(78, 74, 201, 0.10);
+        --ring: rgba(78, 74, 201, 0.35);
+        --grid: rgba(0, 0, 0, 0.08);
+        --good: #047857;
+        --warn: #b45309;
+        --bad: #b91c1c;
+        --indigo-glyph: #3e3ba1;
+    }
+    /* E-ink: the light theme, nothing moving (every animation and fade is a full-panel refresh there) */
+    :root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after {
+        animation: none !important;
+        transition: none !important;
+        scroll-behavior: auto !important;
+    }
+    :root[data-motion="off"] { --border: #b9bcc3; }
+
     html {
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
@@ -124,6 +158,21 @@
     hr { border-color: var(--border); }
 
     pre, code { font-family: var(--font-mono); }
+
+    /* ---- light theme: the bare elements' hard-coded inks (same specificity as above: :where adds none) ---- */
+    :where(:root[data-theme="light"]) ::selection { background: rgba(78, 74, 201, 0.25); color: #000; }
+    :where(:root[data-theme="light"]) * { scrollbar-color: #b3b7bf transparent; }
+    :where(:root[data-theme="light"]) ::-webkit-scrollbar-thumb { background: #c4c7cd; border: 3px solid transparent; background-clip: padding-box; }
+    :where(:root[data-theme="light"]) ::-webkit-scrollbar-thumb:hover { background: #9ea2ab; border: 3px solid transparent; background-clip: padding-box; }
+    :where(:root[data-theme="light"]) input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):hover,
+    :where(:root[data-theme="light"]) select:hover, :where(:root[data-theme="light"]) textarea:hover { border-color: #6b707a; }
+    :where(:root[data-theme="light"]) input::placeholder, :where(:root[data-theme="light"]) textarea::placeholder { color: #6b707a; }
+    :where(:root[data-theme="light"]) select:not([multiple]):not([size]) {
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='%23474b53'%3E%3Cpath fill-rule='evenodd' d='M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z' clip-rule='evenodd'/%3E%3C/svg%3E");
+    }
+    :where(:root[data-theme="light"]) select option { background: #ffffff; color: #0b0c0e; }
+    :where(:root[data-theme="light"]) input[type="range"]::-webkit-slider-thumb { box-shadow: none; }
+    :where(:root[data-theme="light"]) tbody tr:hover { background-color: rgba(78, 74, 201, 0.06); }
 }
 
 @layer components {
@@ -558,6 +607,54 @@
     .prose th, .prose td { border-bottom: 1px solid var(--border); padding: 0.45em 0.7em; text-align: left; }
     .prose th { color: var(--text-2); font-weight: 600; }
     .prose img { border-radius: 8px; }
+
+    /* ---- light theme: the components' hard-coded inks. `:where(...)` adds no specificity, and these come after the
+       rules they replace but before the utilities, so a utility on the same element wins exactly as it does on dark.
+       E-ink: no glows or drop shadows (they print as grey smears), state shown by borders and ink instead. ---- */
+    :where(:root[data-theme="light"]) .rounded-xl.border.bg-gray-900,
+    :where(:root[data-theme="light"]) .card,
+    :where(:root[data-theme="light"]) .chat-bubble-ast,
+    :where(:root[data-theme="light"]) .composer { box-shadow: none; }
+    :where(:root[data-theme="light"]) .composer:focus-within { box-shadow: 0 0 0 3px rgba(78, 74, 201, 0.14); border-color: var(--accent); }
+    :where(:root[data-theme="light"]) .help-tip { border-color: #9ea2ab; color: #474b53 !important; }
+    :where(:root[data-theme="light"]) .help-tip:hover { color: #000 !important; }
+    :where(:root[data-theme="light"]) .app-topbar { background: rgba(255, 255, 255, 0.94); backdrop-filter: none; }
+    :where(:root[data-theme="light"]) .nav-tab:hover { background: rgba(0, 0, 0, 0.05); }
+    :where(:root[data-theme="light"]) .nav-tab.is-active { color: var(--text-1); background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--border-strong); }
+    :where(:root[data-theme="light"]) .seg-btn.is-on { color: var(--text-1); border-color: var(--accent); }
+    :where(:root[data-theme="light"]) .status-pill > span:first-child { box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.06); }
+    :where(:root[data-theme="light"]) .status-pill.is-stopped { color: #991b1b; background: rgba(185, 28, 28, 0.06); border-color: rgba(185, 28, 28, 0.45); }
+    :where(:root[data-theme="light"]) .status-pill.is-warn { color: #92400e; background: rgba(217, 119, 6, 0.08); border-color: rgba(180, 83, 9, 0.5); }
+    :where(:root[data-theme="light"]) .status-pill.is-running { color: #065f46; background: rgba(4, 120, 87, 0.07); border-color: rgba(4, 120, 87, 0.5); }
+    :where(:root[data-theme="light"]) .side-group > summary .side-hint,
+    :where(:root[data-theme="light"]) .kbd-hint { color: var(--text-muted); }
+    :where(:root[data-theme="light"]) .brand-mark { box-shadow: none; }
+    :where(:root[data-theme="light"]) .resizer:hover::after { box-shadow: none; }
+    :where(:root[data-theme="light"]) .btn:hover { border-color: #6b707a; }
+    :where(:root[data-theme="light"]) .btn-primary { background: #4e4ac9; border-color: #3e3ba1; box-shadow: none; }
+    :where(:root[data-theme="light"]) .btn-primary:hover { background: #3e3ba1; border-color: #33327f; }
+    :where(:root[data-theme="light"]) .btn-go { background: #047857; border-color: #065f46; box-shadow: none; }
+    :where(:root[data-theme="light"]) .btn-go:hover { background: #065f46; }
+    :where(:root[data-theme="light"]) .btn-danger { color: #991b1b; background: rgba(185, 28, 28, 0.05); border-color: rgba(185, 28, 28, 0.5); }
+    :where(:root[data-theme="light"]) .btn-danger:hover { color: #fff; background: #b91c1c; border-color: #991b1b; }
+    :where(:root[data-theme="light"]) .card-title { color: var(--text-1); }
+    :where(:root[data-theme="light"]) .chip:hover { background: rgba(0, 0, 0, 0.05); }
+    :where(:root[data-theme="light"]) .chip.is-on { color: var(--text-1); background: var(--surface-1); box-shadow: inset 0 0 0 1px var(--border-strong); }
+    :where(:root[data-theme="light"]) details.how > summary { color: var(--accent); }
+    :where(:root[data-theme="light"]) details.how > summary:hover { color: var(--accent-strong); }
+    :where(:root[data-theme="light"]) .model-tile:hover { border-color: var(--accent); background: rgba(78, 74, 201, 0.05); }
+    :where(:root[data-theme="light"]) .tag-amber { background: rgba(217, 119, 6, 0.12); color: #92400e; }
+    :where(:root[data-theme="light"]) .tag-red { background: rgba(185, 28, 28, 0.10); color: #991b1b; }
+    :where(:root[data-theme="light"]) .tag-sky { background: rgba(3, 105, 161, 0.10); color: #075985; }
+    :where(:root[data-theme="light"]) .lb-td { border-bottom-color: var(--border); }
+    :where(:root[data-theme="light"]) .lb-banner { color: #78350f; background: rgba(251, 191, 36, 0.10); border-color: rgba(180, 83, 9, 0.45); }
+    :where(:root[data-theme="light"]) .chat-bubble-user { background: rgba(78, 74, 201, 0.06); border-color: rgba(78, 74, 201, 0.35); }
+    :where(:root[data-theme="light"]) .prose h1, :where(:root[data-theme="light"]) .prose h2,
+    :where(:root[data-theme="light"]) .prose h3, :where(:root[data-theme="light"]) .prose h4,
+    :where(:root[data-theme="light"]) .prose strong { color: var(--text-1); }
+    :where(:root[data-theme="light"]) .prose a { color: var(--accent); text-decoration-color: rgba(78, 74, 201, 0.45); }
+    :where(:root[data-theme="light"]) .prose a:hover { text-decoration-color: var(--accent); }
+    :where(:root[data-theme="light"]) .prose :not(pre) > code { background: var(--surface-2); color: #1d1c48; border-color: var(--border); }
 }
 
 /* ---- legibility floor -----------------------------------------------------------------------

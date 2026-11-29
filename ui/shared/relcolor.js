@@ -18,8 +18,14 @@
 (function (root) {
     'use strict';
 
-    const NEUTRAL = 'color: rgb(156,163,175)';     // tailwind gray-400, the table's neutral text
+    const NEUTRAL_DARK = 'color: rgb(156,163,175)';     // tailwind gray-400, the table's neutral text
     const L = 0.80, C = 0.13, HUE_BAD = 25, HUE_GOOD = 145;
+    // The light theme (2026-11-28, ui/shared/themepref.js): 0.80 is pale on white, and on an e-ink panel (grayscale)
+    // every hue at one lightness is the same grey. So on light the ramp also DARKENS toward good: L 0.56 (worst) ->
+    // 0.36 (best), every step at least 4.5:1 on white -- the faded numbers are the worse ones, even without colour.
+    const L_LIGHT_BAD = 0.56, L_LIGHT_GOOD = 0.36, C_LIGHT = 0.15;
+    const NEUTRAL_LIGHT = 'color: rgb(71,75,83)';       // the light theme's muted ink (gray-500 there)
+    const light = () => !!(root.LLTheme && typeof root.LLTheme.isLight === 'function' && root.LLTheme.isLight());
 
     /** Value at quantile q of an ascending array (linear interpolation). */
     function quantile(sorted, q) {
@@ -45,8 +51,9 @@
 
     /** CSS declaration for a 0..1 score (null -> neutral). */
     function colorForScore(t) {
-        if (t == null) return NEUTRAL;
+        if (t == null) return api.NEUTRAL;
         const h = HUE_BAD + (HUE_GOOD - HUE_BAD) * t;
+        if (light()) return `color: oklch(${(L_LIGHT_BAD + (L_LIGHT_GOOD - L_LIGHT_BAD) * t).toFixed(3)} ${C_LIGHT} ${h.toFixed(1)})`;
         return `color: oklch(${L} ${C} ${h.toFixed(1)})`;
     }
 
@@ -55,7 +62,9 @@
         return colorForScore(score(v, domain, higherBetter));
     }
 
-    const api = { NEUTRAL, quantile, robustDomain, score, colorForScore, style };
+    const api = { quantile, robustDomain, score, colorForScore, style };
+    // the neutral grey for the theme on screen now (callers read RelColor.NEUTRAL at render time)
+    Object.defineProperty(api, 'NEUTRAL', { enumerable: true, get: () => (light() ? NEUTRAL_LIGHT : NEUTRAL_DARK) });
     root.RelColor = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

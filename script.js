@@ -6549,6 +6549,7 @@ function omniExternalTooltip(context) {
     const { chart, tooltip } = context;
     if (!omniTooltipEl) {
         omniTooltipEl = document.createElement('div');
+        omniTooltipEl.className = 'omni-tip';   // its light-theme skin: index.html
         omniTooltipEl.style.cssText = 'position:fixed;pointer-events:none;z-index:9999;background:rgba(10,14,26,0.96);border:1px solid #363a47;border-radius:8px;padding:8px 10px;font:11px ui-monospace,monospace;display:none;max-width:340px;';
         document.body.appendChild(omniTooltipEl);
     }
@@ -6571,7 +6572,7 @@ function omniExternalTooltip(context) {
     const title = (tooltip.title || []).join(' ');
     const lines = (tooltip.dataPoints || []).map(dp =>
         `<div style="color:${dp.dataset.borderColor}">${escapeHtml(dp.dataset.label)}: ${escapeHtml(String(dp.formattedValue))}</div>`).join('');
-    omniTooltipEl.innerHTML = `<div style="color:#959cab;margin-bottom:4px">${escapeHtml(title)}</div>${lines}`;
+    omniTooltipEl.innerHTML = `<div style="color:var(--text-3, #959cab);margin-bottom:4px">${escapeHtml(title)}</div>${lines}`;
     const rect = chart.canvas.getBoundingClientRect();
     omniTooltipEl.style.display = 'block';
     let x = rect.left + tooltip.caretX + 14, y = rect.top + tooltip.caretY;
