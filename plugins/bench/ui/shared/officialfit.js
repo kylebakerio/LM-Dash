@@ -16,6 +16,14 @@
 // curatedApplyBootRanges). An entry still filling is on no Leaderboard row and has no refits: its range is the fit's own
 // posterior, which is what the Leaderboard shows for a row without refits. loW / hiW (what the page draws) are that range.
 //
+// WHAT A PROBLEM IS WORTH (2026-11-29, Kyle: "The problem columns should show what percent of the strength score they are
+// worth."): the strength is S(theta) = sum over EVERY problem the fit scores (the whole corpus, not only the set) of points_j x
+// P(theta, j), and the points sum to 100 over them (leaderboard.js difficultyAdjusted taskPoints: the chance a typical config
+// -- the median ability -- fails it, scaled). So a problem's points ARE its percent of the 100: the same for every row of one
+// fit (they move a little with every refit), and a row earns points_j x its fitted chance of solving it, not the points for a
+// pass. gridFit returns them for the set's problems beside the strengths, from the same fit; a level problem the fit holds
+// (fewer than its minimum of configs scored it) is worth 0, one no group ran is absent.
+//
 // A separate file from curated.js / leaderboard.js on purpose: the strength bootstrap fingerprints those two files' code
 // (lib/strengthboot.js codeHash), and a change to them would rerun its refits. The server imports this (lib/officialgrid.js
 // callers); a page never needs it.
@@ -60,13 +68,15 @@ function fromLeaderboard(row) {
 }
 
 /**
- * catalog (with officialBoard, as /api/models/catalog serves it) + the grid's entry ids -> { <entry id>: widened() record |
- * null (no attempt yet, or not on the board) }. One fit; the caller caches it.
+ * catalog (with officialBoard, as /api/models/catalog serves it) + the grid's entry ids -> { strengths: { <entry id>: widened()
+ * record | null (no attempt yet, or not on the board) }, points: { <set problem>: its points of the strength's 100 | 0 (held) }
+ * (a problem no group ran: absent) | null (no fit), held: [problem ids the fit holds] }. One fit; the caller caches it.
  */
-export function gridStrengths(catalog, ids, { widen = GRID_WIDEN } = {}) {
+export function gridFit(catalog, ids, { widen = GRID_WIDEN } = {}) {
     const P = curatedPrepare(catalog);
     const out = Object.fromEntries((ids || []).map((id) => [id, null]));
-    if (!P.set) return out;
+    const none = { strengths: out, points: null, held: [] };
+    if (!P.set) return none;
     const entries = ((P.board && P.board.entries) || []).filter((e) => e.set === P.set.id && !e.error && e.row);
     const replaced = new Set(P.replaced);
     const mine = [];
@@ -85,10 +95,13 @@ export function gridStrengths(catalog, ids, { widen = GRID_WIDEN } = {}) {
             for (const cg of r.configs.values()) if (cg.cells && cg.cells.length && (!eng || (cg.x.engine && cg.x.engine.key === eng)) && entryMatches(e, cg.x)) replaced.add(cg.fitKey);
         }
     }
-    if (!keyOf.size) return out;
+    if (!keyOf.size) return none;
     const groups = [...P.groups.filter((g) => !replaced.has(g.key)), ...P.officialGroups, ...mine];
     const adj = difficultyAdjusted(groups);
     for (const [id, key] of keyOf) out[id] = widened(adj.get(key) || null, widen);
+    const points = {};
+    for (const pid of P.set.problems || []) if (adj.taskPoints && adj.taskPoints.has(pid)) points[pid] = adj.taskPoints.get(pid);
+    const held = (P.set.problems || []).filter((pid) => adj.levelUnscored && adj.levelUnscored.has(pid));
     // a complete entry the Leaderboard shows: its row there, exactly (strength and the shown range with the refits)
     if ([...keyOf.values()].some((k) => k.startsWith('official|'))) {
         const lb = curatedBoard(catalog).rows.filter((r) => r.kind === 'official' && r.official);
@@ -97,6 +110,9 @@ export function gridStrengths(catalog, ids, { widen = GRID_WIDEN } = {}) {
             if (row && Number.isFinite(row.strength)) out[id] = fromLeaderboard(row);
         }
     }
-    return out;
+    return { strengths: out, points, held };
 }
+
+/** gridFit's strengths alone (its callers before 2026-11-29). */
+export function gridStrengths(catalog, ids, opts) { return gridFit(catalog, ids, opts).strengths; }
 

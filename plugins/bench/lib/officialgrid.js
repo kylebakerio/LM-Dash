@@ -17,7 +17,19 @@
 // STRENGTH: computed by the caller (ui/shared/officialfit.js gridStrengths: the Leaderboard's own fit with each grid entry as a
 // group of its own, complete or not) and passed in; this file stays synchronous and pure but for the database it reads.
 //
-// COLUMN ORDER (Kyle 11-29: "Columns should be ordered as tests completed from left to right."): a problem with a counted
+// WHAT A COLUMN IS WORTH (Kyle 11-29: "The problem columns should show what percent of the strength score they are worth."):
+// each problem carries its points of the strength's 100 from the rows' own fit (`points`, ui/shared/officialfit.js gridFit: the
+// fit's difficulty weight, the same for every row), and the set its total -- under 100, as the strength is over the whole corpus.
+//
+// COLUMN ORDER, LIVE (Kyle 11-29: "the columns order should switch dynamically when their calculated information density
+// updates"): the problems' live ranking, highest information per minute first -- sweeps/official-set-1122/info-per-minute-
+// latest.json (ORDER_FILE; $OFFICIAL_ORDER_FILE overrides), which the watch-info-order watcher rewrites after every scored run and
+// the lanes' queues follow: { ranking: [{ problem, rank, info_per_min }] }. A problem it lacks goes last, by name. Read again
+// when its mtime / size change (loadOrder), and part of the signature, so the route rebuilds the grid when it is rewritten;
+// the public site gets the order in the grid JSON. Each problem carries infoPerMin / infoRank; set.order says which order it is.
+// No readable ranking: the completion order below (set.order 'completed').
+// COMPLETION ORDER (Kyle 11-29: "Columns should be ordered as tests completed from left to right."; the order until the live
+// ranking, now its fallback): a problem with a counted
 // attempt sits at the time its FIRST counted attempt finished (started + wall, over every row), earliest at the left; the
 // problems with none follow -- one running now first, then the queue's plan order (a problem's earliest place among the
 // pending items of any lane, so the next to run are nearest), then the rest by level and name.
@@ -42,6 +54,7 @@ const path = require('path');
 const OB = require('./officialboard');
 
 const FILE = process.env.OFFICIAL_GRID_FILE || path.join(require('./core').ROOT_DIR, 'logs', 'official-grid.json');
+const ORDER_FILE = process.env.OFFICIAL_ORDER_FILE || path.join(require('./core').ROOT_DIR, 'sweeps', 'official-set-1122', 'info-per-minute-latest.json');
 const str = (v, n = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
 const ARMS = new Set(['upgraded', 'plain']);
 
@@ -71,6 +84,38 @@ function loadConfig(file = FILE) {
     try { value = normaliseConfig(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { value = null; }
     memo = { key, value };
     return value;
+}
+
+/** A parsed ranking file -> Map problem id -> { rank, infoPerMin } (ranked by `rank`, else by info_per_min, highest first), or
+ *  null when it ranks nothing. */
+function normaliseOrder(raw) {
+    const list = raw && Array.isArray(raw.ranking) ? raw.ranking : null;
+    if (!list) return null;
+    const rows = list.filter((r) => r && typeof r.problem === 'string' && r.problem)
+        .map((r) => ({ id: r.problem, rank: Number.isFinite(Number(r.rank)) && r.rank != null ? Number(r.rank) : null,
+            infoPerMin: Number.isFinite(Number(r.info_per_min)) && r.info_per_min != null ? Number(r.info_per_min) : null }));
+    rows.sort((a, b) => ((a.rank ?? Infinity) - (b.rank ?? Infinity)) || ((b.infoPerMin ?? -Infinity) - (a.infoPerMin ?? -Infinity)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const out = new Map();
+    rows.forEach((r, i) => { if (!out.has(r.id)) out.set(r.id, { rank: r.rank ?? i + 1, infoPerMin: r.infoPerMin }); });
+    return out.size ? out : null;
+}
+let orderMemo = { key: null, value: null };
+/** The live ranking (ORDER_FILE), or null (none, unreadable, empty). Re-read only when its mtime / size change. */
+function loadOrder(file = ORDER_FILE) {
+    let st;
+    try { st = fs.statSync(file); } catch { return null; }
+    const key = `${file}:${st.mtimeMs}:${st.size}`;
+    if (orderMemo.key === key) return orderMemo.value;
+    let value = null;
+    try { value = normaliseOrder(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { value = null; }
+    orderMemo = { key, value };
+    return value;
+}
+/** The grid's columns by the live ranking: ranked problems by rank, the rest after them by name. */
+function infoOrder(problems, order) {
+    const byName = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const ranked = problems.filter((p) => order.has(p.id)).sort((a, b) => (order.get(a.id).rank - order.get(b.id).rank) || byName(a, b));
+    return [...ranked, ...problems.filter((p) => !order.has(p.id)).sort(byName)];
 }
 
 /** A set's problem id -> { id, task, level }: `T` is the L2 prompt, `T@L3` the L3 one. */
@@ -230,7 +275,7 @@ function attemptRecord(a, n, modelOf, totals = null) {
  *   catalog    the catalog the page links into (model keys by battery dir), optional
  *   strengths  { <entry id>: ui/shared/officialfit.js gridStrengths()'s record }, optional
  */
-function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths = null, now = Date.now() }) {
+function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths = null, points = null, held = null, order = undefined, now = Date.now() }) {
     if (!board || !cfg) return null;
     const setId = cfg.set && board.sets[cfg.set] ? cfg.set : board.current;
     const set = setId ? board.sets[setId] : null;
@@ -273,9 +318,17 @@ function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths =
             running, prefixes: (e.fresh_prefixes || [e.fresh_prefix]).slice() };
     });
     const runningAny = new Set(rows.flatMap((r) => Object.keys(r.running || {})));
-    const problems = completionOrder(byLevel, firstDone, runningAny, qs.plan)
-        .map((p) => ({ ...p, firstDone: firstDone.has(p.id) ? new Date(firstDone.get(p.id)).toISOString() : null }));
-    return { v: 1, title: cfg.title, note: cfg.note, set: { id: setId, attempts: set.attempts, cap_s: set.cap_s, problems },
+    // what each column is worth (Kyle 11-29): its points of the strength's 100 in the rows' fit (officialfit gridFit), a held level
+    // problem 0, one the fit never saw null; the set's total is how much of the 100 its problems carry (the rest: the corpus's others)
+    const heldSet = new Set(held || []);
+    const ptsOf = (pid) => (points && Object.prototype.hasOwnProperty.call(points, pid) && Number.isFinite(Number(points[pid])) ? round(points[pid], 3) : null);
+    const rank = order === undefined ? loadOrder() : order;   // the live ranking (null: none readable)
+    const problems = (rank ? infoOrder(byLevel, rank) : completionOrder(byLevel, firstDone, runningAny, qs.plan))
+        .map((p) => ({ ...p, firstDone: firstDone.has(p.id) ? new Date(firstDone.get(p.id)).toISOString() : null, points: ptsOf(p.id), held: heldSet.has(p.id),
+            infoPerMin: rank && rank.has(p.id) && rank.get(p.id).infoPerMin != null ? round(rank.get(p.id).infoPerMin, 6) : null,
+            infoRank: rank && rank.has(p.id) ? rank.get(p.id).rank : null }));
+    const setPoints = points ? round(set.problems.reduce((sum, pid) => sum + (Number(points[pid]) || 0), 0), 2) : null;
+    return { v: 1, title: cfg.title, note: cfg.note, set: { id: setId, attempts: set.attempts, cap_s: set.cap_s, points: setPoints, order: rank ? 'info' : 'completed', problems },
         rows, generatedAt: now, catalogAt: (catalog && catalog.generatedAt) || null };
 }
 
@@ -290,7 +343,8 @@ function publicGrid(g) {
     if (!g) return null;
     return {
         v: g.v, title: g.title, note: g.note, generatedAt: g.generatedAt,   // not catalogAt: a stamp would move the static build's content hash
-        set: { id: g.set.id, attempts: g.set.attempts, cap_s: g.set.cap_s, problems: g.set.problems.map((p) => pickKeys(p, ['id', 'task', 'level', 'composite', 'firstDone'])) },
+        set: { id: g.set.id, attempts: g.set.attempts, cap_s: g.set.cap_s, points: g.set.points ?? null, order: g.set.order || null,
+            problems: g.set.problems.map((p) => pickKeys(p, ['id', 'task', 'level', 'composite', 'firstDone', 'points', 'held', 'infoPerMin', 'infoRank'])) },
         rows: g.rows.map((r, i) => ({
             ...pickKeys(r, PUBLIC_ROW), entry: `r${i + 1}`,
             cells: Object.fromEntries(Object.entries(r.cells || {}).map(([pid, list]) => [pid, list.map((a) => pickKeys(a, PUBLIC_ATTEMPT))])),
@@ -302,17 +356,17 @@ function publicGrid(g) {
 const entryIds = (cfg) => (cfg ? cfg.rows.map((r) => r.entry) : []);
 
 /** The board + grid file + a database handle (bench.sqlite read-only when none) -> buildGrid(); null with no grid file. */
-function compute({ board = OB.load(), cfg = loadConfig(), db = null, readers = null, catalog = null, strengths = null } = {}) {
+function compute({ board = OB.load(), cfg = loadConfig(), db = null, readers = null, catalog = null, strengths = null, points = null, held = null } = {}) {
     if (!board || !cfg) return null;
     let own = null;
     try {
         if (!db) { const Database = require('better-sqlite3'); own = new Database(require('./core').lib('db').DB_PATH, { readonly: true, fileMustExist: true }); }
-        return buildGrid({ board, db: db || own, cfg, readers, catalog, strengths });
+        return buildGrid({ board, db: db || own, cfg, readers, catalog, strengths, points, held });
     } finally { if (own) try { own.close(); } catch { /* closed */ } }
 }
 
-/** What a grid is a function of, cheaply: the board and grid files, the runs table's size and last index, the catalog. */
-function signature({ db, boardFile = OB.FILE, file = FILE, catalogTag = '' }) {
+/** What a grid is a function of, cheaply: the board and grid files, the live ranking, the runs table's size and last index, the catalog. */
+function signature({ db, boardFile = OB.FILE, file = FILE, orderFile = ORDER_FILE, catalogTag = '' }) {
     const mt = (f) => { try { const s = fs.statSync(f); return `${s.mtimeMs}:${s.size}`; } catch { return '-'; } };
     let runs = '-', queue = '-';
     try { const r = db.prepare('SELECT count(*) AS n, max(indexed_at) AS at FROM runs').get(); runs = `${r.n}:${r.at}`; } catch { /* no table */ }
@@ -320,8 +374,8 @@ function signature({ db, boardFile = OB.FILE, file = FILE, catalogTag = '' }) {
         const q = db.prepare("SELECT count(*) AS n, max(updated_at) AS at, group_concat(CASE WHEN status = 'running' THEN id END) AS ids FROM queue_items WHERE status IN ('running', 'pending')").get();
         queue = `${q.n}:${q.at}:${q.ids}`;
     } catch { /* no table */ }
-    return [mt(boardFile), mt(file), runs, queue, catalogTag].join('|');
+    return [mt(boardFile), mt(file), mt(orderFile), runs, queue, catalogTag].join('|');
 }
 
 module.exports = { loadConfig, normaliseConfig, buildGrid, publicGrid, compute, signature, orderProblems, completionOrder, queueState, continuationLegs, chainTotals, priorLegs, liveGrid,
-    problemOf, batteryModels, entryIds, FILE, PUBLIC_ATTEMPT, PUBLIC_ROW };
+    loadOrder, normaliseOrder, infoOrder, problemOf, batteryModels, entryIds, FILE, ORDER_FILE, PUBLIC_ATTEMPT, PUBLIC_ROW };

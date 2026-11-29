@@ -9,16 +9,22 @@
 //
 //   a row     the entry's model, its arm (upgraded / plain) and config; its estimated strength /100 with its 95% range as on the
 //             Leaderboard (the hover says where each end comes from); attempts passed / counted, problems run / in the set
-//   a column  one problem of the set, in the order the problems were first completed (Kyle 11-29: "Columns should be ordered
-//             as tests completed from left to right"), the ones not run yet after them in the queue's plan order
-//             (lib/officialgrid.js completionOrder); an L3 prompt's column is violet; a composite (several bugs in one task) is
-//             marked ◆ and its box counts bugs fixed
+//   a column  one problem of the set, most information per minute first (Kyle 11-29: "the columns order should switch
+//             dynamically when their calculated information density updates": the live ranking the queues follow,
+//             lib/officialgrid.js infoOrder; its info/min under the name), the ones it lacks last by name; with no ranking, in
+//             the order first completed (completionOrder). An L3 prompt's column is violet; a composite (several bugs in one
+//             task) is marked ◆ and its box counts bugs fixed
 //   running   (Kyle 11-29: "the currently running tasks should also be indicated") a box whose problem is running on that
 //             row now carries a striped "running · 23 min" block: the lab's rows say so (row.running, from the queue); the
 //             public page matches the live API's running batteries to the rows' battery prefixes (liveRunningOf). Under it
 //             (Kyle 11-29: "token counts should update live on running problems") tokens in / out so far, as a finished
 //             line shows them (a continued attempt: its earlier legs + the live one; lib/livetokens.js), and in the panel the
 //             tool calls too; refreshed with every poll (each minute)
+//   worth     (Kyle 11-29: "The problem columns should show what percent of the strength score they are worth.") under each
+//             problem's name its points of the strength's 100 (lib/officialgrid.js problems[].points, ui/shared/officialfit.js
+//             gridFit): the fit's difficulty weight, the same for every row. The strength is over the whole corpus, so the set's
+//             columns add up to less than 100 (the legend says how much); a held level problem is worth 0%, one the fit never
+//             saw shows nothing
 //   a box     its counted attempts in order (up to 3): the result and the hidden tests' assertion count (a composite: bugs
 //             fixed), wall time, tokens in / out (a continued attempt: summed over its legs; its wall time is the chain's). Green pass, red fail, amber TIMEOUT, olive a composite's partial fix
 //   a click   the box's attempts in full in a panel: status, assertions, time, tokens, started, fresh / leveraged, and
@@ -86,6 +92,29 @@ export function runNowHtml(run, now = Date.now()) {
     return `<div class="og-runnow"${title}>${esc(runningText(run, now))}${has ? `<br><span class="og-runtok">${esc(fmtTok(run.tokens_in))}/${esc(fmtTok(run.tokens_out))}</span>` : ''}</div>`;
 }
 
+/** A problem's points of the strength's 100 -> "2.0%" ("0%" held, "<0.1%" a sliver), or null when the fit never saw it. */
+export function fmtPts(p) {
+    const v = p && p.points;
+    if (v == null || !Number.isFinite(Number(v))) return null;
+    if (Number(v) === 0) return '0%';
+    return Number(v) < 0.05 ? '<0.1%' : `${Number(v).toFixed(1)}%`;
+}
+/** The legend's line on the column order. */
+export function orderNote(set) {
+    return set && set.order === 'info'
+        ? 'columns: most information per minute first (live; re-sorts as results land), its value as "/min" under each name; problems not ranked yet last, by name'
+        : 'columns: in the order first completed, left to right; not run yet after them, next to run first';
+}
+/** The legend's line on the columns' shares, or null when the grid has none (no fit). */
+export function worthNote(set) {
+    const probs = (set && set.problems) || [];
+    if (!probs.some((p) => p.points != null) || set.points == null) return null;
+    const tot = Number(set.points);
+    return `% under each problem: its share of the strength score's 100 points, the fit's difficulty weight (the same for every row; it moves a little with each refit). `
+        + `The strength is over the whole corpus: the set's ${probs.length} problems carry ${tot.toFixed(1)} of the 100, the other problems the rest. `
+        + 'A row earns a problem\'s share × its fitted chance of solving it, not the full share for a pass.';
+}
+
 /** One attempt -> its kind: 'pass' | 'partial' (a composite with some bugs fixed) | 'timeout' | 'fail'. */
 export function attemptKind(a) {
     if (!a) return 'none';
@@ -135,10 +164,12 @@ const CSS = `
 .og-t th, .og-t td { border-right: 1px solid var(--og-b); border-bottom: 1px solid var(--og-b); padding: 0; vertical-align: top; }
 .og-t thead th { position: sticky; top: 0; z-index: 2; background: var(--og-s1); }
 .og-t thead th.og-corner { left: 0; z-index: 4; text-align: left; padding: .5rem .6rem; font-weight: 500; color: var(--og-t2); min-width: 15.5rem; }
-.og-ph { height: 17rem; width: 4.9rem; min-width: 4.9rem; }
+.og-ph { width: 4.9rem; min-width: 4.9rem; }
 .og-ph > div { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; font: 500 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--og-t2); padding: .45rem .2rem; height: 100%; box-sizing: border-box; text-align: left; margin: 0 auto; }
+  color: var(--og-t2); padding: .45rem .2rem; height: 17rem; box-sizing: border-box; text-align: left; margin: 0 auto; }
 .og-ph.og-l3 > div { color: #c4b5fd; }
+.og-ph .og-pts { display: block; text-align: center; font: 500 10px/1.2rem ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--og-t2); border-top: 1px solid var(--og-b); padding: .1rem 0; }
+.og-ph .og-pts > span { display: block; } .og-ph .og-pts .og-ipm { color: var(--og-t3); }
 .og-ph .og-comp { color: var(--og-time); }
 .og-t tbody th { position: sticky; left: 0; z-index: 1; background: var(--og-s1); text-align: left; font-weight: 400; padding: .5rem .6rem; min-width: 15.5rem; max-width: 17rem; }
 .og-t tbody tr.og-up th { box-shadow: inset 3px 0 0 var(--og-up); }
@@ -231,16 +262,27 @@ export function attemptHtml(a) {
 
 /** The whole table's HTML (no event wiring): rows in the grid's order, columns in the set's. */
 /** A column header's hover: the problem, its prompt, when it was first completed; a composite says what its ◆ and box mean. */
-export function headTitle(p) {
+export function headTitle(p, set = null) {
+    const n = (set && set.problems && set.problems.length) || 0;
+    const tot = set && set.points != null ? Number(set.points) : null;
+    const worth = p.held ? ' · worth 0 points: held (the fit scores a level problem only once enough configs have run it)'
+        : p.points != null ? ` · worth ${Number(p.points).toFixed(2)} of the strength's 100 points`
+            + (tot ? ` (${((100 * Number(p.points)) / tot).toFixed(1)}% of the ${tot.toFixed(2)} the set's ${n} problems carry)` : '') : '';
+    const info = p.infoPerMin != null ? ` · information per minute ${Number(p.infoPerMin).toPrecision(3)}${p.infoRank != null ? ` (rank ${p.infoRank} of ${n}: the ranking the queues follow)` : ''}` : '';
     return `${p.id} (the ${p.level} prompt)`
         + (p.firstDone ? ` · first completed ${fmtWhen(p.firstDone)}` : ' · not completed on any row yet')
-        + (p.composite ? ` · ◆ composite: ${p.composite} bugs in one session; the cell shows bugs fixed/${p.composite}` : '');
+        + (p.composite ? ` · ◆ composite: ${p.composite} bugs in one session; the cell shows bugs fixed/${p.composite}` : '')
+        + worth + info;
 }
 /** The whole table's HTML (no event wiring): rows in the grid's order, columns in the set's (completion order). running: per row
  *  { <problem id>: { since } } (the rows' own `running` when not given); now: the clock for "running · N min". */
 export function gridHtml(data, { running = null, now = Date.now() } = {}) {
     const set = data.set || { problems: [] };
-    const head = set.problems.map((p) => `<th class="og-ph${p.level !== 'L2' ? ' og-l3' : ''}" title="${esc(headTitle(p))}"><div>${p.composite ? `<span class="og-comp" title="${esc(`composite: ${p.composite} bugs in one session; the cell shows bugs fixed/${p.composite}`)}">◆ </span>` : ''}${esc(p.level !== 'L2' ? p.task : p.id)}${p.level !== 'L2' ? ` <span class="og-dim">${esc(p.level)}</span>` : ''}</div></th>`).join('');
+    const head = set.problems.map((p) => {
+        const pts = fmtPts(p), ipm = p.infoPerMin != null && Number.isFinite(Number(p.infoPerMin)) ? `${Number(p.infoPerMin).toFixed(3)}/min` : null;
+        const under = pts || ipm ? `<span class="og-pts">${pts ? `<span>${esc(pts)}</span>` : ''}${ipm ? `<span class="og-ipm">${esc(ipm)}</span>` : ''}</span>` : '';
+        return `<th class="og-ph${p.level !== 'L2' ? ' og-l3' : ''}" title="${esc(headTitle(p, set))}"><div>${p.composite ? `<span class="og-comp" title="${esc(`composite: ${p.composite} bugs in one session; the cell shows bugs fixed/${p.composite}`)}">◆ </span>` : ''}${esc(p.level !== 'L2' ? p.task : p.id)}${p.level !== 'L2' ? ` <span class="og-dim">${esc(p.level)}</span>` : ''}</div>${under}</th>`;
+    }).join('');
     const rows = (data.rows || []).map((r, i) => {
         const next = data.rows[i + 1];
         const pairEnd = !next || next.model !== r.model;
@@ -344,7 +386,8 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
               <span class="og-key"><b class="og-comp">◆</b> composite: several bugs in one session; its box shows bugs fixed / bugs</span>
               <span class="og-key"><i style="background:#a3a635"></i>composite, some bugs fixed</span>
               <span class="og-key">each line: result (hidden-test assertions passed/total) · wall time · tokens in/out</span>
-              <span class="og-key">columns: in the order first completed, left to right; not run yet after them, next to run first · <span class="og-l3t">violet</span> = the L3 prompt</span></div>
+              <span class="og-key">${esc(orderNote(data.set))} · <span class="og-l3t">violet</span> = the L3 prompt</span>
+              ${worthNote(data.set) ? `<span class="og-key">${esc(worthNote(data.set))}</span>` : ''}</div>
             ${gridHtml(data, { running: runningRows() })}
             <div class="og-foot">Strength /100 is an estimate from the Leaderboard's fit, with its 95% range as on the Leaderboard (hover a row for where it comes from). Attempts are the ones the official board counts: the earliest ${data.set.attempts} scored runs of each row's exact config per problem.</div>`;
         const w = el.querySelector('.og-wrap');

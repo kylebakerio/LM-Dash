@@ -9,6 +9,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+// the column order's ranking file (lib/officialgrid.js ORDER_FILE): none here unless a test writes one, so a run from the live
+// tree (whose sweeps/ has the real one) orders as these tests expect
+process.env.OFFICIAL_ORDER_FILE = path.join(os.tmpdir(), `no-such-info-order-${process.pid}.json`);
+
 const SUF = '+sysprompt-v1-3+taskdriver-v4.3-2';
 const V13 = { CODEBENCH_SYSPROMPT: 'v1-3', CODEBENCH_TASK_DRIVER: 'v4.3-2' };
 const FILTER = { model_path_like: ['%hipfire/qwen3.8-27b.mq4-xts'], n_ctx: [128000, 131072], engine: 'hipfire-b5fd621d3c' };
@@ -152,6 +156,39 @@ test('official grid: columns in the order first completed; the rest running firs
         assert.equal(pub.rows[0].running, undefined, 'no queue state on the public site');
         assert.deepEqual(pub.rows[0].prefixes, ['official-v1-p-']);
         assert.deepEqual(pub.set.problems.map((p) => p.id), ['a', 'b', 'c@L3', 'e', 'd', 'z']);
+        // what each column is worth (Kyle 11-29): the fit's points of the strength's 100 (officialfit gridFit), a held problem 0,
+        // one the fit never saw none; the set's total beside them; the public grid keeps both
+        assert.equal(g.set.order, 'completed', 'no ranking file: first completed, left to right');
+        // THE LIVE RANKING (Kyle 11-29: "the columns order should switch dynamically when their calculated information density
+        // updates"): highest information per minute first (its rank), problems the file lacks last by name; a rewrite is picked
+        // up by mtime, and moves the signature so the route rebuilds
+        const of = process.env.OFFICIAL_ORDER_FILE;
+        const ranking = (list) => JSON.stringify({ source: 'test', generated: 'now', ranking: list.map(([problem, ipm], i) => ({ problem, info_per_min: ipm, rank: i + 1 })) });
+        fs.writeFileSync(of, ranking([['d', 0.0479], ['c@L3', 0.0403], ['a', 0.0042]]));
+        const sig0 = OG.signature({ db, catalogTag: 'x' });
+        const gi = OG.buildGrid({ board: OB.load(f), db, cfg: OG.normaliseConfig({ set: 'official-v1', rows: [{ entry: 'p', model: 'M', arm: 'plain' }] }), readers: { readResult: () => null, members: () => null } });
+        assert.equal(gi.set.order, 'info');
+        assert.deepEqual(gi.set.problems.map((p) => [p.id, p.infoPerMin, p.infoRank]), [['d', 0.0479, 1], ['c@L3', 0.0403, 2], ['a', 0.0042, 3], ['b', null, null], ['e', null, null], ['z', null, null]]);
+        assert.equal(gi.set.problems[2].firstDone, '2026-11-29T01:03:00.000Z', 'when it was first completed stays (the hover)');
+        fs.writeFileSync(of, ranking([['z', 0.05], ['a', 0.01]]));
+        fs.utimesSync(of, new Date(), new Date(Date.now() + 5000));
+        assert.notEqual(OG.signature({ db, catalogTag: 'x' }), sig0, 'a rewritten ranking rebuilds the grid');
+        const gj = OG.buildGrid({ board: OB.load(f), db, cfg: OG.normaliseConfig({ set: 'official-v1', rows: [{ entry: 'p', model: 'M', arm: 'plain' }] }), readers: { readResult: () => null, members: () => null } });
+        assert.deepEqual(gj.set.problems.map((p) => p.id), ['z', 'a', 'b', 'c@L3', 'd', 'e']);
+        const pj = OG.publicGrid(gj);
+        assert.deepEqual([pj.set.order, pj.set.problems[0].infoPerMin, pj.set.problems[0].infoRank], ['info', 0.05, 1], 'the public grid gets the same order');
+        fs.writeFileSync(of, 'not json');
+        fs.utimesSync(of, new Date(), new Date(Date.now() + 10000));
+        assert.equal(OG.buildGrid({ board: OB.load(f), db, cfg: OG.normaliseConfig({ set: 'official-v1', rows: [{ entry: 'p', model: 'M', arm: 'plain' }] }), readers: { readResult: () => null, members: () => null } }).set.order,
+            'completed', 'an unreadable ranking: the completion order');
+        fs.rmSync(of);
+        assert.equal(g.set.problems[0].points, null, 'no fit given: no points');
+        const gp = OG.buildGrid({ board: OB.load(f), db, cfg: OG.normaliseConfig({ set: 'official-v1', rows: [{ entry: 'p', model: 'M', arm: 'plain' }] }), readers: { readResult: () => null, members: () => null },
+            points: { a: 2.04049, b: 0.5, 'c@L3': 0, d: 1.25, e: 0.2, notinset: 50 }, held: ['c@L3'] });
+        assert.deepEqual(gp.set.problems.map((p) => [p.id, p.points, p.held]), [['a', 2.04, false], ['b', 0.5, false], ['c@L3', 0, true], ['e', 0.2, false], ['d', 1.25, false], ['z', null, false]]);
+        assert.equal(gp.set.points, 3.99, 'the set carries 3.99 of the 100 (2.04049 + 0.5 + 0 + 0.2 + 1.25)');
+        const pp = OG.publicGrid(gp);
+        assert.deepEqual([pp.set.points, pp.set.problems[0].points, pp.set.problems[2].held], [3.99, 2.04, true]);
         // the signature moves with the queue's running items
         const s1 = OG.signature({ db, catalogTag: 'x' });
         db.prepare("UPDATE queue_items SET status = 'done', updated_at = 'u9' WHERE id = 1").run();
@@ -334,6 +371,31 @@ test('gridStrengths: a complete entry reads exactly as its Leaderboard row (stre
     assert.deepEqual(F.widened({ strength: 90, lo: 0.8, hi: 0.98 }, 1.7).hiW, 100, 'the knob still widens, clamped');
 });
 
+test('gridFit: each set problem\'s points of the strength\'s 100, from the same fit as the strengths (Kyle 11-29: "what percent of the strength score they are worth")', async () => {
+    const F = await ui('shared/officialfit.js');
+    // the corpus has a fifth problem outside the set: the strength is over the whole corpus, so the set carries less than 100
+    const CORPUS = [...ALL, 't5'];
+    const A = model('local:qwen3.8-27b:q4-k-xl', 'Qwen3.8-27B', 'Q4_K_XL', [cfg({ t1: cell(1, 1), t2: cell(0, 1), t3: cell(0, 1), t4: cell(0, 1), t5: cell(1, 1) })]);
+    const B = model('local:other:q8', 'Other', 'Q8_0', [cfg({ t1: cell(1, 1), t2: cell(1, 1), t3: cell(1, 1), t4: cell(0, 1), t5: cell(0, 1) })]);
+    const filling = entry('q27-v13', `local|Qwen3.8-27B|Q4_K_XL~${SUF.slice(1)}|llama.cpp:b11815`, probs({ t1: [1, 1], t2: [1, 1] }));
+    const board = (problems) => ({ current: 'official-v1', sets: { 'official-v1': { status: 'current', problems, attempts: 3, cap_s: 7200, note: null } }, entries: [filling] });
+    const catalog = { models: [A, B], allTaskIds: CORPUS, diagnosticTaskIds: [], taskTotal: 5, officialBoard: board(ALL) };
+    const fit = F.gridFit(catalog, ['q27-v13', 'nope']);
+    assert.deepEqual(fit.strengths, F.gridStrengths(catalog, ['q27-v13', 'nope']), 'the strengths are gridStrengths\' own');
+    assert.deepEqual(Object.keys(fit.points).sort(), ALL);
+    assert.ok(Object.values(fit.points).every((x) => x > 0));
+    const setSum = Object.values(fit.points).reduce((a, x) => a + x, 0);
+    assert.ok(setSum > 0 && setSum < 100, `the set's share of the 100: ${setSum}`);
+    // the set's list changes no group of the fit: the same fit names t5's points when the set lists it, and all five make 100
+    const all = F.gridFit({ ...catalog, officialBoard: board(CORPUS) }, ['q27-v13']);
+    for (const t of ALL) assert.equal(all.points[t], fit.points[t]);
+    assert.equal(Math.round((setSum + all.points.t5) * 1e6) / 1e6, 100);
+    assert.deepEqual(all.strengths['q27-v13'], fit.strengths['q27-v13']);
+    assert.deepEqual(fit.held, []);
+    // no grid entry with an attempt: no fit, no points
+    assert.deepEqual(F.gridFit({ ...catalog, officialBoard: { ...board(ALL), entries: [] } }, ['x']), { strengths: { x: null }, points: null, held: [] });
+});
+
 // ---------------------------------------------------------------- the page (ui/official/grid.js)
 test('the grid page: compact boxes, the strength with the Leaderboard\'s range and denominators, a panel that keeps the lab\'s fields in the lab', async () => {
     const G = await ui('official/grid.js');
@@ -374,6 +436,24 @@ test('the grid page: compact boxes, the strength with the Leaderboard\'s range a
     const rpTok = G.panelHtml(data.rows[0], data.set.problems[1], [], data.set, { running: tok, now });
     assert.match(rpTok, /<dt>tokens in \/ out<\/dt><dd>1,994,796 \/ 27,241 so far \(summed over its 2 legs\)<\/dd>/);
     assert.match(rpTok, /<dt>tool calls<\/dt><dd>87 so far \(summed over its 2 legs\)<\/dd>/);
+    // what a column is worth (Kyle 11-29): its points of the strength's 100 under its name, one decimal; held 0%; unknown nothing
+    const worth = { id: 'official-v1', attempts: 3, points: 33.47, problems: [{ id: 'a', task: 'a', level: 'L2', points: 2.0405 }, { id: 'b@L3', task: 'b', level: 'L3', points: 0, held: true },
+        { id: 'c', task: 'c', level: 'L2', points: null }, { id: 'd', task: 'd', level: 'L2', points: 0.163 }] };
+    const wh = G.gridHtml({ set: worth, rows: [] });
+    assert.match(wh, /<span class="og-pts"><span>2\.0%<\/span><\/span>/); assert.match(wh, /<span class="og-pts"><span>0\.2%<\/span><\/span>/); assert.match(wh, /<span class="og-pts"><span>0%<\/span><\/span>/);
+    assert.equal((wh.match(/og-pts/g) || []).length, 3, 'a problem the fit never saw shows no share');
+    assert.match(G.headTitle(worth.problems[0], worth), /worth 2\.04 of the strength's 100 points \(6\.1% of the 33\.47 the set's 4 problems carry\)/);
+    assert.match(G.headTitle(worth.problems[1], worth), /worth 0 points: held/);
+    assert.match(G.worthNote(worth), /under each problem: its share of the strength score's 100 points.*the set's 4 problems carry 33\.5 of the 100.*fitted chance/);
+    assert.equal(G.worthNote({ problems: [{ id: 'a' }] }), null, 'no fit: no note');
+    // the live ranking's information per minute under the share; the legend says how the columns are ordered
+    const ranked = { ...worth, order: 'info', problems: worth.problems.map((p, i) => ({ ...p, infoPerMin: [0.047866, 0.0042, null, 0.0403][i], infoRank: [1, 3, null, 2][i] })) };
+    const rh = G.gridHtml({ set: ranked, rows: [] });
+    assert.match(rh, /<span class="og-pts"><span>2\.0%<\/span><span class="og-ipm">0\.048\/min<\/span><\/span>/);
+    assert.equal((rh.match(/og-ipm/g) || []).length, 3);
+    assert.match(G.headTitle(ranked.problems[0], ranked), /information per minute 0\.0479 \(rank 1 of 4/);
+    assert.match(G.orderNote(ranked), /most information per minute first \(live; re-sorts as results land\)/);
+    assert.match(G.orderNote(worth), /in the order first completed/);
     assert.equal(G.runningText({ since: null }), 'running now');
     assert.equal(G.runningText({ since }, Date.parse(since) + 125 * 60000), 'running · 2h05');
     const comp = G.gridHtml({ set: { id: 's', attempts: 3, problems: [{ id: 'm', task: 'm', level: 'L2', composite: 9, firstDone: null }] }, rows: [] });

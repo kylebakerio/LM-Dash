@@ -19,7 +19,7 @@ module.exports = function officialRoutes(ctx, state) {
     let kept = { sig: null, body: null, grid: null }, busy = null;
     // a running box's log dir: <its queue item's result dir>/<task>, else <codebench results>/<battery>/<task>
     const taskDir = (run) => path.join(run.result_dir || path.join(require('../lib/codebench').getConfig().root, 'results', run.dir), run.task);
-    let fitKept = { key: null, strengths: null, error: null };   // the strengths: a function of the catalog (and the rows) only
+    let fitKept = { key: null, strengths: null, points: null, held: null, error: null };   // the fit: a function of the catalog (and the rows) only
 
     async function build() {
         const board = OB.load(), cfg = OG.loadConfig();
@@ -33,11 +33,11 @@ module.exports = function officialRoutes(ctx, state) {
             // the fit reruns only on a new catalog; the queue's moves (running, plan) rebuild the cheap rest
             const fitKey = `${state.aqCatalogEtag() || ''}|${OG.entryIds(cfg).join(',')}`;
             if (fitKept.key !== fitKey) {
-                let strengths = null, error = null;
-                try { strengths = (await fit()).gridStrengths(catalog, OG.entryIds(cfg)); } catch (err) { error = String((err && err.message) || err); }
-                fitKept = { key: fitKey, strengths, error };
+                let strengths = null, points = null, held = null, error = null;   // the rows' strengths and each problem's points of the 100
+                try { ({ strengths, points, held } = (await fit()).gridFit(catalog, OG.entryIds(cfg))); } catch (err) { error = String((err && err.message) || err); }
+                fitKept = { key: fitKey, strengths, points, held, error };
             }
-            const g = OG.buildGrid({ board, db, cfg, catalog, strengths: fitKept.strengths });
+            const g = OG.buildGrid({ board, db, cfg, catalog, strengths: fitKept.strengths, points: fitKept.points, held: fitKept.held });
             if (g && fitKept.error) g.fitError = fitKept.error;
             return g ? { sig, grid: g } : { sig, body: JSON.stringify({ error: 'the grid names no set on the board' }) };
         } finally { try { db.close(); } catch { /* closed */ } }
