@@ -1581,6 +1581,7 @@ function setBenchSubtab(which) {
     document.getElementById('bench-card-hw')?.classList.toggle('hidden', which !== 'card-test');
     document.getElementById('bench-card-sweep')?.classList.toggle('hidden', which !== 'sweep');
     // Measured in use: every result of both tools, each its own board (llama-bench's no-spec numbers apart from the real server's)
+    document.getElementById('bench-card-inuse')?.classList.toggle('hidden', which !== 'measured');
     document.getElementById('bench-card-hw-board')?.classList.toggle('hidden', which !== 'measured');
     document.getElementById('bench-card-sweep-board')?.classList.toggle('hidden', which !== 'measured');
     const running = which === 'card-test' || which === 'sweep';

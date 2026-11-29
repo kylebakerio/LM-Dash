@@ -119,6 +119,15 @@
             </div>
         </div>
     </div>
+    <!-- Measured in use (2026-11-29, the redesign): what each model ran at in real use, from the logged requests, at about 8k
+         and 64k of context -- one serving config's own requests per row (ui/speed/inuse.js; mounted by ui/leaderboards/index.js). -->
+    <div id="bench-card-inuse" class="hidden bg-gray-900 border border-gray-800 rounded-xl p-4">
+        <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-3">
+            <div class="card-title">Measured in use</div>
+            <span class="text-[12px] text-gray-500">tokens/s from logged requests at about 8k and 64k of context · each row is one serving config, never pooled · italic: fewer than 10 requests</span>
+        </div>
+        <div id="bench-inuse"></div>
+    </div>
     <!-- llama-bench's own leaderboard: only llama-bench measurements, one row per
          (build, devices, KV, offload flags) AT A STATED CONTEXT. -->
     <div id="bench-card-hw-board" class="bg-gray-900 border border-gray-800 rounded-xl p-4">

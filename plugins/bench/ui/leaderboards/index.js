@@ -10,7 +10,8 @@
 // speculative stack, so its gen numbers are a different measurement entirely).
 
 import { createLeaderboard, SPEED_COLUMNS } from '../shared/leaderboard.js';
-import { esc, fmtDur, stripSplitIn } from '../benchmarks/util.js';
+import { esc, fmtDur, stripSplitIn, catalogStore } from '../benchmarks/util.js';
+import { inUseRows, inUseHtml, INUSE_CSS } from '../speed/inuse.js';
 
 const SUITE_STORE = 'suite_results_v1';
 
@@ -161,6 +162,35 @@ export function paintSuiteBoard() {
     lb.setRows(rows);
 }
 
+// ------------------------------------------------------------------ measured in use (2026-11-29, the redesign)
+// Speed from the logged requests, per serving config, at about 8k and 64k of context (ui/speed/inuse.js). From the
+// catalog the Results page shares (util.js catalogStore): an answer under a minute old is reused, else its ETag is asked
+// about (a 304 when nothing changed), so opening this view again costs next to nothing.
+const inUse = { rows: null, sort: 'g64', open: new Set(), wired: false };
+function paintInUse() {
+    const el = document.getElementById('bench-inuse');
+    if (el && inUse.rows) el.innerHTML = inUseHtml(inUse.rows, { sort: inUse.sort, esc, open: inUse.open });
+}
+async function loadInUse() {
+    const el = document.getElementById('bench-inuse');
+    if (!el) return;
+    if (!document.getElementById('inuse-css')) { const st = document.createElement('style'); st.id = 'inuse-css'; st.textContent = INUSE_CSS; document.head.appendChild(st); }
+    if (!inUse.wired) {
+        inUse.wired = true;
+        el.addEventListener('click', (e) => {
+            const s = e.target.closest && e.target.closest('[data-inuse-sort]');
+            if (s) { inUse.sort = s.dataset.inuseSort; paintInUse(); return; }
+            const m = e.target.closest && e.target.closest('[data-inuse-more]');
+            if (m) { const k = m.dataset.inuseMore; if (inUse.open.has(k)) inUse.open.delete(k); else inUse.open.add(k); paintInUse(); }
+        });
+    }
+    if (!inUse.rows) el.innerHTML = '<div class="text-xs text-gray-500">reading the logged requests…</div>';
+    const r = await catalogStore.load({ maxAgeMs: 60000 });
+    if (r.error) { if (!inUse.rows) el.innerHTML = `<div class="text-xs text-red-300">${esc(r.error)}</div>`; return; }
+    inUse.rows = inUseRows(r.catalog);
+    paintInUse();
+}
+
 // Deferred: mounting on page load would run a full buildIndex() on the server for every
 // refresh, on a box that is usually mid-battery. The boards load the first time their sub-tab
 // is opened (or straight away if that sub-tab is the one being restored).
@@ -168,7 +198,7 @@ let speedMounted = false;
 function mountSpeedOnce() { if (speedMounted) return; speedMounted = true; mountSpeedBoards(); }
 // "Opened" is the route (ui/shared/route.js), so this covers a click, Back/Forward and a link straight to #speed/measured.
 // (2026-11-29, the redesign: the boards are Speed › Measured in use; the suites' board is Results › Public suites.)
-window.Nav?.on((r) => { if (r.tab === 'speed' && r.view === 'measured') mountSpeedOnce(); });
+window.Nav?.on((r) => { if (r.tab === 'speed' && r.view === 'measured') { mountSpeedOnce(); loadInUse(); } });
 paintSuiteBoard();
 // script.js's suite poller announces a finished run; it has no module scope of its own.
 window.addEventListener('suite:finished', (e) => recordSuiteResult(e.detail));
