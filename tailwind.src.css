@@ -653,7 +653,7 @@
 
 /* Main views: same centred 1600px column as the Models tab, so forms and tables don't stretch
    across an ultrawide. (Children of a flex column; margin auto centres them.) */
-#monitor-view > *, #history-view > *, #bench-view > * { width: 100%; max-width: 1600px; margin-left: auto; margin-right: auto; }
+#monitor-view > *, #history-view > *, #lab-view > *, #speed-view > *, #models-view > * { width: 100%; max-width: 1600px; margin-left: auto; margin-right: auto; }
 
 /* Scrollbars that come and go must not move the layout (2026-10-01): the space is always reserved. */
-#telemetry-sidebar, #launch-sidebar, #monitor-view, #history-view, #bench-view, #models-view, #chat-container { scrollbar-gutter: stable; }
+#telemetry-sidebar, #launch-sidebar, #monitor-view, #history-view, #lab-view, #speed-view, #models-view, #chat-container { scrollbar-gutter: stable; }

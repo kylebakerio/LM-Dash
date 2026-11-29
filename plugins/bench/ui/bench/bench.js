@@ -726,7 +726,7 @@ async function startBenchRun(body) {
     }
 }
 
-// The tab opened (the core has shown #bench-view and set the nav buttons): its controls, its telemetry, its run state
+// The tab opened (the core has shown #speed-view and set the nav buttons): its controls, its telemetry, its run state
 async function benchTabOpened() {
     await initBenchTab();
     startBenchOmniPoll(); // live telemetry while the tab is open (bench runs AND launch sweeps)

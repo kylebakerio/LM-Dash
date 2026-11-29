@@ -8479,12 +8479,29 @@ function refreshSidebarToggleLabels() {
     const left = document.getElementById('toggle-left-sidebar');
     const right = document.getElementById('toggle-right-sidebar');
     if (desktopLayout.matches) {
-        left.innerHTML = PANEL_ICON('left', launchSidebar.style.display !== 'none');
-        right.innerHTML = PANEL_ICON('right', sidebar.style.display !== 'none');
+        left.innerHTML = PANEL_ICON('left', !drawerMode('left') && launchSidebar.style.display !== 'none');
+        right.innerHTML = PANEL_ICON('right', !drawerMode('right') && sidebar.style.display !== 'none');
+        left.title = drawerMode('left') ? 'Open the launcher' : 'Collapse/expand the launch sidebar';
+        right.title = drawerMode('right') ? 'Open the telemetry panel' : 'Collapse/expand the telemetry sidebar';
     } else {
         left.innerHTML = DRAWER_ICONS.left;
         right.innerHTML = DRAWER_ICONS.right;
     }
+}
+// The redesign's layout (2026-11-29; CSS in index.html): body[data-layout] per tab. On a page layout (and the
+// launcher on Monitor) a panel button opens the panel as a drawer, on desktop too; Chat keeps both panels as you left them.
+const layoutOf = (tab) => (tab === 'interactive' ? 'chat' : tab === 'monitor' ? 'monitor' : 'page');
+function drawerMode(side) {
+    if (!desktopLayout.matches) return true;
+    const l = document.body.dataset.layout || 'chat';
+    return l === 'page' || (l === 'monitor' && side === 'left');
+}
+function applyTabLayout(tab) {
+    const l = layoutOf(tab);
+    if (document.body.dataset.layout === l) return;
+    document.body.dataset.layout = l;
+    closeDrawers();
+    refreshSidebarToggleLabels();
 }
 function setDrawerOpen(side, open) {
     const aside = side === 'left' ? launchSidebar : sidebar;
@@ -8496,13 +8513,32 @@ function setDrawerOpen(side, open) {
 function closeDrawers() { setDrawerOpen('left', false); setDrawerOpen('right', false); }
 
 document.getElementById('toggle-left-sidebar').addEventListener('click', () => {
-    if (!desktopLayout.matches) return setDrawerOpen('left', !launchSidebar.classList.contains('drawer-open'));
+    if (drawerMode('left')) return setDrawerOpen('left', !launchSidebar.classList.contains('drawer-open'));
     setSidebarCollapsed('left', launchSidebar.style.display !== 'none');
 });
 document.getElementById('toggle-right-sidebar').addEventListener('click', () => {
-    if (!desktopLayout.matches) return setDrawerOpen('right', !sidebar.classList.contains('drawer-open'));
+    if (drawerMode('right')) return setDrawerOpen('right', !sidebar.classList.contains('drawer-open'));
     setSidebarCollapsed('right', sidebar.style.display !== 'none');
 });
+// The top bar's engine pill (every tab but Chat): the launch sidebar's engine status, mirrored; a click opens the launcher
+{
+    const pill = document.getElementById('topbar-engine');
+    const src = document.getElementById('engine-status');
+    const mirror = () => {
+        if (!pill || !src) return;
+        const text = src.textContent.replace(/\s+/g, ' ').trim();
+        pill.querySelector('.label').textContent = /stopped/i.test(text) ? 'Chat engine stopped' : text.replace(/^(running|ready)\b/i, (m) => m[0] + m.slice(1).toLowerCase());
+        pill.dataset.state = src.classList.contains('is-running') ? 'running' : src.classList.contains('is-warn') ? 'warn' : 'stopped';
+    };
+    if (pill && src) {
+        new MutationObserver(mirror).observe(src, { attributes: true, attributeFilter: ['class'], childList: true, characterData: true, subtree: true });
+        mirror();
+        pill.addEventListener('click', () => {
+            if (drawerMode('left')) setDrawerOpen('left', true);
+            else if (launchSidebar.style.display === 'none') setSidebarCollapsed('left', false);
+        });
+    }
+}
 document.getElementById('drawer-backdrop').addEventListener('click', closeDrawers);
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && document.body.classList.contains('drawer-active')) closeDrawers();
@@ -8516,6 +8552,11 @@ launchSidebar.addEventListener('click', (e) => {
     if (e.target.closest('#btn-start-server, #btn-new-chat, #history-list .pl-4')) setDrawerOpen('left', false);
 });
 desktopLayout.addEventListener('change', () => { closeDrawers(); refreshSidebarToggleLabels(); });
+// a drawer opened on a page layout closes on the same actions as on a phone (Load Model, New Chat, a chat picked)
+launchSidebar.addEventListener('click', (e) => {
+    if (!desktopLayout.matches || !drawerMode('left')) return;
+    if (e.target.closest('#btn-start-server, #btn-new-chat, #history-list .pl-4')) setDrawerOpen('left', false);
+});
 refreshSidebarToggleLabels();
 
 try {
@@ -8544,6 +8585,7 @@ for (const tab of Route.TABS) {
     document.getElementById('tab-' + tab)?.addEventListener('click', () => Nav.go(Nav.last(home) || home, { again: 'tab' }));
 }
 Nav.on((r, info) => {
+    applyTabLayout(r.tab);   // the redesign's per-tab layout: side panels on Chat only
     const was = info.prev ? info.prev.tab : 'interactive';   // index.html opens on Chat
     if (PLUGIN_TABS.includes(r.tab)) {
         if (r.tab !== was || info.again === 'tab') showPluginTab(r.tab);

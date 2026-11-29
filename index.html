@@ -36,6 +36,33 @@
         :root[data-theme="light"] body.drawer-active .drawer-backdrop { background: rgba(0,0,0,.25); }
         :root[data-theme="light"] .omni-tip { background: rgba(255,255,255,.97) !important; border-color: #a0a0a0 !important; }
         .theme-toggle { width: auto; padding: 0 0.5rem; gap: 0.35rem; font-size: 11.5px; font-weight: 500; }
+        /* THE REDESIGN'S LAYOUT (2026-11-29, mockup board 0: "the two side panels appear only where they help"): script.js
+           sets body[data-layout] per tab -- chat: both panels as you left them; monitor: the telemetry panel, the
+           launcher on demand; page (Lab, Results, Speed, History): full width, both panels as drawers on demand (the
+           panel buttons, and the engine pill in the top bar for the launcher). */
+        @media (min-width: 1024px) {
+            body[data-layout="page"] #launch-sidebar:not(.drawer-open), body[data-layout="page"] #telemetry-sidebar:not(.drawer-open),
+            body[data-layout="monitor"] #launch-sidebar:not(.drawer-open),
+            body[data-layout="page"] #left-resizer, body[data-layout="page"] #sidebar-resizer, body[data-layout="monitor"] #left-resizer { display: none !important; }
+            body[data-layout="page"] #launch-sidebar.drawer-open, body[data-layout="page"] #telemetry-sidebar.drawer-open,
+            body[data-layout="monitor"] #launch-sidebar.drawer-open {
+                display: flex !important; position: fixed; top: 0; bottom: 0; z-index: 45; width: min(88vw, 22rem) !important;
+                box-shadow: 0 0 40px rgba(0,0,0,.6);
+            }
+            body[data-layout] #launch-sidebar.drawer-open { left: 0; }
+            body[data-layout] #telemetry-sidebar.drawer-open { right: 0; width: min(88vw, 26rem) !important; }
+            body.drawer-active .drawer-backdrop { display: block; position: fixed; inset: 0; z-index: 44; background: rgba(0,0,0,.5); }
+        }
+        .topbar-engine { display: inline-flex; align-items: center; gap: 0.45rem; height: 30px; padding: 0 0.65rem; border-radius: 6px; flex-shrink: 0;
+            font-size: 11.5px; font-weight: 500; color: var(--text-2); border: 1px solid var(--border); background: var(--surface-1); white-space: nowrap; max-width: 22rem; }
+        .topbar-engine:hover { border-color: var(--border-strong); color: var(--text-1); }
+        .topbar-engine .dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; background: #808080; }
+        .topbar-engine[data-state="running"] .dot { background: #34d399; }
+        .topbar-engine[data-state="stopped"] .dot { background: #f87171; }
+        .topbar-engine[data-state="warn"] .dot { background: #fbbf24; }
+        .topbar-engine .label { overflow: hidden; text-overflow: ellipsis; }
+        body[data-layout="chat"] .topbar-engine { display: none; }
+        @media (max-width: 640px) { .topbar-engine .label { display: none; } .topbar-engine { padding: 0 0.5rem; } }
         .fade-bottom { mask-image: linear-gradient(to bottom, black 40%, transparent 100%); -webkit-mask-image: linear-gradient(to top, black 40%, transparent 100%); }
         /* "show thinking" toggle: hide the reasoning blocks transcript-wide */
         .hide-thinking .reasoning-container { display: none !important; }
@@ -147,7 +174,7 @@
         }
     </style>
 </head>
-<body class="bg-gray-950 text-gray-100 font-sans h-screen flex flex-col md:flex-row overflow-hidden">
+<body class="bg-gray-950 text-gray-100 font-sans h-screen flex flex-col md:flex-row overflow-hidden" data-layout="chat">
 
     <aside id="launch-sidebar" class="w-full md:w-80 bg-gray-900 border-r border-gray-800 flex flex-col overflow-y-auto shrink-0" style="width: 20rem;">
         <!-- Header: brand + engine status. Status pill classes are set by script.js (setEngineBadge). -->
@@ -744,6 +771,9 @@
                     <button type="button" id="tab-history" class="nav-tab"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M10 6v4l2.5 2"/></svg>History</button>
                 </nav>
             </div>
+            <!-- the chat engine's state, on every tab but Chat (which shows it in the launcher); a click opens the launcher
+                 (2026-11-29, the redesign: "the top bar's engine pill opens the launcher as a drawer from any tab") -->
+            <button type="button" id="topbar-engine" class="topbar-engine" title="The chat engine: open the launcher"><span class="dot"></span><span class="label">Chat engine</span></button>
             <!-- Auto / Dark / Light / E-ink, kept per device (ui/shared/themepref.js) -->
             <button type="button" id="theme-toggle" data-theme-toggle class="icon-btn theme-toggle" title="Theme"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5a6.5 6.5 0 010 13z" fill="currentColor" stroke="none"/></svg><span data-theme-label>Auto</span></button>
             <button type="button" id="toggle-right-sidebar" title="Collapse/expand the telemetry sidebar" class="icon-btn"></button>
