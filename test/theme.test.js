@@ -115,3 +115,28 @@ test('relcolor on light: the ramp darkens toward good and stays readable; neutra
     assert.strictEqual(R.NEUTRAL, 'color: rgb(156,163,175)');
     assert.strictEqual(R.colorForScore(0.5), dark);
 });
+
+test('inline colours: translated on light and put back on dark; a solid chip keeps its white label', () => {
+    const el = (style) => ({ style: { length: Object.keys(style).length, ...style }, namespaceURI: 'http://www.w3.org/1999/xhtml' });
+    const chip = el({ backgroundColor: 'rgb(21, 128, 61)', color: 'rgb(255, 255, 255)' });   // util.js chip(): green-700, white
+    T.themeElement(chip, true);
+    assert.strictEqual(chip.style.color, 'rgb(255, 255, 255)', 'the label on a solid green stays white');
+    assert.strictEqual(chip.style.backgroundColor, 'rgb(21, 128, 61)');
+    const tag = el({ color: '#fca5a5', borderTopColor: 'rgba(248,113,113,.3)' });   // a pale-red word on the page
+    T.themeElement(tag, true);
+    assert.ok(contrast(tag.style.color, '#ffffff') >= 4.5, tag.style.color);
+    T.themeElement(tag, true);   // its own write comes back through the observer: nothing more happens
+    const once = tag.style.color;
+    T.themeElement(tag, true);
+    assert.strictEqual(tag.style.color, once);
+    T.themeElement(tag, false);
+    assert.strictEqual(tag.style.color, '#fca5a5', 'dark again: its own colour back');
+    assert.strictEqual(tag.style.borderTopColor, 'rgba(248,113,113,.3)');
+    // the page sets a new colour while light: that is its own colour from then on
+    T.themeElement(tag, true);
+    tag.style.color = '#86efac';
+    T.themeElement(tag, true);
+    T.themeElement(tag, false);
+    assert.strictEqual(tag.style.color, '#86efac');
+    assert.strictEqual(T.solidBg('rgba(20,83,45,.6)'), false, 'a dark tint is no solid');
+});

@@ -16,7 +16,7 @@
 //   gray     the light scale below, by ROLE: 950 page -> near-white, 100 primary text -> near-black. Tuned for e-ink:
 //            the muted text (500) stays dark enough to read on a grayscale panel, the borders (800 / 700) stay visible.
 //   colours  shades used as TEXT on the dark theme (200-500) take the dark palette's 700-800 (red-400 text -> red-700),
-//            the tinted panel shades (800-950) take the light ones (bg-yellow-900/40 -> yellow-100/40), and the solid
+//            (a 500, often faded further with /80, takes 800), the tinted panel shades (800-950) take the light ones (bg-yellow-900/40 -> yellow-100/40), and the solid
 //            button shades (600 / 700) stay as they are.
 //   white    `text-white` is the dark theme's brightest ink (headings, titles): on light it is the darkest. A solid
 //            coloured background (bg-indigo-600, bg-red-500 ...) puts white back for its own text (tailwind.src.css).
@@ -40,7 +40,7 @@ const INDIGO = {
 const THEMED = ['slate', 'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky', 'blue', 'violet', 'purple', 'fuchsia', 'pink', 'rose'];
 const SHADES = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950];
 // light theme: shade -> the dark palette's shade whose colour it takes
-const LIGHT_FROM = { 50: 950, 100: 900, 200: 800, 300: 800, 400: 700, 500: 700, 600: 600, 700: 700, 800: 300, 900: 100, 950: 50 };
+const LIGHT_FROM = { 50: 950, 100: 900, 200: 800, 300: 800, 400: 700, 500: 800, 600: 600, 700: 700, 800: 300, 900: 100, 950: 50 };
 
 const triplet = (hex) => { const h = hex.replace('#', ''); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)).join(' '); };
 const varColor = (name) => `rgb(var(--c-${name}) / <alpha-value>)`;

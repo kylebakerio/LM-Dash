@@ -107,13 +107,20 @@
 
     const INK_PROPS = /^(color|border(-(top|right|bottom|left))?(-color)?|outline(-color)?|fill|stroke|caret-color|text-decoration(-color)?|column-rule(-color)?)$/;
     const SURFACE_PROPS = /^(background(-color)?)$/;
+    /** Is this background value a solid coloured fill (a button, a chip) whose text keeps its own colour? */
+    function solidBg(v) {
+        for (const m of String(v || '').match(COLOR_RE) || []) {
+            const p = parse(m);
+            if (p && p[3] >= 0.8) { const [, s, l] = hsl(p); if (s >= NEUTRAL && l >= 0.2 && l <= 0.6) return true; }
+        }
+        return false;
+    }
     /** One rule's declarations -> the changed ones for light, or '' */
     function lightDecls(body) {
         const decls = body.split(';').map((d) => d.trim()).filter(Boolean).map((d) => { const i = d.indexOf(':'); return i < 0 ? null : [d.slice(0, i).trim().toLowerCase(), d.slice(i + 1).trim()]; }).filter(Boolean);
         // a solid coloured background in this rule keeps its text as it is (a button's white label)
         const bg = decls.find(([k]) => SURFACE_PROPS.test(k));
-        let solid = false;
-        if (bg) { for (const m of bg[1].match(COLOR_RE) || []) { const p = parse(m); if (p && p[3] >= 0.8) { const [, s, l] = hsl(p); if (s >= NEUTRAL && l >= 0.2 && l <= 0.6) solid = true; } } }
+        const solid = !!bg && solidBg(bg[1]);
         const out = [];
         for (const [k, v] of decls) {
             let nv = v;
@@ -175,10 +182,13 @@
             rec[key] = [own, read()];
         };
         if (st.length) {
+            // a solid coloured background of its own keeps its label as it is (util.js's chips: a green with white
+            // text) -- the same rule as lightRules' for a stylesheet
+            const solid = solidBg(st.backgroundColor);
             for (const [k, fn] of STYLE_PROPS) {
                 const cur = st[k];
                 if (!cur || !/#|rgb/i.test(cur)) continue;
-                put(k, cur, fn, (v) => { st[k] = v; }, () => st[k]);
+                put(k, cur, k === 'color' && solid ? (c) => c : fn, (v) => { st[k] = v; }, () => st[k]);
             }
         }
         if (el.namespaceURI === 'http://www.w3.org/2000/svg') {
@@ -221,7 +231,7 @@
         if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', syncDom); else syncDom();
     }
 
-    const api = { parse, lum, ink, surface, series, canvas, themeTree, syncDom, lightRules, withLight, isLight, now, PREFIX };
+    const api = { parse, lum, ink, surface, series, canvas, solidBg, themeElement, themeTree, syncDom, lightRules, withLight, isLight, now, PREFIX };
     root.ThemeCss = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
