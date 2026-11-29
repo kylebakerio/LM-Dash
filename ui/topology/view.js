@@ -237,6 +237,8 @@
         if (!b) return '';
         const card = b.card || b.device || 'a card';
         const via = b.device && b.device !== card ? ` (${b.device})` : '';
+        // an engine a take-over kept loaded (launchguard.keptCards, 2026-11-28): its item is stopped, its model is not
+        if (b.kept) return `${card}${via} still has ${b.lane ? `${b.lane}'s` : 'a lane\'s'} engine loaded${b.kept.model ? ` (${b.kept.model})` : ''}, kept from the take-over`;
         return `${card}${via} is running queue item ${b.itemId}${b.label ? ` (${b.label})` : ''}${b.lane ? ` on lane ${b.lane}` : ''}`;
     }
     /** Several busy entries, one sentence each, the same item's cards joined ("... #1 and ... #2 are running ..."). */
@@ -244,12 +246,14 @@
         const byItem = new Map();
         for (const b of list || []) {
             if (!b) continue;
-            const k = `${b.itemId}|${b.lane || ''}`;
+            const k = `${b.kept ? 'kept' : b.itemId}|${b.lane || ''}`;
             if (!byItem.has(k)) byItem.set(k, { ...b, cards: [] });
             const card = b.card || b.device || 'a card';
             byItem.get(k).cards.push(b.device && b.device !== card ? `${card} (${b.device})` : card);
         }
-        return [...byItem.values()].map((v) => `${v.cards.join(' and ')} ${v.cards.length > 1 ? 'are' : 'is'} running queue item ${v.itemId}${v.label ? ` (${v.label})` : ''}${v.lane ? ` on lane ${v.lane}` : ''}: launching now takes ${v.cards.length > 1 ? 'those cards' : 'that card'}`);
+        return [...byItem.values()].map((v) => (v.kept
+            ? `${v.cards.join(' and ')} still ${v.cards.length > 1 ? 'have' : 'has'} ${v.lane ? `${v.lane}'s` : 'a lane\'s'} engine loaded${v.kept.model ? ` (${v.kept.model})` : ''}, kept from the take-over: press "Stop its engine" on it (Running on your cards) before launching here`
+            : `${v.cards.join(' and ')} ${v.cards.length > 1 ? 'are' : 'is'} running queue item ${v.itemId}${v.label ? ` (${v.label})` : ''}${v.lane ? ` on lane ${v.lane}` : ''}: launching now takes ${v.cards.length > 1 ? 'those cards' : 'that card'}`));
     }
 
     /**

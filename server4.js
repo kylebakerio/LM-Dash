@@ -3081,7 +3081,10 @@ const server = http.createServer(async (req, res) => {
             const inst = hipfireModel.installs(dashboardFile, expandPath).find((i) => i.home === expandPath(String(b.home || '')));
             const c = hipfireModel.command(inst, b);
             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-            return res.end(JSON.stringify(c.argv ? { command: formatCommand(c.argv[0], c.argv.slice(1)) } : { error: c.error }));
+            // the card guard's answer too (2026-11-28): a queue item, or an engine a take-over kept, on the picked card
+            let busy = [];
+            if (c.argv) { try { busy = launchBusy(c.argv[0], c.argv.slice(1), null); } catch { busy = []; } }
+            return res.end(JSON.stringify(c.argv ? { command: formatCommand(c.argv[0], c.argv.slice(1)), busy } : { error: c.error }));
         }
         // The engines other work is running that Chat could take over (the launch.lanes hook, 2026-11-27): the Chat tab's
         // list (ui/laneengines/). Each record's actions are the plugin's to answer.
@@ -4192,7 +4195,7 @@ const server = http.createServer(async (req, res) => {
                 const busy = launchBusy(command, args, plan && plan.devices);
                 if (busy.length) {
                     return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-                        error: `Card busy: ${launchGuard.describe(launchConflicts(command, args, plan && plan.devices))}. Stop that item or pause its lane first, or launch anyway.`,
+                        error: (() => { const hit = launchConflicts(command, args, plan && plan.devices); return `Card busy: ${launchGuard.describe(hit)}. ${launchGuard.remedy(hit)}.`; })(),
                         code: 'CARD_BUSY', busy }));
                 }
             }

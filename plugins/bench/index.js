@@ -69,9 +69,17 @@ exports.register = (ctx) => {
     });
 
     // The cards running queue items hold (lib/launchguard.js busyCards: a lane's own card, or the ones its item names)
+    // ... and the cards a take-over kept an engine loaded on (lib/takeover.js keptEngines, 2026-11-28): its item is stopped,
+    // its model is not -- a launch there must stop that engine first ("Stop its engine")
     ctx.hook('launch.busyCards', (topology) => {
         const q = queue.read();
-        return launchGuard.busyCards(Object.values(q.running || {}), q.runtimes || {}, topology);
+        const busy = launchGuard.busyCards(Object.values(q.running || {}), q.runtimes || {}, topology);
+        if (!launchGuard.keptCards) return busy;
+        let kept = [];
+        try {
+            kept = require('./lib/takeover').keptEngines(require('./lib/state').queue(), { runtimes: q.runtimes || {}, alive: require('./lib/queue').pidAlive });
+        } catch (err) { console.warn(`[takeover] kept engines: ${err.message}`); }
+        return busy.concat(launchGuard.keptCards(kept, topology));
     });
 
     // What the bench modules are told about this dashboard (moved from server4.js, 2026-11-26):

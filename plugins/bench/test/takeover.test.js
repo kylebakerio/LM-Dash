@@ -400,3 +400,22 @@ test('takeover: a llama-server built from a fork names the fork (its source fold
     fs.mkdirSync(path.join(wt, 'build', 'bin'), { recursive: true });
     assert.strictEqual(T.forkOf(path.join(wt, 'build', 'bin', 'llama-server')), 'Avalon');
 });
+
+test('the launcher sees a kept engine: its held card is busy until "Stop its engine" (2026-11-28)', async () => {
+    const w = keptWorld();
+    await takenOver(w);
+    const alive = (pid) => w.alive.has(pid);
+    let kept = T.keptEngines(w.q, { alive });
+    assert.deepStrictEqual(kept, [{ lane: 'local-rocm1', devices: ['ROCm1'], pid: 5150, port: 18082, model: 'Qwen3.8-Flash-Next-Avalon-IQ3KS' }]);
+    // the engine stopped from the card: nothing is kept, the card is the launcher's
+    assert.strictEqual((await w.tk.free('local-rocm1')).ok, true);
+    assert.deepStrictEqual(T.keptEngines(w.q, { alive }), []);
+    // a handover whose engine died on its own is not busy either; a lane with no held cards falls back to its runtime devices
+    w.q.open().prepare("UPDATE queue_lanes SET handover_json=?, held_devices=NULL WHERE lane='local-rocm1'").run(JSON.stringify({ pid: 777, port: 1 }));
+    assert.deepStrictEqual(T.keptEngines(w.q, { alive: () => false }), []);
+    kept = T.keptEngines(w.q, { alive: () => true, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } });
+    assert.deepStrictEqual(kept.map((k) => k.devices), [['ROCm1']]);
+    assert.deepStrictEqual(T.keptEngines(w.q, { alive: () => true }), [], 'no card named anywhere: nothing to report');
+    // a queue that cannot be read reports nothing (the guard never throws on it)
+    assert.deepStrictEqual(T.keptEngines({ lanes: () => { throw new Error('locked'); } }), []);
+});

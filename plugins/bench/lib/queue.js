@@ -1252,4 +1252,4 @@ function laneCardInfo(lanes, topology) {
     });
 }
 
-module.exports = { createQueue, handleApi, parseEnvFile, expandPreview, buildHistory, historyKeys, estimateItem, laneClocks, laneCardInfo, META_MAX, LOCAL_ALL, ENV_FILES, LANES, PLANNER_ENV, CLOUD_HOLD_NOTE };
+module.exports = { pidAlive, createQueue, handleApi, parseEnvFile, expandPreview, buildHistory, historyKeys, estimateItem, laneClocks, laneCardInfo, META_MAX, LOCAL_ALL, ENV_FILES, LANES, PLANNER_ENV, CLOUD_HOLD_NOTE };

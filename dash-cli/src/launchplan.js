@@ -399,6 +399,8 @@ export function normalizeBusy(list) {
     card: b.card != null ? String(b.card) : '',
     itemId: b.itemId != null ? b.itemId : null,
     label: b.label != null ? String(b.label) : '',
+    // an engine a lane take-over kept loaded (2026-11-28): no queue item, the lane's model still on the card
+    ...(b.kept && typeof b.kept === 'object' ? { kept: { model: b.kept.model != null ? String(b.kept.model) : '' } } : {}),
   }));
 }
 
@@ -408,6 +410,7 @@ export function normalizeBusy(list) {
 export function busyText(b) {
   const card = b.card || b.device || 'a card this launch needs';
   const dev = b.card && b.device ? ` (${b.device})` : '';
+  if (b.kept) return `${card}${dev} — ${b.lane ? `lane ${b.lane}'s` : 'a lane\'s'} engine${b.kept.model ? ` “${b.kept.model}”` : ''}, kept from a take-over (stop it in Chat first)`;
   const item = b.itemId != null ? `queue item ${b.itemId}` : 'a queue item';
   const label = b.label ? ` “${b.label}”` : '';
   const lane = b.lane ? ` · lane ${b.lane}` : '';

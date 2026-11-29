@@ -583,4 +583,25 @@ function createChatHold(queue, { log = () => {} } = {}) {
     };
 }
 
-module.exports = { createChatHold, CHAT_LANE, programOf, forkOf, createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };
+// ------------------------------------------------------------------ the kept engines, for the launcher's card guard
+// (2026-11-28, Kyle: "when I've 'taken over' a lane for chat: can I switch to different engines? Is it as simple as taking
+// it over, and then selecting a new config and launching on the left?" -- it is, after "Stop its engine"; but nothing
+// said so: a taken-over lane's item is stopped, so the core's busy-card guard, which reads running items, saw an empty
+// card while the lane's engine still had its model loaded.) Every lane whose handover names a live engine:
+// [{lane, devices, pid, port, model}] for the core's launchguard.keptCards. Its devices: the take-over's held cards,
+// else the lane's runtime devices.
+function keptEngines(queue, { runtimes = {}, alive = () => true } = {}) {
+    const out = [];
+    let lanes = [];
+    try { lanes = queue.lanes(); } catch { return out; }
+    for (const l of lanes || []) {
+        const h = l && l.handover;
+        if (!h || !h.pid || !alive(Number(h.pid))) continue;
+        const devices = (l.held && l.held.length ? l.held : ((runtimes[l.lane] || {}).devices || [])).map(String);
+        if (!devices.length) continue;
+        out.push({ lane: l.lane, devices, pid: Number(h.pid), port: Number(h.port) || null, model: modelName(h.model) || null });
+    }
+    return out;
+}
+
+module.exports = { keptEngines, createChatHold, CHAT_LANE, programOf, forkOf, createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };

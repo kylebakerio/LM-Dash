@@ -1972,7 +1972,10 @@ document.getElementById('btn-start-server').addEventListener('click', () => {
             return;
         }
         if (j.code === 'CARD_BUSY' && !flags.force) {
-            if (window.confirm(`${j.error}\n\nLaunch anyway? The running benchmark will lose its card.`)) return attempt({ ...flags, force: true });
+            // a take-over's kept engine (2026-11-28) is a loaded model, not a benchmark: launching anyway loads a second one beside it
+            const keptOnly = Array.isArray(j.busy) && j.busy.length && j.busy.every((b) => b && b.kept);
+            const risk = keptOnly ? "Both models will share the card's memory: the new one may not fit." : 'The running benchmark will lose its card.';
+            if (window.confirm(`${j.error}\n\nLaunch anyway? ${risk}`)) return attempt({ ...flags, force: true });
             return;
         }
         if (j.error) displayErrorInUI(j.error);

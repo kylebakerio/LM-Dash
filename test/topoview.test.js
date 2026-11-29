@@ -206,6 +206,31 @@ test('busy cards read per physical card, identical cards told apart', () => {
     assert.equal(V.busyText(null), '');
 });
 
+test('a take-over\'s kept engine is busy too: its card, the lane\'s model, what to do (2026-11-28)', () => {
+    const guard = require('../lib/launchguard');
+    const t = topo.build({ detected: FIX.twoIdentical });
+    const kept = guard.keptCards([{ lane: 'local-rocm1', devices: ['ROCm1'], pid: 4242, port: 18082, model: 'Qwen3.6-27B-Q8_0' }], t);
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0].itemId, null);
+    assert.deepEqual(kept[0].kept, { pid: 4242, port: 18082, model: 'Qwen3.6-27B-Q8_0' });
+    // a launch on ROCm1 collides with it, one on ROCm0 does not
+    assert.equal(guard.conflicts(guard.neededCards({ command: 'llama-server', args: ['-dev', 'ROCm1'], topology: t }), kept).length, 1);
+    assert.equal(guard.conflicts(guard.neededCards({ command: 'llama-server', args: ['-dev', 'ROCm0'], topology: t }), kept).length, 0);
+    assert.equal(guard.describe(kept), "the RX 7900 XTX #2 is still running local-rocm1's engine (Qwen3.6-27B-Q8_0), kept from the take-over");
+    assert.match(guard.remedy(kept), /^Stop the kept engine \(Chat, Running on your cards: Stop its engine\) first, or launch anyway$/);
+    // an item and a kept engine together: both remedies
+    const item = guard.busyCards([{ id: 904, lane: 'local-rocm0', label: 'fill', launch_cmd: 'llama-server -dev ROCm0', env_json: '{}' }], {}, t);
+    assert.equal(guard.remedy(item.concat(kept)), 'Stop that item or pause its lane, and stop the kept engine (Chat, Running on your cards: Stop its engine) first, or launch anyway');
+    assert.equal(guard.remedy(item), 'Stop that item or pause its lane first, or launch anyway');
+    // the browser's words (what /api/preview-command `busy` carries: no cardKey)
+    const shown = kept.map(({ cardKey, ...b }) => b);
+    assert.equal(V.busyText(shown[0]), "RX 7900 XTX #2 (ROCm1) still has local-rocm1's engine loaded (Qwen3.6-27B-Q8_0), kept from the take-over");
+    assert.deepEqual(V.busyWarnings(shown), ["RX 7900 XTX #2 (ROCm1) still has local-rocm1's engine loaded (Qwen3.6-27B-Q8_0), kept from the take-over: press \"Stop its engine\" on it (Running on your cards) before launching here"]);
+    // nothing kept, a lane with no cards named: nothing busy
+    assert.deepEqual(guard.keptCards([], t), []);
+    assert.deepEqual(guard.keptCards([{ lane: 'x', devices: [] }], t), []);
+});
+
 test('telemetry cards: every card with its own label and reading; a launch device reads ITS card', () => {
     const g = (o) => ({ host: 'local', index: 0, vendor: 'amd', gpu_name: XTX, vram_used: 100, vram_total: 24560, process_vram: 0, gpu_pwr: 10, gpu_temp: 40, gpu_util: 0, throttle_reasons: [], error: false, ...o });
     const hot = g({ pci: '0b:00.0', gpu_temp: 86, mem_temp: 72, fan_rpm: 2910, fan_pct: 86, gpu_pwr: 322, gpu_util: 95, vram_used: 21888 });

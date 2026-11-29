@@ -373,3 +373,10 @@ test('fitLabel: a placement cell cut to its column keeps the card ordinal, padde
   assert.equal(fitLabel('2x RX 7900 XTX, 1:1', 9), '2x RX 79…', 'no ordinal: as fit()');
   assert.equal(fitLabel('x', 0), '');
 });
+
+test('busyText: an engine a take-over kept on the card (2026-11-28)', () => {
+  const b = normalizeBusy([{ lane: 'local-rocm1', device: 'ROCm1', card: 'RX 7900 XTX #2', itemId: null, label: null, kept: { pid: 5150, port: 18082, model: 'Qwen3.6-27B-Q8_0' } }])[0];
+  assert.deepEqual(b.kept, { model: 'Qwen3.6-27B-Q8_0' });
+  assert.equal(busyText(b), 'RX 7900 XTX #2 (ROCm1) — lane local-rocm1\'s engine “Qwen3.6-27B-Q8_0”, kept from a take-over (stop it in Chat first)');
+  assert.equal('kept' in normalizeBusy([{ card: 'RTX 3060', itemId: 879 }])[0], false, 'an item entry keeps its old shape');
+});
