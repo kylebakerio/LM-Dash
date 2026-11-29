@@ -275,7 +275,7 @@ function attemptRecord(a, n, modelOf, totals = null) {
  *   catalog    the catalog the page links into (model keys by battery dir), optional
  *   strengths  { <entry id>: ui/shared/officialfit.js gridStrengths()'s record }, optional
  */
-function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths = null, points = null, held = null, order = undefined, now = Date.now() }) {
+function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths = null, points = null, held = null, pointsId = (id) => id, order = undefined, now = Date.now() }) {
     if (!board || !cfg) return null;
     const setId = cfg.set && board.sets[cfg.set] ? cfg.set : board.current;
     const set = setId ? board.sets[setId] : null;
@@ -320,14 +320,17 @@ function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths =
     const runningAny = new Set(rows.flatMap((r) => Object.keys(r.running || {})));
     // what each column is worth (Kyle 11-29): its points of the strength's 100 in the rows' fit (officialfit gridFit), a held level
     // problem 0, one the fit never saw null; the set's total is how much of the 100 its problems carry (the rest: the corpus's others)
+    // pointsId: a board id -> the id the fit knows it by (the public site fits the SCRUBBED catalog, whose ids lib/publicdata.js
+    // scrubString rewrote: "localhost" -> "host"; the lab: the same id)
     const heldSet = new Set(held || []);
-    const ptsOf = (pid) => (points && Object.prototype.hasOwnProperty.call(points, pid) && Number.isFinite(Number(points[pid])) ? round(points[pid], 3) : null);
+    const fid = (pid) => { try { return pointsId(pid); } catch { return pid; } };
+    const ptsOf = (pid) => { const k = fid(pid); return points && Object.prototype.hasOwnProperty.call(points, k) && Number.isFinite(Number(points[k])) ? round(points[k], 3) : null; };
     const rank = order === undefined ? loadOrder() : order;   // the live ranking (null: none readable)
     const problems = (rank ? infoOrder(byLevel, rank) : completionOrder(byLevel, firstDone, runningAny, qs.plan))
-        .map((p) => ({ ...p, firstDone: firstDone.has(p.id) ? new Date(firstDone.get(p.id)).toISOString() : null, points: ptsOf(p.id), held: heldSet.has(p.id),
+        .map((p) => ({ ...p, firstDone: firstDone.has(p.id) ? new Date(firstDone.get(p.id)).toISOString() : null, points: ptsOf(p.id), held: heldSet.has(fid(p.id)),
             infoPerMin: rank && rank.has(p.id) && rank.get(p.id).infoPerMin != null ? round(rank.get(p.id).infoPerMin, 6) : null,
             infoRank: rank && rank.has(p.id) ? rank.get(p.id).rank : null }));
-    const setPoints = points ? round(set.problems.reduce((sum, pid) => sum + (Number(points[pid]) || 0), 0), 2) : null;
+    const setPoints = points ? round(set.problems.reduce((sum, pid) => sum + (Number(points[fid(pid)]) || 0), 0), 2) : null;
     return { v: 1, title: cfg.title, note: cfg.note, set: { id: setId, attempts: set.attempts, cap_s: set.cap_s, points: setPoints, order: rank ? 'info' : 'completed', problems },
         rows, generatedAt: now, catalogAt: (catalog && catalog.generatedAt) || null };
 }
@@ -356,12 +359,12 @@ function publicGrid(g) {
 const entryIds = (cfg) => (cfg ? cfg.rows.map((r) => r.entry) : []);
 
 /** The board + grid file + a database handle (bench.sqlite read-only when none) -> buildGrid(); null with no grid file. */
-function compute({ board = OB.load(), cfg = loadConfig(), db = null, readers = null, catalog = null, strengths = null, points = null, held = null } = {}) {
+function compute({ board = OB.load(), cfg = loadConfig(), db = null, readers = null, catalog = null, strengths = null, points = null, held = null, pointsId = undefined } = {}) {
     if (!board || !cfg) return null;
     let own = null;
     try {
         if (!db) { const Database = require('better-sqlite3'); own = new Database(require('./core').lib('db').DB_PATH, { readonly: true, fileMustExist: true }); }
-        return buildGrid({ board, db: db || own, cfg, readers, catalog, strengths, points, held });
+        return buildGrid({ board, db: db || own, cfg, readers, catalog, strengths, points, held, ...(pointsId ? { pointsId } : {}) });
     } finally { if (own) try { own.close(); } catch { /* closed */ } }
 }
 

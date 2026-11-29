@@ -187,6 +187,10 @@ test('official grid: columns in the order first completed; the rest running firs
             points: { a: 2.04049, b: 0.5, 'c@L3': 0, d: 1.25, e: 0.2, notinset: 50 }, held: ['c@L3'] });
         assert.deepEqual(gp.set.problems.map((p) => [p.id, p.points, p.held]), [['a', 2.04, false], ['b', 0.5, false], ['c@L3', 0, true], ['e', 0.2, false], ['d', 1.25, false], ['z', null, false]]);
         assert.equal(gp.set.points, 3.99, 'the set carries 3.99 of the 100 (2.04049 + 0.5 + 0 + 0.2 + 1.25)');
+        // the public site fits the scrubbed catalog: its ids are scrubString's ("localhost" -> "host"); pointsId maps a board id to it
+        const gs = OG.buildGrid({ board: OB.load(f), db, cfg: OG.normaliseConfig({ set: 'official-v1', rows: [{ entry: 'p', model: 'M', arm: 'plain' }] }), readers: { readResult: () => null, members: () => null },
+            points: { 'A-host': 2, b: 0.5 }, held: ['A-host'], pointsId: (id) => (id === 'a' ? 'A-host' : id) });
+        assert.deepEqual([gs.set.problems[0].id, gs.set.problems[0].points, gs.set.problems[0].held, gs.set.points], ['a', 2, true, 2.5]);
         const pp = OG.publicGrid(gp);
         assert.deepEqual([pp.set.points, pp.set.problems[0].points, pp.set.problems[2].held], [3.99, 2.04, true]);
         // the signature moves with the queue's running items
