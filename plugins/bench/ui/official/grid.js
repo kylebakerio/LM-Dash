@@ -158,12 +158,14 @@ const CSS = `
 .og-note { color: var(--og-t2); font-size: 11.5px; line-height: 1.45; max-width: 70rem; margin: 0 0 .6rem; }
 .og-legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; color: var(--og-t2); font-size: 11.5px; margin: 0 0 .6rem; padding: .45rem .65rem;
   border: 1px solid var(--og-b); border-radius: 8px; background: var(--og-s1); }
+.og-help { margin: 0 0 .6rem; } .og-help > summary { cursor: pointer; color: var(--og-t2); font-size: 11.5px; padding: .15rem 0; }
+.og-help[open] > summary { margin-bottom: .35rem; }
 .og-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: .3rem; vertical-align: -1px; }
-.og-wrap { overflow: auto; max-height: 78vh; border: 1px solid var(--og-b); border-radius: 10px; background: var(--og-bg); }
+.og-wrap { overflow-x: auto; overflow-y: hidden; border: 1px solid var(--og-b); border-radius: 10px; background: var(--og-bg); }
 .og-t { border-collapse: separate; border-spacing: 0; }
 .og-t th, .og-t td { border-right: 1px solid var(--og-b); border-bottom: 1px solid var(--og-b); padding: 0; vertical-align: top; }
-.og-t thead th { position: sticky; top: 0; z-index: 2; background: var(--og-s1); }
-.og-t thead th.og-corner { left: 0; z-index: 4; text-align: left; padding: .5rem .6rem; font-weight: 500; color: var(--og-t2); min-width: 15.5rem; }
+.og-t thead th { background: var(--og-s1); }   /* Kyle 11-29: the column names scroll away with the page (a sticky header in an inner scroll box froze half the screen) */
+.og-t thead th.og-corner { position: sticky; left: 0; z-index: 4; text-align: left; padding: .5rem .6rem; font-weight: 500; color: var(--og-t2); min-width: 15.5rem; }
 .og-ph { width: 4.9rem; min-width: 4.9rem; }
 .og-ph > div { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; font: 500 10px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--og-t2); padding: .45rem .2rem; height: 17rem; box-sizing: border-box; text-align: left; margin: 0 auto; }
@@ -353,6 +355,7 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
     ensureStyle(doc);
     el.classList.add('og');
     let data = null, timer = null, stopped = false, panel = null, open = null, live = null;
+    let helpOpen = false;   // the 'How to read this grid' fold, kept across repaints
     const runningRows = () => (data ? (live ? liveRunningOf(data.rows, live, data.set.problems).map((x, i) => ({ ...((data.rows[i] && data.rows[i].running) || {}), ...x })) : data.rows.map((r) => r.running || {})) : []);
     const closePanel = () => { if (panel) { panel.remove(); panel = null; open = null; } };
     function showPanel(ri, pid) {
@@ -380,6 +383,7 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
         const keep = x ? { left: x.scrollLeft, top: x.scrollTop } : null;
         el.innerHTML = `<div class="og-top"><span class="og-title">${esc(data.title || 'Official runs')}</span>
               <span class="og-note" style="margin:0">set ${esc(data.set.id)}: ${data.set.problems.length} problems × ${data.set.attempts} attempts · ${fmtNum(totalAttempts)}/${fmtNum(totalNeeded)} attempts counted so far · updated ${esc(stamp)}</span></div>
+            <details class="og-help"${helpOpen ? ' open' : ''}><summary>How to read this grid</summary>
             ${data.note ? `<p class="og-note">${esc(data.note)}</p>` : ''}
             <div class="og-legend" role="note"><span class="og-key"><i style="background:#10b981"></i>pass</span><span class="og-key"><i style="background:#ef4444"></i>fail</span>
               <span class="og-key"><i style="background:#f59e0b"></i>TIMEOUT</span><span class="og-key"><span class="og-runswatch"></span>running now (tokens in/out so far)</span>
@@ -387,9 +391,10 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
               <span class="og-key"><i style="background:#a3a635"></i>composite, some bugs fixed</span>
               <span class="og-key">each line: result (hidden-test assertions passed/total) · wall time · tokens in/out</span>
               <span class="og-key">${esc(orderNote(data.set))} · <span class="og-l3t">violet</span> = the L3 prompt</span>
-              ${worthNote(data.set) ? `<span class="og-key">${esc(worthNote(data.set))}</span>` : ''}</div>
+              ${worthNote(data.set) ? `<span class="og-key">${esc(worthNote(data.set))}</span>` : ''}</div></details>
             ${gridHtml(data, { running: runningRows() })}
             <div class="og-foot">Strength /100 is an estimate from the Leaderboard's fit, with its 95% range as on the Leaderboard (hover a row for where it comes from). Attempts are the ones the official board counts: the earliest ${data.set.attempts} scored runs of each row's exact config per problem.</div>`;
+        const hp = el.querySelector('.og-help'); if (hp) hp.addEventListener('toggle', () => { helpOpen = hp.open; });
         const w = el.querySelector('.og-wrap');
         if (w && keep) { w.scrollLeft = keep.left; w.scrollTop = keep.top; }
         el.querySelectorAll('td.og-c[data-row]').forEach((td) => td.addEventListener('click', () => showPanel(Number(td.dataset.row), td.dataset.pid)));
