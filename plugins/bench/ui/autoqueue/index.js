@@ -21,7 +21,7 @@ const CSS = `
 @media (min-width:1100px){#cb-view-autoqueue .aq-grid{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)}}
 #cb-view-autoqueue .aq-row{display:grid;grid-template-columns:1.6rem minmax(0,1fr) auto;gap:.1rem .5rem;align-items:start}
 #cb-view-autoqueue .aq-kv{display:grid;grid-template-columns:minmax(0,9rem) minmax(0,1fr) 2.6rem;gap:.25rem .5rem;align-items:center}
-#cb-view-autoqueue input[type=range]{width:100%;accent-color:#6366f1}
+#cb-view-autoqueue input[type=range]{width:100%;accent-color:rgb(var(--c-indigo-400))}
 #cb-view-autoqueue pre{white-space:pre;overflow:auto;max-height:28rem}
 #cb-view-autoqueue details>summary{cursor:pointer;list-style:none}
 #cb-view-autoqueue details>summary::-webkit-details-marker{display:none}

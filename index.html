@@ -10,7 +10,7 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <!-- installable as an app (2026-11-27): the manifest names it and its icons; standalone, dark -->
     <link rel="manifest" href="/manifest.webmanifest">
-    <meta name="theme-color" content="#0a0a0f">
+    <meta name="theme-color" content="#0a0a0a">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -29,12 +29,12 @@
         .prose pre { background-color: var(--bg) !important; padding: 1rem; border-radius: 0.6rem; border: 1px solid var(--border); }
         /* the light theme (tailwind.src.css has the rest): the inline-styled pieces of this page */
         :root[data-theme="light"] #toggle-center { border-color: var(--border-strong); background: var(--surface-2); color: var(--text-2); }
-        :root[data-theme="light"] #history-scroll-track, :root[data-theme="light"] #telem-scroll-track { background: #e4e6ea !important; border-color: #9ea2ab !important; }
-        :root[data-theme="light"] #history-scroll-thumb { background: #6b707a !important; }
-        :root[data-theme="light"] #telem-scroll-thumb { background: #4e4ac9 !important; }
+        :root[data-theme="light"] #history-scroll-track, :root[data-theme="light"] #telem-scroll-track { background: #e6e6e6 !important; border-color: #a0a0a0 !important; }
+        :root[data-theme="light"] #history-scroll-thumb { background: #6b6b6b !important; }
+        :root[data-theme="light"] #telem-scroll-thumb { background: rgb(var(--c-indigo-400)) !important; }
         :root[data-theme="light"] #launch-sidebar, :root[data-theme="light"] #telemetry-sidebar { box-shadow: none; }
         :root[data-theme="light"] body.drawer-active .drawer-backdrop { background: rgba(0,0,0,.25); }
-        :root[data-theme="light"] .omni-tip { background: rgba(255,255,255,.97) !important; border-color: #9ea2ab !important; }
+        :root[data-theme="light"] .omni-tip { background: rgba(255,255,255,.97) !important; border-color: #a0a0a0 !important; }
         .theme-toggle { width: auto; padding: 0 0.5rem; gap: 0.35rem; font-size: 11.5px; font-weight: 500; }
         .fade-bottom { mask-image: linear-gradient(to bottom, black 40%, transparent 100%); -webkit-mask-image: linear-gradient(to top, black 40%, transparent 100%); }
         /* "show thinking" toggle: hide the reasoning blocks transcript-wide */
@@ -847,8 +847,8 @@
                      the thumb is the visible window. -->
                 <!-- Inline styles, not new Tailwind classes: vendor/tailwind.css is prebuilt and has none of these. -->
                 <div id="history-scroll" class="mt-1 select-none" style="visibility:hidden">
-                    <div id="history-scroll-track" class="relative h-3 rounded" style="touch-action:none;cursor:pointer;background:rgba(37,40,50,0.8);border:1px solid rgba(54,58,71,0.6)">
-                        <div id="history-scroll-thumb" class="absolute top-0 bottom-0 rounded" style="left:0;width:24px;touch-action:none;cursor:grab;background:rgba(116,123,140,0.85)"></div>
+                    <div id="history-scroll-track" class="relative h-3 rounded" style="touch-action:none;cursor:pointer;background:rgba(38,38,38,0.8);border:1px solid rgba(56,56,56,0.6)">
+                        <div id="history-scroll-thumb" class="absolute top-0 bottom-0 rounded" style="left:0;width:24px;touch-action:none;cursor:grab;background:rgba(128,128,128,0.85)"></div>
                     </div>
                 </div>
                 <div class="flex justify-between items-center gap-2 mt-1 text-[10px] text-gray-600">
@@ -894,13 +894,13 @@
              exist. -->
         <div id="boot-overlay" class="hidden flex-col items-center justify-center text-center absolute inset-x-0 bottom-0 top-[52px] z-30 bg-gray-950/85 backdrop-blur-sm overflow-hidden">
                 <!-- Drifting nebula (see boot-drift-* keyframes above) -->
-                <div class="absolute -top-1/4 -left-1/4 w-[70%] h-[70%] rounded-full pointer-events-none" style="background: radial-gradient(circle at 30% 30%, rgba(99,102,241,0.16), rgba(99,102,241,0) 60%); animation: boot-drift-a 24s ease-in-out infinite;"></div>
+                <div class="absolute -top-1/4 -left-1/4 w-[70%] h-[70%] rounded-full pointer-events-none" style="background: radial-gradient(circle at 30% 30%, rgb(var(--c-indigo-400) / 0.12), rgb(var(--c-indigo-400) / 0) 60%); animation: boot-drift-a 24s ease-in-out infinite;"></div>
                 <div class="absolute -bottom-1/4 -right-1/4 w-[70%] h-[70%] rounded-full pointer-events-none" style="background: radial-gradient(circle at 60% 60%, rgba(34,211,238,0.13), rgba(34,211,238,0) 60%); animation: boot-drift-b 30s ease-in-out infinite;"></div>
                 <div class="absolute top-[8%] right-[12%] w-[45%] h-[45%] rounded-full pointer-events-none" style="background: radial-gradient(circle, rgba(168,85,247,0.10), rgba(168,85,247,0) 65%); animation: boot-drift-a 38s ease-in-out infinite reverse;"></div>
                 <!-- Animated rings: larger, with an orbiting halo and particles -->
                 <div class="relative w-56 h-56 mb-8">
                     <!-- Soft breathing halo behind everything -->
-                    <div class="absolute -inset-10 rounded-full pointer-events-none" style="background: radial-gradient(circle, rgba(99,102,241,0.14), rgba(99,102,241,0) 70%); animation: boot-halo 6s ease-in-out infinite;"></div>
+                    <div class="absolute -inset-10 rounded-full pointer-events-none" style="background: radial-gradient(circle, rgb(var(--c-indigo-400) / 0.12), rgb(var(--c-indigo-400) / 0) 70%); animation: boot-halo 6s ease-in-out infinite;"></div>
                     <!-- Outer dotted ring, slow -->
                     <div class="absolute inset-0 rounded-full border border-dashed border-indigo-500/30 animate-spin" style="animation-duration: 24s;"></div>
                     <!-- Outer spinning ring -->
@@ -1156,8 +1156,8 @@
              History chart's model (ui/shared/histwindow.js). script.js openTelemetryExpand owns it. -->
         <div id="telem-window-controls" class="hidden w-full mt-2 px-1 space-y-2">
             <div id="telem-scroll" class="select-none" style="visibility:hidden">
-                <div id="telem-scroll-track" class="relative h-3 rounded-full" style="touch-action:none;cursor:pointer;background:rgba(37,40,50,0.9);border:1px solid rgba(54,58,71,0.7)">
-                    <div id="telem-scroll-thumb" class="absolute top-0 bottom-0 rounded-full" style="left:0;width:24px;touch-action:none;cursor:grab;background:rgba(140,145,253,0.6)"></div>
+                <div id="telem-scroll-track" class="relative h-3 rounded-full" style="touch-action:none;cursor:pointer;background:rgba(38,38,38,0.9);border:1px solid rgba(56,56,56,0.7)">
+                    <div id="telem-scroll-thumb" class="absolute top-0 bottom-0 rounded-full" style="left:0;width:24px;touch-action:none;cursor:grab;background:rgb(var(--c-indigo-400) / 0.6)"></div>
                 </div>
             </div>
             <div class="flex flex-wrap items-center gap-2 text-[11px] text-gray-500">

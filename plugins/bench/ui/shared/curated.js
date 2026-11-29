@@ -500,7 +500,7 @@ export const CURATED_NARROW_PX = 640;
 export const CURATED_LAYOUT_CSS = `#cu-board .cu-narrow { display: none; }
 @media (max-width: ${CURATED_NARROW_PX - 0.02}px) { #cu-board .cu-wide { display: none; } #cu-board .cu-narrow { display: block; } }
 @media (min-width: ${CURATED_NARROW_PX}px) { #cu-board .cu-how[open] > summary { display: none; } }
-#cu-board .cu-how > summary { cursor: pointer; color: #959cab; text-decoration: underline dotted; list-style-position: inside; }`;
+#cu-board .cu-how > summary { cursor: pointer; color: #a1a1a1; text-decoration: underline dotted; list-style-position: inside; }`;
 
 /** One Leaderboard row as a phone-width block. `h` = the page's own pieces: { rank, esc, n1, badge(r), configLine(r),
  *  facts(r) (one small line: problems, tested, speed), detail(r) (what a tap opens), conf(r) (beneath the range: how sure

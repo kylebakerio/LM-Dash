@@ -348,11 +348,11 @@ function init() {
         const n = comparePicks.length;
         const say = compareHint || (n === 0 ? 'Tick two or more rows: click a row\u2019s box or its name.' : n === 1 ? 'Tick at least one more row.'
             : n === 2 ? 'Two rows ticked: Compare opens them head to head, or tick more to see them side by side.' : `${n} rows ticked: Compare opens them side by side.`);
-        bar.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.4rem 0.6rem;padding:0.4rem 0.55rem;margin-bottom:0.5rem;border-radius:10px;border:1px solid rgba(116,119,246,0.5);background:var(--surface-2, #1b1e27);box-shadow:0 6px 16px -10px rgba(0,0,0,0.9)">`
+        bar.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.4rem 0.6rem;padding:0.4rem 0.55rem;margin-bottom:0.5rem;border-radius:10px;border:1px solid var(--accent-line);background:var(--surface-2, #1b1b1b)">`
             + `<button type="button" id="mv-cmp-go" class="btn btn-sm ${n >= 2 ? 'btn-primary' : ''}" ${n >= 2 ? '' : 'disabled'} title="${n === 2 ? 'Open the two ticked rows head to head' : n > 2 ? `Open the ${n} ticked rows side by side` : 'Tick two or more rows first'}">Compare (${n})</button>`
             + comparePicks.map((p, i) => `<span class="stat-chip" style="max-width:100%"><b style="color:${compareColor(i)}">${compareTag(i)}</b><span style="max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</span>`
-                + `<button type="button" data-cmp-drop="${i}" style="padding:0 0.15rem;color:#959cab" aria-label="Untick ${esc(p.name)}" title="Untick this row">\u2715</button></span>`).join('')
-            + `<span style="font-size:11.5px;color:${compareHint ? '#fcd34d' : '#959cab'}" aria-live="polite">${esc(say)}</span>`
+                + `<button type="button" data-cmp-drop="${i}" style="padding:0 0.15rem;color:#a1a1a1" aria-label="Untick ${esc(p.name)}" title="Untick this row">\u2715</button></span>`).join('')
+            + `<span style="font-size:11.5px;color:${compareHint ? '#fcd34d' : '#a1a1a1'}" aria-live="polite">${esc(say)}</span>`
             + `<button type="button" id="mv-cmp-exit" class="btn btn-sm btn-ghost" style="margin-left:auto" title="Leave compare mode: the boxes go and the map is as it was">\u2715 Exit compare</button></div>`;
     }
 
@@ -984,9 +984,9 @@ function init() {
               </div>
               <div data-fv="frontier" class="${frontierView === 'ladder' ? 'hidden' : ''}">
                 <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 mb-2 text-[11px] text-gray-400">
-                  <span class="legend-item"><span class="legend-sw !rounded-full" style="background:#8c91fd"></span>local</span>
-                  <span class="legend-item"><span class="legend-sw rotate-45 !rounded-[2px] !w-2 !h-2" style="background:#8c91fd"></span>cloud</span>
-                  <span class="legend-item"><span class="inline-block w-5 border-t-2 border-dashed" style="border-color:#a6acff"></span>frontier</span>
+                  <span class="legend-item"><span class="legend-sw !rounded-full" style="background:rgb(var(--c-indigo-400))"></span>local</span>
+                  <span class="legend-item"><span class="legend-sw rotate-45 !rounded-[2px] !w-2 !h-2" style="background:rgb(var(--c-indigo-400))"></span>cloud</span>
+                  <span class="legend-item"><span class="inline-block w-5 border-t-2 border-dashed" style="border-color:rgb(var(--c-indigo-300))"></span>frontier</span>
                   <span class="legend-item"><span class="inline-block w-px h-3 bg-gray-400"></span>95% range</span>
                   <span class="legend-item text-gray-500">faded = beaten on both axes by a model on the frontier</span>
                   <details class="how ml-auto"><summary>How to read this</summary><div class="how-body">
@@ -1320,7 +1320,7 @@ function init() {
                 + (cell.atCap ? `<div class="mt-1 pl-2" style="border-left:3px solid ${SPECIAL_PASS_EDGE}"><div class="text-gray-300">${esc(PASS_AT_CAP_NOTE)}</div>${cell.capWall ? `<div class="text-gray-400">${esc(capWallLine(cell.capWall))}</div>` : ''}</div>` : '')
                 + (cell.answered ? `<div class="mt-1 pl-2" style="border-left:3px solid ${SPECIAL_PASS_EDGE}"><div class="text-gray-300">${esc(answeredCategory(cell.answered, cell.answered.passed > 0 ? 'passed' : 'failed'))}</div>${answeredLines(cell.answered).map((l) => `<div class="text-gray-400">${esc(l)}</div>`).join('')}</div>` : '')
                 // a run answered "Yes, please do so." in a follow-up (charts.js cellOf `conditional`): the note (counted once stamped)
-                + (cell.conditional ? `<div class="mt-1 pl-2" style="border-left:3px solid ${cell.conditionalPass || cell.conditional.passed > 0 ? SPECIAL_PASS_EDGE : '#6b7280'}"><div class="text-gray-300">${esc(conditionalCategory(cell.conditional, cell.conditionalFailing))}</div></div>` : '')
+                + (cell.conditional ? `<div class="mt-1 pl-2" style="border-left:3px solid ${cell.conditionalPass || cell.conditional.passed > 0 ? SPECIAL_PASS_EDGE : '#737373'}"><div class="text-gray-300">${esc(conditionalCategory(cell.conditional, cell.conditionalFailing))}</div></div>` : '')
                 + (cell.unfinished ? `<div class="mt-1 pl-2" style="border-left:3px solid ${UNFINISHED_FILL}"><div class="text-gray-300">${esc(unfinishedCategory(cell.unfinished))}${cell.unfinishedOnly ? '' : ' (another run of it)'}</div>${unfinishedLines(cell.unfinished).map((l) => `<div class="text-gray-400">${esc(l)}</div>`).join('')}</div>` : '')
                 + `<div class="text-gray-500">${counts.seen ? `solved by ${counts.solved} of ${counts.seen} rows here` : 'no row here has run it'}${dr ? ` · ${dr.text} by difficulty` : ''}</div>`,
                 { pin: true, actions: [...(PUBLIC ? [] : [{ label: 'Task page →', onClick: () => openTask(task) }]), { label: 'Model details →', onClick: () => openModel(r._g.m.key) }] });
@@ -2267,7 +2267,7 @@ function init() {
                   <div class="min-w-0"><button type="button" data-open-model="${esc(x.m.key)}" class="text-[14px] font-semibold text-white hover:text-indigo-300 text-left break-words" title="Open this model's page">${esc(x.name)}</button>
                     <div class="text-[11px] text-gray-500">${esc(x.note)}</div></div></div>
                 <div class="mt-2 flex flex-wrap items-baseline gap-x-2">
-                  <span class="tile-value" style="font-size:26px">${st ? st.s : '—'}</span><span style="font-size:11px;font-weight:500;color:#747b8c">/100 strength</span>
+                  <span class="tile-value" style="font-size:26px">${st ? st.s : '—'}</span><span style="font-size:11px;font-weight:500;color:#808080">/100 strength</span>
                   <span class="text-[11.5px] text-gray-400 font-mono"${x.a && x.a.range ? ` title="${esc(rangeNote(x.a))}"` : ''}>${st ? `95% range ${st.lo}–${st.hi}${x.a && x.a.range && x.a.range.source !== 'bootstrap' ? ' · posterior' : ''}` : 'no strength estimate'}</span></div>
                 <div class="flex flex-wrap gap-1.5 mt-2">
                   ${st ? `<span class="stat-chip" title="how many of the 100 difficulty points this row actually ran: the direct evidence its ability (and so its strength) is fitted from"><b>${pc(st.cov)}</b> tested</span>` : ''}
@@ -2409,7 +2409,7 @@ function init() {
                 ${tile(`${tag(0)}&nbsp;median wall clock`, fmtDur(sp.medA), `over the ${plural(sp.n, 'task')} both solved`)}
                 ${tile(`${tag(1)}&nbsp;median wall clock`, fmtDur(sp.medB), `over the same ${plural(sp.n, 'task')}`)}
                 ${tile('per task, A ÷ B', times(sp.ratio), `median over the ${plural(sp.n, 'task')}; below 1× = A faster`, `Each task's wall clock for A divided by B's, then the median. Geometric mean of the same ratios: ${times(sp.geo)}.`)}
-                ${tile('faster on', `${sp.aFaster}<span style="font-size:11px;font-weight:500;color:#747b8c;margin-left:0.2rem;letter-spacing:0">A</span> · ${sp.bFaster}<span style="font-size:11px;font-weight:500;color:#747b8c;margin-left:0.2rem;letter-spacing:0">B</span>`, `of ${plural(sp.n, 'task')}${sp.same ? ` · ${sp.same} equal` : ''}`)}
+                ${tile('faster on', `${sp.aFaster}<span style="font-size:11px;font-weight:500;color:#808080;margin-left:0.2rem;letter-spacing:0">A</span> · ${sp.bFaster}<span style="font-size:11px;font-weight:500;color:#808080;margin-left:0.2rem;letter-spacing:0">B</span>`, `of ${plural(sp.n, 'task')}${sp.same ? ` · ${sp.same} equal` : ''}`)}
               </div>
               <div class="text-[11.5px] text-gray-400 mt-2">${fasterTxt} Per task, ${nm[0]} took a median of <b class="text-gray-200">${times(sp.ratio)}</b> ${nm[1]}'s wall clock.${few(sp.n)}</div>`;
         const tokBody = tk.n === 0 ? '<div class="text-[11.5px] text-gray-600 mt-3">No shared solved task has an output-token count on both sides.</div>'
@@ -2417,7 +2417,7 @@ function init() {
                 ${tile(`${tag(0)}&nbsp;output tokens per solve`, fmtN(Math.round(tk.medA)), `median over ${plural(tk.n, 'task')} both solved`)}
                 ${tile(`${tag(1)}&nbsp;output tokens per solve`, fmtN(Math.round(tk.medB)), `median over the same ${plural(tk.n, 'task')}`)}
                 ${tile('per task, A ÷ B', times(tk.ratio), 'median; below 1× = A used fewer', `Geometric mean of the same ratios: ${times(tk.geo)}.`)}
-                ${tile('fewer on', `${tk.aFewer}<span style="font-size:11px;font-weight:500;color:#747b8c;margin-left:0.2rem;letter-spacing:0">A</span> · ${tk.bFewer}<span style="font-size:11px;font-weight:500;color:#747b8c;margin-left:0.2rem;letter-spacing:0">B</span>`, `of ${plural(tk.n, 'task')}${tk.same ? ` · ${tk.same} equal` : ''}`)}
+                ${tile('fewer on', `${tk.aFewer}<span style="font-size:11px;font-weight:500;color:#808080;margin-left:0.2rem;letter-spacing:0">A</span> · ${tk.bFewer}<span style="font-size:11px;font-weight:500;color:#808080;margin-left:0.2rem;letter-spacing:0">B</span>`, `of ${plural(tk.n, 'task')}${tk.same ? ` · ${tk.same} equal` : ''}`)}
               </div>${few(tk.n) ? `<div class="text-[11.5px] mt-1">${few(tk.n)}</div>` : ''}`;
         // A: the paired tasks above were not all run at a row's fastest speed config -- say which configs ran them
         const warnLine = (i) => {
@@ -2448,7 +2448,7 @@ function init() {
               <div class="grid grid-cols-2 md:grid-cols-4 gap-2" data-speed-at-fastest="estimated">
                 ${estTile(0)}${estTile(1)}
                 ${tile('per task, A ÷ B&nbsp;<span class="text-amber-300" style="text-transform:none">est.</span>', times(es.ratio), `median over the ${plural(es.n, 'task')}; below 1× = A faster`, `Geometric mean of the same ratios: ${times(es.geo)}.`)}
-                ${tile('faster on&nbsp;<span class="text-amber-300" style="text-transform:none">est.</span>', `${es.aFaster}<span style="font-size:11px;font-weight:500;color:#747b8c;margin-left:0.2rem;letter-spacing:0">A</span> · ${es.bFaster}<span style="font-size:11px;font-weight:500;color:#747b8c;margin-left:0.2rem;letter-spacing:0">B</span>`, `of ${plural(es.n, 'task')}${es.same ? ` · ${es.same} equal` : ''}`)}
+                ${tile('faster on&nbsp;<span class="text-amber-300" style="text-transform:none">est.</span>', `${es.aFaster}<span style="font-size:11px;font-weight:500;color:#808080;margin-left:0.2rem;letter-spacing:0">A</span> · ${es.bFaster}<span style="font-size:11px;font-weight:500;color:#808080;margin-left:0.2rem;letter-spacing:0">B</span>`, `of ${plural(es.n, 'task')}${es.same ? ` · ${es.same} equal` : ''}`)}
               </div>
               <div class="text-[11.5px] text-gray-400 mt-2">An ESTIMATE: ${tag(0)} ${esc(estState(0))}; ${tag(1)} ${esc(estState(1))}. Per task, ${nm[0]} would take a median of <b class="text-gray-200">${times(es.ratio)}</b> ${nm[1]}'s wall clock.${es.n < sp.n ? ` Over ${es.n} of the ${sp.n} paired tasks: the rest ran only at configs with no measured rate.` : ''}${directTxt}${few(es.n)}</div>`;
         // C: the fastest configs' own rates, by context depth; generation and prompt never blended
@@ -2670,7 +2670,7 @@ function init() {
                     <div class="text-[11px] text-gray-500">${esc(x.note)}</div></div>
                   <button type="button" data-mc-drop="${i}" class="btn btn-ghost btn-sm" style="padding:0 0.35rem" title="Compare without this row" aria-label="Compare without ${esc(x.name)}">✕</button></div>
                 <div class="mt-2 flex flex-wrap items-baseline gap-x-2">
-                  <span class="tile-value" style="font-size:24px">${st ? st.s : '—'}</span><span style="font-size:11px;font-weight:500;color:#747b8c">/100 strength</span>
+                  <span class="tile-value" style="font-size:24px">${st ? st.s : '—'}</span><span style="font-size:11px;font-weight:500;color:#808080">/100 strength</span>
                   <span class="text-[11.5px] text-gray-400 font-mono">${st ? `95% ${st.lo}–${st.hi}` : 'no strength estimate'}</span></div>
                 <div class="flex flex-wrap gap-1.5 mt-2">
                   ${st ? `<span class="stat-chip" title="how many of the 100 difficulty points this row actually ran: the direct evidence its ability (and so its strength) is fitted from"><b>${pc(st.cov)}</b> tested</span>` : ''}
@@ -2684,7 +2684,7 @@ function init() {
                 <div style="position:absolute;left:0;right:0;top:8.5px;height:1px;background:rgba(255,255,255,0.08)"></div>
                 ${a ? `<div style="position:absolute;left:${(a.lo * 100).toFixed(2)}%;width:${Math.max(0.6, (a.hi - a.lo) * 100).toFixed(2)}%;top:6px;height:6px;border-radius:3px;background:${compareColor(i)};opacity:0.5"></div>
                 <div style="position:absolute;left:calc(${(a.rate * 100).toFixed(2)}% - 2.5px);top:2px;width:5px;height:14px;border-radius:2px;background:${compareColor(i)}" title="${esc(S[i].name)}: ${ST[i].s} (95% ${ST[i].lo}–${ST[i].hi})"></div>`
-                    : '<div style="position:absolute;left:0;top:3px;font-size:10px;color:#747b8c">no strength estimate</div>'}
+                    : '<div style="position:absolute;left:0;top:3px;font-size:10px;color:#808080">no strength estimate</div>'}
               </div></div>`; };
         const rangePlot = `<div class="mt-3" role="img" aria-label="The ${N} rows' 95% strength ranges on one 0 to 100 axis">
               ${S.map((_, i) => rangeRow(i)).join('')}

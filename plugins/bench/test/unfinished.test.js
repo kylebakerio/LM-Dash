@@ -274,7 +274,7 @@ test('display: dark green for passes under special conditions (pass*, answered-t
     assert.strictEqual(U.SPECIAL_PASS_FILL, '#166534');
     assert.strictEqual(U.ANSWERED_FILL, U.SPECIAL_PASS_FILL, 'the old name stays, as an alias');
     assert.strictEqual(U.UNFINISHED_FILL, '#8a909b');
-    assert.strictEqual(U.UNFINISHED_INK, '#111827', 'dark ink: light ink on the gray was 3.1:1');
+    assert.strictEqual(U.UNFINISHED_INK, '#171717', 'dark ink: light ink on the gray was 3.1:1 (neutral since 2026-11-29)');
     assert.match(U.answeredChip({ passed: 1, failed: 0, compacted: 0 }), /background:#166534/);
     assert.doesNotMatch(U.answeredChip({ passed: 0, failed: 1, compacted: 0 }), /#166534/, 'answered then failed: no green');
     // a continuation row: dark green only when it passed
@@ -296,7 +296,7 @@ test('display: dark green for passes under special conditions (pass*, answered-t
     assert.deepStrictEqual(U.specialPassNotes({ status: 'fail', credit: 0, passes: 0, answered: { passed: 0, failed: 1 } }), []);
     const unf = { n: 1, compacted: 0, saved: 1, pruned: 0, unknown: 0, unfinishedNotes: [{ dir: 'b', question: QUESTION, session: 'saved', ai: { answerable: 'yes', note: 'the prompt answers it' } }] };
     const chip = U.unfinishedChip(unf);
-    assert.match(chip, /background:#8a909b;color:#111827/);
+    assert.match(chip, /background:#8a909b;color:#171717/);
     assert.doesNotMatch(chip, /#3d5a80/, 'no slate blue left');
     assert.match(chip, /unfinished · awaiting answer/);
     assert.match(chip, /SECRET-QUESTION/, 'the lab quotes the question');

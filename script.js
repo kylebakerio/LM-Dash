@@ -275,7 +275,7 @@ function createChart(ctxId, color) {
     return new Chart(ctx, {
         type: 'line',
         data: { labels: [], datasets: [{ data: [], borderColor: color, borderWidth: 1.5, fill: true, backgroundColor: color.replace('1)', '0.1)'), pointRadius: 0, tension: 0.2 }] },
-        options: { responsive: true, maintainAspectRatio: false, animation: { duration: 0 }, scales: { x: { display: false }, y: { display: true, ticks: { color: '#747b8c', font: {size: 8} } } }, plugins: { legend: { display: false } } }
+        options: { responsive: true, maintainAspectRatio: false, animation: { duration: 0 }, scales: { x: { display: false }, y: { display: true, ticks: { color: '#808080', font: {size: 8} } } }, plugins: { legend: { display: false } } }
     });
 }
 
@@ -378,7 +378,7 @@ function createMultiLineChart(ctxId) {
     return new Chart(ctx, {
         type: 'line',
         data: { labels: [], datasets: [] },
-        options: { responsive: true, maintainAspectRatio: false, animation: { duration: 0 }, scales: { x: { display: false }, y: { display: true, ticks: { color: '#747b8c', font: {size: 8} } } }, plugins: { legend: { display: false } } }
+        options: { responsive: true, maintainAspectRatio: false, animation: { duration: 0 }, scales: { x: { display: false }, y: { display: true, ticks: { color: '#808080', font: {size: 8} } } }, plugins: { legend: { display: false } } }
     });
 }
 
@@ -6111,7 +6111,7 @@ function openTelemetryExpand(chartId, title) {
                 onResize: () => setTimeout(telemUpdateScrollbar, 0),
                 interaction: { intersect: false, mode: 'index', axis: 'x' },
                 plugins: {
-                    legend: { display: true, labels: { color: '#959cab' } },
+                    legend: { display: true, labels: { color: '#a1a1a1' } },
                     tooltip: { callbacks: {
                         title: (items) => (items.length ? new Date(items[0].parsed.x).toLocaleTimeString() : ''),
                         label: (c) => `${c.dataset.label}: ${c.parsed.y == null ? '--' : Number(c.parsed.y).toFixed(1)} ${unit}`,
@@ -6119,11 +6119,11 @@ function openTelemetryExpand(chartId, title) {
                 },
                 scales: {
                     x: { type: 'linear', grid: { display: false }, border: { color: 'rgba(255,255,255,0.08)' },
-                         ticks: { color: '#747b8c', maxTicksLimit: 9, maxRotation: 0,
+                         ticks: { color: '#808080', maxTicksLimit: 9, maxRotation: 0,
                                   callback: (v) => HistWindow.formatTick(v, telem && telem.win ? telem.win.to - telem.win.from : TELEM_DEFAULT_SPAN) } },
                     y: { grid: { color: 'rgba(255,255,255,0.05)' }, border: { display: false }, beginAtZero: telem.field !== 'temp' && telem.field !== 'cpuTemp',
                          ...(telem.field === 'tps' ? { position: 'right' } : {}),
-                         ticks: { color: telem.field === 'tps' ? '#4ade80' : '#959cab', callback: (v) => `${v} ${unit}` } },
+                         ticks: { color: telem.field === 'tps' ? '#4ade80' : '#a1a1a1', callback: (v) => `${v} ${unit}` } },
                     // Tokens/sec: prefill on its own scale, left, blue labels (generation keeps y, right, green)
                     ...(telem.field === 'tps' ? { yPrefill: { position: 'left', beginAtZero: true, border: { display: false }, grid: { drawOnChartArea: false },
                                                             ticks: { color: '#60a5fa', callback: (v) => `${v} ${unit}` } } } : {}),
@@ -6164,7 +6164,7 @@ window.expandChart = function(chartId, title) {
     if (!chartData) return;
     const { fullLabels, series, isSingleLine } = chartData;
     const fullData0 = series[0]?.data || [];
-    const singleColor = series[0]?.color || 'rgba(149,156,171,1)';
+    const singleColor = series[0]?.color || 'rgba(161,161,161,1)';
     const singleLabel = series[0]?.label || '';
 
     setTimeout(() => {
@@ -6215,10 +6215,10 @@ window.expandChart = function(chartId, title) {
                     responsive: true, maintainAspectRatio: false, animation: { duration: 0 },
                     interaction: { intersect: false, mode: 'index' },
                     plugins: {
-                legend: { display: true, labels: { color: '#959cab' } },
+                legend: { display: true, labels: { color: '#a1a1a1' } },
                 tooltip: { callbacks: { afterBody: tokenLines } }
             },
-                    scales: { x: { display: false }, y: { grid: { color: 'rgba(54,58,71,0.5)' }, ticks: { color: '#959cab' } } }
+                    scales: { x: { display: false }, y: { grid: { color: 'rgba(56,56,56,0.5)' }, ticks: { color: '#a1a1a1' } } }
                 }
             });
         } else {
@@ -6232,8 +6232,8 @@ window.expandChart = function(chartId, title) {
                 options: {
                     responsive: true, maintainAspectRatio: false, animation: { duration: 0 },
                     interaction: { intersect: false, mode: 'index' },
-                    plugins: { legend: { display: true, labels: { color: '#959cab' } } },
-                    scales: { x: { display: false }, y: { grid: { color: 'rgba(54,58,71,0.5)' }, ticks: { color: '#959cab' } } }
+                    plugins: { legend: { display: true, labels: { color: '#a1a1a1' } } },
+                    scales: { x: { display: false }, y: { grid: { color: 'rgba(56,56,56,0.5)' }, ticks: { color: '#a1a1a1' } } }
                 }
             });
         }
@@ -6531,7 +6531,7 @@ const omniPointLabelsPlugin = {
             const x = point.x + 6;
             const y = point.y;
             const w = ctx.measureText(text).width + 6;
-            ctx.fillStyle = 'rgba(20,22,28,0.85)';
+            ctx.fillStyle = 'rgba(19,19,19,0.85)';
             ctx.fillRect(x - 2, y - 7, w, 14);
             ctx.fillStyle = ds.borderColor;
             ctx.fillText(text, x, y);
@@ -6550,7 +6550,7 @@ function omniExternalTooltip(context) {
     if (!omniTooltipEl) {
         omniTooltipEl = document.createElement('div');
         omniTooltipEl.className = 'omni-tip';   // its light-theme skin: index.html
-        omniTooltipEl.style.cssText = 'position:fixed;pointer-events:none;z-index:9999;background:rgba(10,14,26,0.96);border:1px solid #363a47;border-radius:8px;padding:8px 10px;font:11px ui-monospace,monospace;display:none;max-width:340px;';
+        omniTooltipEl.style.cssText = 'position:fixed;pointer-events:none;z-index:9999;background:rgba(12,12,12,0.96);border:1px solid #383838;border-radius:8px;padding:8px 10px;font:11px ui-monospace,monospace;display:none;max-width:340px;';
         document.body.appendChild(omniTooltipEl);
     }
     if (!chart.$omniHoverBound) {
@@ -6572,7 +6572,7 @@ function omniExternalTooltip(context) {
     const title = (tooltip.title || []).join(' ');
     const lines = (tooltip.dataPoints || []).map(dp =>
         `<div style="color:${dp.dataset.borderColor}">${escapeHtml(dp.dataset.label)}: ${escapeHtml(String(dp.formattedValue))}</div>`).join('');
-    omniTooltipEl.innerHTML = `<div style="color:var(--text-3, #959cab);margin-bottom:4px">${escapeHtml(title)}</div>${lines}`;
+    omniTooltipEl.innerHTML = `<div style="color:var(--text-3, #a1a1a1);margin-bottom:4px">${escapeHtml(title)}</div>${lines}`;
     const rect = chart.canvas.getBoundingClientRect();
     omniTooltipEl.style.display = 'block';
     let x = rect.left + tooltip.caretX + 14, y = rect.top + tooltip.caretY;
@@ -6660,7 +6660,7 @@ function buildOmniOptions() {
             legend: {
                 display: true,
                 labels: {
-                    color: '#959cab', font: { size: 9 }, boxWidth: 10, padding: 6,
+                    color: '#a1a1a1', font: { size: 9 }, boxWidth: 10, padding: 6,
                     // Only label lines that actually have a point on this chart.
                     // buildOmniDatasets always emits all of them (fixed order
                     // keeps per-dataset visibility stable across setOmniDatasets
@@ -6719,24 +6719,24 @@ function buildOmniOptions() {
                 type: 'linear',
                 display: true,
                 ticks: {
-                    color: '#747b8c', font: { size: 9 }, maxTicksLimit: 8, autoSkip: true, maxRotation: 0,
+                    color: '#808080', font: { size: 9 }, maxTicksLimit: 8, autoSkip: true, maxRotation: 0,
                     callback: (value) => formatOmniTimeLabel(value)
                 },
                 grid: { display: false },
-                title: { display: true, text: 'Time', color: '#747b8c', font: { size: 9 } }
+                title: { display: true, text: 'Time', color: '#808080', font: { size: 9 } }
             },
             y: {
                 position: 'left',
                 grid: { color: 'rgba(255,255,255,0.05)' },
-                ticks: { color: '#747b8c', font: { size: 9 } },
-                title: { display: true, text: 'Watts / MB/s', color: '#747b8c', font: { size: 9 } }
+                ticks: { color: '#808080', font: { size: 9 } },
+                title: { display: true, text: 'Watts / MB/s', color: '#808080', font: { size: 9 } }
             },
             y2: {
                 position: 'right',
                 grid: { drawOnChartArea: false },
-                ticks: { color: '#747b8c', font: { size: 9 } },
+                ticks: { color: '#808080', font: { size: 9 } },
                 min: 0, max: 100,
-                title: { display: true, text: '% / °C / GB', color: '#747b8c', font: { size: 9 } }
+                title: { display: true, text: '% / °C / GB', color: '#808080', font: { size: 9 } }
             },
             // Token rates get their own auto-scaled axis: prefill runs at
             // 100-300 t/s on this hardware and was being clipped by y2's 0-100
@@ -6968,7 +6968,7 @@ function createTpsChart(canvas, linearX, pointsFor) {
             responsive: true, maintainAspectRatio: false, animation: { duration: 0 },
             interaction: { intersect: false, mode: 'index' },
             plugins: {
-                legend: { display: true, labels: { color: '#959cab' } },
+                legend: { display: true, labels: { color: '#a1a1a1' } },
                 // tokenLines (above) was defined but never wired to a tooltip --
                 // the hover never showed prefill/gen token counts despite the
                 // data being right there in the same point.
@@ -6976,9 +6976,9 @@ function createTpsChart(canvas, linearX, pointsFor) {
             },
             scales: {
                 x: linearX
-                    ? { type: 'linear', ticks: { color: '#747b8c', maxTicksLimit: 8, callback: v => v >= 60 ? `${Math.floor(v/60)}m` : `${Math.round(v)}s` }, grid: { color: 'rgba(255,255,255,0.05)' }, title: { display: true, text: 'Elapsed', color: '#747b8c', font: { size: 9 } } }
-                    : { ticks: { color: '#747b8c', maxTicksLimit: 8 }, grid: { color: 'rgba(255,255,255,0.05)' } },
-                y: { ticks: { color: '#747b8c' }, grid: { color: 'rgba(255,255,255,0.05)' }, beginAtZero: true }
+                    ? { type: 'linear', ticks: { color: '#808080', maxTicksLimit: 8, callback: v => v >= 60 ? `${Math.floor(v/60)}m` : `${Math.round(v)}s` }, grid: { color: 'rgba(255,255,255,0.05)' }, title: { display: true, text: 'Elapsed', color: '#808080', font: { size: 9 } } }
+                    : { ticks: { color: '#808080', maxTicksLimit: 8 }, grid: { color: 'rgba(255,255,255,0.05)' } },
+                y: { ticks: { color: '#808080' }, grid: { color: 'rgba(255,255,255,0.05)' }, beginAtZero: true }
             }
         }
     });
@@ -6997,11 +6997,11 @@ function createStackChart(canvas, unit) {
             responsive: true, maintainAspectRatio: false, animation: false, parsing: false, normalized: true,
             interaction: { mode: 'index', intersect: false },
             scales: {
-                x: { type: 'linear', ticks: { color: '#6b7280', maxTicksLimit: 8, callback: (v) => new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }, grid: { color: 'rgba(255,255,255,0.04)' } },
-                y: { stacked: true, beginAtZero: true, ticks: { color: '#6b7280' }, grid: { color: 'rgba(255,255,255,0.06)' }, title: { display: true, text: unit, color: '#6b7280', font: { size: 10 } } },
+                x: { type: 'linear', ticks: { color: '#737373', maxTicksLimit: 8, callback: (v) => new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }, grid: { color: 'rgba(255,255,255,0.04)' } },
+                y: { stacked: true, beginAtZero: true, ticks: { color: '#737373' }, grid: { color: 'rgba(255,255,255,0.06)' }, title: { display: true, text: unit, color: '#737373', font: { size: 10 } } },
             },
             plugins: {
-                legend: { labels: { color: '#9ca3af', boxWidth: 10, font: { size: 10 } } },
+                legend: { labels: { color: '#a3a3a3', boxWidth: 10, font: { size: 10 } } },
                 tooltip: { callbacks: { title: (items) => (items[0] ? new Date(items[0].parsed.x).toLocaleTimeString() : ''),
                     label: (c) => `${c.dataset.label}: ${Number(c.parsed.y).toFixed(1)} t/s`,
                     footer: (items) => `total: ${items.reduce((a, i) => a + (Number(i.parsed.y) || 0), 0).toFixed(1)} t/s` } },
@@ -7558,7 +7558,7 @@ function createHistoryTpsChart(canvas) {
             responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
             interaction: { intersect: false, mode: 'index', axis: 'x' },
             plugins: {
-                legend: { display: true, labels: { color: '#959cab' } },
+                legend: { display: true, labels: { color: '#a1a1a1' } },
                 tooltip: { callbacks: {
                     title: (items) => { const p = pointAt(items); return p ? new Date(p.time).toLocaleString() : ''; },
                     beforeBody: (items) => { const p = pointAt(items); return p && p.model ? [ModelName.modelName(p.model)] : []; },
@@ -7566,13 +7566,13 @@ function createHistoryTpsChart(canvas) {
                     // the chart -> table link (2026-11-24): what a click / second tap on this point does
                     footer: (items) => { const p = pointAt(items); return p ? HistWindow.pickHint(histPointerType, historyRowIndexFor(p) >= 0) : ''; },
                 },
-                footerColor: '#959cab', footerFont: { size: 10, weight: 'normal' } }
+                footerColor: '#a1a1a1', footerFont: { size: 10, weight: 'normal' } }
             },
             scales: {
-                x: { type: 'linear', ticks: { color: '#747b8c', maxTicksLimit: 8, maxRotation: 0,
+                x: { type: 'linear', ticks: { color: '#808080', maxTicksLimit: 8, maxRotation: 0,
                         callback: (v) => HistWindow.formatTick(v, histWin ? histWin.to - histWin.from : 86400000) },
                      grid: { display: false }, border: { color: 'rgba(255,255,255,0.08)' } },
-                y: { ticks: { color: '#747b8c' }, grid: { color: 'rgba(255,255,255,0.05)' }, border: { display: false }, beginAtZero: true }
+                y: { ticks: { color: '#808080' }, grid: { color: 'rgba(255,255,255,0.05)' }, border: { display: false }, beginAtZero: true }
             }
         }
     });
@@ -7618,7 +7618,7 @@ const historyHighlightPlugin = {
             else if (x0 > a.right) edgeArrow(1, 'run', 'rgba(251,191,36,0.95)');
             else {
                 const l = Math.max(a.left, Math.min(x0, x1 - 3)), r = Math.min(a.right, Math.max(x1, x0 + 3));   // >= 3 px even for a one-request run
-                g.fillStyle = 'rgba(20,22,28,0.45)';                       // dim everything else
+                g.fillStyle = 'rgba(19,19,19,0.45)';                       // dim everything else
                 g.fillRect(a.left, a.top, Math.max(0, l - a.left), a.bottom - a.top);
                 g.fillRect(r, a.top, Math.max(0, a.right - r), a.bottom - a.top);
                 g.fillStyle = 'rgba(251,191,36,0.10)';                     // band
@@ -7682,7 +7682,7 @@ function initHistoryScrollbar() {
         e.stopPropagation(); e.preventDefault();
         drag = { pointerId: e.pointerId, lastX: e.clientX };
         try { thumb.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
-        thumb.style.background = 'rgba(149,156,171,0.95)'; thumb.style.cursor = 'grabbing';
+        thumb.style.background = 'rgba(161,161,161,0.95)'; thumb.style.cursor = 'grabbing';
     });
     thumb.addEventListener('pointermove', (e) => {
         if (!drag || e.pointerId !== drag.pointerId) return;
@@ -7690,7 +7690,7 @@ function initHistoryScrollbar() {
         drag.lastX = e.clientX;
         setHistoryWindow(HistWindow.thumbDragWindow(histWin, histExtent, historyTrackPx(), dx, HIST_THUMB_MIN_PX));
     });
-    const end = (e) => { if (drag && e.pointerId === drag.pointerId) { drag = null; thumb.style.background = 'rgba(116,123,140,0.85)'; thumb.style.cursor = 'grab'; } };
+    const end = (e) => { if (drag && e.pointerId === drag.pointerId) { drag = null; thumb.style.background = 'rgba(128,128,128,0.85)'; thumb.style.cursor = 'grab'; } };
     thumb.addEventListener('pointerup', end); thumb.addEventListener('pointercancel', end);
     track.addEventListener('pointerdown', (e) => {
         if (e.target === thumb || !histWin || !histExtent) return;

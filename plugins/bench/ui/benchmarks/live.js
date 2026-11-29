@@ -448,16 +448,16 @@ export function createLiveView(root, opts) {
         if (document.getElementById('lp-style')) return;
         const st = document.createElement('style');
         st.id = 'lp-style';   // vendor/tailwind.css is prebuilt: only pulse / spin / ping exist there
-        const css = `.lp-foot{padding:.35rem .5rem .4rem;border:1px solid #1f2937;border-top:0;border-radius:0 0 .25rem .25rem;background:#0b0f19}
+        const css = `.lp-foot{padding:.35rem .5rem .4rem;border:1px solid #262626;border-top:0;border-radius:0 0 .25rem .25rem;background:#0e0e0e}
 .lp-foot[hidden]{display:none}
-.lp-track{position:relative;height:4px;border-radius:9999px;background:rgba(129,140,248,.14);overflow:hidden;margin-bottom:.3rem}
-.lp-fill{position:absolute;inset:0 auto 0 0;width:0;border-radius:9999px;background:linear-gradient(90deg,#6366f1,#a5b4fc,#6366f1);background-size:200% 100%;animation:lp-sheen 1.1s linear infinite;transition:width .9s ease-out}
+.lp-track{position:relative;height:4px;border-radius:9999px;background:rgb(var(--c-indigo-400) / 0.14);overflow:hidden;margin-bottom:.3rem}
+.lp-fill{position:absolute;inset:0 auto 0 0;width:0;border-radius:9999px;background:linear-gradient(90deg,rgb(var(--c-indigo-500)),rgb(var(--c-indigo-300)),rgb(var(--c-indigo-500)));background-size:200% 100%;animation:lp-sheen 1.1s linear infinite;transition:width .9s ease-out}
 .lp-foot.is-indet .lp-fill{width:32%;transition:none;animation:lp-slide 1.25s ease-in-out infinite,lp-sheen 1.1s linear infinite}
 .lp-foot[data-phase=gen] .lp-track,.lp-foot[data-phase=busy] .lp-track{display:none}
-.lp-text{display:flex;align-items:center;gap:.4rem;font:500 10.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lp-foot[data-phase=prefill] .lp-text{color:#c7d2fe}.lp-foot[data-phase=gen] .lp-text{color:#a7f3d0}
-.lp-dot{flex:none;width:7px;height:7px;border-radius:9999px;background:#6b7280}
-.lp-foot[data-phase=prefill] .lp-dot{background:#818cf8;animation:lp-pulse 1s ease-in-out infinite}
+.lp-text{display:flex;align-items:center;gap:.4rem;font:500 10.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:#a3a3a3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lp-foot[data-phase=prefill] .lp-text{color:rgb(var(--c-indigo-200))}.lp-foot[data-phase=gen] .lp-text{color:#a7f3d0}
+.lp-dot{flex:none;width:7px;height:7px;border-radius:9999px;background:#737373}
+.lp-foot[data-phase=prefill] .lp-dot{background:rgb(var(--c-indigo-400));animation:lp-pulse 1s ease-in-out infinite}
 .lp-foot[data-phase=gen] .lp-dot{background:#34d399;animation:lp-pulse .7s ease-in-out infinite}
 .lp-words{overflow:hidden;text-overflow:ellipsis}
 @keyframes lp-sheen{from{background-position:200% 0}to{background-position:0 0}}

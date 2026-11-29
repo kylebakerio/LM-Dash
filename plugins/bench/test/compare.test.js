@@ -272,7 +272,7 @@ test('likeSegments: one ordered list for the like-for-like tiles and bar (A ahea
     assert.deepStrictEqual(segs.map((x) => x.key), ['aAhead', 'bothPass', 'tied', 'bothFail', 'bAhead'], 'left to right as the bar draws it');
     assert.deepStrictEqual(segs.map((x) => x.n), [sh.aAhead, sh.bothPass, sh.tied, sh.bothFail, sh.bAhead]);
     assert.strictEqual(segs.reduce((s, x) => s + x.n, 0), sh.n, 'the five segments cover every shared task once');
-    assert.deepStrictEqual(segs.map((x) => x.color), ['#a', STATUS_COLOR.pass, '#747b8c', STATUS_COLOR.fail, '#b']);
+    assert.deepStrictEqual(segs.map((x) => x.color), ['#a', STATUS_COLOR.pass, '#808080', STATUS_COLOR.fail, '#b']);
     assert.ok(segs[0].sub.includes(`${sh.aOnly}`) && segs[4].sub.includes(`${sh.bOnly}`), 'a tile says how much of its lead is clean passes');
     assert.deepStrictEqual(segs.filter((x) => !x.core).map((x) => x.key), ['tied'], 'only "same partial credit" may drop out of the tiles, and only at 0');
     const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf-8');

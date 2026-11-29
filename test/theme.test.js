@@ -7,7 +7,7 @@ const colors = require('tailwindcss/colors');
 const cfg = require('../tailwind.config.js');
 const T = require('../ui/shared/themecss.js');
 
-const { GRAY, GRAY_LIGHT, INDIGO, THEMED, LIGHT_FROM } = cfg.lldashTheme;
+const { GRAY, GRAY_LIGHT, THEMED, LIGHT_FROM, ACCENT_PAL, ACCENT_INK } = cfg.lldashTheme;
 const contrast = (a, b) => { const x = T.lum(T.parse(a)), y = T.lum(T.parse(b)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 const hex = (trip) => `rgb(${trip.split(' ').join(',')})`;
 
@@ -15,13 +15,16 @@ const hex = (trip) => `rgb(${trip.split(' ').join(',')})`;
 function baseVars() {
     let out = null;
     cfg.plugins[0].handler({ addBase: (o) => { out = o; } });
-    return { dark: out[':root'], light: out[':root[data-theme="light"]'], solid: Object.entries(out).find(([k]) => k.includes('[class~="bg-indigo-600"]')) };
+    return { dark: out[':root'], light: out[':root[data-theme="light"]'],
+        solid: Object.entries(out).find(([k]) => k.includes('[class~="bg-red-600"]')), accentSolid: Object.entries(out).find(([k]) => k.includes('[class~="bg-indigo-600"]')) };
 }
 
-test('dark is the palette it always was: every variable carries the old colour', () => {
+test('dark: every variable carries its palette colour (greys, the accent in the indigo slot, Tailwind\'s families)', () => {
     const { dark } = baseVars();
     for (const [shade, v] of Object.entries(GRAY)) assert.strictEqual(hex(dark[`--c-gray-${shade}`]), `rgb(${T.parse(v).slice(0, 3).join(',')})`, `gray-${shade}`);
-    for (const [shade, v] of Object.entries(INDIGO)) assert.strictEqual(hex(dark[`--c-indigo-${shade}`]), `rgb(${T.parse(v).slice(0, 3).join(',')})`, `indigo-${shade}`);
+    for (const [shade, v] of Object.entries(ACCENT_PAL)) assert.strictEqual(hex(dark[`--c-indigo-${shade}`]), `rgb(${T.parse(v).slice(0, 3).join(',')})`, `accent (indigo slot) ${shade}`);
+    // neutral greys (2026-11-29, Kyle: "not a fan of the dark blue color"): no blue cast
+    for (const v of Object.values(GRAY)) { const [r, g, b] = T.parse(v); assert.ok(Math.max(r, g, b) - Math.min(r, g, b) <= 2, `${v} is neutral`); }
     for (const fam of THEMED) for (const [shade, v] of Object.entries(colors[fam])) assert.strictEqual(hex(dark[`--c-${fam}-${shade}`]), `rgb(${T.parse(v).slice(0, 3).join(',')})`, `${fam}-${shade}`);
     assert.strictEqual(dark['--c-white'], '255 255 255');
     // and the classes read them, with the opacity modifier still working
@@ -29,7 +32,7 @@ test('dark is the palette it always was: every variable carries the old colour',
 });
 
 test('light: text greys readable on the page and on cards (e-ink: muted text too); colour text deep; tints pale', () => {
-    const { light, solid } = baseVars();
+    const { light, solid, accentSolid } = baseVars();
     for (const shade of [50, 100, 200, 300, 400, 500, 600]) {
         assert.ok(contrast(hex(light[`--c-gray-${shade}`]), '#ffffff') >= 5, `gray-${shade} on a card`);
         assert.ok(contrast(hex(light[`--c-gray-${shade}`]), GRAY_LIGHT[950]) >= 4.5, `gray-${shade} on the page`);
@@ -45,6 +48,9 @@ test('light: text greys readable on the page and on cards (e-ink: muted text too
     // white text: ink on light, but white again on a solid coloured background
     assert.ok(T.lum(T.parse(hex(light['--c-white']))) < 0.01);
     assert.ok(solid && solid[1]['--c-white'] === '255 255 255');
+    // a solid accent fill takes the accent's own ink on both themes (a lime button: dark text)
+    assert.ok(accentSolid && accentSolid[1]['--c-white'] === 'var(--accent-ink)');
+    assert.ok(contrast(ACCENT_INK, ACCENT_PAL[500]) >= 4.5, 'the ink reads on the accent');
 });
 
 test('ink: dark-theme text colours come out readable on white, and a second pass changes nothing', () => {

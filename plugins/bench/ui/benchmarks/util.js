@@ -69,7 +69,7 @@ export function statusChip(status, derived) {
 //    stopped to ask, the original prompt was re-supplied, then it passed), and overflowed-then-passed (2026-10-24, Kyle:
 //    "these should be 'dark green' cases": the conversation outgrew the context window, the agent compacted and carried on,
 //    and it passed; lib/models.js overflowedOfRuns).
-//  - UNFINISHED (the run stopped to ask; awaiting the answer): mid GRAY -- fill #8a909b with dark hatching; ink #111827
+//  - UNFINISHED (the run stopped to ask; awaiting the answer): mid GRAY -- fill #8a909b with dark hatching; ink #171717
 //    (5.5:1; light ink was 3.1:1). Lighter than excluded #4a4f5c (dE 26) and not-attempted (4.5:1), so the fill alone
 //    carries it at phone width, where cells are too narrow to hatch.
 // A run that was answered and then failed is an ordinary fail; its hover says it was answered.
@@ -82,7 +82,7 @@ export const ANSWERED_EDGE = SPECIAL_PASS_EDGE;
 export const ANSWERED_INK = SPECIAL_PASS_INK;
 export const UNFINISHED_FILL = '#8a909b';
 export const UNFINISHED_HATCH = 'rgba(17,24,39,0.5)';
-export const UNFINISHED_INK = '#111827';
+export const UNFINISHED_INK = '#171717';
 export const PASS_AT_CAP_NOTE = 'code passed the tests although the run hit the time limit';
 // a passing run whose conversation outgrew the context window (result anomaly "context_overflow"; lib/models.js overflowedOfRuns)
 export const OVERFLOW_PASS_NOTE = 'passed after the conversation outgrew the context window (the agent compacted and carried on)';

@@ -20,7 +20,7 @@
     // the dark theme's tokens (tailwind.src.css :root), as constants: on light the canvas translates them
     d.font.family = '"Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif';   // tailwind.src.css --font-sans
     d.font.size = 11;
-    d.color = '#959cab';
+    d.color = '#a1a1a1';
     d.borderColor = 'rgba(255,255,255,0.06)';
 
     // Lines: 2px with round joins; hovered points grow a little.
@@ -39,12 +39,12 @@
     legend.padding = 12;
 
     const tt = d.plugins.tooltip;
-    tt.backgroundColor = 'rgba(20,22,28,0.96)';
-    tt.borderColor = '#363a47';
+    tt.backgroundColor = 'rgba(19,19,19,0.96)';
+    tt.borderColor = '#383838';
     tt.borderWidth = 1;
-    tt.titleColor = '#eceef3';
-    tt.bodyColor = '#b9bec9';
-    tt.footerColor = '#747b8c';
+    tt.titleColor = '#ededed';
+    tt.bodyColor = '#bdbdbd';
+    tt.footerColor = '#808080';
     tt.padding = 10;
     tt.cornerRadius = 8;
     tt.caretSize = 5;

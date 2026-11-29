@@ -76,8 +76,8 @@ function createPicker(sel, onClose) {
       #pp-modal .pp-panel { position: absolute; inset: 0; }
       @media (min-width: 768px) { #pp-modal .pp-panel { inset: auto; left: 50%; top: 5vh; transform: translateX(-50%); width: min(900px, 94vw); max-height: 90vh; border-radius: 0.75rem; } }
       #pp-modal .pp-list { min-height: 0; }
-      #pp-modal .pp-row[data-pp-current="1"] { background: rgba(99, 102, 241, 0.12); box-shadow: inset 3px 0 0 #6366f1; }
-      #pp-modal .pp-row[data-active="1"] { background: rgba(79, 70, 229, 0.22); box-shadow: inset 3px 0 0 #818cf8; }`;
+      #pp-modal .pp-row[data-pp-current="1"] { background: rgb(var(--c-indigo-400) / 0.12); box-shadow: inset 3px 0 0 rgb(var(--c-indigo-400)); }
+      #pp-modal .pp-row[data-active="1"] { background: rgb(var(--c-indigo-400) / 0.2); box-shadow: inset 3px 0 0 rgb(var(--c-indigo-300)); }`;
     document.head.appendChild(style);
     const root = document.createElement('div');
     root.id = 'pp-modal';

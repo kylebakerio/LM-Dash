@@ -42,7 +42,7 @@ export function itemLogP(a, b, theta) { return -Math.log1p(Math.exp(-(a * (theta
 export function itemLog1mP(a, b, theta) { return -Math.log1p(Math.exp(a * (theta - b))); }
 
 // Reference categorical palette, dark steps. Fixed order, never cycled; validated against this
-// dashboard's card surface (#14161c): lightness band, chroma floor, CVD separation, contrast.
+// dashboard's card surface (#131313): lightness band, chroma floor, CVD separation, contrast.
 export const SERIES = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767'];
 // Status palette -- reserved, never reused as "series N".
 export const STATUS_COLOR = {
@@ -51,8 +51,8 @@ export const STATUS_COLOR = {
     // pass* is a pass under a special condition (the run hit the time limit): the special-pass dark green of
     // ui/benchmarks/util.js SPECIAL_PASS_FILL (2026-10-19, Kyle), no longer an amber next to TIMEOUT's
     'pass': '#34c98a', 'pass*': '#166534', 'TIMEOUT': '#f2a03d', 'fail': '#d9434b',
-    'OVERFLOW': '#747b8c', 'KILLED': '#747b8c', 'PROVIDER_ERROR': '#747b8c', 'ABORTED': '#747b8c',
-    'CAP_TOO_LOW': '#747b8c', 'HARNESS_ERROR': '#747b8c', 'CONTAMINATED': '#747b8c', 'TASK_INVALID': '#747b8c', 'CUTOFF': '#747b8c',
+    'OVERFLOW': '#808080', 'KILLED': '#808080', 'PROVIDER_ERROR': '#808080', 'ABORTED': '#808080',
+    'CAP_TOO_LOW': '#808080', 'HARNESS_ERROR': '#808080', 'CONTAMINATED': '#808080', 'TASK_INVALID': '#808080', 'CUTOFF': '#808080',
 };
 export const EXCLUDED_STATUS = new Set(['OVERFLOW', 'KILLED', 'PROVIDER_ERROR', 'ABORTED', 'CAP_TOO_LOW', 'HARNESS_ERROR', 'CONTAMINATED', 'TASK_INVALID', 'CUTOFF']);
 
@@ -2784,7 +2784,7 @@ export function likeSegments(sh, { tags = ['A', 'B'], colors = [SERIES[0], SERIE
         { key: 'aAhead', label: `${tags[0]} ahead`, n: s.aAhead || 0, color: colors[0], core: true, side: 0,
             sub: `${tags[0]} passed, ${tags[1]} missed: ${s.aOnly || 0}${better(s.aBetter)}` },
         { key: 'bothPass', label: 'both pass', n: s.bothPass || 0, color: STATUS_COLOR.pass, core: true, sub: 'every run, both rows' },
-        { key: 'tied', label: 'same partial credit', n: s.tied || 0, color: '#747b8c', core: false, sub: 'passed on some runs, as often on both' },
+        { key: 'tied', label: 'same partial credit', n: s.tied || 0, color: '#808080', core: false, sub: 'passed on some runs, as often on both' },
         { key: 'bothFail', label: 'both miss', n: s.bothFail || 0, color: STATUS_COLOR.fail, core: true, sub: 'no passing run on either' },
         { key: 'bAhead', label: `${tags[1]} ahead`, n: s.bAhead || 0, color: colors[1], core: true, side: 1,
             sub: `${tags[1]} passed, ${tags[0]} missed: ${s.bOnly || 0}${better(s.bBetter)}` },
@@ -2875,7 +2875,7 @@ export function manySegments(sh, { tags, colors } = {}) {
             sub: `${T[i]} had more credit than every other row` })),
         { key: 'allPass', label: 'all pass', n: s.allPass || 0, color: STATUS_COLOR.pass, core: true, sub: 'every run, every row' },
         { key: 'split', label: 'shared lead', n: s.split || 0, color: '#9aa3b5', core: true, sub: 'two or more rows (not all) tied for the most credit' },
-        { key: 'tied', label: 'same partial credit', n: s.tied || 0, color: '#747b8c', core: false, sub: 'passed on some runs, as often on every row' },
+        { key: 'tied', label: 'same partial credit', n: s.tied || 0, color: '#808080', core: false, sub: 'passed on some runs, as often on every row' },
         { key: 'allFail', label: 'all miss', n: s.allFail || 0, color: STATUS_COLOR.fail, core: true, sub: 'no passing run on any row' },
     ];
 }

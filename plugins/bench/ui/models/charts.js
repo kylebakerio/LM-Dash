@@ -15,11 +15,21 @@ import { filterLines, lineLook } from './prefill.js';
 
 // Read once: the label painters run every frame under pan/zoom.
 const SANS = (typeof document !== 'undefined' && typeof getComputedStyle === 'function' && getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim()) || 'ui-sans-serif, system-ui, sans-serif';
+// The app's accent (tailwind.config.js ACCENT: the `indigo` palette's variables), as a canvas colour, read when drawn
+// (2026-11-29: the accent is no longer a fixed indigo). shade 400 = the accent itself, 300 lighter, 500 deeper.
+const ACC = (alpha = 1, shade = 400) => {
+    try { const v = getComputedStyle(document.documentElement).getPropertyValue(`--c-indigo-${shade}`).trim(); if (v) return `rgba(${v.split(/\s+/).join(',')},${alpha})`; } catch { /* no page */ }
+    return `rgba(140,145,253,${alpha})`;
+};
+const ACC_INK = () => {   // text / marks drawn on a solid accent fill
+    try { const v = getComputedStyle(document.documentElement).getPropertyValue('--accent-ink').trim(); if (v) return `rgb(${v.split(/\s+/).join(',')})`; } catch { /* no page */ }
+    return '#ffffff';
+};
 const GRID = 'rgba(255,255,255,0.05)';
-const TICK = '#959cab';
-const TITLE = '#b9bec9';
+const TICK = '#a1a1a1';
+const TITLE = '#bdbdbd';
 // One tooltip skin for every chart on the page (was four inline copies at 10px / 5px padding).
-const TIP = { backgroundColor: 'rgba(20,22,28,0.96)', borderColor: '#363a47', borderWidth: 1, titleColor: '#eceef3', bodyColor: '#b9bec9',
+const TIP = { backgroundColor: 'rgba(19,19,19,0.96)', borderColor: '#383838', borderWidth: 1, titleColor: '#ededed', bodyColor: '#bdbdbd',
     padding: 9, cornerRadius: 8, caretPadding: 8, titleFont: { size: 11.5, weight: '600' }, bodyFont: { size: 11 } };
 
 const registry = new Map();
@@ -355,20 +365,20 @@ const isTouch = (evt) => { const n = evt && evt.native; return !!(n && (n.pointe
 // replaces them instead of stacking.
 const FL_STYLE = `.fl-legend{margin-top:8px}
 .fl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px}
-.fl-q{flex:1 1 150px;min-width:0;min-height:32px;font-size:16px;padding:3px 9px;border-radius:7px;background:var(--surface-2,#1b1e26);border:1px solid var(--border-strong,#363a47);color:var(--text-1,#eceef3)}
-.fl-q::placeholder{color:var(--text-muted,#747b8c)}
-.fl-count{font-size:11px;color:var(--text-muted,#747b8c)}
+.fl-q{flex:1 1 150px;min-width:0;min-height:32px;font-size:16px;padding:3px 9px;border-radius:7px;background:var(--surface-2,#1b1b1b);border:1px solid var(--border-strong,#383838);color:var(--text-1,#ededed)}
+.fl-q::placeholder{color:var(--text-muted,#808080)}
+.fl-count{font-size:11px;color:var(--text-muted,#808080)}
 .fl-clear .chip{min-height:32px;justify-content:center}
 .fl-clear[hidden]{display:none}
 .fl-list{display:flex;flex-wrap:wrap;gap:4px;max-height:236px;overflow-y:auto;overscroll-behavior:contain}
-.fl-item{display:inline-flex;align-items:center;gap:6px;min-height:32px;max-width:100%;padding:3px 9px;border-radius:7px;border:1px solid var(--border,#252832);background:transparent;color:var(--text-2,#b9bec9);font-size:11.5px;line-height:1.25;text-align:left;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.fl-item{display:inline-flex;align-items:center;gap:6px;min-height:32px;max-width:100%;padding:3px 9px;border-radius:7px;border:1px solid var(--border,#262626);background:transparent;color:var(--text-2,#bdbdbd);font-size:11.5px;line-height:1.25;text-align:left;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .fl-item[hidden]{display:none}
 .fl-item .lp-sw{flex:none}
 .fl-name{min-width:0;overflow-wrap:anywhere}
-.fl-item.is-on{border-color:var(--accent,#7275f4);background:rgba(114,117,244,0.14);color:var(--text-1,#eceef3);font-weight:600}
+.fl-item.is-on{border-color:var(--accent);background:rgb(var(--c-indigo-400) / 0.14);color:var(--text-1,#ededed);font-weight:600}
 .fl-legend.has-focus .fl-item:not(.is-on){opacity:.5}
 .fl-item.is-hl .fl-name{color:var(--hl-gold,${HIGHLIGHT})}
-.fl-empty{font-size:11.5px;color:var(--text-muted,#747b8c);padding:6px 4px}
+.fl-empty{font-size:11.5px;color:var(--text-muted,#808080);padding:6px 4px}
 @media (hover:hover) and (pointer:fine){.fl-item:hover{background:rgba(255,255,255,0.05)}.fl-legend.has-focus .fl-item:not(.is-on):hover{opacity:.8}}`;
 function ensureFocusLegendStyle() {
     if (typeof document === 'undefined' || !document.head || document.getElementById('fl-style')) return;
@@ -454,7 +464,7 @@ export function linePicker() { return { set() {} }; }
 // three reds (#d95926, #d55181, #e66767) and two greens (#199e70, #008300) in its first six
 // slots, which is unreadable on a line chart where colour is the only identity.
 const POINT_HUES = [
-    // slots 5 and 7 re-stepped (2026-10-01) into the dark lightness band against the #14161c card;
+    // slots 5 and 7 re-stepped (2026-10-01) into the dark lightness band against the #131313 card;
     // the first eight pass validate_palette.js --mode dark (worst adjacent CVD dE 8.8).
     '#3987e5', '#e6693a', '#19a974', '#c026d3', '#c98500', '#7c3aed', '#0e9cbb', '#dc2626',
     '#0284c7', '#b45309', '#059669', '#db2777', '#4f46e5', '#65a30d', '#0891b2', '#e11d48',
@@ -534,7 +544,7 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
                             ctx.save(); ctx.strokeStyle = GOLD; ctx.lineWidth = 1; ctx.globalAlpha = 0.7;
                             ctx.beginPath(); ctx.moveTo(pt.x, pt.y + (y < pt.y ? -12 : 12)); ctx.lineTo(x > pt.x ? x + 2 : x + w, y + h / 2); ctx.stroke(); ctx.restore();
                         }
-                        ctx.fillStyle = hit[di] ? GOLD : ds.$dominated && chart.$focus !== di ? '#747b8c' : (ds.$hue || (ds.$base && ds.$base.border) || ds.borderColor || '#cbd5e1');
+                        ctx.fillStyle = hit[di] ? GOLD : ds.$dominated && chart.$focus !== di ? '#808080' : (ds.$hue || (ds.$base && ds.$base.border) || ds.borderColor || '#cbd5e1');
                         ctx.globalAlpha = hit[di] ? 1 : focusAlpha(chart, di);
                         ctx.fillText(text, x, y + h / 2);
                         ctx.globalAlpha = 1;
@@ -553,7 +563,7 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
     const dominated = new Set(o.pareto ? valid.filter((p) => valid.some((q) => q !== p && q.x <= p.x && q.solveRate >= p.solveRate
         && (q.x < p.x || q.solveRate > p.solveRate))).map((p) => p.key) : []);
     const frontier = o.pareto ? valid.filter((p) => !dominated.has(p.key)).sort((a, b) => a.x - b.x) : [];
-    const SURFACE = '#14161c';
+    const SURFACE = '#131313';
     const datasets = points.map((p, i) => {
         const dom = dominated.has(p.key);
         const hue = hueFor(i);
@@ -584,9 +594,9 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
             const region = new Path2D(path);
             region.lineTo(a.right, a.bottom); region.lineTo(pts[0][0], a.bottom); region.closePath();
             const grad = ctx.createLinearGradient(0, a.top, 0, a.bottom);
-            grad.addColorStop(0, 'rgba(140,145,253,0.09)'); grad.addColorStop(1, 'rgba(140,145,253,0.0)');
+            grad.addColorStop(0, ACC(0.09)); grad.addColorStop(1, ACC(0));
             ctx.fillStyle = grad; ctx.fill(region);
-            ctx.strokeStyle = 'rgba(166,172,255,0.75)'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+            ctx.strokeStyle = ACC(0.75, 300); ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
             ctx.globalAlpha = chart.$focus == null ? 1 : 0.4;
             ctx.stroke(path);
             ctx.restore();
@@ -616,7 +626,7 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
                     ctx.setLineDash([]);
                     ctx.beginPath(); ctx.arc(tx, ty, focused ? 4 : 3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
                     if (focused && t.label) {
-                        ctx.font = `10.5px ${SANS}`; ctx.fillStyle = '#b9bec9'; ctx.textBaseline = 'middle';
+                        ctx.font = `10.5px ${SANS}`; ctx.fillStyle = '#bdbdbd'; ctx.textBaseline = 'middle';
                         ctx.fillText(t.label, tx + 7, ty); ctx.fillStyle = SURFACE;
                     }
                 }
@@ -713,8 +723,8 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
 export function qualityLadder(canvasId, rungs, onPick, opts = {}) {
     const o = { order: 'quality', costWord: 'time', fmtX: (v) => String(v), ...opts };
     const byCost = o.order === 'cost';
-    const RUNG = '#818cf8', PAID = '#fcd34d', FREE = '#86efac', NAME = '#d9dce4';
-    const HALO = 'rgba(20,22,28,0.82)';   // the card's own background, so a label reads over rails and bars
+    const RUNG = ACC(1), PAID = '#fcd34d', FREE = '#86efac', NAME = '#d6d6d6';
+    const HALO = 'rgba(19,19,19,0.82)';   // the card's own background, so a label reads over rails and bars
     const pct = (v) => `${Math.round(v * 100)}%`;
     // "vs #k" by rank from the top, matching the step table under the chart (ui/models/index.js paintLadder)
     const words = (s, short) => ladderStepText(s, { order: o.order, costWord: o.costWord, short, rank: (st) => `#${rungs.length - st.vsIndex}` });
@@ -817,7 +827,7 @@ export function qualityLadder(canvasId, rungs, onPick, opts = {}) {
                 ctx.globalAlpha = gold || on ? 1 : (activeKey ? 0.14 : 0.45);
                 ctx.fillStyle = HALO; ctx.fillRect(best.x, best.y, best.w, best.h);
                 if (gold || on) { ctx.strokeStyle = gold ? GOLD : RUNG; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(best.x - 1.5, best.y - 0.5, best.w + 3, best.h + 1); }
-                ctx.fillStyle = gold ? GOLD : on ? '#f1f3f8' : NAME; ctx.fillText(text, best.x + 1, best.y + h / 2);
+                ctx.fillStyle = gold ? GOLD : on ? '#f2f2f2' : NAME; ctx.fillText(text, best.x + 1, best.y + h / 2);
                 ctx.globalAlpha = 1;
                 placed.push(best); boxes.push({ ...best, key: p.key });
             }
@@ -1363,7 +1373,7 @@ export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
             if (!tickOf) return;
             const { ctx, scales: { y }, chartArea: a } = chart;
             const step = y.step;
-            ctx.save(); ctx.fillStyle = 'rgba(116,119,246,0.16)';
+            ctx.save(); ctx.fillStyle = ACC(0.16);
             rows.forEach((r, i) => { if (tickOf(r) === 'on') ctx.fillRect(0, y.getPixelForValue(i) - step / 2 + 1, a.left - 4, step - 2); });
             ctx.restore();
         },
@@ -1373,12 +1383,12 @@ export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
         ctx.save();
         ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x + 0.5, top, TICK_S, TICK_S, 3); else ctx.rect(x + 0.5, top, TICK_S, TICK_S);
         if (state === 'on') {
-            ctx.fillStyle = '#7477f6'; ctx.fill();
-            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.8; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+            ctx.fillStyle = ACC(1, 500); ctx.fill();
+            ctx.strokeStyle = ACC_INK(); ctx.lineWidth = 1.8; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
             ctx.beginPath(); ctx.moveTo(x + 3.5, top + 6.2); ctx.lineTo(x + 5.8, top + 8.6); ctx.lineTo(x + 9.8, top + 3.6); ctx.stroke();
         } else {
             ctx.fillStyle = state === 'dim' ? 'rgba(255,255,255,0.02)' : 'rgba(255,255,255,0.05)'; ctx.fill();
-            ctx.strokeStyle = state === 'dim' ? 'rgba(149,156,171,0.28)' : '#959cab'; ctx.lineWidth = 1.2; ctx.stroke();
+            ctx.strokeStyle = state === 'dim' ? 'rgba(161,161,161,0.28)' : '#a1a1a1'; ctx.lineWidth = 1.2; ctx.stroke();
         }
         ctx.restore();
     };
@@ -1400,15 +1410,15 @@ export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
                 const x0 = x.getPixelForValue(0), xa = x.getPixelForValue(nAttempted), x1 = x.getPixelForValue(order.length);
                 if (nAttempted > 0) {
                     const grad = ctx.createLinearGradient(x0, 0, xa, 0);
-                    grad.addColorStop(0, 'rgba(140,145,253,0.15)'); grad.addColorStop(1, 'rgba(140,145,253,0.85)');
+                    grad.addColorStop(0, ACC(0.15)); grad.addColorStop(1, ACC(0.85));
                     ctx.fillStyle = grad;
                     ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(x0, headY + 7, xa - x0 - 2, 2, 1); else ctx.rect(x0, headY + 7, xa - x0 - 2, 2); ctx.fill();
-                    ctx.font = `500 10.5px ${SANS}`; ctx.fillStyle = '#959cab';
+                    ctx.font = `500 10.5px ${SANS}`; ctx.fillStyle = '#a1a1a1';
                     ctx.textAlign = 'left'; ctx.fillText('easiest', x0, headY - 2);
                     ctx.textAlign = 'right'; ctx.fillText(`hardest  ·  ${nAttempted} attempted tasks`, xa - 2, headY - 2);
                 }
                 if (nAttempted < order.length) {
-                    ctx.font = `500 10.5px ${SANS}`; ctx.fillStyle = '#525867'; ctx.textAlign = 'right';
+                    ctx.font = `500 10.5px ${SANS}`; ctx.fillStyle = '#575757'; ctx.textAlign = 'right';
                     ctx.fillText(`never attempted · ${order.length - nAttempted}`, x1, headY - 2);
                     ctx.strokeStyle = 'rgba(255,255,255,0.10)'; ctx.setLineDash([2, 3]); ctx.lineWidth = 1;
                     ctx.beginPath(); ctx.moveTo(Math.round(xa) + 0.5, headY + 4); ctx.lineTo(Math.round(xa) + 0.5, a.bottom); ctx.stroke(); ctx.setLineDash([]);
@@ -1416,7 +1426,7 @@ export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
             }
             if (rich) {
                 const pctRight = a.left - 12, xBar = pctRight - 30 - 40, xStr = xBar - 14, nameMax = xStr - 84 - 6;
-                ctx.font = `600 9.5px ${SANS}`; ctx.fillStyle = '#525867';
+                ctx.font = `600 9.5px ${SANS}`; ctx.fillStyle = '#575757';
                 ctx.textAlign = 'left'; ctx.fillText('MODEL', 6 + TICK_W, headY - 2);
                 ctx.textAlign = 'right'; ctx.fillText('STRENGTH', xStr, headY - 2);
                 ctx.textAlign = 'left'; ctx.fillText('TESTED', xBar, headY - 2);
@@ -1427,10 +1437,10 @@ export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
                     if (r.coverage != null) {
                         ctx.fillStyle = 'rgba(255,255,255,0.07)';
                         ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(xBar, yy - 2, 40, 4, 2); else ctx.rect(xBar, yy - 2, 40, 4); ctx.fill();
-                        ctx.fillStyle = muted ? 'rgba(140,145,253,0.45)' : '#8c91fd';
+                        ctx.fillStyle = muted ? ACC(0.45) : ACC(1);
                         const w = Math.max(2, 40 * Math.min(1, r.coverage));
                         ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(xBar, yy - 2, w, 4, 2); else ctx.rect(xBar, yy - 2, w, 4); ctx.fill();
-                        ctx.font = `10.5px ${SANS}`; ctx.fillStyle = '#747b8c'; ctx.textAlign = 'right';
+                        ctx.font = `10.5px ${SANS}`; ctx.fillStyle = '#808080'; ctx.textAlign = 'right';
                         ctx.fillText(`${Math.round(r.coverage * 100)}%`, pctRight, yy + 0.5);
                     }
                     // strength and its range
@@ -1438,8 +1448,8 @@ export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
                         ctx.textAlign = 'right';
                         const range = r.lo != null ? `${r.lo}–${r.hi}` : '';
                         ctx.font = `10.5px ${SANS}`; const rw = ctx.measureText(range).width;
-                        ctx.fillStyle = '#747b8c'; ctx.fillText(range, xStr, yy + 0.5);
-                        ctx.font = `650 12.5px ${SANS}`; ctx.fillStyle = muted ? '#b9bec9' : '#ffffff';
+                        ctx.fillStyle = '#808080'; ctx.fillText(range, xStr, yy + 0.5);
+                        ctx.font = `650 12.5px ${SANS}`; ctx.fillStyle = muted ? '#bdbdbd' : '#ffffff';
                         ctx.fillText(String(r.strength), xStr - rw - 6, yy + 0.5);
                     }
                     // name, then a muted note (configs count, config difference) if it fits
@@ -1448,12 +1458,12 @@ export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
                     const tk = tickOf ? tickOf(r) : null;
                     if (tk) drawTick(ctx, tk, yy);
                     const gold = isHl(r);   // search highlight: a gold name inside the row's gold frame (rowFramePlugin)
-                    ctx.font = `${gold ? 650 : muted ? 400 : 500} 12px ${SANS}`; ctx.fillStyle = gold ? GOLD : muted ? '#959cab' : '#d9dce4';
+                    ctx.font = `${gold ? 650 : muted ? 400 : 500} 12px ${SANS}`; ctx.fillStyle = gold ? GOLD : muted ? '#a1a1a1' : '#d6d6d6';
                     const name = ellipsize(ctx, r.name || r.label || '', nameMax - indent);
                     ctx.fillText(name, indent, yy + 0.5);
                     if (r.note) {
                         const used = ctx.measureText(name).width;
-                        ctx.font = `11px ${SANS}`; ctx.fillStyle = '#525867';
+                        ctx.font = `11px ${SANS}`; ctx.fillStyle = '#575757';
                         const room = nameMax - indent - used - 8;
                         if (room > 30) ctx.fillText(ellipsize(ctx, r.note, room), indent + used + 8, yy + 0.5);
                     }
@@ -1633,12 +1643,12 @@ export function statusMix(canvasId, rows, onPick) {
     // green (2026-10-19, Kyle), not the amber it used to share with TIMEOUT. Amber now means only
     // TIMEOUT, which is the genuinely unknown outcome: it might have solved with more time.
     // (Retired from the page 2026-09-24; kept consistent with the Solve map.)
-    const color = { ...STATUS_COLOR, 'pass*': SPECIAL_PASS_FILL, TIMEOUT: '#f59e0b', excluded: '#747b8c' };
+    const color = { ...STATUS_COLOR, 'pass*': SPECIAL_PASS_FILL, TIMEOUT: '#f59e0b', excluded: '#808080' };
     const datasets = keys.map((k) => ({
         label: k === 'excluded' ? 'excluded (not a failure)' : (k === 'pass*' ? 'pass* (passed, the run hit the time limit)' : k),
         data: rows.map((r) => r.counts[k] || 0),
         backgroundColor: color[k],
-        borderColor: '#14161c', borderWidth: 2,      // 2px surface gap between stacked segments
+        borderColor: '#131313', borderWidth: 2,      // 2px surface gap between stacked segments
         borderSkipped: false, borderRadius: 3,
     }));
     const c = mount(canvasId, {
@@ -1735,7 +1745,7 @@ export function costPerSolve(canvasId, rows, unit, fmt, order = 'value', onPick 
             datasets: [{
                 label: unit, data: sorted.map((r) => r.value),
                 backgroundColor: sorted.map((r) => (r.provider === 'cloud' ? SERIES[3] : SERIES[0])),
-                borderColor: '#14161c', borderWidth: 2, borderRadius: 4, borderSkipped: false,
+                borderColor: '#131313', borderWidth: 2, borderRadius: 4, borderSkipped: false,
             }],
         },
         options: {
@@ -1798,7 +1808,7 @@ export function genByConfig(canvasId, rows) {
             labels: rows.map((r) => r.label),
             datasets: [{
                 label: 'generation t/s', data: rows.map((r) => r.gen),
-                backgroundColor: SERIES[2], borderColor: '#14161c', borderWidth: 2, borderRadius: 4, borderSkipped: false,
+                backgroundColor: SERIES[2], borderColor: '#131313', borderWidth: 2, borderRadius: 4, borderSkipped: false,
             }],
         },
         options: {

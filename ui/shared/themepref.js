@@ -59,7 +59,7 @@
         if (eff === 'eink') el.setAttribute('data-motion', 'off'); else el.removeAttribute('data-motion');
         el.classList.toggle('dark', eff === 'dark');
         const meta = doc.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute('content', eff === 'dark' ? '#0c0d11' : '#ffffff');
+        if (meta) meta.setAttribute('content', eff === 'dark' ? '#0a0a0a' : '#ffffff');
         for (const b of doc.querySelectorAll('[data-theme-toggle]')) label(b);
         const st = api.state();
         for (const fn of listeners) { try { fn(st); } catch (err) { console.warn('[theme]', err && err.message); } }
