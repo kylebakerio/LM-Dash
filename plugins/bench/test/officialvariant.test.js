@@ -63,12 +63,13 @@ test('official board: a v1.2 + v4.2 entry counts only its own prompt and env; th
         run('cr-v12', 't1', 'L2+checklist+reinsert+sysprompt-v1-2', { CODEBENCH_SYSPROMPT: 'v1-2', CODEBENCH_OC_PLUGINS: 'checklist,reinsert' }, '2026-11-26T01:00:00Z');
         run('v12-rowvariant', 't2', `L3${SUF}`, { ...V12, CODEBENCH_ROW_VARIANT: 'subagents' }, '2026-11-26T02:00:00Z');
         run('v12-level-but-v11-item', 't2', `L3${SUF}`, { CODEBENCH_SYSPROMPT: 'v1-1', CODEBENCH_TASK_DRIVER: 'v4.2' }, '2026-11-26T03:00:00Z');
+        // 11-29: with the offline docs it IS the row (Kyle 11-29: "Only failed official attempts..." -- one row with or without them)
         run('docs-v12', 't1', `L2+docs${SUF}`, { ...V12, CODEBENCH_DOCS: 'on' }, '2026-11-26T04:00:00Z');
         const out = OB.compute(OB.load(board(dir)), db, NO_STORED);
         const [plain, v12] = out.entries;
         assert.deepEqual(plain.problems, { t1: { attempts: 1, passes: 1, fresh: 0 }, 't2@L3': { attempts: 0, passes: 0, fresh: 0 } }, 'the plain entry: its plain run only');
-        assert.deepEqual(v12.problems, { t1: { attempts: 2, passes: 1, fresh: 1 }, 't2@L3': { attempts: 2, passes: 1, fresh: 1 } });
-        assert.equal(v12.counted, 4); assert.equal(v12.fresh, 2); assert.equal(v12.leveraged, 2);
+        assert.deepEqual(v12.problems, { t1: { attempts: 3, passes: 1, fresh: 1 }, 't2@L3': { attempts: 2, passes: 1, fresh: 1 } });
+        assert.equal(v12.counted, 5); assert.equal(v12.fresh, 2); assert.equal(v12.leveraged, 3);
         assert.deepEqual(v12.freshBatteries.sort(), ['floor-hipfire-q27-rocm0-v12td42-l3-11271000-1', 'official-v1-hipfire-v12-td42-l2-pass1-c1-202611270200']);
         assert.equal(v12.filter, undefined, 'the catalog never carries the filters');
     } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
@@ -136,4 +137,25 @@ test('curatedBoard: a v1.2 + v4.2 entry is a row of its own once complete; never
     assert.equal(v.kind, 'official'); assert.equal(v.official.id, 'q27-v12'); assert.equal(v.label, vLabel); assert.equal(v.setScore, 8 / 12);
     assert.ok(Number.isFinite(v.strength) && Number.isFinite(p.strength) && v.strength > p.strength, 'each row its own fit group');
     assert.equal(v.superseded, null, 'no preliminary row stands under the variant: the prompt-variant config never joins one');
+});
+
+// ---------------------------------------------------------------- 2026-11-29: the offline docs, one row either way
+test('official board: a run with the offline docs counts in its row (plain and variant); a voided docs-off fail does not', () => {
+    const OB = require('../lib/officialboard');
+    const { dir, db, run } = fixture();
+    try {
+        run('official-v1-hipfire-l3-pass1-docsoff-pass', 't2', 'L3', { CODEBENCH_PROMPT_LEVEL: 'L3' }, '2026-11-28T01:00:00Z', { status: 'pass' });
+        run('official-v1-hipfire-l2-pass1-docson', 't1', 'L2+docs', { CODEBENCH_DOCS: 'on' }, '2026-11-29T02:00:00Z', { status: 'pass' });
+        run('official-v1-hipfire-l3-pass2-docson', 't2', 'L3+docs', { CODEBENCH_DOCS: 'on', CODEBENCH_PROMPT_LEVEL: 'L3' }, '2026-11-29T03:00:00Z');
+        run('official-v1-hipfire-v12-td42-l3-pass1-docson', 't2', `L3+docs${SUF}`, { ...V12, CODEBENCH_DOCS: 'on', CODEBENCH_PROMPT_LEVEL: 'L3' }, '2026-11-29T04:00:00Z', { status: 'pass' });
+        // never a row: another switch between the level and the docs mark, or a mark that is not the docs one
+        run('seq-docs', 't1', 'L2+seq+docs', { CODEBENCH_DOCS: 'on', CODEBENCH_SEQUENTIAL: '1' }, '2026-11-29T05:00:00Z', { status: 'pass' });
+        run('docsy', 't1', 'L2+docsy', { CODEBENCH_DOCS: 'on' }, '2026-11-29T06:00:00Z', { status: 'pass' });
+        // a docs-off fail voided once its docs-on re-run is queued (prompt_void -> TASK_INVALID, excluded)
+        run('official-v1-hipfire-l2-pass1-docsoff-fail', 't1', 'L2', {}, '2026-11-28T00:00:00Z');
+        db.prepare("UPDATE runs SET status='TASK_INVALID', excluded=1 WHERE battery='official-v1-hipfire-l2-pass1-docsoff-fail'").run();
+        const [plain, v12] = OB.compute(OB.load(board(dir)), db, NO_STORED).entries;
+        assert.deepEqual(plain.problems, { t1: { attempts: 1, passes: 1, fresh: 1 }, 't2@L3': { attempts: 2, passes: 1, fresh: 2 } });
+        assert.deepEqual(v12.problems, { t1: { attempts: 0, passes: 0, fresh: 0 }, 't2@L3': { attempts: 1, passes: 1, fresh: 1 } }, 'the variant row: its own docs run only');
+    } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

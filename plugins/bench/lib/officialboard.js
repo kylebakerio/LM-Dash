@@ -137,6 +137,12 @@ const SPEED_MIN = 5;
 const PLAIN_ONLY_ENV = ['CODEBENCH_TASK_DRIVER', 'CODEBENCH_ROW_VARIANT', 'CODEBENCH_RUNNER', 'CODEBENCH_OC_PLUGINS', 'CODEBENCH_TASK_FILE',
     'CODEBENCH_SYSPROMPT'];   // 11-25: a system-prompt study run (L2+sysprompt-<name>) is never plain -- as official-fill.py
 const PLAIN_RUNNERS = new Set([null, '', 'opencode']);
+// THE OFFLINE DOCS (2026-11-29; Kyle 11-29: "Yes switch official rows to docs on ... I thought that was ALWAYS how we run our tests, why
+// would we ever not have docs enabled?", then "Only failed official attempts..."): every official entry is ONE row with or without them.
+// codebench run.py writes the docs mark right after the level (L3+docs, L3+docs+sysprompt-v1-3+taskdriver-v4.3-2), so after an entry's
+// own suffix a trailing +docs is dropped. Docs-off passes count as they are; a docs-off fail that is re-run with the docs is voided
+// (codebench tools/prompt_void.py -> TASK_INVALID, excluded below). experiment-1 sweeps/official-set-1122/official-fill.py set_level: the same.
+const DOCS_MARK = /^(L[23])\+docs(?:-[a-z0-9]+)*$/;
 const composites = require('./composites');
 /** Does a context value sit inside an entry's n_ctx filter (one value or [lo, hi])? */
 const ctxIn = (f, n) => (Array.isArray(f) ? n >= f[0] && n <= f[f.length - 1] : Number(f) === n);
@@ -221,6 +227,7 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
     for (const r of rows) {
         let lvl = r.lvl;
         if (suf) { if (!lvl.endsWith(suf)) continue; lvl = lvl.slice(0, -suf.length); }   // a variant entry: exactly its prompt
+        { const dm = DOCS_MARK.exec(lvl); if (dm) lvl = dm[1]; }               // with or without the offline docs: the same row (11-29)
         if (lvl !== 'L2' && lvl !== 'L3') continue;                           // plain prompts only (+ a variant entry's suffix)
         if (own && envs.has(r.battery) && Object.entries(own).some(([k, v]) => envs.get(r.battery)[k] !== v)) continue;   // another sysprompt / driver
         const pid = lvl === 'L2' ? r.task : `${r.task}@L3`;
