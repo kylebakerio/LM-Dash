@@ -3,6 +3,8 @@
 // gridStrengths: the Leaderboard's fit, run here on the catalog the server already holds). Rebuilt only when what it is a
 // function of moved (the board and grid files, the runs table, the queue's running / pending items, the catalog's ETag);
 // otherwise the kept answer. The fit (~0.4 s on the 11-28 catalog) reruns only on a new catalog, and only when someone asks.
+// LIVE TOKENS (2026-11-29): each answer then adds the running boxes' tokens and tool calls so far (OG.liveGrid over the kept grid,
+// a copy; lib/livetokens.js reads only what the transcripts gained since the last ask), so they move between rebuilds too.
 const path = require('path');
 const { json } = require('./http');
 
@@ -14,7 +16,9 @@ module.exports = function officialRoutes(ctx, state) {
         if (!fitMod) fitMod = import(require('url').pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', 'officialfit.js')).href).catch((err) => { fitMod = null; throw err; });
         return fitMod;
     };
-    let kept = { sig: null, body: null }, busy = null;
+    let kept = { sig: null, body: null, grid: null }, busy = null;
+    // a running box's log dir: <its queue item's result dir>/<task>, else <codebench results>/<battery>/<task>
+    const taskDir = (run) => path.join(run.result_dir || path.join(require('../lib/codebench').getConfig().root, 'results', run.dir), run.task);
     let fitKept = { key: null, strengths: null, error: null };   // the strengths: a function of the catalog (and the rows) only
 
     async function build() {
@@ -35,7 +39,7 @@ module.exports = function officialRoutes(ctx, state) {
             }
             const g = OG.buildGrid({ board, db, cfg, catalog, strengths: fitKept.strengths });
             if (g && fitKept.error) g.fitError = fitKept.error;
-            return { sig, body: JSON.stringify(g || { error: 'the grid names no set on the board' }) };
+            return g ? { sig, grid: g } : { sig, body: JSON.stringify({ error: 'the grid names no set on the board' }) };
         } finally { try { db.close(); } catch { /* closed */ } }
     }
 
@@ -44,8 +48,9 @@ module.exports = function officialRoutes(ctx, state) {
             if (!busy) busy = build().finally(() => { busy = null; });
             const out = await busy;
             if (out.sig) kept = out;
+            const body = out.grid ? JSON.stringify(OG.liveGrid(out.grid, { taskDir })) : out.body;
             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-            return res.end(out.body);
+            return res.end(body);
         } catch (err) { console.error('/api/official-grid failed:', err); return json(res, 500, { error: err.message }); }
     } });
 };

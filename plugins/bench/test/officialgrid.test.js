@@ -145,7 +145,8 @@ test('official grid: columns in the order first completed; the rest running firs
         assert.deepEqual(g.set.problems.map((p) => p.id), ['a', 'b', 'c@L3', 'e', 'd', 'z']);
         assert.equal(g.set.problems[0].firstDone, '2026-11-29T01:03:00.000Z');
         assert.equal(g.set.problems[2].firstDone, null);
-        assert.deepEqual(g.rows[0].running, { 'c@L3': { since: '2026-11-29T02:00:00Z', lane: 'gpu', dir: 'official-v1-p-l3-pass1-c-1' } });
+        assert.deepEqual(g.rows[0].running, { 'c@L3': { since: '2026-11-29T02:00:00Z', lane: 'gpu', dir: 'official-v1-p-l3-pass1-c-1', task: 'c', result_dir: null,
+            prior: { legs: 1, tokens_in: null, tokens_out: null, tool_calls: null } } });
         assert.deepEqual(g.rows[0].prefixes, ['official-v1-p-']);
         const pub = OG.publicGrid(g);
         assert.equal(pub.rows[0].running, undefined, 'no queue state on the public site');
@@ -200,6 +201,51 @@ test('official grid: a continued attempt (3 legs) sums tokens and tool calls ove
         const n = g.rows[0].cells.n[0];
         assert.deepEqual([n.legs, n.tokens_in, n.tokens_out, n.tool_calls, n.wall_s], [2, 1500, 150, 15, 900], 'by its -cont label when no item names the chain');
         assert.deepEqual(OG.publicGrid(g).rows[0].cells.m[0].tool_calls, 985, 'the public box too');
+    } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('official grid: a running box shows tokens and tool calls so far -- a continued leg\'s earlier legs plus the live one (Kyle 11-29)', () => {
+    const OB = require('../lib/officialboard');
+    const OG = require('../lib/officialgrid');
+    const Database = require('better-sqlite3');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'official-grid-live-'));
+    const db = new Database(path.join(dir, 'bench.sqlite'));
+    try {
+        db.exec(`CREATE TABLE runs (result_path TEXT, battery TEXT, task TEXT, prompt_level TEXT, status TEXT, wall_s REAL, timeout_s REAL, started_at TEXT,
+            launch_command TEXT, model_path TEXT, n_ctx INTEGER, excluded INTEGER, build_info TEXT, runner TEXT, tokens_in INTEGER, tokens_out INTEGER, tool_calls INTEGER, indexed_at TEXT);
+            CREATE TABLE queue_items (id INTEGER PRIMARY KEY, lane TEXT, position REAL, status TEXT, kind TEXT DEFAULT 'run', label TEXT, launch_cmd TEXT, env_json TEXT,
+                tasks_json TEXT, started_at TEXT, result_dir TEXT, updated_at TEXT);`);
+        const f = path.join(dir, 'official-board.json');
+        fs.writeFileSync(f, JSON.stringify({ current: 'official-v1', sets: { 'official-v1': { status: 'current', problems: ['m', 'n@L3'], attempts: 3, cap_s: 7200 } },
+            entries: [{ set: 'official-v1', id: 'p', label: 'p', row: 'local|m||hipfire:v0.4.8', fresh_prefix: 'official-v1-p-', filter: FILTER }] }));
+        const B = 'official-v1-p-l2-pass1-m-1';
+        // the first leg: stopped (stop-now), its row in the runs table
+        db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(`results/${B}/m.json`, B, 'm', 'L2', 'ABORTED', 3000, 28800, '2026-11-29T06:00:00Z',
+            'x hipfire-b5fd621d3c y', '/m/hipfire/qwen3.8-27b.mq4-xts', 131072, 1, '', 'opencode', 1994380, 26877, 86, 'i1');
+        // its continuation, running now, and a fresh leg of the L3 problem in setup (no transcript yet)
+        const rd = path.join(dir, 'results', `${B}-cont`), rd2 = path.join(dir, 'results', 'official-v1-p-l3-pass1-n-1');
+        fs.mkdirSync(path.join(rd, 'm', 'subagents'), { recursive: true }); fs.mkdirSync(path.join(rd2, 'n'), { recursive: true });
+        const ln = (o) => `${JSON.stringify(o)}\n`;
+        fs.writeFileSync(path.join(rd, 'm', 'verify.opencode.jsonl'), ln({ type: 'tool_use', sessionID: 's', part: { id: 'a', sessionID: 's', type: 'tool', state: { status: 'completed' } } })
+            + ln({ type: 'step_finish', sessionID: 's', part: { id: 'b', sessionID: 's', type: 'step-finish', tokens: { input: 406, output: 364, cache: { write: 10, read: 8109 } } } }));
+        fs.writeFileSync(path.join(rd, 'm', 'previous.opencode.jsonl'), ln({ type: 'step_finish', sessionID: 's', part: { id: 'old', sessionID: 's', type: 'step-finish', tokens: { input: 1e6, output: 1e5 } } }));
+        const q = db.prepare('INSERT INTO queue_items (id, lane, position, status, kind, label, launch_cmd, env_json, tasks_json, started_at, result_dir, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+        q.run(1, 'gpu', 1, 'running', 'run', `${B}-cont`, 'x', JSON.stringify({ CODEBENCH_CONTINUE_FROM: `/r/results/${B}` }), '["m"]', '2026-11-29T07:00:00Z', rd, 'u1');
+        q.run(2, 'cpu', 1, 'running', 'run', 'official-v1-p-l3-pass1-n-1', 'x', JSON.stringify({ CODEBENCH_PROMPT_LEVEL: 'L3' }), '["n"]', '2026-11-29T07:10:00Z', rd2, 'u2');
+        const g = OG.buildGrid({ board: OB.load(f), db, cfg: OG.normaliseConfig({ set: 'official-v1', rows: [{ entry: 'p', model: 'M', arm: 'plain' }] }), readers: { readResult: () => null, members: () => null } });
+        assert.deepEqual(g.rows[0].running.m.prior, { legs: 2, tokens_in: 1994380, tokens_out: 26877, tool_calls: 86 }, 'the earlier leg, as a finished chain sums it');
+        const before = JSON.stringify(g);
+        const taskDir = (run) => path.join(run.result_dir, run.task);
+        const live = OG.liveGrid(g, { taskDir, cache: new Map() });
+        assert.deepEqual(live.rows[0].running.m, { since: '2026-11-29T07:00:00Z', lane: 'gpu', dir: `${B}-cont`, legs: 2,
+            tokens_in: 1994380 + 416, tokens_out: 26877 + 364, tool_calls: 87 }, 'the earlier leg + the live one; no paths or internals in the answer');
+        assert.deepEqual(live.rows[0].running['n@L3'], { since: '2026-11-29T07:10:00Z', lane: 'cpu', dir: 'official-v1-p-l3-pass1-n-1' }, 'in setup: just running');
+        assert.equal(JSON.stringify(g), before, 'the kept grid is never changed');
+        assert.equal(OG.publicGrid(live).rows[0].running, undefined, 'the public grid never has running boxes');
+        // the box grows as the leg goes on
+        fs.appendFileSync(path.join(rd, 'm', 'verify.opencode.jsonl'), ln({ type: 'step_finish', sessionID: 's', part: { id: 'c', sessionID: 's', type: 'step-finish', tokens: { input: 4, output: 6 } } }));
+        assert.equal(OG.liveGrid(g, { taskDir }).rows[0].running.m.tokens_out, 26877 + 370);
+        assert.deepEqual(OG.priorLegs(db, B, 'm', OB.queueEnvs(db)), { legs: 1, tokens_in: null, tokens_out: null, tool_calls: null }, 'a first leg has none');
     } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -317,6 +363,17 @@ test('the grid page: compact boxes, the strength with the Leaderboard\'s range a
     assert.deepEqual(G.liveRunningOf([{ prefixes: ['official-v1-x-'] }, { prefixes: ['official-v1-y-'] }],
         [{ dir: 'official-v1-x-l3-pass1-q-2026', task: 'q' }, { dir: 'official-v1-y-l2-pass1-p<1>-2026', task: 'p<1>' }, { dir: 'other-l3-q', task: 'q' }, { dir: 'official-v1-x-l2-zz', task: 'zz' }], data.set.problems),
         [{ 'q@L3': { since: null, live: true } }, { 'p<1>': { since: null, live: true } }]);
+    // live tokens on a running box (Kyle 11-29): the finished box's format, from the lab's row.running or the live API's batteries
+    const tok = { since, tokens_in: 1994796, tokens_out: 27241, tool_calls: 87, legs: 2 };
+    const runTok = G.gridHtml({ ...data, rows: [{ ...data.rows[0], running: { 'q@L3': tok } }] }, { now });
+    assert.match(runTok, /class="og-runnow"[^>]*>running · 23 min<br><span class="og-runtok">2\.0M\/27k<\/span><\/div>/);
+    assert.match(runTok, /tokens in \/ out so far, summed over its 2 legs/);
+    assert.doesNotMatch(run, /og-runtok/, 'no numbers yet: the box as before');
+    assert.deepEqual(G.liveRunningOf([{ prefixes: ['official-v1-x-'] }], [{ dir: 'official-v1-x-l3-pass1-q-2026', task: 'q', tokens_in: 5000, tokens_out: 700, tool_calls: 3, legs: 1, model: 'M' }],
+        data.set.problems), [{ 'q@L3': { since: null, live: true, tokens_in: 5000, tokens_out: 700, tool_calls: 3, legs: 1 } }]);
+    const rpTok = G.panelHtml(data.rows[0], data.set.problems[1], [], data.set, { running: tok, now });
+    assert.match(rpTok, /<dt>tokens in \/ out<\/dt><dd>1,994,796 \/ 27,241 so far \(summed over its 2 legs\)<\/dd>/);
+    assert.match(rpTok, /<dt>tool calls<\/dt><dd>87 so far \(summed over its 2 legs\)<\/dd>/);
     assert.equal(G.runningText({ since: null }), 'running now');
     assert.equal(G.runningText({ since }, Date.parse(since) + 125 * 60000), 'running · 2h05');
     const comp = G.gridHtml({ set: { id: 's', attempts: 3, problems: [{ id: 'm', task: 'm', level: 'L2', composite: 9, firstDone: null }] }, rows: [] });

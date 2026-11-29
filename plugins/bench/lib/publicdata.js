@@ -170,15 +170,20 @@ function liveItem(item, tally) {
 }
 
 /** One running battery as /api/live serves it. `r`: its entry in the dashboard's snapshot; `extra`: that snapshot's
- *  items[dir] (liveItem(), absent from an older dashboard); `model`: its display name from the public catalog. */
+ *  items[dir] (liveItem(), absent from an older dashboard); `model`: its display name from the public catalog.
+ *  LIVE COUNTS (2026-11-29, Kyle: "token counts should update live on running problems"): the current task's tokens in / out,
+ *  tool calls and legs so far (lib/lanes.js over lib/livetokens.js; a continued attempt's earlier legs included) -- each a
+ *  whole number >= 0 when the dashboard knew it, else no key (a leg in setup shows no numbers, never a 0 nobody counted). */
+const LIVE_COUNTS = ['tokens_in', 'tokens_out', 'tool_calls', 'legs'];
 function liveRunning(r, extra, model) {
     r = r || {};
     const out = { dir: r.dir, runner: r.runner || null, state: r.state, lane: r.lane, task: r.task || null,
         tasks: count(r.tasks), done: count(r.done), solved: count(r.solved), model: model || null };
+    for (const k of LIVE_COUNTS) if (r[k] != null && r[k] !== '' && Number.isFinite(Number(r[k])) && Number(r[k]) >= 0) out[k] = Math.round(Number(r[k]));
     const x = extra && typeof extra === 'object' ? extra : null;
     if (x && typeof x.question === 'string' && x.question.trim()) out.question = x.question.trim();
     if (x && x.passed != null && x.failed != null) for (const k of ['passed', 'failed', 'excluded', 'remaining']) out[k] = count(x[k]);
     return out;
 }
 
-module.exports = { sanitizeCatalog, sanitizePayload, scrubString, DROP_KEYS, TASK_META_KEEP, PUBLIC_SKILL_TAGS, publicSkillTags, liveTally, liveItem, liveRunning };
+module.exports = { sanitizeCatalog, sanitizePayload, scrubString, DROP_KEYS, TASK_META_KEEP, PUBLIC_SKILL_TAGS, publicSkillTags, liveTally, liveItem, liveRunning, LIVE_COUNTS };

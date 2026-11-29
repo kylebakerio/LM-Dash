@@ -106,3 +106,14 @@ test('the question is free text: paths and addresses in it are scrubbed like eve
     const out = sanitizePayload({ running: [liveRunning({ dir: 'd', tasks: 1, done: 0, solved: 0 }, { question: 'Is /home/someone/models/q4.gguf faster over 192.168.1.125:50052?', passed: 0, failed: 0 }, null)] });
     assert.strictEqual(out.running[0].question, 'Is q4.gguf faster over <ip>?');
 });
+
+test('/api/live running entry: tokens in / out, tool calls and legs so far (Kyle 11-29: "token counts should update live") -- numbers only', () => {
+    const { entry } = dirty();
+    const out = liveRunning({ ...entry, tokens_in: 1994796, tokens_out: 27241.4, tool_calls: 87, legs: 2 }, null, 'M');
+    assert.deepStrictEqual([out.tokens_in, out.tokens_out, out.tool_calls, out.legs], [1994796, 27241, 87, 2]);
+    // none known yet (the leg is in setup), or not numbers: no key, never a 0 that was not counted
+    const none = liveRunning({ ...entry, tokens_in: null, tokens_out: undefined, tool_calls: 'KYLE-PRIVATE-NOTE', legs: -1 }, null, 'M');
+    for (const k of ['tokens_in', 'tokens_out', 'tool_calls', 'legs']) assert.ok(!(k in none), k);
+    assert.deepStrictEqual(liveRunning({ ...entry, tokens_in: 0, tokens_out: 0, tool_calls: 0 }, null, 'M').tokens_in, 0, 'a counted 0 stays');
+    assert.deepStrictEqual(leaks(JSON.stringify(sanitizePayload({ running: [out, none] }))), []);
+});

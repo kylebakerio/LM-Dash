@@ -15,7 +15,10 @@
 //             marked ◆ and its box counts bugs fixed
 //   running   (Kyle 11-29: "the currently running tasks should also be indicated") a box whose problem is running on that
 //             row now carries a striped "running · 23 min" block: the lab's rows say so (row.running, from the queue); the
-//             public page matches the live API's running batteries to the rows' battery prefixes (liveRunningOf)
+//             public page matches the live API's running batteries to the rows' battery prefixes (liveRunningOf). Under it
+//             (Kyle 11-29: "token counts should update live on running problems") tokens in / out so far, as a finished
+//             line shows them (a continued attempt: its earlier legs + the live one; lib/livetokens.js), and in the panel the
+//             tool calls too; refreshed with every poll (each minute)
 //   a box     its counted attempts in order (up to 3): the result and the hidden tests' assertion count (a composite: bugs
 //             fixed), wall time, tokens in / out (a continued attempt: summed over its legs; its wall time is the chain's). Green pass, red fail, amber TIMEOUT, olive a composite's partial fix
 //   a click   the box's attempts in full in a panel: status, assertions, time, tokens, started, fresh / leveraged, and
@@ -50,10 +53,13 @@ export function runningText(run, now = Date.now()) {
     const m = Math.max(0, Math.round((now - t) / 60000));
     return m >= 90 ? `running · ${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}` : `running · ${m} min`;
 }
+/** The live counts a running box may carry (lib/livetokens.js via the lab's row.running or the live API's batteries). */
+const LIVE_COUNTS = ['tokens_in', 'tokens_out', 'tool_calls', 'legs'];
+const liveCounts = (b) => Object.fromEntries(LIVE_COUNTS.filter((k) => b && b[k] != null && Number.isFinite(Number(b[k]))).map((k) => [k, Number(b[k])]));
 /**
- * The public page's running boxes (no queue there): the live API's running batteries ([{ dir, task }]) matched to the rows by
- * their battery prefixes (row.prefixes): the part after the prefix starts "l3-" for the L3 prompt (official-fill's and the
- * floor's names), else L2. -> [ { <problem id>: { since: null, live: true } } per row ].
+ * The public page's running boxes (no queue there): the live API's running batteries ([{ dir, task, tokens_in?, ... }]) matched
+ * to the rows by their battery prefixes (row.prefixes): the part after the prefix starts "l3-" for the L3 prompt (official-fill's
+ * and the floor's names), else L2. -> [ { <problem id>: { since: null, live: true, ...its tokens / tool calls / legs so far } } per row ].
  */
 export function liveRunningOf(rows, live, problems) {
     const want = new Set((problems || []).map((p) => p.id));
@@ -66,10 +72,18 @@ export function liveRunningOf(rows, live, problems) {
             if (!pre) continue;
             const m = /^l(\d+)-/i.exec(dir.slice(pre.length));
             const pid = m && m[1] !== '2' ? `${task}@L${m[1]}` : task;
-            if (want.has(pid)) out[pid] = { since: null, live: true };
+            if (want.has(pid)) out[pid] = { since: null, live: true, ...liveCounts(b) };
         }
         return out;
     });
+}
+
+/** A running box's block: "running · 23 min", and under it the tokens in / out so far in a finished line's format. */
+export function runNowHtml(run, now = Date.now()) {
+    const has = run && (run.tokens_in != null || run.tokens_out != null);
+    const legs = run && run.legs > 1 ? `, summed over its ${run.legs} legs` : '';
+    const title = has ? ` title="${esc(`tokens in / out so far${legs}, counted as a finished box counts them; live while it runs`)}"` : '';
+    return `<div class="og-runnow"${title}>${esc(runningText(run, now))}${has ? `<br><span class="og-runtok">${esc(fmtTok(run.tokens_in))}/${esc(fmtTok(run.tokens_out))}</span>` : ''}</div>`;
 }
 
 /** One attempt -> its kind: 'pass' | 'partial' (a composite with some bugs fixed) | 'timeout' | 'fail'. */
@@ -165,6 +179,7 @@ const CSS = `
   color: #7dd3fc; white-space: nowrap; background: repeating-linear-gradient(135deg, rgba(56,189,248,.20) 0 6px, rgba(56,189,248,.06) 6px 12px);
   background-size: 17px 17px; animation: og-stripes 1.2s linear infinite; }
 @keyframes og-stripes { from { background-position: 0 0; } to { background-position: 17px 0; } }
+.og-runnow .og-runtok { font-weight: 400; color: var(--og-t2); }
 .og-legend .og-runswatch { display: inline-block; width: 18px; height: 9px; border-radius: 2px; margin-right: .3rem; vertical-align: -1px; border-left: 3px solid #38bdf8;
   background: repeating-linear-gradient(135deg, rgba(56,189,248,.35) 0 3px, rgba(56,189,248,.08) 3px 6px); }
 .og-legend .og-key { display: inline-flex; align-items: center; gap: .25rem; }
@@ -232,7 +247,7 @@ export function gridHtml(data, { running = null, now = Date.now() } = {}) {
         const run = (running && running[i]) || r.running || {};
         const cells = set.problems.map((p) => {
             const list = (r.cells && r.cells[p.id]) || [];
-            const now_ = run[p.id] ? `<div class="og-runnow">${esc(runningText(run[p.id], now))}</div>` : '';
+            const now_ = run[p.id] ? runNowHtml(run[p.id], now) : '';
             if (!list.length && !now_) return `<td class="og-c is-empty" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}: no counted attempt yet`)}"></td>`;
             return `<td class="og-c" data-row="${i}" data-pid="${esc(p.id)}" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}${now_ ? ': running now' : ''}: click for the run details`)}">${list.map(attemptHtml).join('')}${now_}</td>`;
         }).join('');
@@ -265,8 +280,13 @@ export function panelHtml(r, p, list, set, { publicSite = false, modelHref = nul
         return `<div class="og-run"><div class="og-a k-${k}" style="display:inline-block"><span class="r">attempt ${a.n} of ${set.attempts || 3}: ${esc(resultText(a))}</span></div>
             <dl>${items.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('')}</dl>${links.length ? `<div style="margin-top:.4rem;font-size:11.5px">${links.join(' · ')}</div>` : ''}</div>`;
     }).join('');
+    const legsNote = running && running.legs > 1 ? ` (summed over its ${running.legs} legs)` : '';
+    const liveItems = running ? [
+        ...(running.tokens_in != null || running.tokens_out != null ? [['tokens in / out', `${fmtNum(running.tokens_in)} / ${fmtNum(running.tokens_out)} so far${legsNote}`]] : []),
+        ...(running.tool_calls != null ? [['tool calls', `${fmtNum(running.tool_calls)} so far${legsNote}`]] : []),
+    ] : [];
     const nowRun = running ? `<div class="og-run"><div class="og-runnow" style="display:inline-block">${esc(runningText(running, now))}</div>
-            <dl><dt>attempt</dt><dd>${list.length + 1} of ${set.attempts || 3}, running now</dd>${running.since ? `<dt>started</dt><dd>${esc(fmtWhen(running.since))}</dd>` : ''}${running.lane && !publicSite ? `<dt>lane</dt><dd>${esc(running.lane)}</dd>` : ''}</dl>
+            <dl><dt>attempt</dt><dd>${list.length + 1} of ${set.attempts || 3}, running now</dd>${running.since ? `<dt>started</dt><dd>${esc(fmtWhen(running.since))}</dd>` : ''}${liveItems.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('')}${running.lane && !publicSite ? `<dt>lane</dt><dd>${esc(running.lane)}</dd>` : ''}</dl>
             ${liveHref ? `<div style="margin-top:.4rem;font-size:11.5px"><a href="${esc(liveHref)}">follow it in Live →</a></div>` : ''}</div>` : '';
     const prob = `${p.id} · the ${p.level} prompt${p.composite ? ` · ◆ composite: ${p.composite} bugs in one session, counted by bugs fixed/${p.composite}` : ''}`;
     return `<button type="button" class="og-x" aria-label="close">×</button><h3>${esc(r.model)} <span class="og-arm${r.arm === 'upgraded' ? ' is-up' : ''}">${esc(ARM_WORD[r.arm] || r.arm || '')}</span></h3>
@@ -320,7 +340,7 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
               <span class="og-note" style="margin:0">set ${esc(data.set.id)}: ${data.set.problems.length} problems × ${data.set.attempts} attempts · ${fmtNum(totalAttempts)}/${fmtNum(totalNeeded)} attempts counted so far · updated ${esc(stamp)}</span></div>
             ${data.note ? `<p class="og-note">${esc(data.note)}</p>` : ''}
             <div class="og-legend" role="note"><span class="og-key"><i style="background:#10b981"></i>pass</span><span class="og-key"><i style="background:#ef4444"></i>fail</span>
-              <span class="og-key"><i style="background:#f59e0b"></i>TIMEOUT</span><span class="og-key"><span class="og-runswatch"></span>running now</span>
+              <span class="og-key"><i style="background:#f59e0b"></i>TIMEOUT</span><span class="og-key"><span class="og-runswatch"></span>running now (tokens in/out so far)</span>
               <span class="og-key"><b class="og-comp">◆</b> composite: several bugs in one session; its box shows bugs fixed / bugs</span>
               <span class="og-key"><i style="background:#a3a635"></i>composite, some bugs fixed</span>
               <span class="og-key">each line: result (hidden-test assertions passed/total) · wall time · tokens in/out</span>

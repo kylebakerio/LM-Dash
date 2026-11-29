@@ -9,7 +9,8 @@
 // sanitizePayload, lib/publicdata.js), done here once.
 //
 //   live.json     GET /api/live: busy lanes and running batteries, each named after its model, scrubbed
-//   running.json  GET /api/models/running: the running batteries' dir / task / tasks / runner / state
+//   running.json  GET /api/models/running: the running batteries' dir / task / tasks / runner / state, and (2026-11-29) the
+//                 current task's tokens_in / tokens_out / tool_calls / legs so far where the dashboard knows them
 //   stats.json    GET /api/stats: only the static page's PROBE reads it ("is the lab up?": a numeric generatedAt).
 //                 Its generatedAt is the DEPLOYED snapshot's (the public site's .static-deployed.json), never later, so no page --
 //                 even one built before static-mode.js stopped asking the lab for data -- asks this lab for a catalog
@@ -20,7 +21,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { liveRunning, sanitizePayload } = require('./publicdata');
+const { liveRunning, sanitizePayload, LIVE_COUNTS } = require('./publicdata');
 
 const STALE_MS = 30000;   // the public site's server.js: a snapshot older than this is stale
 
@@ -41,9 +42,15 @@ function liveAnswer(raw, names, now) {
     return sanitizePayload({ at: j.at || 0, lanes: j.lanes || [], running, stale: !(now - (j.at || 0) < STALE_MS) });
 }
 
-/** GET /api/live's answer -> GET /api/models/running's (the public site's server.js running()). */
+/** GET /api/live's answer -> GET /api/models/running's (the public site's server.js running()): five fields per battery, and its
+ *  live counts when /api/live has them (liveRunning: numbers only). */
 function runningAnswer(live) {
-    return { running: ((live && live.running) || []).map(({ dir, task, tasks, runner, state }) => ({ dir, task, tasks, runner, state })) };
+    return { running: ((live && live.running) || []).map((r) => {
+        const { dir, task, tasks, runner, state } = r;
+        const out = { dir, task, tasks, runner, state };
+        for (const k of LIVE_COUNTS) if (r[k] != null) out[k] = r[k];
+        return out;
+    }) };
 }
 
 /** the public site's .static-deployed.json (publish-static.js, after a deploy; or null) -> GET /api/stats's answer: the deployed

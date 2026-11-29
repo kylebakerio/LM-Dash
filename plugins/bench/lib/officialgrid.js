@@ -26,6 +26,9 @@
 // row: { since, lane, dir }. A several-task item's current task is its first with no result file yet (as /api/models/running).
 // The public site gets no queue state: it reads the live API's running batteries in the page (ui/official/grid.js) by the
 // rows' `prefixes`.
+// LIVE TOKENS (Kyle 11-29: "token counts should update live on running problems"): a running box also carries tokens in / out,
+// tool calls and legs so far -- its earlier legs (priorLegs, summed here as a finished chain is) + the live leg (liveGrid, per
+// request, over lib/livetokens.js). The public site's running batteries carry the same numbers (lib/lanes.js -> live.json).
 //
 // CONTINUED ATTEMPTS (2026-11-29): an attempt that ran in legs (a stop-now + CODEBENCH_CONTINUE_FROM continuation, battery
 // <b>-cont, <b>-cont-cont ...) is counted from its LAST leg, whose wall time already runs over the whole chain; its tokens and
@@ -115,7 +118,8 @@ function queueState(db, entries, want, { exists = (f) => fs.existsSync(f) } = {}
             if (!pid || !want.has(pid)) continue;
             for (const e of rows) {
                 if (!running.has(e.id)) running.set(e.id, {});
-                running.get(e.id)[pid] = { since: q.started_at || null, lane: q.lane || null, dir: label };
+                // task / result_dir: where its live counts are read (liveGrid); the lab's own, never served
+                running.get(e.id)[pid] = { since: q.started_at || null, lane: q.lane || null, dir: label, task: current, result_dir: q.result_dir || null };
             }
         } else {
             for (const t of tasks) { const pid = pidOf(t); if (want.has(pid) && !(plan.get(pid) <= place)) plan.set(pid, place); }
@@ -168,6 +172,37 @@ function chainTotals(db, a, qe) {
     } catch { rows = []; }
     const sum = (own, key) => { const xs = [own, ...rows.map((r) => r[key])].filter((x) => x != null); return xs.length ? xs.reduce((t, x) => t + Number(x), 0) : null; };
     return { legs: 1 + new Set(rows.map((r) => r.battery)).size, tokens_in: sum(a.tokens_in, 'tin'), tokens_out: sum(a.tokens_out, 'tout'), tool_calls: sum(a.tool_calls, 'tc') };
+}
+
+/** A running leg's EARLIER legs, as chainTotals sums a finished chain (the runs rows of `task` in each leg before `battery`):
+ *  { legs (this one included), tokens_in, tokens_out, tool_calls } -- null fields when no earlier leg recorded them (a first leg). */
+function priorLegs(db, battery, task, qe = new Map()) {
+    return chainTotals(db, { battery, task, tokens_in: null, tokens_out: null, tool_calls: null }, qe);
+}
+
+/**
+ * LIVE TOKENS ON A RUNNING BOX (2026-11-29, Kyle: "token counts should update live on running problems"). The grid with each
+ * running box's tokens in / out, tool calls and legs so far: its earlier legs (`prior`, from buildGrid) + the live leg's counts
+ * (lib/livetokens.js taskTotals over its log dir, read incrementally), under the finished box's definitions. A copy: the kept
+ * grid is never changed. The box loses the lab's internals (`task`, `result_dir`, `prior`) here; a leg with nothing counted yet
+ * (setup) is a plain running box.  taskDir(run) -> the leg's log dir (<result dir>/<task>).
+ */
+function liveGrid(g, { taskDir, cache } = {}) {
+    if (!g || !Array.isArray(g.rows)) return g;
+    const LT = require('./livetokens');
+    const rows = g.rows.map((r) => {
+        if (!r || !r.running || !Object.keys(r.running).length) return r;
+        const running = {};
+        for (const [pid, run] of Object.entries(r.running)) {
+            const { task, result_dir: _rd, prior, ...box } = run;
+            let live = null;
+            try { const d = task && taskDir ? taskDir(run) : null; live = d ? LT.taskTotals(d, cache ? { cache } : {}) : null; } catch { live = null; }
+            const t = LT.combine(prior, live);
+            running[pid] = t ? { ...box, ...t } : box;
+        }
+        return { ...r, running };
+    });
+    return { ...g, rows };
 }
 
 const round = (x, d = 1) => (x == null || !Number.isFinite(Number(x)) ? null : Math.round(Number(x) * 10 ** d) / 10 ** d);
@@ -230,9 +265,12 @@ function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths =
             passes += list.filter((a) => a.solved).length;
             credit += list.reduce((s, a) => s + (a.credit || 0), 0);
         }
+        // a running box's earlier legs (a -cont leg's): summed now, as their rows do not change while it runs; liveGrid adds the live leg
+        const running = {};
+        for (const [pid, run] of Object.entries(qs.running.get(e.id) || {})) running[pid] = { ...run, prior: priorLegs(db, run.dir, run.task, qe) };
         return { ...head, label: e.label, counted: c.counted, needed: c.needed, complete: c.complete, passes, credit: round(credit, 3),
             problemsRun, problemsPassed, from: c.from, to: c.to, strength: (strengths && strengths[rc.entry]) || null, cells,
-            running: qs.running.get(e.id) || {}, prefixes: (e.fresh_prefixes || [e.fresh_prefix]).slice() };
+            running, prefixes: (e.fresh_prefixes || [e.fresh_prefix]).slice() };
     });
     const runningAny = new Set(rows.flatMap((r) => Object.keys(r.running || {})));
     const problems = completionOrder(byLevel, firstDone, runningAny, qs.plan)
@@ -285,5 +323,5 @@ function signature({ db, boardFile = OB.FILE, file = FILE, catalogTag = '' }) {
     return [mt(boardFile), mt(file), runs, queue, catalogTag].join('|');
 }
 
-module.exports = { loadConfig, normaliseConfig, buildGrid, publicGrid, compute, signature, orderProblems, completionOrder, queueState, continuationLegs, chainTotals, problemOf, batteryModels, entryIds, FILE,
-    PUBLIC_ATTEMPT, PUBLIC_ROW };
+module.exports = { loadConfig, normaliseConfig, buildGrid, publicGrid, compute, signature, orderProblems, completionOrder, queueState, continuationLegs, chainTotals, priorLegs, liveGrid,
+    problemOf, batteryModels, entryIds, FILE, PUBLIC_ATTEMPT, PUBLIC_ROW };

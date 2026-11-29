@@ -30,6 +30,7 @@ function createLanes(ctx, state) {
     const livechatModel = require('./livechat');
     const publicData = require('./publicdata');
     const publicLive = require('./publiclive');
+    const liveTokens = require('./livetokens');
     const queue = require('./queuestate').createQueueState({ dbPath: () => benchDb().DB_PATH });
     const laneInfo = () => queue.read();
     const external = () => ctx.externalServer();
@@ -457,6 +458,36 @@ function createLanes(ctx, state) {
         }
         return { progress: { task: current, tasks: tasks.length, done, solved }, statuses };
     }
+    // LIVE TOKENS (2026-11-29, Kyle: "token counts should update live on running problems"): each running battery's current task
+    // also carries its tokens in / out, tool calls and legs so far, as the official grid's running box (lib/officialgrid.js
+    // liveGrid) counts them: the earlier legs of a continued attempt (priorLegs over the runs table, as a finished chain is
+    // summed; asked again at most once a minute per battery) + the live leg (lib/livetokens.js, only what its transcripts gained
+    // since the last tick). Numbers only: lib/publicdata.js liveRunning whitelists them.
+    const PRIOR_TTL_MS = 60000;
+    const publicPrior = new Map();   // `${dir}|${task}` -> { at, v }
+    function publicPriorLegs(dir, task) {
+        const k = `${dir}|${task}`, hit = publicPrior.get(k), now = Date.now();
+        if (hit && now - hit.at < PRIOR_TTL_MS) return hit.v;
+        let v = hit ? hit.v : null;
+        try {
+            const Database = require('better-sqlite3');
+            const ro = new Database(benchDb().DB_PATH, { readonly: true, fileMustExist: true });
+            try {
+                const envQ = ro.prepare('SELECT env_json FROM queue_items WHERE label = ? ORDER BY id DESC LIMIT 1');
+                const envOf = { get: (label) => { try { const row = envQ.get(label); return row ? JSON.parse(row.env_json || '{}') || {} : undefined; } catch { return undefined; } } };
+                v = require('./officialgrid').priorLegs(ro, dir, task, envOf);
+            } finally { ro.close(); }
+        } catch { /* no database: keep the last answer */ }
+        publicPrior.set(k, { at: now, v });
+        for (const [kk, x] of publicPrior) if (now - x.at > 10 * PRIOR_TTL_MS) publicPrior.delete(kk);   // finished batteries
+        return v;
+    }
+    function publicLiveCounts(r, task) {
+        if (!task || !r || !r.path) return null;
+        let live = null;
+        try { live = liveTokens.taskTotals(path.join(r.path, task)); } catch { live = null; }
+        return liveTokens.combine(publicPriorLegs(r.dir, task), live);
+    }
     function writePublicSnapshot() {
         try {
             const recs = lanes();   // keeps the lane engine sampler going (the telemetry loop does too)
@@ -468,7 +499,7 @@ function createLanes(ctx, state) {
                 if (!r.adoptable) continue;
                 const b = r.battery || {};
                 const { progress, statuses } = publicBatteryProgress(r);
-                running.push({ dir: r.dir, runner: b.runner || null, state: r.state, lane: laneOfBattery(r.dir), ...progress });
+                running.push({ dir: r.dir, runner: b.runner || null, state: r.state, lane: laneOfBattery(r.dir), ...progress, ...(publicLiveCounts(r, progress.task) || {}) });
                 let item = null;
                 try { item = state.queue().runningFor(r.dir); } catch { item = null; }   // a battery no queue item started: counts only
                 items[r.dir] = publicData.liveItem(item, publicData.liveTally(statuses, progress.tasks, { solved: codebenchModel.SOLVED, excluded: codebenchModel.EXCLUDED }));

@@ -49,6 +49,11 @@ test('running.json is /api/models/running: five fields per battery; stats.json c
         { dir: 'bat-a', task: 'repo-task-one', tasks: 3, runner: 'opencode', state: 'running' },
         { dir: 'bat-b', task: null, tasks: 2, runner: 'claude', state: 'running' }] });
     assert.deepEqual(files['stats.json'], { models: 61, generatedAt: 1234 });
+    // a running battery's tokens and tool calls so far (2026-11-29): in live.json and running.json alike, numbers only
+    const tok = PL.apiFiles({ ...RAW, running: [{ ...RAW.running[0], tokens_in: 1994796, tokens_out: 27241, tool_calls: 87, legs: 2 }, RAW.running[1]] }, { now: RAW.at });
+    assert.deepEqual(tok['running.json'].running[0], { dir: 'bat-a', task: 'repo-task-one', tasks: 3, runner: 'opencode', state: 'running', tokens_in: 1994796, tokens_out: 27241, tool_calls: 87, legs: 2 });
+    assert.deepEqual(tok['running.json'].running[1], files['running.json'].running[1], 'none known: the five fields as before');
+    assert.deepEqual([tok['live.json'].running[0].tokens_in, tok['live.json'].running[0].tokens_out, tok['live.json'].running[0].tool_calls], [1994796, 27241, 87]);
     // a deploy recorded before stats were: the stamp alone; never deployed: 0 -- a number, so the probe reads "up",
     // and never later than any snapshot a page can hold
     assert.deepEqual(PL.statsAnswer({ generatedAt: 99 }), { generatedAt: 99 });
