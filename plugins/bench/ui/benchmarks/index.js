@@ -1,9 +1,9 @@
-// Benchmarks tab, Quality subsection v0 ("quality — codebench" sub-tab of the Bench tab).
-// Wires itself into the existing Bench sub-tab strip:
-//   - index.html carries the button #bench-subtab-codebench and the card #bench-card-codebench
-//   - script.js's setBenchSubtab() knows only its own three cards, so this module hides those
-//     when the route is #bench/codebench and hides itself when it is another sub-tab's; the sub-tab
-//     last used is still localStorage 'bench_subtab'.
+// The Lab tab's codebench views (2026-11-29, the redesign; until then the "quality · codebench" sub-tab of the Bench tab).
+// ui/lab/view.html carries the card #bench-card-codebench and the Lab's nav (Live · Queue · Runs, Auto-queue rules, New
+// run: data-lab-view buttons); this module draws Live, Queue, Runs, New run's kick-off and Auto-queue rules into the card,
+// and two views that moved to Results into Results' own pages (ui/models/view.html): the config board
+// (#results/by-config, "Leaderboard, by config") and Experiments (#results/experiments). The view last used is
+// localStorage 'lab_view'.
 // The card IS the battery list: there is no "Runs" button to click, because the run list is
 // not somewhere you navigate to. Clicking a battery drills into its task rows; the breadcrumb comes
 // back. Leaderboard, Live and Kick off are alternate views of the same card, reached by their own buttons.
@@ -23,41 +23,38 @@ import { createKickoffView } from './kickoff.js';
 import { api, pollEvery } from './util.js';
 
 const card = document.getElementById('bench-card-codebench');
-const myBtn = document.getElementById('bench-subtab-codebench');
-if (card && myBtn) init();
+if (card) init();
 
 function init() {
-    const ON = 'seg-btn is-on';   // .seg-btn: tailwind.src.css (shared with script.js setBenchSubtab)
+    const ON = 'seg-btn is-on';   // .seg-btn: tailwind.src.css
     const OFF = 'seg-btn';
-    const otherCards = ['bench-card-hw', 'bench-card-sweep', 'bench-card-suites'];
-    const otherBtns = ['bench-subtab-hw', 'bench-subtab-server', 'bench-subtab-suites'];
+    // the Lab's own views, in the card; New run's kick-off is 'new' in the URL ('kickoff' inside, as its module is named)
+    const VIEWS = ['runs', 'live', 'kickoff', 'autoqueue', 'queue'];
+    const toView = (v) => (v === 'new' ? 'kickoff' : v);
+    const toRoute = (v) => (v === 'kickoff' ? 'new' : v);
 
     card.innerHTML = `
         <div class="flex items-center justify-between">
-            <h3 class="text-xs font-bold text-gray-400 uppercase tracking-wider">codebench <span class="text-gray-600 normal-case font-normal">— quality: private, uncontaminated coding tasks (~/code/codebench)</span></h3>
+            <h3 id="cb-view-title" class="text-xs font-bold text-gray-400 uppercase tracking-wider"></h3>
             <span id="cb-live-badge" class="text-[10px] text-gray-500"></span>
         </div>
-        <div class="flex flex-wrap gap-1 items-center">
-            <button type="button" data-view="runs" class="${OFF} hidden" data-back="1">← batteries</button>
-            <button type="button" data-view="board" class="${OFF}">Leaderboard</button>
-            <button type="button" data-view="live" class="${OFF}">Live</button>
-            <button type="button" data-view="kickoff" class="${OFF}">Kick off</button>
-            <button type="button" data-view="queue" class="${OFF}">Queue</button>
-            <button type="button" data-view="autoqueue" class="${OFF}">Auto queue</button>
-            <button type="button" data-view="experiments" class="${OFF}">Experiments</button>
-        </div>
         <div id="cb-view-runs" class="space-y-2"></div>
-        <div id="cb-view-board" class="hidden space-y-2"></div>
         <div id="cb-view-live" class="hidden space-y-2"></div>
         <div id="cb-view-kickoff" class="hidden space-y-2"></div>
         <div id="cb-view-autoqueue" class="hidden space-y-2"></div>
-        <div id="cb-view-queue" class="hidden space-y-2"></div>
-        <div id="cb-view-experiments" class="hidden space-y-2"></div>`;
+        <div id="cb-view-queue" class="hidden space-y-2"></div>`;
+    const TITLE = { runs: 'Runs <span class="text-gray-600 normal-case font-normal">— every codebench run (~/code/codebench)</span>',
+        live: 'Live', kickoff: 'New run <span class="text-gray-600 normal-case font-normal">— codebench</span>', autoqueue: 'Auto-queue rules', queue: 'Queue' };
+    const labNav = [...document.querySelectorAll('[data-lab-view]')];
+    const suitesEl = document.getElementById('lab-suites');
+    // the two views that moved to Results (their containers are Results' pages)
+    const boardEl = document.getElementById('cb-view-board');
+    const expEl = document.getElementById('cb-view-experiments');
 
     const nav = window.Nav;
-    const here = (o) => window.Route.format({ tab: 'bench', sub: 'codebench', ...o });
+    const here = (o) => window.Route.format({ tab: 'lab', ...o, view: toRoute(o.view) });
     const go = (o) => nav.go(here(o));
-    const onLive = (r) => r.tab === 'bench' && r.sub === 'codebench' && r.view === 'live' && !r.task;
+    const onLive = (r) => r.tab === 'lab' && r.view === 'live' && !r.task;
     // Every "open this task" lands here: Live, viewing it (`view` 'verify' opens its Verify accordion).
     let openAcc = null;   // which accordion the task being opened should show; not part of the route
     const openTaskInLive = (dir, task, view) => { openAcc = view === 'verify' ? 'verify' : null; go({ view: 'live', dir, task }); };
@@ -78,10 +75,8 @@ function init() {
         },
     });
     const kickoff = createKickoffView(card.querySelector('#cb-view-kickoff'), { onStarted: () => go({ view: 'live' }) });
-    // The quality master list. Clicking a row lands on that config's battery in the list.
-    const board = createBoardView(card.querySelector('#cb-view-board'), {
-        onOpenRun: (dir) => go({ view: 'runs', dir }),
-    });
+    // The quality master list (Results › Leaderboard, by config). Clicking a row lands on that config's run in Lab › Runs.
+    const board = boardEl ? createBoardView(boardEl, { onOpenRun: (dir) => go({ view: 'runs', dir }) }) : { load() {}, refresh() {} };
     // Auto queue (ui/autoqueue/): loaded on first use, so a problem there can never blank the other views.
     let autoQueue = null;
     function loadAutoQueue() {
@@ -102,7 +97,8 @@ function init() {
     // Experiments (ui/benchmarks/experiments.js): side experiments kept out of mainline results. Lazy, like Auto queue.
     let experiments = null;
     function loadExperiments() {
-        const el = card.querySelector('#cb-view-experiments');
+        const el = expEl;
+        if (!el) return;
         (experiments ? Promise.resolve(experiments) : import('./experiments.js').then((m) => (experiments = m.createExperimentsView(el, { onOpenTask: (dir, task, v) => openTaskInLive(dir, task, v) }))))
             .then((v) => v.load())
             .catch((e) => { el.innerHTML = `<div class="text-xs text-red-300">Experiments failed to load: ${String(e && e.message).replace(/</g, '&lt;')}</div>`; });
@@ -112,26 +108,25 @@ function init() {
 
     function setView(v) {
         view = v;
-        for (const b of card.querySelectorAll('button[data-view]')) {
-            // The battery list has no button of its own -- only a "← batteries" escape that is
-            // shown exactly when you are somewhere else.
-            if (b.dataset.back) { b.className = OFF + (v === 'runs' ? ' hidden' : ''); continue; }
-            b.className = b.dataset.view === v ? ON : OFF;
+        for (const b of labNav) {
+            const on = toView(b.dataset.labView) === v;
+            if (b.classList.contains('seg-btn')) b.className = on ? ON : OFF;
+            else b.classList.toggle('is-active', on);
         }
-        for (const k of ['runs', 'board', 'live', 'kickoff', 'autoqueue', 'queue', 'experiments']) card.querySelector('#cb-view-' + k).classList.toggle('hidden', k !== v);
+        for (const k of VIEWS) card.querySelector('#cb-view-' + k).classList.toggle('hidden', k !== v);
+        const t = card.querySelector('#cb-view-title'); if (t) t.innerHTML = TITLE[v] || '';
+        if (suitesEl) suitesEl.classList.toggle('hidden', v !== 'kickoff');   // New run: the public suites too
         if (v === 'runs') runs.refresh();
-        if (v === 'board') board.load();
         if (v === 'live') live.show(); else live.hide();
         if (v === 'kickoff') kickoff.load();
         if (v === 'autoqueue') loadAutoQueue();
-        if (v === 'experiments') loadExperiments();
         if (v === 'queue') loadQueue(); else if (queueView) queueView.hide();
-        try { localStorage.setItem('codebench_view', v); } catch { /* private mode */ }
+        try { localStorage.setItem('lab_view', toRoute(v)); } catch { /* private mode */ }
     }
-    // A view button returns to that view as you left it (a battery still open in the list), and refreshes it when
-    // it is already the one on show.
-    card.querySelectorAll('button[data-view]').forEach((b) => b.addEventListener('click', () => {
-        const hash = here({ view: b.dataset.view });
+    // A nav button returns to that view as you left it (a run still open in the list), and refreshes it when it is
+    // already the one on show.
+    labNav.forEach((b) => b.addEventListener('click', () => {
+        const hash = here({ view: b.dataset.labView });
         nav.go(nav.last(hash) || hash, { again: 'view' });
     }));
 
@@ -148,7 +143,7 @@ function init() {
                 let m; try { m = JSON.parse(e.data).codebench || {}; } catch { return; }   // server4.js wraps {event, live} in the normal state envelope under `codebench`
                 if (m.live) { live.update(m.live); updateBadge(m.live); }
                 const ev = m.event && m.event.ev;
-                if (ev === 'task_done' || ev === 'battery_done' || ev === 'process_exit') { runs.refresh(); board.refresh(); }
+                if (ev === 'task_done' || ev === 'battery_done' || ev === 'process_exit') { runs.refresh(); if (shownPage === 'by-config') board.refresh(); }
             });
             // Plain state frames: `external` carries the unmanaged server's live rates (server4.js pollExternalSlots).
             es.onmessage = (e) => { let j; try { j = JSON.parse(e.data); } catch { return; } live.setLiveTps(j && j.external); };
@@ -157,31 +152,36 @@ function init() {
     }
 
     function activate() {
-        for (const id of otherCards) document.getElementById(id)?.classList.add('hidden');
-        for (const id of otherBtns) { const b = document.getElementById(id); if (b) b.className = OFF; }
-        card.classList.remove('hidden'); myBtn.className = ON;
-        try { localStorage.setItem('bench_subtab', 'codebench'); } catch { /* private mode */ }
         if (!active) { active = true; runs.load(); openSse(); pollTimer = pollEvery(pollLive, 15000, { now: true }); }
     }
-    function deactivate() { card.classList.add('hidden'); myBtn.className = OFF; live.hide(); }
 
-    // Leaving the Bench tab only hides #bench-view (script.js), which never reaches setView/deactivate:
-    // watch it, so the Live view stops polling and its live chat closes its stream while not on screen.
-    const benchView = document.getElementById('bench-view');
-    if (benchView) new MutationObserver(() => {
-        if (benchView.classList.contains('hidden')) live.hide();
-        else if (active && view === 'live' && !card.classList.contains('hidden')) live.show();
-    }).observe(benchView, { attributes: true, attributeFilter: ['class'] });
-    // The route handler: the one place a view, battery or task comes on show. The sub-tab buttons themselves are
-    // script.js's (they ask for #bench/<sub-tab>); the view the card opens on when the route does not name one
-    // (the last used, localStorage 'codebench_view') is filled in by the router before it gets here.
+    // Leaving the Lab only hides #lab-view (script.js), which never reaches setView: watch it, so the Live view stops
+    // polling and its live chat closes its stream while not on screen.
+    const labView = document.getElementById('lab-view');
+    if (labView) new MutationObserver(() => {
+        if (labView.classList.contains('hidden')) live.hide();
+        else if (active && view === 'live') live.show();
+    }).observe(labView, { attributes: true, attributeFilter: ['class'] });
+    // The route handler: the one place a view, run or task comes on show (the Lab's nav asks the router; the view the
+    // Lab opens on when the route names none -- the last used, localStorage 'lab_view' -- is filled in by the router).
+    // Results › by config and Experiments: drawn when their page opens.
+    let shownPage = null;
     nav.on((r, info) => {
-        if (r.tab !== 'bench') return;      // the Bench tab going out of sight: the observer above
-        if (r.sub !== 'codebench') { if (!card.classList.contains('hidden')) deactivate(); return; }
-        const wasHidden = card.classList.contains('hidden');
+        if (r.tab === 'models') {
+            if (r.page !== shownPage || info.again) {
+                if (r.page === 'by-config') board.load();
+                if (r.page === 'experiments') loadExperiments();
+            }
+            shownPage = r.page || null;
+            return;
+        }
+        shownPage = null;
+        if (r.tab !== 'lab') return;        // the Lab going out of sight: the observer above
+        const fresh = !info.prev || info.prev.tab !== 'lab';   // coming to the Lab from another tab
         activate();
+        r = { ...r, view: toView(r.view) };
         if (r.chat) live.setTextMode('chat');   // an old /#livechat link (the live chat was a top-level tab until 2026-09-25): Live, with the chat on
-        if (r.view !== view || wasHidden || info.again) setView(r.view);
+        if (r.view !== view || fresh || info.again) setView(r.view);
         if (r.view === 'runs') runs.show(r.dir || null);
         if (r.view === 'live') {
             if (r.task) { if (!(live.viewing && live.viewing.dir === r.dir && live.viewing.task === r.task)) live.viewTask(r.dir, r.task, { open: openAcc }); }

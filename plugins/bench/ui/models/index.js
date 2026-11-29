@@ -33,7 +33,7 @@ const NAV = PUBLIC || typeof window === 'undefined' ? null : (window.Nav || null
 const routeTo = (r) => NAV.go(window.Route.format(r), { again: 'page' });   // again: a second click on a page that failed to load retries it
 function openLiveFor(dir) {
     if (PUBLIC) { window.dispatchEvent(new CustomEvent('site:navigate', { detail: { path: '/live', dir } })); return; }
-    routeTo({ tab: 'bench', sub: 'codebench', view: 'live', dir });   // Live, on that battery's running task
+    routeTo({ tab: 'lab', view: 'live', dir });   // Lab › Live, on that battery's running task
 }
 import { prefillSeries, lineIds, loadFocus, saveFocus, resolveFocus, toggleFocus, focusLabel } from './prefill.js';
 import { prefillVsContext, setLineFocus, setLineHover, focusLegend, lineStyle, solveRateVsCost, qualityLadder, statusMix, taskGrid, capWallLine, costPerSolve, destroyAll, colorFor, setHighlight, repaintHighlight } from './charts.js';
@@ -41,7 +41,10 @@ import { renderDetail } from './detail.js';
 import { renderTask, difficultyRank } from './task.js';
 
 const btn = document.getElementById('tab-models');
-const view = document.getElementById('models-view');
+const view = document.getElementById('models-view');   // the tab's view and its scroller
+// what this module draws into: the dashboard's #models-app (since 2026-11-29 the view also holds the Results nav and Results'
+// own pages, ui/results/pages.js), else the view itself (the public site)
+const app = document.getElementById('models-app') || view;
 if (btn && view) init();
 
 const errorText = (status, t) => (PUBLIC ? 'This data is not available right now — try again in a minute.' : status === 404
@@ -54,15 +57,15 @@ const api = async (url) => {
 };
 
 function init() {
-    view.innerHTML = `
+    app.innerHTML = `
       <div class="space-y-4">
         <div id="mv-error" class="hidden text-xs text-red-200 bg-red-900/25 border border-red-800/50 rounded p-3"></div>
         <div id="mv-overview"></div>
         <div id="mv-detail" class="hidden"></div>
       </div>`;
-    const errEl = view.querySelector('#mv-error');
-    const overviewEl = view.querySelector('#mv-overview');
-    const detailEl = view.querySelector('#mv-detail');
+    const errEl = app.querySelector('#mv-error');
+    const overviewEl = app.querySelector('#mv-overview');
+    const detailEl = app.querySelector('#mv-detail');
 
     let catalog = null;
     // TENSOR-SPLIT ROWS (2026-10-13, Kyle: "a button that lets us choose whether tensor split should separate or combine
@@ -406,7 +409,7 @@ function init() {
     // (codebench's Leaderboard view for quality, the llama-bench and sweep cards for speed);
     // this page is the cross-model overview, so it shows the top of each and links across.
     const SUMMARY_LIMIT = 5;
-    const openBenchSub = (r) => () => routeTo({ tab: 'bench', ...r });
+    const openBenchSub = (r) => () => routeTo(r);   // a board's full version: Results › by config, Speed › Measured in use
     // "How these numbers are adjusted" -- behind the info button on each board.
     const M = (title, items) => `<div class="text-xs font-semibold text-gray-100 mb-1">${title}</div><ul class="list-disc ml-4 space-y-1 text-gray-300">${items.map((i) => `<li>${i}</li>`).join('')}</ul>`;
     const METHOD_GROUPING = [
@@ -428,7 +431,7 @@ function init() {
             columns: [ADJ_COLUMN, ...QUALITY_COLUMNS.slice(0, 3)],
             commonTasks: true, defaultSort: 'adjSolveRate', source: 'quality',
             method: M('How the Quality board is adjusted', [...METHOD_GROUPING, ...METHOD_SCORING]),
-            more: PUBLIC ? null : { label: 'full quality master list, one row per config →', onClick: openBenchSub({ sub: 'codebench', view: 'board' }) },
+            more: PUBLIC ? null : { label: 'full quality master list, one row per config →', onClick: openBenchSub({ tab: 'models', page: 'by-config' }) },
         },
         efficiency: {
             label: 'Efficiency',
@@ -439,7 +442,7 @@ function init() {
                 '<b>Tokens per solve</b> is the mean output tokens over SOLVED tasks only; a solved run that recorded 0 tokens is treated as unrecorded, not free. For each task, the runs that passed supply the cost.',
                 '<b>Across model families</b> token counts are not directly comparable (tokenizers differ by 20–40%); read it within a family, or with a speed per token.',
                 ...METHOD_SCORING.slice(0, 2)]),
-            more: PUBLIC ? null : { label: 'full quality master list, one row per config →', onClick: openBenchSub({ sub: 'codebench', view: 'board' }) },
+            more: PUBLIC ? null : { label: 'full quality master list, one row per config →', onClick: openBenchSub({ tab: 'models', page: 'by-config' }) },
         },
         solvetime: {
             label: 'Solve time',
@@ -454,7 +457,7 @@ function init() {
                 'Tasks no other config solved have no peer: counted, not scored. Wall clock comes from the runs that passed.',
                 '<b>Every facet separates here</b> — MTP, build, GPU placement, machine and context all change a wall clock.',
                 ...METHOD_SCORING.slice(0, 1)]),
-            more: PUBLIC ? null : { label: 'full quality master list, one row per config →', onClick: openBenchSub({ sub: 'codebench', view: 'board' }) },
+            more: PUBLIC ? null : { label: 'full quality master list, one row per config →', onClick: openBenchSub({ tab: 'models', page: 'by-config' }) },
         },
         speed: {
             label: 'Raw speed (local)',
@@ -471,7 +474,7 @@ function init() {
                 'A band of 24k–40k counts as 32k. A config needs at least 3 samples there; a model with none is not listed.',
                 '<b>Each model shows its fastest launch config for the column you rank by;</b> configs separate on every flag and the build. Prefill and generation are never blended. Prompt-cache hits (≤64 new tokens) are not prefill rates and are excluded.',
                 '<b>Pairing with quality:</b> quality folds speed-only settings, so a speed row applies to any quality result on the same weights, context and KV type.']),
-            more: PUBLIC ? null : { label: 'full per-config speed board (with wall clock and rep spread) →', onClick: openBenchSub({ sub: 'server' }) },
+            more: PUBLIC ? null : { label: 'full per-config speed board (with wall clock and rep spread) →', onClick: openBenchSub({ tab: 'speed', view: 'measured' }) },
         },
     };
 
@@ -1809,7 +1812,7 @@ function init() {
             // came in on, so the in-page button shows the overview here rather than going Back out of the site.
             onBack: () => { if (NAV) NAV.up('#results'); else if (history.state && history.state.model && !history.state.cold) history.back(); else { shownModel = null; dropPageCharts(); showOverview(); if (!NAV) { try { history.replaceState(null, '', location.pathname + location.search); } catch { /* embedded view */ } } } },
             // Land in the Benchmarks tab's battery list with this battery open -- or, with a task, in Live showing that task.
-            openBattery: (dir, task) => routeTo({ tab: 'bench', sub: 'codebench', view: task ? 'live' : 'runs', dir, task }),
+            openBattery: (dir, task) => routeTo({ tab: 'lab', view: task ? 'live' : 'runs', dir, task }),
         };
         renderDetail(detailEl, j, ctx);
         shownModel = { key, ctx };
@@ -2042,7 +2045,7 @@ function init() {
             openTask: (t) => { if (t !== id) openTask(t); },
             onBack: () => { if (NAV) NAV.up('#results'); else if (history.state && history.state.task) history.back(); else { shownTask = null; dropPageCharts(); showOverview(); } },
             // one run of it (dir + result file) in Live, as a model page's report card opens one (openBattery); Back returns here
-            openRun: NAV ? (dir, task) => routeTo({ tab: 'bench', sub: 'codebench', view: 'live', dir, task }) : null,
+            openRun: NAV ? (dir, task) => routeTo({ tab: 'lab', view: 'live', dir, task }) : null,
         });
         view.scrollTop = 0;   // #models-view is the scroller; a tap far down the grid would open the page mid-way
     }
@@ -2842,6 +2845,7 @@ function init() {
     // within the tab a page already on show is left alone, and only its open tab is switched.
     function showRoute(r, info) {
         if (r.tab !== 'models') return;
+        if (r.page) return;   // Results' own pages (ui/results/pages.js), not this module's
         const fresh = !info.prev || info.prev.tab !== 'models' || info.again === 'tab';
         const paged = !detailEl.classList.contains('hidden');
         if (r.task) { if (fresh || !paged || shownTask !== r.task) openTask(r.task, true); return; }

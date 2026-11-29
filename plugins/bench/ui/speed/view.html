@@ -1,45 +1,18 @@
-<!-- The Bench tab (the bench plugin's; moved from index.html 2026-11-26): llama-bench, the launch sweep, the public
-     suites and codebench (ui/benchmarks/index.js draws that card). ui/bench/bench.js drives the rest. -->
-<div id="bench-view" class="hidden flex-1 flex-col overflow-y-auto p-3 md:p-6 space-y-4">
+<!-- Speed (2026-11-29, the redesign: the Bench tab's speed half). How fast a model runs on your cards; quality runs live in
+     Lab. Card test (llama-bench), Server sweep (the real llama-server, speculative decoding included, one config after
+     another) and Measured in use. ui/bench/bench.js drives it; ui/leaderboards/index.js draws the boards.
+     Routes: #speed/<view> (ui/routes.js). -->
+<div id="speed-view" class="hidden flex-1 flex-col overflow-y-auto p-3 md:p-6 space-y-4">
     <div class="flex flex-wrap items-end gap-3 shrink-0 pt-1">
         <div>
-            <h2 class="text-[20px] font-semibold tracking-tight text-white">Bench</h2>
-            <div class="text-[12px] text-gray-500 mt-0.5">Hardware speed, launch sweeps, public suites and private quality runs</div>
+            <h2 class="text-[20px] font-semibold tracking-tight text-white">Speed</h2>
+            <div class="text-[12px] text-gray-500 mt-0.5">How fast a model runs on your cards. Quality runs live in Lab.</div>
         </div>
-        <div class="seg-row ml-auto p-1 rounded-[11px] bg-gray-900 border border-gray-800">
-            <button type="button" id="bench-subtab-hw" class="seg-btn is-on"><span class="text-gray-500 font-normal">speed ·</span> llama-bench</button>
-            <button type="button" id="bench-subtab-server" class="seg-btn"><span class="text-gray-500 font-normal">speed ·</span> spec sweep</button>
-            <button type="button" id="bench-subtab-suites" class="seg-btn" title="Experimental: unfinished and never checked end to end"><span class="text-gray-500 font-normal">quality ·</span> public suites <span class="text-amber-400 font-normal">(experimental)</span></button>
-            <button type="button" id="bench-subtab-codebench" class="seg-btn"><span class="text-gray-500 font-normal">quality ·</span> codebench</button>
-        </div>
-    </div>
-    <!-- Quality benchmarks (codebench): Runs / Live / Kick off. Rendered by ui/benchmarks/index.js (ES module, loaded at the bottom of the page); lib/codebench.js + /api/codebench/* behind it. -->
-    <div id="bench-card-codebench" class="hidden bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3"><div class="text-xs text-gray-500">Loading ui/benchmarks…</div></div>
-    <!-- Public coding suites against the served model (lib/suites.js) -->
-    <div id="bench-card-suites" class="hidden bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3">
-        <!-- 2026-11-27, Kyle: "let's label them" -- the suites were never finished; the proper version is a dash-bench
-             suite runner (Lab > New run in the redesign). Until then this card says plainly what it can't do. -->
-        <div role="note" class="border border-amber-700 rounded-lg p-3 text-xs text-amber-200 space-y-1">
-            <div><span class="tag tag-amber">experimental</span> <span class="font-semibold">Unfinished, and never checked end to end.</span></div>
-            <div>Results are kept only in this browser, not in the database, and a run that finishes while no dashboard tab is open is lost. The suites call <code>127.0.0.1:8080</code>, which is now a queue lane's record-proxy: a run started while that lane is busy can score the lane's model instead of the one you launched. The board shows EvalPlus's base-test pass@1 (plain HumanEval / MBPP), not the stricter plus score.</div>
-        </div>
-        <div class="text-xs text-gray-400">Runs a public suite against whatever llama-server is serving right now (same <code>/v1</code> the chat uses; launch a model first). Public suites are in every model's training data — use them as a sanity baseline; <code>~/code/codebench</code> is the uncontaminated one.</div>
-        <div class="flex flex-wrap gap-2 items-end">
-            <label class="text-[10px] text-gray-400">Suite<br><select id="suite-id" class="bg-gray-950 border border-gray-700 rounded px-2 py-1 text-xs"></select></label>
-            <label class="text-[10px] text-gray-400">Dataset (EvalPlus)<br><select id="suite-dataset" class="bg-gray-950 border border-gray-700 rounded px-2 py-1 text-xs"><option>humaneval</option><option>mbpp</option></select></label>
-            <label class="text-[10px] text-gray-400">Model name sent<br><input id="suite-model" value="local" class="bg-gray-950 border border-gray-700 rounded px-2 py-1 text-xs w-32"></label>
-            <label class="text-[10px] text-gray-400">Aider: # tests (blank = all 225)<br><input id="suite-numtests" class="bg-gray-950 border border-gray-700 rounded px-2 py-1 text-xs w-24"></label>
-            <button type="button" id="suite-start" class="btn btn-primary">Run suite</button>
-            <button type="button" id="suite-stop" class="btn btn-danger">Stop</button>
-            <span id="suite-status" class="text-[10px] text-gray-500"></span>
-        </div>
-        <div id="suite-result" class="text-sm font-mono text-green-300"></div>
-        <!-- This sub-tab's OWN output. No other sub-tab's runs appear here. -->
-        <pre id="suite-log" class="text-[10px] font-mono text-gray-300 bg-gray-950 border border-gray-800 rounded p-2 max-h-[55vh] overflow-auto whitespace-pre-wrap"></pre>
-        <div class="border-t border-gray-800 pt-3">
-            <div class="card-title mb-3">Public-suite leaderboard</div>
-            <div id="suite-leaderboard"></div>
-        </div>
+        <nav id="speed-nav" class="seg-row ml-auto p-1 rounded-lg bg-gray-900 border border-gray-800" aria-label="Speed">
+            <button type="button" data-speed-view="card-test" class="seg-btn" title="llama-bench: raw prefill and generation at chosen depths">Card test</button>
+            <button type="button" data-speed-view="sweep" class="seg-btn" title="the real llama-server, speculative decoding included, one config after another">Server sweep</button>
+            <button type="button" data-speed-view="measured" class="seg-btn" title="speed measured by the card test and the server sweep, by context depth">Measured in use</button>
+        </nav>
     </div>
     <div id="bench-card-hw" class="bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3">
         <div class="flex justify-between items-center">
@@ -149,7 +122,7 @@
     <!-- llama-bench's own leaderboard: only llama-bench measurements, one row per
          (build, devices, KV, offload flags) AT A STATED CONTEXT. -->
     <div id="bench-card-hw-board" class="bg-gray-900 border border-gray-800 rounded-xl p-4">
-        <div class="card-title mb-3">llama-bench leaderboard</div>
+        <div class="card-title mb-3">Card test results <span class="text-gray-500 font-normal text-[12px]">llama-bench</span></div>
         <div id="bench-leaderboard-hw"></div>
     </div>
     <div id="bench-card-sweep" class="bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3 hidden">
@@ -217,7 +190,7 @@
     <!-- The sweep's own leaderboard: llama-server rows (the real speculative stack),
          kept apart from llama-bench's no-spec numbers. -->
     <div id="bench-card-sweep-board" class="hidden bg-gray-900 border border-gray-800 rounded-xl p-4">
-        <div class="card-title mb-3">Launch-sweep leaderboard</div>
+        <div class="card-title mb-3">Server sweep results <span class="text-gray-500 font-normal text-[12px]">llama-server</span></div>
         <div id="bench-leaderboard-sweep"></div>
     </div>
 

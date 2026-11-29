@@ -153,12 +153,16 @@ exports.register = (ctx) => {
     //    public suites, the sub-tabs), codebench's card (ui/benchmarks/index.js) and the suites' board
     //    (ui/leaderboards/index.js); its route words are in ui/routes.js too
     const ui = (rel) => require('fs').readFileSync(path.join(__dirname, rel), 'utf-8').trim();
-    ctx.tab({ id: 'bench', label: 'Bench', order: 10, icon: ui('ui/bench/icon.svg'), html: 'ui/bench/view.html',
-              early: 'ui/routes.js', scripts: 'ui/bench/bench.js', modules: ['ui/benchmarks/index.js', 'ui/leaderboards/index.js'] });
-    ctx.tab({ id: 'models', label: 'Results', order: 20, icon: ui('ui/models/icon.svg'), html: 'ui/models/view.html', modules: 'ui/models/index.js' });
-    // the official grid (2026-11-28, Kyle: "a table with these eight rows as rows and the tests as columns"): ui/official/,
-    // fed by GET /api/official-grid (routes/official.js, lib/officialgrid.js)
-    ctx.tab({ id: 'official', label: 'Official', order: 25, icon: ui('ui/official/icon.svg'), html: 'ui/official/view.html', modules: 'ui/official/index.js' });
+    // THE REDESIGN (2026-11-29): the Bench tab's two jobs are two tabs -- Lab (quality runs: codebench's Live / Queue / Runs,
+    // New run, Auto-queue rules) and Speed (llama-bench, the launch sweep, their results) -- and Results gains Experiments,
+    // Public suites, the Leaderboard by config and the official grid (the Official tab, 11-28, folded in). Old #bench/...
+    // and #official links redirect (ui/routes.js).
+    ctx.tab({ id: 'lab', label: 'Lab', order: 10, icon: ui('ui/lab/icon.svg'), html: 'ui/lab/view.html',
+              early: 'ui/routes.js', modules: ['ui/benchmarks/index.js'] });
+    ctx.tab({ id: 'models', label: 'Results', order: 20, icon: ui('ui/models/icon.svg'), html: 'ui/models/view.html',
+              modules: ['ui/models/index.js', 'ui/results/pages.js', 'ui/official/index.js'] });
+    ctx.tab({ id: 'speed', label: 'Speed', order: 30, icon: ui('ui/speed/icon.svg'), html: 'ui/speed/view.html',
+              scripts: 'ui/bench/bench.js', modules: ['ui/leaderboards/index.js'] });
     ctx.page({ scripts: ['ui/livechat/model.js', 'ui/bench/postslink.js'], modules: ['ui/modelpicker/index.js', 'ui/profilepicker/rank.js'] });
 
     // Routes (moved from server4.js a cluster at a time)

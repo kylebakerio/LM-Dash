@@ -1,5 +1,6 @@
 'use strict';
-// This plugin's route words (ui/routes.js: the Bench tab's sub-tabs and codebench views, the Results tab's pages) over
+// This plugin's route words (ui/routes.js: the Lab and Speed tabs -- the Bench tab's halves since the redesign of
+// 2026-11-29 -- and the Results tab's pages) over
 // the core's router (ui/shared/route.js addTab). The router's own tests -- one history entry per navigation,
 // Back/Forward, a tab's last page -- are the core's (test/route.test.js, on a copy of these words); these five are
 // theirs, run on the real file (split 2026-11-26).
@@ -12,11 +13,12 @@ require('../ui/routes.js');
 test('every route survives format -> parse -> format, including names that need encoding', () => {
     const routes = [
         { tab: 'interactive' }, { tab: 'monitor' }, { tab: 'history' }, { tab: 'models' },
-        { tab: 'bench', sub: 'hw' }, { tab: 'bench', sub: 'server' }, { tab: 'bench', sub: 'suites' },
-        ...R.CB_VIEWS.map((view) => ({ tab: 'bench', sub: 'codebench', view })),
-        { tab: 'bench', sub: 'codebench', view: 'runs', dir: 'qwen3.8-27b-udq4kxl-80k' },
-        { tab: 'bench', sub: 'codebench', view: 'live', dir: 'a battery/with 100% odd#name' },
-        { tab: 'bench', sub: 'codebench', view: 'live', dir: 'bat-1', task: 'demo-widget-off-by-one__r2' },
+        ...R.LAB_VIEWS.map((view) => ({ tab: 'lab', view })),
+        ...R.SPEED_VIEWS.map((view) => ({ tab: 'speed', view })),
+        ...R.RESULT_PAGES.map((page) => ({ tab: 'models', page })),
+        { tab: 'lab', view: 'runs', dir: 'qwen3.8-27b-udq4kxl-80k' },
+        { tab: 'lab', view: 'live', dir: 'a battery/with 100% odd#name' },
+        { tab: 'lab', view: 'live', dir: 'bat-1', task: 'demo-widget-off-by-one__r2' },
         { tab: 'models', model: 'unsloth/Qwen3.8-27B-GGUF:UD-Q4_K_XL', view: 'speed' },
         { tab: 'models', model: 'claude-opus-5 (xhigh)', view: 'quality' },
         { tab: 'models', task: 'demo-pager-skips-rows' },
@@ -35,11 +37,17 @@ test('every route survives format -> parse -> format, including names that need 
 });
 
 test('the route formats are the documented ones', () => {
-    assert.equal(R.format({ tab: 'bench', sub: 'hw' }), '#bench/llama-bench');
-    assert.equal(R.format({ tab: 'bench', sub: 'server' }), '#bench/sweep');
-    assert.equal(R.format({ tab: 'bench', sub: 'codebench', view: 'live', dir: 'b', task: 't' }), '#bench/codebench/live/b/t');
-    assert.equal(R.format({ tab: 'bench', sub: 'codebench', view: 'runs', dir: 'b', task: 't' }), '#bench/codebench/runs/b', 'a task only exists under live');
-    assert.equal(R.format({ tab: 'bench', sub: 'codebench', view: 'board', dir: 'b' }), '#bench/codebench/board', 'a battery only under runs and live');
+    assert.equal(R.format({ tab: 'lab', view: 'queue' }), '#lab/queue');
+    assert.equal(R.format({ tab: 'lab', view: 'new' }), '#lab/new');
+    assert.equal(R.format({ tab: 'lab', view: 'live', dir: 'b', task: 't' }), '#lab/live/b/t');
+    assert.equal(R.format({ tab: 'lab', view: 'runs', dir: 'b', task: 't' }), '#lab/runs/b', 'a task only exists under live');
+    assert.equal(R.format({ tab: 'lab', view: 'queue', dir: 'b' }), '#lab/queue', 'a run only under runs and live');
+    assert.equal(R.format({ tab: 'lab' }), '#lab');
+    assert.equal(R.format({ tab: 'speed', view: 'card-test' }), '#speed/card-test');
+    assert.equal(R.format({ tab: 'speed', view: 'measured' }), '#speed/measured');
+    assert.equal(R.format({ tab: 'speed', view: 'nope' }), '#speed');
+    assert.equal(R.format({ tab: 'models', page: 'by-config' }), '#results/by-config');
+    assert.equal(R.format({ tab: 'models', page: 'official-grid' }), '#results/official-grid');
     // the Results tab (called Models until 2026-10-22: `models` inside the app, #results in the URL)
     assert.equal(R.format({ tab: 'models' }), '#results');
     assert.equal(R.format({ tab: 'models', model: 'm', view: 'speed' }), '#results/m', 'speed is the default tab');
@@ -78,30 +86,58 @@ test('links that already exist keep opening the same view', () => {
     for (const h of ['', '/m', '/m/quality', '/task/t', '/compare/a/b', '/compare/a/b/c', '/org/model']) assert.deepEqual(R.parse('#models' + h), R.parse('#results' + h), '#models' + h);
     assert.equal(R.format(R.parse('#models/compare/a/b')), '#results/compare/a/b');
     // the live chat was a top-level tab until 2026-09-25
-    assert.deepEqual(R.parse('#livechat'), { tab: 'bench', sub: 'codebench', view: 'live', chat: true });
-    assert.equal(R.format(R.parse('#livechat')), '#bench/codebench/live');
-    // the sub-tab's internal id works as well as its word
-    assert.equal(R.parse('#bench/hw').sub, 'hw');
-    assert.equal(R.parse('#bench/server').sub, 'server');
+    assert.deepEqual(R.parse('#livechat'), { tab: 'lab', view: 'live', chat: true });
+    assert.equal(R.format(R.parse('#livechat')), '#lab/live');
+});
+
+// THE REDESIGN (2026-11-29): every Bench link of the mockup's mapping table (board 0) opens its new home, and the router
+// rewrites the address to it (one canonical spelling: format(parse(old))).
+test('the Bench tab\'s old links open their new homes in Lab, Speed and Results', () => {
+    const home = (h) => R.format(R.resolve(R.parse(h), null));
+    const cases = {
+        '#bench/codebench/live': '#lab/live',                                  // codebench › Live -> Lab › Live
+        '#bench/codebench/live/b1': '#lab/live/b1',
+        ['#bench/codebench/live/b1/' + encodeURIComponent('t/2')]: '#lab/live/b1/t%2F2',
+        '#bench/codebench/queue': '#lab/queue',                                // codebench › Queue -> Lab › Queue
+        '#bench/codebench/kickoff': '#lab/new',                                // codebench › Kick off -> Lab › New run
+        '#bench/codebench/autoqueue': '#lab/autoqueue',                        // codebench › Auto queue -> Lab › Auto-queue rules
+        '#bench/codebench/runs': '#lab/runs',                                  // codebench › batteries -> Lab › Runs
+        ['#bench/codebench/runs/' + encodeURIComponent('a b')]: '#lab/runs/a%20b',
+        '#bench/codebench/board': '#results/by-config',                        // codebench › Leaderboard -> Results › Leaderboard, by config
+        '#bench/codebench/experiments': '#results/experiments',                // codebench › Experiments -> Results › Experiments
+        '#bench/suites': '#lab/new',                                           // quality · public suites -> Lab › New run
+        '#bench/llama-bench': '#speed/card-test',                              // speed · llama-bench -> Speed › Card test
+        '#bench/hw': '#speed/card-test',
+        '#bench/sweep': '#speed/sweep',                                        // speed · spec sweep -> Speed › Server sweep
+        '#bench/server': '#speed/sweep',
+        '#official': '#results/official-grid',                                 // the Official tab (11-28) -> Results › Official grid
+        '#livechat': '#lab/live',
+    };
+    for (const [old, want] of Object.entries(cases)) assert.equal(home(old), want, old);
+    // Results' own links are unchanged
+    for (const h of ['#results', '#results/leaderboard', '#results/solve-map', '#results/m', '#results/compare/a/b', '#results/task/t']) assert.equal(home(h), R.format(R.parse(h)), h);
 });
 
 test('parse never throws and never invents a view', () => {
-    assert.deepEqual(R.parse('#bench/nonsense'), { tab: 'bench', sub: null });
-    assert.deepEqual(R.parse('#bench/codebench/nonsense/x'), { tab: 'bench', sub: 'codebench', view: null });
-    assert.deepEqual(R.parse('#bench/codebench/board/x'), { tab: 'bench', sub: 'codebench', view: 'board' });
-    assert.deepEqual(R.parse('#bench/codebench/live/50%/t'), { tab: 'bench', sub: 'codebench', view: 'live', dir: '50%', task: 't' }, 'a bad escape reads as itself');
-    assert.deepEqual(R.parse('#bench/codebench/live/a%20b'), { tab: 'bench', sub: 'codebench', view: 'live', dir: 'a b' });
+    assert.deepEqual(R.parse('#lab/nonsense'), { tab: 'lab', view: null });
+    assert.deepEqual(R.parse('#bench/nonsense'), { tab: 'lab', view: null });
+    assert.deepEqual(R.parse('#bench/codebench/nonsense/x'), { tab: 'lab', view: null });
+    assert.deepEqual(R.parse('#lab/queue/x'), { tab: 'lab', view: 'queue' });
+    assert.deepEqual(R.parse('#lab/live/50%/t'), { tab: 'lab', view: 'live', dir: '50%', task: 't' }, 'a bad escape reads as itself');
+    assert.deepEqual(R.parse('#lab/live/a%20b'), { tab: 'lab', view: 'live', dir: 'a b' });
+    assert.deepEqual(R.parse('#speed/x'), { tab: 'speed', view: null });
+    assert.deepEqual(R.parse('#results/by-config/x'), { tab: 'models', model: 'by-config/x', view: 'speed' }, 'a page takes no more words: a model key');
     assert.deepEqual(R.parse(undefined), { tab: 'interactive' });
 });
 
 test('resolve fills a short link from what was last used, and falls back when that is stale', () => {
-    assert.equal(R.format(R.resolve(R.parse('#bench'), { sub: 'server' })), '#bench/sweep');
-    assert.equal(R.format(R.resolve(R.parse('#bench'), { sub: 'codebench', view: 'queue' })), '#bench/codebench/queue');
-    assert.equal(R.format(R.resolve(R.parse('#bench/codebench'), { sub: 'hw', view: 'live' })), '#bench/codebench/live');
-    assert.equal(R.format(R.resolve(R.parse('#bench'), null)), '#bench/llama-bench');
-    assert.equal(R.format(R.resolve(R.parse('#bench'), { sub: 'gone', view: 'gone' })), '#bench/llama-bench');
-    assert.equal(R.format(R.resolve(R.parse('#bench/codebench'), { view: 'transcript' })), '#bench/codebench/runs', 'a stale key must not blank the card');
-    assert.equal(R.format(R.resolve(R.parse('#bench/sweep'), { sub: 'codebench', view: 'live' })), '#bench/sweep', 'what the link says wins');
+    assert.equal(R.format(R.resolve(R.parse('#lab'), { labView: 'queue' })), '#lab/queue');
+    assert.equal(R.format(R.resolve(R.parse('#lab'), null)), '#lab/live', 'Lab opens on Live');
+    assert.equal(R.format(R.resolve(R.parse('#lab'), { labView: 'gone' })), '#lab/live', 'a stale key must not blank the view');
+    assert.equal(R.format(R.resolve(R.parse('#bench/codebench'), { labView: 'runs' })), '#lab/runs');
+    assert.equal(R.format(R.resolve(R.parse('#lab/queue'), { labView: 'runs' })), '#lab/queue', 'what the link says wins');
+    assert.equal(R.format(R.resolve(R.parse('#speed'), { speedView: 'measured' })), '#speed/measured');
+    assert.equal(R.format(R.resolve(R.parse('#speed'), null)), '#speed/card-test');
     const models = R.parse('#models/m');
-    assert.equal(R.resolve(models, { sub: 'hw' }), models);
+    assert.equal(R.resolve(models, { labView: 'queue' }), models);
 });

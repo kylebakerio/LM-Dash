@@ -308,7 +308,7 @@ function startBenchOmniPoll() {
     // otherwise only while a speed sub-tab -- the one with the chart -- is on screen and the page is visible.
     const recording = () => !!benchRunStartedAt || !!liveSweepBlock;
     benchOmniPollTimer = Poll.every(async () => {
-        if (!recording() && benchSubtab !== 'hw' && benchSubtab !== 'server') return;
+        if (!recording() && benchSubtab !== 'card-test' && benchSubtab !== 'sweep') return;
         try {
             const data = await (await fetch('/api/logs/active-samples')).json();
             // keep showing the last finished run's series between runs instead
@@ -1569,30 +1569,26 @@ function showBenchPane(pane) {
     if (benchPaneDirty[pane]) renderBenchOutput(pane);
     else if (el) el.scrollTop = benchPaneScroll[pane];
 }
-let benchSubtab = null;   // the sub-tab on show: 'hw' | 'server' | 'suites' | 'codebench' (that card is ui/benchmarks/index.js's)
+// THE SPEED TAB (2026-11-29, the redesign; the Bench tab's speed sub-tabs until then): #speed/card-test (llama-bench),
+// #speed/sweep (the launch sweep) and #speed/measured (both tools' results). Inside, the panes keep their old ids:
+// 'hw' is the card test, 'server' the sweep. The public suites' form moved to Lab › New run (its code stays here).
+let benchSubtab = null;   // the Speed view on show: 'card-test' | 'sweep' | 'measured'
 function setBenchSubtab(which) {
     benchSubtab = which;
     const on = 'seg-btn is-on';   // .seg-btn: tailwind.src.css
     const off = 'seg-btn';
-    // card id per sub-tab; the sweep card kept its historical name
-    const cards = { hw: 'bench-card-hw', server: 'bench-card-sweep', suites: 'bench-card-suites' };
-    for (const [k, id] of Object.entries(cards)) {
-        document.getElementById(id)?.classList.toggle('hidden', k !== which);
-        const b = document.getElementById('bench-subtab-' + k); if (b) b.className = (k === which) ? on : off;
-    }
-    // Each speed sub-tab's own leaderboard travels with its card.
-    document.getElementById('bench-card-hw-board')?.classList.toggle('hidden', which !== 'hw');
-    document.getElementById('bench-card-sweep-board')?.classList.toggle('hidden', which !== 'server');
-    const isSpeed = which === 'hw' || which === 'server';
-    document.getElementById('bench-telemetry-card')?.classList.toggle('hidden', !isSpeed);
-    document.getElementById('bench-output-card')?.classList.toggle('hidden', !isSpeed);
-    if (isSpeed) showBenchPane(which);
-    if (which === 'suites') suitesLoad();
-    try { localStorage.setItem('bench_subtab', which); } catch (e) {}
+    for (const b of document.querySelectorAll('[data-speed-view]')) b.className = b.dataset.speedView === which ? on : off;
+    document.getElementById('bench-card-hw')?.classList.toggle('hidden', which !== 'card-test');
+    document.getElementById('bench-card-sweep')?.classList.toggle('hidden', which !== 'sweep');
+    // Measured in use: every result of both tools, each its own board (llama-bench's no-spec numbers apart from the real server's)
+    document.getElementById('bench-card-hw-board')?.classList.toggle('hidden', which !== 'measured');
+    document.getElementById('bench-card-sweep-board')?.classList.toggle('hidden', which !== 'measured');
+    const running = which === 'card-test' || which === 'sweep';
+    document.getElementById('bench-telemetry-card')?.classList.toggle('hidden', !running);
+    document.getElementById('bench-output-card')?.classList.toggle('hidden', !running);
+    if (running) showBenchPane(which === 'card-test' ? 'hw' : 'server');
+    try { localStorage.setItem('speed_view', which); } catch (e) {}
 }
-// The sub-tab buttons are wired under "navigation" at the end of this file. The codebench card is owned by
-// ui/benchmarks/index.js, which knows nothing about the cards added here: setBenchSubtab('codebench') hides
-// them all from this side when it takes over.
 // --- public suites (lib/suites.js): list, start, poll, stop ---
 let suitesTimer = null;
 async function suitesLoad() {
@@ -1629,7 +1625,9 @@ document.getElementById('suite-start').addEventListener('click', async () => {
     $('suite-status').textContent = j.error ? 'error: ' + j.error : 'started'; suitesPoll();
 });
 document.getElementById('suite-stop').addEventListener('click', async () => { await fetch('/api/suite/stop', { method: 'POST' }); suitesPoll(); });
-try { setBenchSubtab(localStorage.getItem('bench_subtab') || 'hw'); } catch (e) {}
+try { const v = localStorage.getItem('speed_view'); setBenchSubtab(['card-test', 'sweep', 'measured'].includes(v) ? v : 'card-test'); } catch (e) {}
+// the public suites' form (Lab › New run, ui/lab/view.html): its list and state when that view opens
+window.Nav?.on((r) => { if (r.tab === 'lab' && r.view === 'new') suitesLoad(); });
 
 // llama-bench's transcript (the bench plugin's `bench` event, plugins/bench/lib/llamabench.js): {line} per output line,
 // {done: <exit code> | 'signal' | 'error'} when a run ends.
@@ -1649,18 +1647,18 @@ function onBenchEvent(ev) {
 // ------------------------------------------------------------------------------------------------ wiring
 // The tab (LLDash.onTab): opened -> its controls and run state, and the sub-tab its route names; another tab opened ->
 // its telemetry poll stops.
-LLDash.onTab('bench', {
+LLDash.onTab('speed', {
     show(r, info) {
         const was = info.prev ? info.prev.tab : 'interactive';
-        if (was !== 'bench' || info.again === 'tab') benchTabOpened();
-        if (r.sub !== benchSubtab || info.again === 'sub') setBenchSubtab(r.sub);
+        if (was !== 'speed' || info.again === 'tab') benchTabOpened();
+        if (r.view !== benchSubtab || info.again === 'sub') setBenchSubtab(r.view);
     },
     hide() { if (benchOmniPollTimer) { benchOmniPollTimer.stop(); benchOmniPollTimer = null; } },
 });
-// The sub-tab buttons go through the router (a click, Back / Forward and a pasted link draw the same way)
-for (const sub of Object.keys(Route.SUBS)) {
-    const hash = Route.format({ tab: 'bench', sub });
-    document.getElementById('bench-subtab-' + sub)?.addEventListener('click', () => Nav.go(Nav.last(hash) || hash, { again: 'sub' }));
+// The Speed tab's nav goes through the router (a click, Back / Forward and a pasted link draw the same way)
+for (const b of document.querySelectorAll('[data-speed-view]')) {
+    const hash = Route.format({ tab: 'speed', view: b.dataset.speedView });
+    b.addEventListener('click', () => Nav.go(hash, { again: 'sub' }));
 }
 // The page's events: a request's progress and its end (the launch sweep's live block and its capture), the recording
 // rate (this tab's telemetry poll follows it), the charts' smoothing switch

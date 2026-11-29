@@ -166,8 +166,9 @@ export function paintSuiteBoard() {
 // is opened (or straight away if that sub-tab is the one being restored).
 let speedMounted = false;
 function mountSpeedOnce() { if (speedMounted) return; speedMounted = true; mountSpeedBoards(); }
-// "Opened" is the route (ui/shared/route.js), so this covers a click, Back/Forward and a link straight to #bench/sweep.
-window.Nav?.on((r) => { if (r.tab === 'bench' && (r.sub === 'hw' || r.sub === 'server')) mountSpeedOnce(); });
+// "Opened" is the route (ui/shared/route.js), so this covers a click, Back/Forward and a link straight to #speed/measured.
+// (2026-11-29, the redesign: the boards are Speed › Measured in use; the suites' board is Results › Public suites.)
+window.Nav?.on((r) => { if (r.tab === 'speed' && r.view === 'measured') mountSpeedOnce(); });
 paintSuiteBoard();
 // script.js's suite poller announces a finished run; it has no module scope of its own.
 window.addEventListener('suite:finished', (e) => recordSuiteResult(e.detail));

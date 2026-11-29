@@ -2,14 +2,8 @@
 // before script.js reads the URL (ui/shared/route.js addTab; docs/plugins.md "The page"). A classic script: Node's
 // require() loads it after route.js in the tests.
 //
-//   #bench                                               Bench, on the sub-tab last used
-//   #bench/llama-bench  #bench/sweep  #bench/suites      its speed and public-suite sub-tabs
-//   #bench/codebench                                     codebench, on the view last used
-//   #bench/codebench/<view>                              runs (the battery list) | board | live | kickoff | queue | autoqueue | experiments
-//   #bench/codebench/runs/<battery>                      one battery's task rows
-//   #bench/codebench/live/<battery>                      Live following that battery (the lane switcher)
-//   #bench/codebench/live/<battery>/<task>               Live showing a finished task
-//   #livechat                                            old link (a top-level tab until 2026-09-25): Live with the chat on
+//   #lab[/<view>[/...]]  #speed[/<view>]                   Lab and Speed (2026-11-29, the redesign: below); #bench/... and
+//                                                        #livechat are their old links and still open
 //   #results  #results/<key>[/<tab>]  #results/task/<id>  Results overview, a model's page (speed is the default tab), a task's page
 //   #results/leaderboard                                 the Leaderboard (2026-11-22 as the "curated board"; renamed 11-23):
 //                                                        one row per model, one config each; #results/curated still opens it
@@ -23,6 +17,8 @@
 //                                                        address bar is rewritten to the #results spelling (sync).
 //                                                        Inside the app the tab is still `models` (route.tab, the #tab-models
 //                                                        and #models-view elements): only what a reader sees was renamed.
+//   #results/by-config  #results/experiments  #results/public-suites  #results/official-grid
+//                                                        Results' own pages (2026-11-29); #official (its own tab 11-28) opens the grid
 (function (root) {
     'use strict';
     const Route = root.Route;
@@ -33,47 +29,79 @@
     const MODEL_VIEWS = ['speed', 'quality', 'history', 'tunings', 'sources'];
     const RESULTS = '#results';             // the Results tab's spelling in the URL (`models` inside the app)
 
-    // The Bench tab. Sub-tab id (bench.js setBenchSubtab, localStorage 'bench_subtab') -> its word in the URL.
-    const SUBS = { hw: 'llama-bench', server: 'sweep', suites: 'suites', codebench: 'codebench' };
-    const CB_VIEWS = ['runs', 'board', 'live', 'kickoff', 'queue', 'autoqueue', 'experiments'];
-    const subId = (word) => Object.keys(SUBS).find((id) => id === word || SUBS[id] === word) || null;
-    // the sub-tab and codebench view last used (resolve's defaults when the router passes none: the page's)
-    const lastUsed = () => { try { return { sub: root.localStorage.getItem('bench_subtab'), view: root.localStorage.getItem('codebench_view') }; } catch { return {}; } };
-    Route.addTab('bench', {
-        words: ['livechat'],
+    // ---- THE REDESIGN (2026-11-29, Kyle: "overall I like the redesign. let's implement it"; the mockup's board 0): the Bench
+    // tab's four speed / quality buttons became two tabs, one per job, and nothing is deeper than two levels.
+    //   #lab/<view>                   Lab: live | queue | runs | new (New run: codebench's kick-off and the public suites) |
+    //                                 autoqueue (Auto-queue rules); Lab opens on Live
+    //   #lab/runs/<battery>           one run's task rows (a battery: "runs", so public suites fit the same list)
+    //   #lab/live/<battery>[/<task>]  Live following that battery / showing a finished task
+    //   #speed/<view>                 Speed: card-test (llama-bench) | sweep (the launch sweep) | measured (measured in use)
+    // Every old link still opens (the router rewrites the address to the new spelling):
+    //   #bench/llama-bench -> #speed/card-test   #bench/sweep -> #speed/sweep   #bench/suites -> #lab/new
+    //   #bench/codebench/<view>[/...] -> #lab/<view>[/...] (kickoff -> new), except board -> #results/by-config and
+    //   experiments -> #results/experiments; #bench, #bench/codebench -> #lab; #livechat -> #lab/live with the chat on
+    const LAB_VIEWS = ['live', 'queue', 'runs', 'new', 'autoqueue'];
+    const SPEED_VIEWS = ['card-test', 'sweep', 'measured'];
+    const lastLab = () => { try { return root.localStorage.getItem('lab_view'); } catch { return null; } };
+    const lastSpeed = () => { try { return root.localStorage.getItem('speed_view'); } catch { return null; } };
+    /** codebench's old view words -> a route (dir and task carried) */
+    function fromCodebench(view, dir, task) {
+        if (view === 'board') return { tab: 'models', page: 'by-config' };
+        if (view === 'experiments') return { tab: 'models', page: 'experiments' };
+        const v = view === 'kickoff' ? 'new' : (LAB_VIEWS.includes(view) ? view : null);
+        const r = { tab: 'lab', view: v };
+        if ((v === 'runs' || v === 'live') && dir) r.dir = dir;
+        if (v === 'live' && dir && task) r.task = task;
+        return r;
+    }
+    Route.addTab('lab', {
+        words: ['bench', 'livechat'],
         parse(seg) {
-            if (seg[0] === 'livechat') return { tab: 'bench', sub: 'codebench', view: 'live', chat: true };
-            const r = { tab: 'bench', sub: subId(seg[1]) };
-            if (r.sub !== 'codebench') return r;
-            r.view = CB_VIEWS.includes(seg[2]) ? seg[2] : null;
-            if ((r.view === 'runs' || r.view === 'live') && seg[3]) r.dir = dec(seg[3]);
-            if (r.view === 'live' && r.dir && seg[4]) r.task = dec(seg.slice(4).join('/'));
-            return r;
+            if (seg[0] === 'livechat') return { tab: 'lab', view: 'live', chat: true };
+            if (seg[0] === 'bench') {
+                const w = seg[1];
+                if (w === 'llama-bench' || w === 'hw') return { tab: 'speed', view: 'card-test' };
+                if (w === 'sweep' || w === 'server') return { tab: 'speed', view: 'sweep' };
+                if (w === 'suites') return { tab: 'lab', view: 'new' };
+                if (w === 'codebench') return fromCodebench(seg[2], seg[3] ? dec(seg[3]) : null, seg[4] ? dec(seg.slice(4).join('/')) : null);
+                return { tab: 'lab', view: null };
+            }
+            return fromCodebench(seg[1], seg[2] ? dec(seg[2]) : null, seg[3] ? dec(seg.slice(3).join('/')) : null);
         },
         format(r) {
-            if (!SUBS[r.sub]) return '#bench';
-            let h = '#bench/' + SUBS[r.sub];
-            if (r.sub !== 'codebench' || !CB_VIEWS.includes(r.view)) return h;
-            h += '/' + r.view;
+            if (!LAB_VIEWS.includes(r.view)) return '#lab';
+            let h = '#lab/' + r.view;
             if ((r.view === 'runs' || r.view === 'live') && r.dir) h += '/' + enc(r.dir) + (r.view === 'live' && r.task ? '/' + enc(r.task) : '');
             return h;
         },
-        // Fill in what a short link leaves out: #bench -> the sub-tab last used, #bench/codebench -> the view last used
+        // #lab -> the view last used (Live the first time)
         resolve(r, defaults) {
-            const d = defaults || lastUsed();
-            const out = { ...r };
-            if (!out.sub) out.sub = SUBS[d.sub] ? d.sub : 'hw';
-            if (out.sub === 'codebench' && !out.view) out.view = CB_VIEWS.includes(d.view) ? d.view : 'runs';   // a stale key must not blank the card
-            return out;
+            if (r.view) return r;
+            const d = (defaults && defaults.labView) || lastLab();
+            return { ...r, view: LAB_VIEWS.includes(d) ? d : 'live' };
         },
     });
-    Route.SUBS = SUBS;
-    Route.CB_VIEWS = CB_VIEWS;
+    Route.addTab('speed', {
+        parse(seg) { return { tab: 'speed', view: SPEED_VIEWS.includes(seg[1]) ? seg[1] : null }; },
+        format(r) { return SPEED_VIEWS.includes(r.view) ? '#speed/' + r.view : '#speed'; },
+        resolve(r, defaults) {
+            if (r.view) return r;
+            const d = (defaults && defaults.speedView) || lastSpeed();
+            return { ...r, view: SPEED_VIEWS.includes(d) ? d : 'card-test' };
+        },
+    });
+    Route.LAB_VIEWS = LAB_VIEWS;
+    Route.SPEED_VIEWS = SPEED_VIEWS;
 
     // The Results tab
+    // Results' own pages beside the Solve map and the Leaderboard (the redesign): Experiments, Public suites (experimental),
+    // the Leaderboard "by config" (codebench's config board) and the official grid (the Official tab, 2026-11-28, folded in)
+    const RESULT_PAGES = ['by-config', 'experiments', 'public-suites', 'official-grid'];
     Route.addTab('models', {
-        words: ['results'],                 // and the tab's id, the old spelling
+        words: ['results', 'official'],     // and the tab's id, the old spelling; #official was its own tab for a day
         parse(seg) {
+            if (seg[0] === 'official') return { tab: 'models', page: 'official-grid' };
+            if (RESULT_PAGES.includes(seg[1]) && seg.slice(2).every((x) => x === '')) return { tab: 'models', page: seg[1] };
             // #results/task/<id> is a task page; any other #results/<key> is a model (a key's own "/" is encoded,
             // and an old link with it unencoded still reads as one key). #models/... reads the same.
             if (seg[1] === 'task' && seg[2]) return { tab: 'models', task: dec(seg.slice(2).join('/')) };
@@ -95,6 +123,7 @@
             return model ? { tab: 'models', model, view } : { tab: 'models' };
         },
         format(r) {
+            if (RESULT_PAGES.includes(r.page)) return RESULTS + '/' + r.page;
             if (r.curated) return RESULTS + '/leaderboard';   // renamed 11-23 (Kyle: "don't call them curated leaderboards"); old links still parse
             if (r.task) return RESULTS + '/task/' + enc(r.task);
             if (Array.isArray(r.compare) && r.compare.filter(Boolean).length >= 2) return RESULTS + '/compare/' + r.compare.filter(Boolean).map(enc).join('/');
@@ -103,4 +132,5 @@
         },
     });
     Route.MODEL_VIEWS = MODEL_VIEWS;
+    Route.RESULT_PAGES = RESULT_PAGES;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

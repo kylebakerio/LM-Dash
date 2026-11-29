@@ -1,5 +1,39 @@
-<!-- Results tab (the Models tab until 2026-10-22; still #tab-models / #models-view inside): rendered by
-     ui/models/index.js. Lands on the all-models overview; clicking a row opens the detail view. -->
+<!-- Results tab (the Models tab until 2026-10-22; still #tab-models / #models-view inside). Since the redesign (2026-11-29)
+     a sub-nav: Leaderboard · Solve map · Compare (on a compare page) · Experiments · Public suites · Official grid.
+     ui/models/index.js draws the Solve map, the Leaderboard and the model / task / compare pages into #models-app;
+     ui/results/pages.js shows the sub-nav and Results' own pages (#results/<page>): the Leaderboard "by config"
+     (codebench's config board, ui/benchmarks/board.js), Experiments, Public suites, the official grid. -->
 <div id="models-view" class="hidden flex-1 flex-col overflow-y-auto p-3 md:p-6">
-    <div class="text-xs text-gray-500 py-8 text-center animate-pulse">Loading the Results page…</div>
+    <nav id="results-nav" class="seg-row mb-4 shrink-0" aria-label="Results">
+        <a href="#results/leaderboard" data-results-nav="leaderboard" class="seg-btn">Leaderboard</a>
+        <a href="#results/solve-map" data-results-nav="solve-map" class="seg-btn">Solve map</a>
+        <span data-results-nav="compare" class="seg-btn hidden">Compare</span>
+        <a href="#results/experiments" data-results-nav="experiments" class="seg-btn">Experiments</a>
+        <a href="#results/public-suites" data-results-nav="public-suites" class="seg-btn">Public suites <span class="tag tag-amber">experimental</span></a>
+        <a href="#results/official-grid" data-results-nav="official-grid" class="seg-btn">Official grid</a>
+        <!-- the Leaderboard's switch (the mockup: codebench's config board is the Leaderboard "by config") -->
+        <span id="results-lb-switch" class="chip-group ml-auto hidden" role="group" aria-label="Leaderboard rows">
+            <a href="#results/leaderboard" data-lb-rows="model" class="chip">by model</a>
+            <a href="#results/by-config" data-lb-rows="config" class="chip">by config</a>
+        </span>
+    </nav>
+    <div id="results-page-by-config" class="hidden space-y-3" data-results-page="by-config">
+        <div class="card"><div class="card-head"><div class="min-w-0"><h3 class="card-title">Leaderboard, by config</h3>
+            <div class="card-sub">One row per config (model, runner, effort, scaffold, context) across every run. <a href="#results/leaderboard" class="text-indigo-400 underline">By model</a> has one row per model.</div></div></div>
+            <div id="cb-view-board" class="space-y-2"></div></div>
+    </div>
+    <div id="results-page-experiments" class="hidden space-y-3" data-results-page="experiments">
+        <div class="card"><div class="card-head"><div class="min-w-0"><h3 class="card-title">Experiments</h3>
+            <div class="card-sub">Side experiments, kept out of the mainline results.</div></div></div>
+            <div id="cb-view-experiments" class="space-y-2"></div></div>
+    </div>
+    <div id="results-page-public-suites" class="hidden space-y-3" data-results-page="public-suites">
+        <div class="card"><div class="card-head"><div class="min-w-0"><h3 class="card-title">Public suites <span class="tag tag-amber align-middle">experimental</span></h3>
+            <div class="card-sub">Scores from the public suites (run them from Lab › New run). Kept apart: they never feed the strength fit, and a model may have seen these problems in training.</div></div></div>
+            <div id="suite-leaderboard"></div></div>
+    </div>
+    <div id="results-page-official-grid" class="hidden space-y-3" data-results-page="official-grid">
+        <div id="official-grid" class="text-xs text-gray-500 py-8 text-center">Loading the official grid…</div>
+    </div>
+    <div id="models-app"><div class="text-xs text-gray-500 py-8 text-center animate-pulse">Loading the Results page…</div></div>
 </div>
