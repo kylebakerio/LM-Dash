@@ -66,6 +66,15 @@
 // FRESH: `fresh_prefix` may be a list (2026-11-27): the official-fill items' prefix and the floor's (floor-<config>-).
 // SPEED: only from the FRESH runs' own requests (the leveraged ones span engine versions): logged requests completed
 // inside a fresh run's window on the entry's model, by context depth; none yet -> no speed.
+// ONE CARD (2026-11-29): an entry whose passes run on two cards (Bonsai pass 1 on the laptop 3060, passes 2-3 on its 4090;
+// Inkling the reverse; fresh_prefix lists both) must never pool them -- speed only ever comes from one exact serving config.
+// Each fresh run's card: its queue item's CODEBENCH_DEVICES (the physical card: "ROCm1", "LAPTOP3060"), else its result's
+// server -- a remote lane ("laptop-3060"), else the devices the server was given (inside a lane that hides the other card that is
+// "ROCm0" whichever card it is, so it is the last resort); never a host name (public data). Two spellings of one card
+// ("LAPTOP3060", "laptop-3060") are one card. A request counts for a run when the run's own server logged it (csv_run_id
+// "log:queue/<item>-<battery>:<line>" or "rec:<battery>:<n>"), or, logged by no run's server, when it fell inside the windows
+// of one card's runs only. `speed` is the first prefix's card's figure (else the card with the most requests), named in
+// `card` and `config`; `cards` lists every card's own figure.
 // The catalog carries the computed board as `officialBoard` (no filters, no paths); ui/shared/curated.js lays it out.
 const fs = require('fs');
 const path = require('path');
@@ -262,9 +271,9 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         const solved = status === 'pass' || status === 'pass*';
         let bugs = null;
         if (mem) bugs = composites.attemptBugs(status, (data && composites.runBugs(data, mem)) || { of: mem.length, fixed: null });
-        list.push({ battery: r.battery, started_at: r.started_at, wall_s: r.wall_s, status, at_cap: late,
+        list.push({ battery: r.battery, started_at: r.started_at, wall_s: r.wall_s, status, at_cap: late, result_path: r.result_path,
             fresh: (e.fresh_prefixes || [e.fresh_prefix]).some((p) => r.battery.startsWith(p)), solved, bugs, credit: bugs ? bugs.fixed / bugs.of : (solved ? 1 : 0),
-            ...(detail ? { result_path: r.result_path, task: r.task, tokens_in: r.tokens_in ?? null, tokens_out: r.tokens_out ?? null, tool_calls: r.tool_calls ?? null,
+            ...(detail ? { task: r.task, tokens_in: r.tokens_in ?? null, tokens_out: r.tokens_out ?? null, tool_calls: r.tool_calls ?? null,
                 assertions: r.assertions_total != null ? { passed: r.assertions_passed ?? 0, total: r.assertions_total } : null,
                 choice: driverChoiceOf(data) } : {}) });
         per.set(pid, list);
@@ -297,26 +306,73 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
     };
 }
 
-/** The speed of an entry's FRESH runs: requests completed inside their windows on the entry's model, by depth band. */
-function freshSpeed(db, e, fresh) {
-    if (!fresh.length || !e.filter.model_path_like.length) return null;   // a cloud entry: no local requests
-    const like = '(' + e.filter.model_path_like.map(() => 'model_path LIKE ?').join(' OR ') + ')';
-    const q = db.prepare(`SELECT prompt_tokens, depth_end, gen_tokens, prefill_tps, gen_tps FROM requests
-        WHERE completed_at >= ? AND completed_at <= ? AND ${like} AND coalesce(aborted, 0) = 0`);
-    const reqs = [];
-    for (const a of fresh) {
-        const t0 = Date.parse(a.started_at); if (!Number.isFinite(t0)) continue;
-        const t1 = new Date(t0 + (Number(a.wall_s) || 0) * 1000 + 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
-        reqs.push(...q.all(a.started_at, t1, ...e.filter.model_path_like));
-    }
+/** The card a run ran on -> { key, label } (key: the label lowercased, letters and digits only), or null when nothing says.
+ *  env: its queue item's env (CODEBENCH_DEVICES, the physical card); data: its result (server.remote.lane, server.devices).
+ *  Never the machine's host name (the label can reach the public site). */
+function cardOf(env, data) {
+    const t = (x) => (typeof x === 'string' && x.trim() ? x.trim() : null);
+    const s = data && data.server && typeof data.server === 'object' ? data.server : {};
+    const lane = t(s.remote && s.remote.lane), qdev = t(env && env.CODEBENCH_DEVICES), sdev = t(s.devices);
+    const key = (x) => x.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const id = qdev || lane || sdev;
+    if (!id) return null;
+    return { key: key(id), label: lane && key(lane) === key(id) ? lane : id };
+}
+/** Requests -> the first depth band with enough of them: { band, genTps, prefillTps, n }, or null. */
+function bandSpeed(reqs) {
     for (const [band, lo, hi] of SPEED_BANDS) {
         const inb = reqs.filter((r) => r.depth_end != null && r.depth_end >= lo && r.depth_end <= hi);
         const gen = inb.filter((r) => r.gen_tps > 0 && (r.gen_tokens || 0) >= 64).map((r) => r.gen_tps);
         if (gen.length < SPEED_MIN) continue;
         const pre = inb.filter((r) => r.prefill_tps > 0 && (r.prompt_tokens || 0) >= 2000).map((r) => r.prefill_tps);
-        return { band, genTps: median(gen), prefillTps: median(pre), n: gen.length, config: `${e.label} -- its ${e.set} runs` };
+        return { band, genTps: median(gen), prefillTps: median(pre), n: gen.length };
     }
     return null;
+}
+/** The speed of an entry's FRESH runs, ONE CARD's (see SPEED above): requests on the entry's model inside the runs' windows, by
+ *  depth band, per card. rd.readResult names each run's card. -> { band, genTps, prefillTps, n, card, config, cards: [...] } | null */
+function freshSpeed(db, e, fresh, rd = defaultReaders(), qe = null) {
+    if (!fresh.length || !e.filter.model_path_like.length) return null;   // a cloud entry: no local requests
+    const like = '(' + e.filter.model_path_like.map(() => 'model_path LIKE ?').join(' OR ') + ')';
+    let hasRunId = false;
+    try { hasRunId = db.prepare("SELECT name FROM pragma_table_info('requests')").all().some((c) => c.name === 'csv_run_id'); } catch { hasRunId = false; }
+    const q = db.prepare(`SELECT rowid AS rid, ${hasRunId ? 'csv_run_id' : 'NULL'} AS run_id, prompt_tokens, depth_end, gen_tokens, prefill_tps, gen_tps FROM requests
+        WHERE completed_at >= ? AND completed_at <= ? AND ${like} AND coalesce(aborted, 0) = 0`);
+    // a request's own run, from its server's log name: "log:queue/<item>-<battery>:<line>" or "rec:<battery>:<n>"; null: none
+    const ownedBy = (id, battery) => typeof id === 'string' && ((id.startsWith('log:queue/') && id.includes(`-${battery}:`)) || id.startsWith(`rec:${battery}:`));
+    const logged = (id) => typeof id === 'string' && (id.startsWith('log:queue/') || id.startsWith('rec:'));
+    const prefixes = e.fresh_prefixes || [e.fresh_prefix];
+    const envs = qe || queueEnvs(db);
+    const byCard = new Map();       // card key -> Map(rid -> request)
+    const labels = new Map();       // card key -> its label
+    const loose = new Map();        // rid -> { r, cards: Set }   requests no run's server logged
+    const firstCards = new Map();   // card key -> how many of the first prefix's runs ran on it
+    for (const a of fresh) {
+        const t0 = Date.parse(a.started_at); if (!Number.isFinite(t0)) continue;
+        let data = null;
+        try { data = a.result_path ? rd.readResult(a.result_path) : null; } catch { data = null; }
+        const c = cardOf(envs.get(a.battery), data) || { key: 'unknown', label: 'card unknown' };
+        const card = c.key;
+        if (!labels.has(card) || labels.get(card) === labels.get(card).toUpperCase()) labels.set(card, c.label);   // "laptop-3060" over "LAPTOP3060"
+        if (prefixes[0] && a.battery.startsWith(prefixes[0])) firstCards.set(card, (firstCards.get(card) || 0) + 1);
+        if (!byCard.has(card)) byCard.set(card, new Map());
+        const t1 = new Date(t0 + (Number(a.wall_s) || 0) * 1000 + 60000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+        for (const r of q.all(a.started_at, t1, ...e.filter.model_path_like)) {
+            if (ownedBy(r.run_id, a.battery)) byCard.get(card).set(r.rid, r);
+            else if (!logged(r.run_id)) { if (!loose.has(r.rid)) loose.set(r.rid, { r, cards: new Set() }); loose.get(r.rid).cards.add(card); }
+            // logged by another run's server: that run's, never this card's
+        }
+    }
+    for (const { r, cards } of loose.values()) if (cards.size === 1) byCard.get([...cards][0]).set(r.rid, r);   // seen by one card's runs only
+    const cards = [];
+    for (const [key, reqs] of byCard) { const sp = bandSpeed([...reqs.values()]); if (sp) cards.push({ key, card: labels.get(key), ...sp }); }
+    if (!cards.length) return null;
+    cards.sort((x, y) => (y.n - x.n) || (x.card < y.card ? -1 : 1));
+    const first = [...firstCards].sort((x, y) => y[1] - x[1])[0];
+    const pick = (first && cards.find((c) => c.key === first[0])) || cards[0];
+    const strip = ({ key: _k, ...c }) => c;
+    return { band: pick.band, genTps: pick.genTps, prefillTps: pick.prefillTps, n: pick.n, card: pick.card, config: `${e.label} -- its ${e.set} runs on ${pick.card}`,
+        cards: [pick, ...cards.filter((c) => c !== pick)].map(strip) };
 }
 
 /** The board definition + the runs table -> the catalog's `officialBoard` (no filters, no paths). */
@@ -328,12 +384,13 @@ function compute(board, db, readers = null) {
     const ql = queueLaunches(db);
     const qe = board.entries.some((e) => e.filter.variant_env) ? queueEnvs(db) : null;
     const rd = { ...defaultReaders(), ...(readers || {}) };
+    let qeAll = null;   // every queue item's env, for the speed's cards (read once, when a fresh run needs it)
     for (const e of board.entries) {
         const set = board.sets[e.set];
         let c;
         try { c = countEntry(db, set, e, ql, rd, qe); } catch (err) { out.entries.push({ set: e.set, id: e.id, label: e.label, row: e.row, error: String(err && err.message || err) }); continue; }
         let speed = null;
-        try { speed = freshSpeed(db, e, c._fresh); } catch { speed = null; }
+        try { speed = freshSpeed(db, e, c._fresh, rd, qe || (qeAll = qeAll || queueEnvs(db))); } catch { speed = null; }
         delete c._fresh;
         out.entries.push({ ...c, speed });
     }
