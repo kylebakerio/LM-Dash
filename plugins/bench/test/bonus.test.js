@@ -168,3 +168,19 @@ test('bonus: client-side solves per hour (qualityMetricsFor) does not count a bo
     const q = qualityMetricsFor({ a: { solved: true, credit: 1, wall_s: 3600, tokens_out: 100 }, 'a+bonus': { solved: true, credit: 1, wall_s: null, tokens_out: null }, b: { solved: false, credit: 0, wall_s: 3600 } });
     assert.equal(q.solved, 2); assert.equal(q.solvesPerHour, 0.5); assert.equal(q.wallPerSolve, 3600); assert.equal(q.tokensPerSolve, 100);
 });
+
+test('bonus: a prompt void marked keep_bonus keeps its bonus row counted, pass or fail; an unmarked void excludes it (Kyle 2026-11-29)', () => {
+    const pv = { task_version_before: 'abc', task_version_after: 'docs-void-1129', at: '2026-11-29T11:34:00', why: 'w', by: 't' };
+    const voided = (task, all, mark, prev = 'fail') => ({ ...result(task, 'TASK_INVALID', { passed: all ? 2 : 0, total: 2, all, ran_any: true }),
+        status_prev: prev, prompt_void: mark === undefined ? pv : { ...pv, keep_bonus: mark } });
+    const row = (j) => { const e = { file: `${j.task}.json`, data: j }; const main = C.taskRow(e); return [main, C.bonusRow(e, main)]; };
+    const [m1, b1] = row(voided('k1', true, true)), [, b2] = row(voided('k2', false, true));
+    assert.equal(m1.status, 'TASK_INVALID'); assert.equal(m1.excluded, true);
+    assert.equal(b1.status, 'pass'); assert.equal(b1.excluded, false); assert.equal(b1.solved, true);
+    assert.equal(b2.status, 'fail'); assert.equal(b2.excluded, false);
+    for (const [j, why] of [[voided('u1', true), 'no mark'], [voided('u2', true, 'yes'), 'mark not true'], [voided('u3', true, true, 'PROVIDER_ERROR'), 'voided verdict excluded']]) {
+        const [, b] = row(j); assert.equal(b.status, 'TASK_INVALID', why); assert.equal(b.excluded, true, why);
+    }
+    const noPrev = voided('u4', true, true); delete noPrev.status_prev;
+    assert.equal(row(noPrev)[1].excluded, true);
+});

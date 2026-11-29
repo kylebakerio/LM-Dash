@@ -277,11 +277,22 @@ function extraOf(d) {
     const ex = d && d.score && d.score.extra;
     return ex && typeof ex === 'object' && ex.ran_any ? ex : null;
 }
+/** Kyle 2026-11-29, on the docs voids: "their fails should be voided but their bonuses kept". A main row excluded ONLY by
+ *  a prompt void marked keep_bonus (codebench tools/prompt_void.py --keep-bonus; tools/db-rebuild.py keeps_bonus, the same
+ *  rule) keeps its bonus row counted: the stored verdict before the void (status_prev) must be a model answer. Unfinished
+ *  and superseded rows are held apart as before (dirRows), conditional follow-ups are INVALID- dirs. */
+function keepsBonus(d) {
+    const pv = d && d.prompt_void;
+    if (!pv || typeof pv !== 'object' || pv.keep_bonus !== true) return false;
+    const prev = d.status_prev;
+    return typeof prev === 'string' && prev !== '' && !EXCLUDED.has(prev);
+}
 /** The bonus test's own row beside `main` (taskRow of the same entry), or null when the result has no bonus that ran.
- *  Status: the main row's when that is excluded (not a model answer, so neither is its bonus), else pass / fail. */
+ *  Status: the main row's when that is excluded (not a model answer, so neither is its bonus), else pass / fail --
+ *  except a void that keeps its bonus (keepsBonus): its bonus is pass / fail on its own. */
 function bonusRow(entry, main) {
     const ex = extraOf(entry.data); if (!ex) return null;
-    const excluded = EXCLUDED.has(main.status);
+    const excluded = EXCLUDED.has(main.status) && !keepsBonus(entry.data);
     const total = num(ex.total), passed = num(ex.passed);
     return {
         ...main,
@@ -2965,7 +2976,7 @@ module.exports = { listModels,
     queueServer,              // the queue item's own launch (model file, context, expanded command): lib/models.js describeRunning
     TRANSCRIPT_KINDS,
     // pure pieces, exported for tests
-    parseEvent, applyEvent, freshLive, deriveStatus, configOf, taskRow, isContinuation, continuationOf, conditionalOf, CONDITIONAL_DIR_RE, answeredOf, unfinishedOf, solvedRun, continuationIndex, skipOf, sessionState, bonusRow, resultRows, isBonusTask, bonusParent, assertionsOf, progressOf, readBaselines, retiredTasks, compositeMembers, compositeBugsOf, storedResult, diagnosticTasks, isDiagnosticYaml, parseTaskListJson, parseTaskListText, buildArgs, pgrepBattery, filterPgrepLines, sweepRunning, hasFlock,
+    parseEvent, applyEvent, freshLive, deriveStatus, configOf, taskRow, isContinuation, continuationOf, conditionalOf, CONDITIONAL_DIR_RE, answeredOf, unfinishedOf, solvedRun, continuationIndex, skipOf, sessionState, bonusRow, keepsBonus, resultRows, isBonusTask, bonusParent, assertionsOf, progressOf, readBaselines, retiredTasks, compositeMembers, compositeBugsOf, storedResult, diagnosticTasks, isDiagnosticYaml, parseTaskListJson, parseTaskListText, buildArgs, pgrepBattery, filterPgrepLines, sweepRunning, hasFlock,
     transcriptStats, transcriptTail, filesChanged,
     broadcast: null,          // set by server4.js: (jsonString) => void, sent as SSE `event: codebench`
     STATUS_ORDER, EXCLUDED, SOLVED, RUNNERS, PROMPT_LEVELS, EFFORTS, SCAFFOLDS, PI_SCAFFOLDS, SCAFFOLD_ADVISORS, _resetForTests,
