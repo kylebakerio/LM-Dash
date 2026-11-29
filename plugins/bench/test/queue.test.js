@@ -752,3 +752,23 @@ test('queue: with no identity available the old predicate still answers (fallbac
         .run('results/q4/t1.json', 'q4', 't1', 'pass', 0, '/m/q4.gguf', 131072, 7200, 'opencode');
     assert.deepStrictEqual([...q.scoredAtConfig({ id: 'q4', opencodeModel: 'q4m', cmd: '$STOCK -m $Q4 -c 131072', nCtx: 131072, dbLike: '%/q4.gguf' }, ['t1', 't2'])], ['t1']);
 });
+
+// The page's badges (2026-11-29, the redesign: "N running · M queued"): one grouped count, not the whole queue.
+test('queue: counts -- running, waiting, held, per lane, and the paused lanes', () => {
+    const { q } = fresh();
+    const call = (method, p) => handleApi(q, { method, path: p, body: null, query: new URLSearchParams() }, { loadSettings: () => ({ models: [] }) });
+    assert.deepStrictEqual(call('GET', '/api/queue/counts').body, { running: 0, pending: 0, held: 0, pausedLanes: [], lanes: {} });
+    const a = q.insert(RUN({ label: 'a' })); const b = q.insert(RUN({ label: 'b' })); q.insert(RUN({ label: 'c' }));
+    q.insert(RUN({ label: 'd', lane: 'cloud', runner: 'claude', model: 'claude-haiku-4-5', launch_cmd: null, env: { CODEBENCH_CLAUDE_EFFORT: 'low', CODEBENCH_CLAUDE_SCAFFOLD: 'solo' } }));
+    q.open().prepare("UPDATE queue_items SET status='running' WHERE id=?").run(a.id);
+    q.setStatus(b.id, 'hold');
+    q.pauseLane('cloud', true, { actor: 'test' });
+    const r = call('GET', '/api/queue/counts');
+    assert.strictEqual(r.code, 200);
+    assert.deepStrictEqual({ running: r.body.running, pending: r.body.pending, held: r.body.held }, { running: 1, pending: 2, held: 1 });
+    assert.deepStrictEqual(r.body.lanes['local-gpu'], { running: 1, pending: 1, held: 1 });
+    assert.deepStrictEqual(r.body.lanes.cloud, { running: 0, pending: 1, held: 0 });
+    assert.deepStrictEqual(r.body.pausedLanes, ['cloud']);
+    q.open().prepare("UPDATE queue_items SET status='done' WHERE id=?").run(a.id);
+    assert.strictEqual(call('GET', '/api/queue/counts').body.running, 0, 'finished items are not counted');
+});

@@ -24,6 +24,35 @@ import { api, pollEvery } from './util.js';
 
 const card = document.getElementById('bench-card-codebench');
 if (card) init();
+watchQueueCounts();
+
+// HOW MUCH IS RUNNING AND WAITING (2026-11-29, the redesign's "4 running · 270 queued"): GET /api/queue/counts (one grouped
+// count, not the queue) every 20 s while the page is visible, on every tab: the Lab tab's button says how many items are
+// running, the Queue button how many wait, the Lab header all of it. A server older than the route (404) is not asked again.
+function watchQueueCounts() {
+    const tab = document.getElementById('tab-lab');
+    let poller = null;
+    const paint = (c) => {
+        const run = c.running || 0, wait = c.pending || 0, held = c.held || 0;
+        const words = `${run} running · ${wait} queued${held ? ` · ${held} held` : ''}${c.pausedLanes && c.pausedLanes.length ? ` · paused: ${c.pausedLanes.join(', ')}` : ''}`;
+        if (tab) {
+            let b = tab.querySelector('[data-lab-count]');
+            if (!b) { b = document.createElement('span'); b.dataset.labCount = ''; b.className = 'ml-0.5 px-1.5 rounded-full text-[10px] leading-4 font-mono bg-indigo-400/15 text-indigo-300'; tab.appendChild(b); }
+            b.textContent = run ? String(run) : '';
+            b.classList.toggle('hidden', !run);
+            tab.title = `Lab: ${words}`;
+        }
+        const q = document.getElementById('lab-queue-count');
+        if (q) q.textContent = wait ? String(wait) : '';
+        const h = document.getElementById('lab-counts');
+        if (h) h.textContent = words;
+    };
+    poller = pollEvery(async () => {
+        const c = await api('/api/queue/counts');
+        if (c && !c.error) paint(c);
+        else if (c && /unknown queue route|404/.test(String(c.error))) poller.stop();   // a server from before the route
+    }, 20000, { now: true });
+}
 
 function init() {
     const ON = 'seg-btn is-on';   // .seg-btn: tailwind.src.css

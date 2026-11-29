@@ -482,6 +482,21 @@ function createQueue(opts = {}) {
             return { ...l, config: jparse(l.config_json), held: heldList(l.held_devices), handover: jparse(l.handover_json), heartbeatAgeS: age, alive: l.runner_state !== 'stopped' && age != null && age < 60 && pidAlive(l.runner_pid) };
         });
     }
+    /** How much is in the queue, for a page's badges (2026-11-29, the redesign's "N running · M queued"): one grouped
+     *  count, no items, no estimates -- GET /api/queue is the whole queue (megabytes) and is for the Queue page.
+     *  -> { running, pending, held (items held one by one), pausedLanes: [lane], lanes: { lane: { running, pending, held } } } */
+    function counts() {
+        const out = { running: 0, pending: 0, held: 0, pausedLanes: [], lanes: {} };
+        const rows = open().prepare("SELECT lane, status, count(*) AS n FROM queue_items WHERE status IN ('pending','paused','running') GROUP BY lane, status").all();
+        for (const r of rows) {
+            const k = r.status === 'paused' ? 'held' : r.status;
+            out[k] += r.n;
+            if (!out.lanes[r.lane]) out.lanes[r.lane] = { running: 0, pending: 0, held: 0 };
+            out.lanes[r.lane][k] += r.n;
+        }
+        out.pausedLanes = open().prepare('SELECT lane FROM queue_lanes WHERE paused = 1 ORDER BY lane').all().map((l) => l.lane);
+        return out;
+    }
     function list({ history = 40 } = {}) {
         const d = open();
         const active = d.prepare("SELECT * FROM queue_items WHERE status IN ('pending','paused','running') ORDER BY lane, position, id").all().map(decorate);
@@ -1195,7 +1210,7 @@ function createQueue(opts = {}) {
 
     function close() { if (db) { db.close(); db = null; } }
     return { open, list, get, insert, update, reorder, move, duplicate, setStatus, control, pauseLane, holdLane, releaseLane, clearHandover, lanes, preview, resolveSource, failedSet,
-        presets, launchVars, insertBatch, dropScored, scoredAtConfig, pendingAtConfig, pendingForPlanner, draftGuard, draftDirs, lastFinished, estimateDraft, freeLabel, setMeta, runningFor, close, dbPath };
+        presets, launchVars, insertBatch, counts, dropScored, scoredAtConfig, pendingAtConfig, pendingForPlanner, draftGuard, draftDirs, lastFinished, estimateDraft, freeLabel, setMeta, runningFor, close, dbPath };
 }
 
 /**
@@ -1210,6 +1225,7 @@ function handleApi(q, { method, path: p, query, body }, deps = {}) {
     const need = (k) => { if (b[k] == null) throw new Error(`${k} is required`); return b[k]; };
     try {
         if (method === 'GET' && p === '/api/queue') return ok(q.list({ history: qs.get('history') }));
+        if (method === 'GET' && p === '/api/queue/counts') return ok(q.counts());
         if (method === 'GET' && p === '/api/queue/item') { const id = qs.get('id'); return ok({ item: q.get(id), preview: q.preview(id) }); }
         if (method === 'GET' && p === '/api/queue/preview') return ok(q.preview(qs.get('id')));
         if (method === 'GET' && p === '/api/queue/presets') return ok(q.presets(deps.loadSettings ? deps.loadSettings() : null));
