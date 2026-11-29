@@ -355,3 +355,24 @@ test('unavailableConfirmText: one question for the dropdown and the picker', () 
         '"bench · X (3060 only)" cannot run on this machine as saved.\n\nNeeds RTX 3060.\n\nLoad it anyway? Devices this machine lacks are left out of the form.');
     assert.match(V.unavailableConfirmText('p', null), /It needs hardware this machine does not have\./);
 });
+
+// Monitor's per-card readings (2026-11-29): a lane's card words -> the telemetry cards it is on, and their readings as one.
+test('laneCardList: a lane finds its cards by the labels telemetry gives them, never a guess', () => {
+    const XTX = 'AMD Radeon RX 7900 XTX';
+    const cards = [
+        { name: 'RX 7900 XTX #1', host: 'local', gpu: { gpu_name: XTX, vendor: 'amd', gpu_temp: 96, gpu_pwr: 298, gpu_util: 97, vram_used: 23300, vram_total: 24560 } },
+        { name: 'RX 7900 XTX #2', host: 'local', gpu: { gpu_name: XTX, vendor: 'amd', gpu_temp: 91, gpu_pwr: 305, gpu_util: 99, vram_used: 24100, vram_total: 24560 } },
+        { name: 'RTX 3060', host: 'laptop', gpu: { gpu_name: 'NVIDIA GeForce RTX 3060', gpu_temp: 71, gpu_pwr: 161, gpu_util: 95, vram_used: 11400, vram_total: 12288 } },
+    ];
+    const names = (w) => V.laneCardList(w, cards).map((c) => c.name);
+    assert.deepEqual(names('RX 7900 XTX #2'), ['RX 7900 XTX #2']);
+    assert.deepEqual(names('2x RX 7900 XTX'), ['RX 7900 XTX #1', 'RX 7900 XTX #2']);
+    assert.deepEqual(names('RTX 3060 + RX 7900 XTX #1'), ['RTX 3060', 'RX 7900 XTX #1']);
+    assert.deepEqual(names('RTX 3060'), ['RTX 3060'], 'a remote lane by the name its runner published');
+    assert.deepEqual(names('RX 7900 XTX'), [], 'two of that model here: which one is unknown, so neither');
+    assert.deepEqual(names('no GPU'), []);
+    assert.deepEqual(names(null), []);
+    const both = V.combineReadings(V.laneCardList('2x RX 7900 XTX', cards));
+    assert.deepEqual(both, { temp: 96, pwr: 603, util: 98, vramUsed: 47400, vramTotal: 49120, amd: true }, 'hottest, total power, mean use, VRAM summed');
+    assert.equal(V.combineReadings([{ gpu: { missing: true } }]).temp, null, 'a card missing from this poll reports nothing');
+});

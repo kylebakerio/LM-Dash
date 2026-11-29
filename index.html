@@ -66,6 +66,12 @@
         /* Phones (2026-11-29): six tabs and the right-hand buttons left the tab strip ~150px at 390px -- "Chat Monit",
            the tab you were on scrolled out of sight. The tabs get a row of their own, full width, and only the active
            one keeps its word (the others are their icons; the word stays in the button for its accessible name). */
+        /* Monitor's server cards (script.js renderMonitorServers, 2026-11-29): a reading's name over its value */
+        .mon-k { font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: rgb(var(--c-gray-500)); font-weight: 600; }
+        .mon-v { font: 600 14px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; color: rgb(var(--c-gray-100)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .mon-v:empty::after { content: '—'; color: rgb(var(--c-gray-600)); font-weight: 400; }
+        .mon-v.mon-hot { color: rgb(var(--c-orange-400)); }
+        .mon-card.mon-open { border-color: rgb(var(--c-indigo-400)); }
         @media (max-width: 900px) {
             .app-topbar { flex-wrap: wrap; height: auto; row-gap: 6px; padding-top: 6px; padding-bottom: 6px; }
             .app-topbar > .tab-strip { order: 10; flex: 1 0 100%; }
@@ -806,6 +812,17 @@
             <!-- One card per server running now (queue lanes): script.js renderMonitorServers, fed by the same
                  telemetry tick as the sidebar. Hidden with no lane busy; then the single card below shows. -->
             <div id="monitor-servers" class="hidden grid gap-4"></div>
+            <!-- One lane's live conversation, opened by its card's "Transcript" toggle (script.js syncMonitorTranscript; the
+                 conversation is a plugin's: LLDash.provide('monitor.transcript')). Hidden until one is open. -->
+            <section id="monitor-transcript" class="hidden flex-col gap-2 bg-gray-900 border border-gray-800 rounded-xl p-4" aria-label="Transcript">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+                    <h3 id="monitor-tx-title" class="text-sm font-semibold text-gray-100"></h3>
+                    <span id="monitor-tx-sub" class="text-[11px] font-mono text-gray-500 truncate min-w-0 flex-1"></span>
+                    <a id="monitor-tx-live" class="btn btn-sm" href="#lab/live">Open in Lab › Live</a>
+                    <button type="button" id="monitor-tx-close" class="btn btn-sm">Close</button>
+                </div>
+                <div id="monitor-tx-body" class="flex flex-col min-h-0" style="height:min(36rem, 65vh)"></div>
+            </section>
             <div id="live-request-card" class="bg-gray-900 border border-gray-800 rounded-xl p-4">
                 <div class="flex justify-between items-center mb-2">
                     <h3 class="text-xs font-bold text-gray-400 uppercase tracking-wider">Live Request</h3>

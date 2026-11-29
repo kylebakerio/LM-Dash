@@ -413,7 +413,46 @@
         return out;
     }
 
-    const api = { shortName, nameKey, numbered, cardRows, matchDeviceRow, idOnRow, samePhysical, fitOf, sortByFit, devicesToLoad, placementText, placementOfRows, needsText,
+    /**
+     * The telemetry cards a lane is on, from the lane's card words (2026-11-29, Monitor's per-card readings). A lane's
+     * `gpu` is the label(s) of the cards its processes hold VRAM on, as telemetryCardList names them (the bench plugin's
+     * lanes.js laneCardName: "RX 7900 XTX #2", "2x RX 7900 XTX", "RTX 3060 + RX 7900 XTX"), or the card name its runner
+     * published for a lane on another machine ("RTX 4090 Laptop"). cards: telemetryCardList's [{ name, host, gpu }].
+     * -> the matching cards, [] when none (an unknown name never borrows another card's reading).
+     */
+    function laneCardList(gpuWords, cards) {
+        const want = String(gpuWords || '').trim();
+        const list = Array.isArray(cards) ? cards : [];
+        if (!want) return [];
+        const bare = (n) => String(n || '').replace(/ #\d+$/, '');
+        const many = /^(\d+)x (.+)$/.exec(want);
+        if (many) return list.filter((c) => nameKey(bare(c.name)) === nameKey(many[2])).slice(0, Number(many[1]));
+        const out = [];
+        for (const part of want.split(' + ')) {
+            const exact = list.find((c) => !out.includes(c) && nameKey(c.name) === nameKey(part));
+            // a published name ("RTX 3060") against a numbered one only when that card model is the only one of its kind
+            const loose = exact ? null : list.filter((c) => !out.includes(c) && nameKey(bare(c.name)) === nameKey(part));
+            const hit = exact || (loose && loose.length === 1 ? loose[0] : null);
+            if (hit) out.push(hit);
+        }
+        return out;
+    }
+    /** Several cards' readings as one: hottest, total power, mean use, VRAM summed (MB). Nulls where none reports. */
+    function combineReadings(cards) {
+        const gs = (cards || []).map((c) => c.gpu || {}).filter((g) => !g.missing);
+        const vals = (k) => gs.map((g) => Number(g[k])).filter((v) => Number.isFinite(v));
+        const t = vals('gpu_temp'), p = vals('gpu_pwr'), u = vals('gpu_util'), vu = vals('vram_used'), vt = vals('vram_total');
+        return {
+            temp: t.length ? Math.max(...t) : null,
+            pwr: p.length ? p.reduce((a, b) => a + b, 0) : null,
+            util: u.length ? u.reduce((a, b) => a + b, 0) / u.length : null,
+            vramUsed: vu.length ? vu.reduce((a, b) => a + b, 0) : null,
+            vramTotal: vt.length ? vt.reduce((a, b) => a + b, 0) : null,
+            amd: gs.some((g) => /amd|radeon/i.test(`${g.vendor || ''} ${g.gpu_name || ''}`)),
+        };
+    }
+
+    const api = { shortName, nameKey, numbered, laneCardList, combineReadings, cardRows, matchDeviceRow, idOnRow, samePhysical, fitOf, sortByFit, devicesToLoad, placementText, placementOfRows, needsText,
         SPLIT_MODES, splitModeOf, splitModeText, launchSummary, busyText, busyWarnings, telemetryCardList, distinctDevices, seriesLabels, cardReadout,
         labelParts, labelHtml, devicesNote, unavailableConfirmText };
     root.TopoView = api;

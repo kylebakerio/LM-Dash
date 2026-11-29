@@ -7285,32 +7285,49 @@ function renderMonitorServers(lanes) {
     const list = (lanes || []).slice().sort((a, b) => String(a.lane).localeCompare(String(b.lane)));
     if (legacy) legacy.classList.toggle('hidden', list.length > 0);
     box.classList.toggle('hidden', list.length === 0);
+    if (typeof syncMonitorTranscript === 'function') syncMonitorTranscript(list);
     if (!list.length) { box.innerHTML = ''; monitorServersKey = ''; return; }
     const chip = { gen: ['generating', 'bg-green-900/40 text-green-400'], prefill: ['reading prompt', 'bg-yellow-900/40 text-yellow-400'],
         busy: ['tool / between turns', 'bg-sky-900/40 text-sky-300'], idle: ['idle', 'bg-gray-800 text-gray-500'] };
     const key = list.map((l) => l.lane).join('|');
+    // The redesign's Monitor (2026-11-29): each server's card also reads its cards' hardware -- temperature (junction on
+    // AMD), power, use, VRAM -- from the same telemetry poll as the sidebar (TV.laneCardList: the lane's card words ->
+    // its readings), and a "Transcript" toggle opens the lane's live conversation under the cards (syncMonitorTranscript).
+    const metric = (k, label, title) => `<div class="min-w-0" title="${title}"><div class="mon-k" data-f="${k}k">${label}</div><div class="mon-v" data-f="${k}"></div></div>`;
     if (key !== monitorServersKey) {   // build once per set of servers; the tick below only updates text (no flicker)
         monitorServersKey = key;
-        box.style.gridTemplateColumns = `repeat(${Math.min(list.length, 3)}, minmax(0, 1fr))`;
+        box.style.gridTemplateColumns = 'repeat(auto-fill, minmax(min(100%, 19rem), 1fr))';
         box.innerHTML = list.map((l, i) => `
-            <div class="bg-gray-900 border border-gray-800 rounded-xl p-4" data-lane="${escapeHtml(l.lane)}">
-                <div class="flex justify-between items-center mb-1 gap-2">
-                    <h3 class="text-xs font-bold uppercase tracking-wider flex min-w-0" style="color:${OMNI_LANE_COLORS[i % OMNI_LANE_COLORS.length]}" data-f="label"></h3>
+            <div class="mon-card bg-gray-900 border border-gray-800 rounded-xl p-4 flex flex-col gap-3 min-w-0" data-lane="${escapeHtml(l.lane)}">
+                <div class="flex justify-between items-center gap-2">
+                    <h3 class="text-sm font-semibold flex min-w-0" style="color:${OMNI_LANE_COLORS[i % OMNI_LANE_COLORS.length]}" data-f="label"></h3>
                     <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap" data-f="phase"></span>
                 </div>
-                <div class="text-[11px] text-gray-400 truncate" data-f="item"></div>
-                <div class="text-[11px] text-gray-500 truncate mb-2" data-f="task"></div>
-                <div class="h-2 bg-gray-800 rounded-full overflow-hidden mb-1"><div class="h-full rounded-full transition-all duration-500" data-f="bar" style="width:0%"></div></div>
-                <div class="flex justify-between items-baseline text-xs">
-                    <span class="text-gray-500" data-f="what"></span>
-                    <span class="font-mono" data-f="rate"></span>
+                <div class="grid gap-2" style="grid-template-columns:repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr)">
+                    ${metric('temp', 'Temp', 'the hottest of its cards: junction on AMD, the core on NVIDIA')}${metric('pwr', 'Power', 'its cards together')}${metric('util', 'Use', 'its cards, on average')}${metric('rate', 'Gen', 'the live rate: generating, or reading the prompt')}
                 </div>
+                <div class="hidden" data-f="vramrow">
+                    <div class="flex justify-between text-[11px]"><span class="text-gray-500">VRAM</span><span class="font-mono text-gray-300" data-f="vram"></span></div>
+                    <div class="h-1.5 bg-gray-800 rounded-full overflow-hidden mt-1"><div class="h-full rounded-full bg-indigo-400" data-f="vbar" style="width:0%"></div></div>
+                </div>
+                <div class="min-w-0">
+                    <div class="text-[12px] text-gray-300 truncate" data-f="item"></div>
+                    <div class="text-[11px] text-gray-500 truncate" data-f="task"></div>
+                </div>
+                <div>
+                    <div class="h-1.5 bg-gray-800 rounded-full overflow-hidden mb-1"><div class="h-full rounded-full transition-all duration-500" data-f="bar" style="width:0%"></div></div>
+                    <div class="text-xs text-gray-500" data-f="what"></div>
+                </div>
+                <button type="button" class="btn btn-sm self-start hidden" data-f="tx" data-tx-lane="${escapeHtml(l.lane)}" aria-controls="monitor-transcript" aria-expanded="false">Transcript ▾</button>
             </div>`).join('');
     }
+    const telCards = typeof lastTelemetryCards !== 'undefined' ? lastTelemetryCards : [];
+    const txOn = typeof monitorTranscriptProvider === 'function' && !!monitorTranscriptProvider();
     list.forEach((l) => {
         const el = box.querySelector(`[data-lane="${CSS.escape(l.lane)}"]`);
         if (!el) return;
         const f = (n) => el.querySelector(`[data-f="${n}"]`);
+        const set = (n, v) => { const e = f(n); if (e && e.textContent !== v) e.textContent = v; };
         const [text, cls] = chip[l.phase] || chip.idle;
         const shown = laneShown(l);   // the numbers the sidebar sums (2026-10-29)
         // "RX 7900 XTX #2 Strata": cut the card's name if it must be cut, never the "#2" (TV.labelHtml)
@@ -7322,25 +7339,103 @@ function renderMonitorServers(lanes) {
         f('item').textContent = l.item || l.model || '';
         f('item').title = l.item || '';
         f('task').textContent = l.task ? `${l.task}${l.index != null && l.total ? `  (${l.index} of ${l.total})` : ''}` : (l.own ? 'launched from this dashboard' : 'no task running');
+        // its cards' readings (none known: dashes, never another card's numbers)
+        const hw = TV.laneCardList && TV.combineReadings ? TV.combineReadings(TV.laneCardList(l.gpu, telCards)) : null;
+        set('tempk', hw && hw.amd ? 'Junction' : 'Temp');
+        set('temp', hw && hw.temp != null ? `${Math.round(hw.temp)}°C` : '');
+        if (f('temp')) f('temp').classList.toggle('mon-hot', !!(hw && hw.temp != null && hw.temp >= 90));
+        set('pwr', hw && hw.pwr != null ? `${Math.round(hw.pwr)} W` : '');
+        set('util', hw && hw.util != null ? `${Math.round(hw.util)}%` : '');
+        const vr = f('vramrow');
+        if (vr) {
+            const ok = !!(hw && hw.vramTotal > 0 && hw.vramUsed != null);
+            vr.classList.toggle('hidden', !ok);
+            if (ok) { set('vram', `${(hw.vramUsed / 1024).toFixed(1)} / ${(hw.vramTotal / 1024).toFixed(1)} GB`); f('vbar').style.width = `${Math.min(100, Math.round(100 * hw.vramUsed / hw.vramTotal))}%`; }
+        }
+        const tx = f('tx');
+        if (tx) {
+            tx.classList.toggle('hidden', !(txOn && !l.own && l.item));
+            const open = typeof monitorTxLane !== 'undefined' && monitorTxLane === l.lane;
+            tx.setAttribute('aria-expanded', String(open));
+            set('tx', open ? 'Transcript ▴' : 'Transcript ▾');
+            el.classList.toggle('mon-open', open);
+        }
         const bar = f('bar');
         if (l.phase === 'prefill') {
             const pct = l.progress != null ? Math.round(l.progress * 100) : null;
             bar.style.width = `${pct ?? 100}%`; bar.style.background = 'linear-gradient(to right, #eab308, #fbbf24)'; bar.style.opacity = pct == null ? '0.35' : '1';
             f('what').textContent = pct != null ? `Reading the prompt · ${pct}%` : 'Reading the prompt';
+            set('ratek', 'Read');
             f('rate').textContent = shown.prefill != null ? `${Number(shown.prefill).toFixed(0)} t/s` : '';
-            f('rate').className = 'font-mono text-yellow-400';
+            f('rate').className = 'mon-v text-yellow-400';
         } else if (l.phase === 'gen') {
             bar.style.width = '100%'; bar.style.background = '#22c55e'; bar.style.opacity = '0.5';
             f('what').textContent = 'Generating';
+            set('ratek', 'Gen');
             f('rate').textContent = `${Number(shown.gen || 0).toFixed(1)} t/s`;
-            f('rate').className = 'font-mono text-green-400';
+            f('rate').className = 'mon-v text-green-400';
         } else {
             bar.style.width = '0%';
             f('what').textContent = l.phase === 'busy' ? 'The agent is running a tool' : 'No request in flight';
+            set('ratek', 'Gen');
             f('rate').textContent = '';
+            f('rate').className = 'mon-v';
         }
     });
 }
+
+// ---- Monitor's transcript panel (2026-11-29, the redesign: "per-GPU cards with an expandable transcript livestream") ----
+// One lane's live conversation under the cards, opened by its card's "Transcript" toggle. The conversation itself is a
+// plugin's (LLDash.provide('monitor.transcript', {mount(host, lane) -> {unmount}, liveHref(lane)}): the bench plugin's
+// live chat, the one Lab › Live shows); without one the toggles stay hidden. The stream is open only while the panel
+// shows on Monitor: leaving the tab closes it and coming back opens it again; the lane chosen is kept.
+let monitorTxLane = null;   // the lane whose transcript is open (null: none)
+let monitorTx = null;       // { lane, item, handle }: what is mounted
+function monitorTranscriptProvider() { return window.LLDash && typeof LLDash.provider === 'function' ? LLDash.provider('monitor.transcript') : null; }
+function unmountMonitorTranscript() {
+    if (monitorTx && monitorTx.handle) { try { monitorTx.handle.unmount(); } catch (e) { console.error('[monitor transcript]', e); } }
+    monitorTx = null;
+    const body = document.getElementById('monitor-tx-body');
+    if (body) body.innerHTML = '';
+}
+function syncMonitorTranscript(list) {
+    const panel = document.getElementById('monitor-transcript');
+    const prov = monitorTranscriptProvider();
+    if (!panel) return;
+    const l = monitorTxLane ? (list || []).find((x) => x.lane === monitorTxLane) : null;
+    if (!prov || !isMonitorModeActive || !l || !l.item || l.own) {
+        if (monitorTx) unmountMonitorTranscript();
+        if (monitorTxLane && list && !l) monitorTxLane = null;   // the lane is gone (its item finished)
+        panel.classList.add('hidden'); panel.classList.remove('flex');
+        return;
+    }
+    panel.classList.remove('hidden'); panel.classList.add('flex');
+    const title = document.getElementById('monitor-tx-title'), sub = document.getElementById('monitor-tx-sub'), live = document.getElementById('monitor-tx-live');
+    const label = `${l.label || l.lane} · transcript`;
+    if (title && title.textContent !== label) title.textContent = label;
+    const subText = [l.item, l.task].filter(Boolean).join(' · ');
+    if (sub && sub.textContent !== subText) { sub.textContent = subText; sub.title = subText; }
+    const href = prov.liveHref ? prov.liveHref(l) : null;
+    if (live) { live.classList.toggle('hidden', !href); if (href && live.getAttribute('href') !== href) live.setAttribute('href', href); }
+    if (!monitorTx || monitorTx.lane !== l.lane || monitorTx.item !== l.item) {
+        unmountMonitorTranscript();
+        const body = document.getElementById('monitor-tx-body');
+        let handle = null;
+        try { handle = prov.mount(body, l); } catch (e) { console.error('[monitor transcript]', e); body.textContent = `the transcript failed to open: ${e && e.message}`; }
+        monitorTx = { lane: l.lane, item: l.item, handle };
+    }
+}
+function toggleMonitorTranscript(lane) {
+    monitorTxLane = monitorTxLane === lane ? null : lane;
+    const lanes = lanesAnswerFresh() ? monitorLanes(window.__lanesLive) : ((sessionTickSamples[sessionTickSamples.length - 1] || {}).lanes || []);
+    renderMonitorServers(lanes);
+    if (monitorTxLane) document.getElementById('monitor-transcript')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+document.getElementById('monitor-servers')?.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('[data-tx-lane]');
+    if (b) toggleMonitorTranscript(b.dataset.txLane);
+});
+document.getElementById('monitor-tx-close')?.addEventListener('click', () => { if (monitorTxLane) toggleMonitorTranscript(monitorTxLane); });
 
 // A finished response on one of the queue's servers: a row in "Requests This Session" and a point on the t/s chart,
 // tagged with the server it ran on. opencode's side requests (titles, summaries) are left out of the table.
@@ -8341,6 +8436,7 @@ function showPluginTab(id) {
     isMonitorModeActive = false;
     isHistoryModeActive = false;
     stopSessionOmniRefresh();
+    unmountMonitorTranscript();   // Monitor's transcript stream: only while it shows
     for (const t of ['tab-interactive', 'tab-monitor', 'tab-history']) setTabButtonActive(t, false);
     for (const vid of ['monitor-view', 'history-view']) { const el = document.getElementById(vid); el.classList.add('hidden'); el.classList.remove('flex'); }
     document.getElementById('chat-container').classList.add('hidden');
@@ -8358,6 +8454,7 @@ function showInteractiveTab() {
     isMonitorModeActive = false;
     isHistoryModeActive = false;
     stopSessionOmniRefresh();
+    unmountMonitorTranscript();   // Monitor's transcript stream: only while it shows
     setTabButtonActive('tab-interactive', true);
     setTabButtonActive('tab-monitor', false);
     setTabButtonActive('tab-history', false);
@@ -8398,6 +8495,7 @@ function showHistoryTab() {
     isMonitorModeActive = false;
     isHistoryModeActive = true;
     stopSessionOmniRefresh();
+    unmountMonitorTranscript();   // Monitor's transcript stream: only while it shows
     setTabButtonActive('tab-history', true);
     setTabButtonActive('tab-interactive', false);
     setTabButtonActive('tab-monitor', false);

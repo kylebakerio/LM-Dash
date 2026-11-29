@@ -28,7 +28,10 @@
     const PAGE_EVENTS = ['progress', 'completion', 'telemetry-rate', 'omni-smoothing'];
     // The core features a plugin can add to (2026-11-26):
     //   profilepicker.rank   the launcher's profile picker ranks its models (ui/profilepicker/index.js says what it takes)
-    const PROVIDED = ['profilepicker.rank'];
+    //   monitor.transcript   Monitor's server cards open a lane's live conversation (2026-11-29): {mount(host, lane) ->
+    //                        {unmount()}, liveHref(lane) -> a link or null}; host has a height, lane is a lanes answer's
+    //                        record (script.js syncMonitorTranscript)
+    const PROVIDED = ['profilepicker.rank', 'monitor.transcript'];
     const providers = new Map();
     const pageFns = new Map(PAGE_EVENTS.map((e) => [e, []]));
     const streamFns = new Map();   // event name -> [listener]
