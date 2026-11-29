@@ -7299,9 +7299,9 @@ function renderMonitorServers(lanes) {
         box.style.gridTemplateColumns = 'repeat(auto-fill, minmax(min(100%, 19rem), 1fr))';
         box.innerHTML = list.map((l, i) => `
             <div class="mon-card bg-gray-900 border border-gray-800 rounded-xl p-4 flex flex-col gap-3 min-w-0" data-lane="${escapeHtml(l.lane)}">
-                <div class="flex justify-between items-center gap-2">
-                    <h3 class="text-sm font-semibold flex min-w-0" style="color:${OMNI_LANE_COLORS[i % OMNI_LANE_COLORS.length]}" data-f="label"></h3>
-                    <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap" data-f="phase"></span>
+                <div class="flex flex-wrap justify-between items-center gap-x-2 gap-y-1 min-w-0">
+                    <h3 class="text-sm font-semibold flex min-w-0 max-w-full overflow-hidden" style="color:${OMNI_LANE_COLORS[i % OMNI_LANE_COLORS.length]}" data-f="label"></h3>
+                    <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0" data-f="phase"></span>
                 </div>
                 <div class="grid gap-2" style="grid-template-columns:repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr)">
                     ${metric('temp', 'Temp', 'the hottest of its cards: junction on AMD, the core on NVIDIA')}${metric('pwr', 'Power', 'its cards together')}${metric('util', 'Use', 'its cards, on average')}${metric('rate', 'Gen', 'the live rate: generating, or reading the prompt')}
