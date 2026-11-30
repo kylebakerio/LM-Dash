@@ -158,7 +158,7 @@ exports.register = (ctx) => {
     // Public suites, the Leaderboard by config and the official grid (the Official tab, 11-28, folded in). Old #bench/...
     // and #official links redirect (ui/routes.js).
     ctx.tab({ id: 'lab', label: 'Lab', order: 10, icon: ui('ui/lab/icon.svg'), html: 'ui/lab/view.html',
-              early: 'ui/routes.js', modules: ['ui/benchmarks/index.js'] });
+              early: 'ui/routes.js', modules: ['ui/benchmarks/index.js', 'ui/official/queue.js'] });
     ctx.tab({ id: 'models', label: 'Results', order: 20, icon: ui('ui/models/icon.svg'), html: 'ui/models/view.html',
               modules: ['ui/models/index.js', 'ui/results/pages.js', 'ui/official/index.js', 'ui/official/rows.js'] });
     ctx.tab({ id: 'speed', label: 'Speed', order: 30, icon: ui('ui/speed/icon.svg'), html: 'ui/speed/view.html',

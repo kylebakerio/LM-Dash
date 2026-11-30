@@ -273,12 +273,12 @@ async function answerVia(ask, entry, { worker, local, warn = console.warn }) {
 }
 
 let uiMods = null;
-/** The page modules the answer reads with: { L (ui/shared/leaderboard.js), C (ui/shared/curated.js) }; imported once. */
+/** The page modules the answers read with: { L (ui/shared/leaderboard.js), C (ui/shared/curated.js), N (ui/benchmarks/runname.js) }; imported once. */
 function uiModules() {
     if (!uiMods) {
         const path = require('path'), { pathToFileURL } = require('url');
         const get = (f) => import(pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', f)).href);
-        uiMods = Promise.all([get('leaderboard.js'), get('curated.js')]).then(([L, C]) => ({ L, C })).catch((err) => { uiMods = null; throw err; });
+        uiMods = Promise.all([get('leaderboard.js'), get('curated.js'), import(pathToFileURL(path.join(__dirname, '..', 'ui', 'benchmarks', 'runname.js')).href)]).then(([L, C, N]) => ({ L, C, N })).catch((err) => { uiMods = null; throw err; });
     }
     return uiMods;
 }

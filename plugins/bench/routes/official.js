@@ -113,6 +113,37 @@ module.exports = function officialRoutes(ctx, state) {
         }
         return rowsBusy.get(busyKey);
     }
+    // THE QUEUE AS A GRID (2026-11-30, Kyle: "the live lab section, likewise, should have an option to view the queue in this format"):
+    // lib/queuegrid.js, built on the catalog's worker, kept until the queue, the runs or the catalog move; the running boxes' tokens are
+    // added per request, as the official grid's. Lab only: it names items, lanes and batteries.
+    let qKept = { sig: null, grid: null }, qBusy = { sig: null, p: null };
+    async function queueAnswer() {
+        const QG = require('../lib/queuegrid');
+        const { entry } = await state.catalog().get();
+        const Database = require('better-sqlite3');
+        const db = new Database(require('../lib/core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
+        let sig;
+        try { sig = QG.signature({ db, catalogTag: entry.etag }); } finally { try { db.close(); } catch { /* closed */ } }
+        if (qKept.sig === sig) return qKept.grid;
+        if (qBusy.sig !== sig) {   // an answer in flight for an earlier queue is not this one's
+            const mine = { sig, p: null };
+            mine.p = state.queueGrid(entry).then((a) => {
+                const grid = JSON.parse(String(a.body));
+                if (qBusy === mine) qKept = { sig, grid };   // a late answer of an earlier queue does not replace a newer one
+                return grid;
+            }).finally(() => { if (qBusy === mine) qBusy = { sig: null, p: null }; });
+            qBusy = mine;
+        }
+        return qBusy.p;
+    }
+    ctx.route({ method: 'GET', path: '/api/queue-grid', handle: async (req, res) => {
+        try {
+            const body = JSON.stringify(OG.liveGrid(await queueAnswer(), { taskDir }));
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            return res.end(body);
+        } catch (err) { console.error('/api/queue-grid failed:', err); return json(res, 500, { error: err.message }); }
+    } });
+
     ctx.route({ method: 'GET', path: '/api/rows-grid', handle: async (req, res) => {
         try {
             const sp = new URL(String(req.url), 'http://x').searchParams;

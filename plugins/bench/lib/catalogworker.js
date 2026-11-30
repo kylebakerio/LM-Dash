@@ -30,20 +30,21 @@ if (!isMainThread && workerData && workerData.role === ROLE) {
     const { packAll } = require('./catalogcache');
     const strengthBoot = require('./strengthboot');   // the cached strength bootstrap, carried by the catalog (2026-10-25)
     let held = null;        // { etag, body (bytes), obj (parsed on the first rows-grid question) } of the last catalog
-    async function rowsGrid({ etag, query, catalog }) {
+    // `ask: 'rows-grid'` (a question) and `ask: 'queue-grid'` (the queue as a grid, lib/queuegrid.js: Kyle 2026-11-30): the same catalog
+    async function grid(kind, { etag, query, catalog }) {
         if (catalog) held = { etag, body: Buffer.from(catalog.buffer, catalog.byteOffset, catalog.byteLength), obj: null };
         if (!held || held.etag !== etag) return { need: 'catalog' };
         if (!held.obj) held.obj = JSON.parse(held.body.toString('utf-8'));   // exactly what the server serves, and the fits are kept with it
-        const RG = require('./rowsgrid'), { L, C } = await RG.uiModules();
+        const RG = require('./rowsgrid'), { L, C, N } = await RG.uiModules();
         const Database = require('better-sqlite3');
         const db = new Database(require('./core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
-        try { const a = await RG.answer(query, { catalog: held.obj, L, C, db }); return { grid: { code: a.code, etag: a.etag, body: Buffer.from(a.body) } }; }
+        try { const a = kind === 'queue-grid' ? await require('./queuegrid').answer({ catalog: held.obj, L, N, db }) : await RG.answer(query, { catalog: held.obj, L, C, db }); return { grid: { code: a.code, etag: a.etag, body: Buffer.from(a.body) } }; }
         finally { try { db.close(); } catch { /* closed */ } }
     }
     parentPort.on('message', async ({ id, roots, ask, etag, query, catalog }) => {
         const t0 = Date.now();
         try {
-            if (ask === 'rows-grid') return parentPort.postMessage({ id, ok: true, ...(await rowsGrid({ etag, query, catalog })), ms: Date.now() - t0 });
+            if (ask === 'rows-grid' || ask === 'queue-grid') return parentPort.postMessage({ id, ok: true, ...(await grid(ask, { etag, query, catalog })), ms: Date.now() - t0 });
             if (ask === 'tasks') return parentPort.postMessage({ id, ok: true, text: JSON.stringify(modelsModel.taskHistory()), ms: Date.now() - t0 });
             let out = modelsModel.listModels({ fresh: true });
             // diskBytes for local models whose runs never recorded a model_path (lib/modelscan.js)
@@ -63,9 +64,9 @@ const asBuffer = (u8) => (Buffer.isBuffer(u8) ? u8 : Buffer.from(u8.buffer, u8.b
 
 /**
  * createCatalogWorker({ roots }) -> { build() -> Promise<{ body, br, gzip, etag, ms }>, tasks() -> Promise<string>,
- * rowsGrid(ask, { etag, body }) -> Promise<{ code, body (bytes), etag }>, stop() }.
+ * rowsGrid(ask, { etag, body }), queueGrid({ etag, body }) -> Promise<{ code, body (bytes), etag }>, stop() }.
  * tasks(): the task history (lib/models.js taskHistory) as JSON text. rowsGrid(): the grid of any rows (lib/rowsgrid.js answer) of the
- * catalog whose ETag and bytes the caller serves.
+ * catalog whose ETag and bytes the caller serves. queueGrid(): the queue as a grid (lib/queuegrid.js answer).
  * roots: the model dirs to scan for disk sizes (or a function returning them, read per build). The thread is started on
  * the first build and kept; if it dies or a build takes longer than timeoutMs it is replaced on the next one.
  * `file` / `role` are for the test (a stand-in worker); the server uses the defaults.
@@ -108,14 +109,16 @@ function createCatalogWorker({ roots = [], timeoutMs = 180000, file = __filename
     }
     const build = () => send({ roots: typeof roots === 'function' ? roots() : roots });
     const tasks = () => send({ ask: 'tasks' });
-    async function rowsGrid(query, { etag, body }) {
-        const first = await send({ ask: 'rows-grid', etag, query });
-        const out = first.need ? await send({ ask: 'rows-grid', etag, query, catalog: body }) : first;
+    const queueGrid = (entry) => ask('queue-grid', null, entry);
+    const rowsGrid = (query, entry) => ask('rows-grid', query, entry);
+    async function ask(kind, query, { etag, body }) {
+        const first = await send({ ask: kind, etag, query });
+        const out = first.need ? await send({ ask: kind, etag, query, catalog: body }) : first;
         if (out.need) throw new Error('catalog worker: it wants a catalog it has just been handed');
         return out;
     }
     function stop() { const me = w; w = null; failAll(new Error('catalog worker stopped')); return me ? me.terminate() : Promise.resolve(); }
-    return { build, tasks, rowsGrid, stop };
+    return { build, tasks, rowsGrid, queueGrid, stop };
 }
 
 module.exports = { createCatalogWorker, ROLE };

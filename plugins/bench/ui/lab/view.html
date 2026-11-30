@@ -19,6 +19,9 @@
             <button type="button" data-lab-view="new" class="btn btn-sm btn-primary">New run</button>
         </div>
     </div>
+    <!-- the queue as a grid (2026-11-30, Kyle: "the live lab section, likewise, should have an option to view the queue in this format"): ui/official/queue.js
+         draws its switch and, on, the grid (GET /api/queue-grid) here, on Live only; full width, as the official grid -->
+    <div id="lab-queue-grid" class="hidden shrink-0" style="max-width:none"></div>
     <div id="bench-card-codebench" class="bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3"><div class="loading" role="status"><span class="loading-spin" aria-hidden="true"></span><div class="loading-text">Loading the Lab…</div></div></div>
     <!-- New run: the public suites too (#lab/new) -->
     <div id="lab-suites" class="hidden">
