@@ -160,3 +160,28 @@ test('official board: a run with the offline docs counts in its row (plain and v
         assert.deepEqual(v12.problems, { t1: { attempts: 0, passes: 0, fresh: 0 }, 't2@L3': { attempts: 1, passes: 1, fresh: 1 } }, 'the variant row: its own docs run only');
     } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('official board: a declared row variant at a plain prompt is its own entry (no suffix); it never widens a plain entry or reads as "any prompt"', () => {
+    const OB = require('../lib/officialboard');
+    const raw = (e) => ({ current: 's', sets: { s: { status: 'current', problems: ['p@L3'], attempts: 3, cap_s: 7200 } }, entries: [{ set: 's', id: 'x', label: 'x', row: 'local|M|Q|e', fresh_prefix: 'b', ...e }] });
+    const f = (variant_env, extra = {}) => ({ filter: { model_path_like: ['%M.gguf'], variant_env, ...extra } });
+    assert.equal(OB.normalise(raw(f({ CODEBENCH_ROW_VARIANT: 'q4-reasoning-0.4' }))).entries.length, 1);
+    assert.equal(OB.normalise(raw(f({ CODEBENCH_SYSPROMPT: 'v1-3' }))).entries.length, 0, 'a system prompt without its suffix is no entry');
+    assert.equal(OB.normalise(raw(f({ CODEBENCH_ROW_VARIANT: 'a', CODEBENCH_SYSPROMPT: 'v1-3' }))).entries.length, 0);
+    assert.equal(OB.normalise(raw(f({ CODEBENCH_ROW_VARIANT: 'a' }, { level_suffix: 'docs' }))).entries.length, 0, 'a suffix that is no suffix');
+    const Database = require('better-sqlite3');
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE runs (battery TEXT, task TEXT, prompt_level TEXT, status TEXT, excluded INTEGER, wall_s REAL, timeout_s REAL, started_at TEXT, model_path TEXT, n_ctx INTEGER,
+        launch_command TEXT, build_info TEXT, result_path TEXT, runner TEXT);
+        CREATE TABLE queue_items (label TEXT, lane TEXT, env_json TEXT)`);
+    const ins = db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    ins.run('b-variant', 'p', 'L3+docs', 'pass', 0, 60, 7200, '2026-11-30T01:00:00Z', 'M.gguf', 131072, '', '', '/r/1', 'opencode');
+    ins.run('b-plain', 'p', 'L3+docs', 'fail', 0, 60, 7200, '2026-11-30T02:00:00Z', 'M.gguf', 131072, '', '', '/r/2', 'opencode');
+    const ql = new Map([['b-variant', '{"CODEBENCH_ROW_VARIANT":"q4"}'], ['b-plain', '{}']]);
+    const qe = new Map([['b-variant', { CODEBENCH_ROW_VARIANT: 'q4' }], ['b-plain', {}]]);
+    const e = (variant_env) => ({ id: 'x', set: 's', label: 'x', row: 'r', fresh_prefix: 'b', filter: { model_path_like: ['%M.gguf'], battery_like: [], n_ctx: null, kv: null, engine: null, ...(variant_env ? { variant_env, level_suffix: '' } : {}) } });
+    const set = { problems: ['p@L3'], attempts: 3, cap_s: 7200 };
+    assert.equal(OB.countEntry(db, set, e({ CODEBENCH_ROW_VARIANT: 'q4' }), ql, undefined, qe).problems['p@L3'].attempts, 1, 'its own run only');
+    assert.equal(OB.countEntry(db, set, e(null), ql, undefined, qe).problems['p@L3'].attempts, 1, 'the plain entry: not the variant run');
+    db.close();
+});

@@ -126,8 +126,11 @@ function normalise(raw) {
         if (f.level_suffix != null || f.variant_env != null) {
             const suf = str(f.level_suffix, 120);
             const ve = f.variant_env && typeof f.variant_env === 'object' && !Array.isArray(f.variant_env) ? Object.entries(f.variant_env) : [];
-            if (!suf || !suf.startsWith('+') || !ve.length || ve.some(([k, v]) => !/^[A-Z][A-Z0-9_]*$/.test(k) || typeof v !== 'string' || !v)) continue;
-            filter.level_suffix = suf; filter.variant_env = Object.fromEntries(ve);
+            // a declared row variant at a PLAIN prompt (2026-11-30: the Inkling UD-IQ4_XS pilot's plain arm): variant_env alone, CODEBENCH_ROW_VARIANT only --
+            // a system prompt or driver still needs its suffix, so no entry ever means "any prompt"
+            const rowOnly = !suf && ve.length && ve.every(([k]) => k === 'CODEBENCH_ROW_VARIANT');
+            if (!((suf && suf.startsWith('+')) || rowOnly) || !ve.length || ve.some(([k, v]) => !/^[A-Z][A-Z0-9_]*$/.test(k) || typeof v !== 'string' || !v)) continue;
+            filter.level_suffix = suf || ''; filter.variant_env = Object.fromEntries(ve);
         }
         // a cloud entry (2026-11-25): its runner and the runner's model id (kept off a local entry's filter, which is unchanged)
         const runner = str(f.runner, 40), runnerModels = strs(f.runner_model_like);
