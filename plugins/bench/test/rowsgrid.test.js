@@ -153,22 +153,25 @@ test('rows: union of their problems, the official set on its own, columns by the
 });
 
 // ------------------------------------------------------------------------------------------------ the route
-async function route(cat) {
+async function route(cat, opts = {}) {
     fs.rmSync(process.env.BENCH_DB, { force: true });
     const { db, run, board } = fixture(process.env.BENCH_DB);
     run('bat-1', 'a'); run('bat-3', 'a', { status: 'fail' }); run('bat-4', 'b');
     db.close();
     fs.writeFileSync(process.env.OFFICIAL_BOARD_FILE, JSON.stringify(board));
     const handlers = {};
-    const ctx = { route: ({ method, path: p, handle }) => { handles[`${method} ${p}`] = handle; } };
-    const handles = handlers;
-    const state = { aqCatalog: async () => cat, aqCatalogEtag: () => 'e1' };
+    const ctx = { route: ({ method, path: p, handle }) => { handlers[`${method} ${p}`] = handle; } };
+    const asked = [], entry = { etag: '"e1"', body: Buffer.from(JSON.stringify(cat)) };
+    // the stand-in for lib/state.js rowsGrid: the real answer, as the worker builds it
+    const state = { catalog: () => ({ get: async () => ({ entry, refresh: null }) }),
+        rowsGrid: async (ask, e) => { asked.push(ask); if (opts.slow) await new Promise((r) => setTimeout(r, opts.slow)); const d = new (require('better-sqlite3'))(process.env.BENCH_DB, { readonly: true, fileMustExist: true });
+            try { return await RG.answer(ask, { catalog: JSON.parse(e.body.toString()), L: await L(), db: d }); } finally { d.close(); } } };
     require('../routes/official')(ctx, state);
     const get = async (url, method = 'GET') => new Promise((resolve) => {
         const res = { code: 200, headers: {}, writeHead(c, h) { this.code = c; Object.assign(this.headers, h || {}); }, end(b) { resolve({ code: this.code, body: String(b), json: () => JSON.parse(b) }); } };
         Promise.resolve(handlers[`${method} ${url.split('?')[0]}`]({ url, headers: {} }, res));
     });
-    return { get, handlers };
+    return { get, handlers, asked, entry };
 }
 const q = (ids, extra = '') => `/api/rows-grid?${ids.map((x) => `rows=${encodeURIComponent(x)}`).join('&')}${extra}`;
 
@@ -355,4 +358,128 @@ test('the page mounts on its route: the grid for these ids, another link\'s ids 
         assert.match(el.textContent, /could not be loaded \(at most 12 rows \(13 given\)\)/);
         handler({ tab: 'models', page: 'grid' }, {}); await settle();   // leaves no grid, so no timer, behind
     } finally { Object.assign(globalThis, had); }
+});
+
+// ------------------------------------------------------------------------------------------------ off the server's thread
+// 2026-11-30: Kyle had 40-55 s freezes; the fit of the whole catalog and the counting of hundreds of results run on the catalog's
+// worker thread (lib/catalogworker.js, `ask: 'rows-grid'`), on the server's thread only when that thread fails.
+const { createCatalogWorker } = require('../lib/catalogworker');
+const { performance } = require('perf_hooks');
+const ASK = (ids = ['local:alpha:q4', groupKey('local:alpha:q4')]) => ({ ids, scope: 'all', keep: null, view: { tensorRows: 'combine', fileRows: { quality: 'merge' } } });
+const noClock = (b) => { const o = JSON.parse(String(b)); delete o.generatedAt; return o; };
+/** A worker file that answers `ask: 'rows-grid'` with `body` (its own JavaScript), as test/catalogcache.test.js does for the builds. */
+function standIn(body) {
+    const f = path.join(fs.mkdtempSync(path.join(TMP, 'w-')), 'w.js');
+    fs.writeFileSync(f, `const { parentPort } = require('worker_threads'); let n = 0, held = null;
+parentPort.on('message', async ({ id, ask, etag, query, catalog }) => { n++; ${body} });`);
+    return f;
+}
+
+test('the query: ids, scope, facets and row switches read before any work; nothing in it is a path', () => {
+    const q2 = (x) => RG.readQuery(new URL(`http://x/api/rows-grid?${x}`).searchParams);
+    assert.deepEqual(q2('rows=a&rows=b&rows=a'), { ask: { ids: ['a', 'b'], scope: 'all', keep: null, view: { tensorRows: 'combine', fileRows: { quality: 'merge' } } } });
+    assert.deepEqual(q2('rows=a&scope=official&keep=harness,kv&tensor=separate&file=separate').ask, { ids: ['a'], scope: 'official', keep: ['harness', 'kv'], view: { tensorRows: 'separate', fileRows: { quality: 'separate' } } });
+    for (const x of ['', 'rows=a&scope=x', 'rows=a&keep=../x', 'rows=a&tensor=1', 'rows=a&file=1', `rows=${'x'.repeat(5000)}`]) assert.match(q2(x).error, /./, x.slice(0, 20));
+});
+
+test('the worker\'s answer is the answer built here: rows, strengths, points, the error for an unknown facet; the body has its own ETag', async () => {
+    fs.rmSync(process.env.BENCH_DB, { force: true });
+    const { db, run, board } = fixture(process.env.BENCH_DB);
+    run('bat-1', 'a'); run('bat-3', 'a', { status: 'fail' }); run('bat-4', 'b'); db.close();
+    fs.writeFileSync(process.env.OFFICIAL_BOARD_FILE, JSON.stringify(board));
+    const cat = CATALOG(), body = Buffer.from(JSON.stringify(cat));
+    const d = new (require('better-sqlite3'))(process.env.BENCH_DB, { readonly: true });
+    try {
+        const here = await RG.answer(ASK(), { catalog: cat, L: await L(), db: d });
+        assert.equal(here.code, 200); assert.match(here.etag, /^"[0-9a-f]{20}"$/);
+        // the real worker file, on its own thread: it holds no catalog yet, so it is handed one
+        const w = createCatalogWorker({ timeoutMs: 60000 });
+        const keep = setInterval(() => {}, 1000);
+        try {
+            const OB = require('../lib/officialboard'), real = OB.countEntry;
+            let counted = 0; OB.countEntry = (...a) => { counted++; return real(...a); };   // this thread's copy: the worker has its own
+            const got = await w.rowsGrid(ASK(), { etag: '"e1"', body });
+            OB.countEntry = real;
+            assert.equal(counted, 0, 'this thread counted nothing');
+            assert.equal(got.code, 200);
+            assert.deepEqual(noClock(got.body), noClock(here.body));
+            assert.ok(Buffer.isBuffer(got.body));
+            // asked again with the same catalog: the one it holds
+            const again = await w.rowsGrid(ASK(['local:beta:q8']), { etag: '"e1"', body: Buffer.from('not json: it must not be parsed again') });
+            assert.equal(noClock(again.body).rows[0].model, 'Beta Q8');
+            // another catalog's ETag: it is handed that one
+            const other = CATALOG(); other.models = other.models.slice(0, 1);
+            const b2 = await w.rowsGrid(ASK(['local:gamma:q8']), { etag: '"e2"', body: Buffer.from(JSON.stringify(other)) });
+            assert.match(noClock(b2.body).rows[0].error, /not a row of the current data/, 'the answer is for the catalog that was asked about');
+            const bad = await w.rowsGrid({ ...ASK(), keep: ['no-such-facet'] }, { etag: '"e2"', body: Buffer.from(JSON.stringify(other)) });
+            assert.equal(bad.code, 400); assert.match(JSON.parse(String(bad.body)).error, /facet/);
+        } finally { clearInterval(keep); await w.stop(); }
+    } finally { d.close(); }
+});
+
+test('the server\'s thread stays free while a 12-row answer takes 400 ms in the worker; the same work on this thread does stall it', async (t) => {
+    const keep = setInterval(() => {}, 1000); t.after(() => clearInterval(keep));
+    const file = standIn(`const until = Date.now() + 400; while (Date.now() < until) {} parentPort.postMessage({ id, ok: true, grid: { code: 200, etag: '"x"', body: Buffer.from('{"rows":[]}') } });`);
+    const w = createCatalogWorker({ file, role: 'test' });
+    t.after(() => w.stop());
+    // the longest gap between two ticks of a 5 ms timer (perf_hooks' own histogram missed a stall that began in a microtask: measured)
+    const measure = async (fn) => {
+        let last = performance.now(), gap = 0;
+        const iv = setInterval(() => { const n = performance.now(); gap = Math.max(gap, n - last - 5); last = n; }, 5);
+        await new Promise((r) => setTimeout(r, 30));
+        await fn(); await new Promise((r) => setTimeout(r, 30));
+        clearInterval(iv); return gap;
+    };
+    await w.rowsGrid(ASK(), { etag: '"e"', body: Buffer.from('{}') });   // the thread itself has started
+    const away = await measure(() => w.rowsGrid(ASK(Array.from({ length: 12 }, (_, i) => `r${i}`)), { etag: '"e"', body: Buffer.from('{}') }));
+    assert.ok(away < 150, `event loop delayed ${away.toFixed(0)} ms by an answer the worker builds`);
+    const here = await measure(async () => { await null; const until = Date.now() + 400; while (Date.now() < until) { /* the old code's place */ } });
+    assert.ok(here > 350, `the same 400 ms here stalls it (${here.toFixed(0)} ms): the measure can see a stall`);
+});
+
+test('answerVia: the worker\'s answer; when it fails the same answer is built here, and the reason is told once', async (t) => {
+    const keep = setInterval(() => {}, 1000); t.after(() => clearInterval(keep));
+    const entry = { etag: '"e"', body: Buffer.from('{"models":[]}') };
+    const warned = [];
+    const local = async () => ({ code: 200, body: '{"here":1}', etag: '"h"' });
+    const opt = (worker) => ({ worker, local, warn: (m) => warned.push(m) });
+    const ok = { rowsGrid: async (ask, e) => ({ code: 200, body: Buffer.from('{"there":1}'), etag: '"t"', got: [ask.ids, e.etag] }) };
+    assert.equal(String((await RG.answerVia(ASK(), entry, opt(ok))).body), '{"there":1}');
+    const dead = { rowsGrid: async () => { throw new Error('catalog worker exited (3)'); } };
+    assert.deepEqual(await RG.answerVia(ASK(), entry, opt(dead)), { code: 200, body: '{"here":1}', etag: '"h"' });
+    assert.match(warned[0], /worker failed, building on the server thread: catalog worker exited \(3\)/);
+    assert.equal((await RG.answerVia(ASK(), entry, opt(null))).body, '{"here":1}', 'no worker at all');
+    // a real thread that dies, and one that never answers
+    for (const [body, why] of [['process.exit(3);', /exited \(3\)/], ['return;', /no answer in/]]) {
+        const w = createCatalogWorker({ file: standIn(body), role: 'test', timeoutMs: 300 });
+        t.after(() => w.stop());
+        warned.length = 0;
+        assert.equal(String((await RG.answerVia(ASK(), entry, opt(w))).body), '{"here":1}');
+        assert.match(warned[0], why);
+    }
+});
+
+test('the route: no count, fit or catalog parse here; the kept answer and the 304 need no worker; a changed run or catalog asks again', async () => {
+    const OB = require('../lib/officialboard'), real = OB.countEntry;
+    const opts = {};
+    const { get, handlers, asked } = await route(CATALOG(), opts);
+    const n0 = asked.length;
+    const body1 = await get(q(['local:alpha:q4']));
+    assert.equal(body1.code, 200); assert.equal(asked.length, n0 + 1);
+    OB.countEntry = () => { throw new Error('counted on the server thread'); };
+    try {
+        assert.equal((await get(q(['local:alpha:q4']))).body, body1.body, 'kept'); assert.equal(asked.length, n0 + 1, 'no worker for an unchanged question');
+    } finally { OB.countEntry = real; }
+    await get(q(['local:beta:q8'])); assert.equal(asked.length, n0 + 2, 'another question is asked');
+    // two requests for one question in flight: one ask
+    const [a, b] = await Promise.all([get(q(['local:gamma:q8'])), get(q(['local:gamma:q8']))]);
+    assert.equal(a.body, b.body); assert.equal(asked.length, n0 + 3);
+    // a run that lands while an answer is in flight: the new question is a new ask, not the old answer
+    opts.slow = 120;
+    const slow = get(q(['local:alpha:q4', 'local:beta:q8'])); await new Promise((r) => setTimeout(r, 30));   // its answer is in flight now
+    const d = new (require('better-sqlite3'))(process.env.BENCH_DB); d.prepare("UPDATE runs SET indexed_at = '2026-12-01T00:00:00Z' WHERE battery = 'bat-1'").run(); d.close();
+    const fresh = get(q(['local:alpha:q4', 'local:beta:q8']));
+    await Promise.all([slow, fresh]);
+    assert.equal(asked.length, n0 + 5, 'the question after the run is asked again, not given the answer in flight');
+    void handlers;
 });

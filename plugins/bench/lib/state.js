@@ -11,6 +11,7 @@
 //                  task groups, in a child process at nice 19 on its own timer, reading the catalog already held (peek:
 //                  never a build); a new answer is cached and the catalog rebuilt so it carries it
 //   aqCatalog()    the catalog as the Auto queue's planner reads it (parsed once per ETag)
+//   rowsGrid()     the grid of any rows' answer (lib/rowsgrid.js, 2026-11-30), from the catalog's worker thread
 //   refillTimer()  the Auto queue's continuous refill and lane floor (lib/autoqueue.js, 2026-10-15 / 10-21): OFF unless
 //                  logs/autoqueue.json enables them; the timer only looks at the settings once a minute
 // configure() hands over the core services these read: topology() (this machine's cards) and modelRoots() (where
@@ -80,6 +81,18 @@ async function aqCatalog() {
     return aqMemo.obj;
 }
 const aqCatalogEtag = () => aqMemo.etag;
+// GET /api/rows-grid: `entry` is the catalog's kept answer (catalog().get()); on this thread only when the worker fails
+function rowsGrid(ask, entry) {
+    catalog();   // the worker
+    return require('./rowsgrid').answerVia(ask, entry, { worker, local: async () => {
+        const Database = require('better-sqlite3');
+        const db = new Database(core.lib('db').DB_PATH, { readonly: true, fileMustExist: true });
+        try {
+            return await require('./rowsgrid').answer(ask, { catalog: await aqCatalog(), L: await require('./autoqueue').leaderboardModule(), db,
+                breathe: () => new Promise((done) => setImmediate(done)) });
+        } finally { try { db.close(); } catch { /* closed */ } }
+    } });
+}
 function refillTimer() {
     if (!refill) refill = require('./autoqueue').startRefillTimer({ catalog: aqCatalog });
     return refill;
@@ -88,4 +101,4 @@ function stop() {
     if (refill) refill.stop();
     if (boot) boot.stop();
 }
-module.exports = { configure, queue, catalog, tasksText, strengthBoot, aqCatalog, aqCatalogEtag, refillTimer, stop };
+module.exports = { configure, queue, catalog, tasksText, rowsGrid, strengthBoot, aqCatalog, aqCatalogEtag, refillTimer, stop };

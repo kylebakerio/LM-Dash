@@ -86,63 +86,41 @@ module.exports = function officialRoutes(ctx, state) {
     // THE GRID OF ANY ROWS (2026-11-30, lib/rowsgrid.js; Kyle: "Perhaps a few rows can be selected from the solve map to generate
     // this view with whatever rows are desired"): GET /api/rows-grid?rows=<id>&rows=<id>...[&scope=official][&keep=<facet>,...]
     // [&tensor=separate][&file=separate]. rows: Solve map row ids (1 to 12); keep: the page's facets (a pooled row's grouping; a config's
-    // key carries its own); tensor / file: the page's row switches. Kept by the catalog, the runs, the ranking and the question
-    // (the last ROWS_KEPT of them), so an auto-refresh of an unchanged page costs nothing.
+    // key carries its own); tensor / file: the page's row switches. The fit and the counting run on the catalog's worker thread
+    // (state.rowsGrid); here only the query, the signature, the kept answers (the last ROWS_KEPT questions) and the ETag, so an
+    // auto-refresh of an unchanged page costs nothing.
     const RG = require('../lib/rowsgrid');
     const ROWS_KEPT = 8;
-    const rowsKept = new Map(), rowsBusy = new Map();   // question -> { sig, body }; question -> its build in flight
-    /** A request's query -> { ids, scope, keep, view } or { error }. Everything in it is checked against the known words. */
-    function rowsQuery(url, lb) {
-        const sp = new URL(url, 'http://x').searchParams;
-        const p = RG.parseIds(sp.getAll('rows'));
-        if (p.error) return p;
-        const scope = sp.get('scope') || 'all';
-        if (!['all', 'official'].includes(scope)) return { error: 'scope is all or official' };
-        let keep = null;
-        if (sp.get('keep')) {
-            keep = [...new Set(sp.get('keep').split(',').map((x) => x.trim()).filter(Boolean))];
-            const known = new Set([...lb.FACETS.map((f) => f.id), lb.FILE_FACET]);
-            if (!keep.length || keep.some((f) => !known.has(f))) return { error: 'keep names an unknown facet' };
-        }
-        const pick = (name, words) => { const v = sp.get(name); return v == null ? words[0] : words.includes(v) ? v : null; };
-        const tensor = pick('tensor', ['combine', 'separate']), file = pick('file', ['merge', 'separate']);
-        if (!tensor || !file) return { error: !tensor ? 'tensor is combine or separate' : 'file is merge or separate' };
-        return { ids: p.ids, scope, keep, view: { tensorRows: tensor, fileRows: { quality: file } } };
-    }
-    async function buildRows(ask, lb, catalog, tag) {
-        const board = OB.load(), cfg = OG.loadConfig();
+    const rowsKept = new Map(), rowsBusy = new Map();   // question -> { sig, body, etag }; question -> its answer in flight
+    // the sign of what an answer is a function of: cheap, on this thread, so an unchanged poll never waits for the worker
+    function rowsSignature(tag) {
         const Database = require('better-sqlite3');
         const db = new Database(require('../lib/core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
-        try {
-            const key = JSON.stringify(ask), sig = RG.signature({ db, catalogTag: tag });
-            const hit = rowsKept.get(key);
-            if (hit && hit.sig === sig) return hit;
-            const r = RG.resolveRows(ask.ids, catalog, lb, { view: ask.view, keep: ask.keep });
-            if (r.error) return { sig: null, code: 400, body: JSON.stringify({ error: r.error }) };
-            const fit = r.fits[0] || null;   // the points are one fit's: the first row's grouping
-            const cx = RG.rowsContext({ board, cfg, db }), counted = [];
-            for (const row of r.rows) { counted.push(RG.countRow(db, row, cx)); await new Promise((done) => setImmediate(done)); }   // a pooled row reads hundreds of results: let the rest of the dashboard in between rows
-            const g = RG.buildRowsGrid({ board, cfg, db, rows: r.rows, catalog, points: (fit && fit.adj.taskPoints) || null, held: (fit && fit.adj.levelUnscored) ? new Set(fit.adj.levelUnscored.keys()) : null,
-                officialOnly: ask.scope === 'official', keepProblem: RG.problemFilter(catalog, lb), cx, counted });
-            const body = JSON.stringify(g);
-            const out = { sig, body, etag: `"${require('crypto').createHash('sha1').update(body).digest('hex').slice(0, 20)}"` };
-            rowsKept.set(key, out);
-            if (rowsKept.size > ROWS_KEPT) rowsKept.delete(rowsKept.keys().next().value);
-            return out;
-        } finally { try { db.close(); } catch { /* closed */ } }
+        try { return RG.signature({ db, catalogTag: tag }); } finally { try { db.close(); } catch { /* closed */ } }
+    }
+    async function rowsAnswer(ask) {
+        const { entry } = await state.catalog().get();
+        const key = JSON.stringify(ask), sig = rowsSignature(entry.etag);
+        const hit = rowsKept.get(key);
+        if (hit && hit.sig === sig) return hit;
+        const busyKey = `${sig}|${key}`;   // an answer in flight for an earlier catalog or run is not this one's
+        if (!rowsBusy.has(busyKey)) {
+            rowsBusy.set(busyKey, state.rowsGrid(ask, entry).then((a) => {
+                const out = { sig, code: a.code, body: a.body, etag: a.etag };
+                if (a.code === 200) { rowsKept.delete(key); rowsKept.set(key, out); if (rowsKept.size > ROWS_KEPT) rowsKept.delete(rowsKept.keys().next().value); }
+                return out;
+            }).finally(() => rowsBusy.delete(busyKey)));
+        }
+        return rowsBusy.get(busyKey);
     }
     ctx.route({ method: 'GET', path: '/api/rows-grid', handle: async (req, res) => {
         try {
-            const lb = await require('../lib/autoqueue').leaderboardModule();
-            const ask = rowsQuery(String(req.url), lb);
+            const ask = RG.readQuery(new URL(String(req.url), 'http://x').searchParams);
             if (ask.error) return json(res, 400, { error: ask.error });
-            const catalog = await state.aqCatalog(), tag = state.aqCatalogEtag() || '';
-            const key = JSON.stringify([tag, ask]);
-            if (!rowsBusy.has(key)) rowsBusy.set(key, buildRows(ask, lb, catalog, tag).finally(() => rowsBusy.delete(key)));
-            const out = await rowsBusy.get(key);
+            const out = await rowsAnswer(ask.ask);
             const head = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(out.etag ? { ETag: out.etag } : {}) };
             if (out.etag && req.headers && req.headers['if-none-match'] === out.etag) { res.writeHead(304, head); return res.end(); }   // a minute's poll of an unchanged grid (~1 MB for twelve rows)
-            res.writeHead(out.code || 200, head);
+            res.writeHead(out.code, head);
             return res.end(out.body);
         } catch (err) { console.error('/api/rows-grid failed:', err); return json(res, 500, { error: err.message }); }
     } });

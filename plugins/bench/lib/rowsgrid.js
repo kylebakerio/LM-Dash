@@ -18,6 +18,12 @@
 // the official grid's column order (lib/officialgrid.js infoOrder, its fallback). Strength: the row's own in the Solve map's fit
 // (leaderboard.js fitFor on the same facets), with its range as the map shows it; its boxes are its earliest runs per problem, so
 // the fit has usually seen more. Points: each problem's share of that same fit's 100.
+//
+// NOT ON THE SERVER'S THREAD (2026-11-30: Kyle had 40-55 s freezes, and one fit of the whole catalog plus the counting of hundreds
+// of results is over a second of it): answer() runs on the catalog's worker thread (lib/catalogworker.js, `ask: 'rows-grid'`), with
+// the catalog that thread holds -- parsed there from the very bytes the server serves, once per ETag, so its fits are kept too.
+// answerVia() builds here only when that thread fails, letting the rest of the dashboard in between two rows. What stays on the
+// server's thread: reading the query, the signature (readQuery, signature), the kept answers and the ETag (routes/official.js).
 const OB = require('./officialboard');
 const OG = require('./officialgrid');
 
@@ -178,4 +184,56 @@ function signature({ db, catalogTag = '' }) {
     return [mt(OB.FILE), mt(OG.FILE), mt(OG.ORDER_FILE), runs, catalogTag].join('|');
 }
 
-module.exports = { parseIds, resolveRows, buildRowsGrid, rowsContext, countRow, problemFilter, officialSetOf, strengthOf, keepOfKey, signature, ROWS_MAX, ID_MAX, ROWS_KEEPS, ATTEMPTS };
+/** The words of a request: URLSearchParams -> { ask: { ids, scope, keep, view } } or { error }. `keep` is checked against the page's facets by
+ *  answer(), which knows them. */
+function readQuery(sp) {
+    const p = parseIds(sp.getAll('rows'));
+    if (p.error) return p;
+    const scope = sp.get('scope') || 'all';
+    if (!['all', 'official'].includes(scope)) return { error: 'scope is all or official' };
+    let keep = null;
+    if (sp.get('keep')) {
+        keep = [...new Set(sp.get('keep').split(',').map((x) => x.trim()).filter(Boolean))];
+        if (!keep.length || keep.length > 24 || keep.some((f) => !/^[A-Za-z][A-Za-z0-9_-]{0,30}$/.test(f))) return { error: 'keep names an unknown facet' };
+    }
+    const pick = (name, words) => { const v = sp.get(name); return v == null ? words[0] : words.includes(v) ? v : null; };
+    const tensor = pick('tensor', ['combine', 'separate']), file = pick('file', ['merge', 'separate']);
+    if (!tensor || !file) return { error: !tensor ? 'tensor is combine or separate' : 'file is merge or separate' };
+    return { ask: { ids: p.ids, scope, keep, view: { tensorRows: tensor, fileRows: { quality: file } } } };
+}
+
+/**
+ * A question's answer -> { code, body (JSON text), etag (200 only) }: the whole of the work -- the fit, the rows' counting, the
+ * grid's text and its ETag. catalog: the parsed catalog; L: the leaderboard module; db: a read-only bench.sqlite handle; breathe():
+ * awaited between two rows (the server's thread only, when the worker has failed).
+ */
+async function answer(ask, { catalog, L, db, board = OB.load(), cfg = OG.loadConfig(), breathe = null, now = Date.now() }) {
+    const bad = (error) => ({ code: 400, body: JSON.stringify({ error }), etag: null });
+    const known = new Set([...L.FACETS.map((f) => f.id), L.FILE_FACET]);
+    if (ask.keep && ask.keep.some((f) => !known.has(f))) return bad('keep names an unknown facet');
+    const r = resolveRows(ask.ids, catalog, L, { view: ask.view, keep: ask.keep });
+    if (r.error) return bad(r.error);
+    const fit = r.fits[0] || null;   // the points are one fit's: the first row's grouping
+    const cx = rowsContext({ board, cfg, db }), counted = [];
+    for (const row of r.rows) { counted.push(countRow(db, row, cx)); if (breathe) await breathe(); }
+    const g = buildRowsGrid({ board, cfg, db, rows: r.rows, catalog, points: (fit && fit.adj.taskPoints) || null, held: (fit && fit.adj.levelUnscored) ? new Set(fit.adj.levelUnscored.keys()) : null,
+        officialOnly: ask.scope === 'official', keepProblem: problemFilter(catalog, L), cx, counted, now });
+    const body = JSON.stringify(g);
+    return { code: 200, body, etag: `"${require('crypto').createHash('sha1').update(body).digest('hex').slice(0, 20)}"` };
+}
+
+/**
+ * The answer, from the catalog's worker thread; when that thread fails, the same answer built here (`local`), and why (`warn`).
+ * entry: the catalog the server serves ({ etag, body }); worker: lib/catalogworker.js's (null: none).
+ */
+async function answerVia(ask, entry, { worker, local, warn = console.warn }) {
+    try {
+        if (!worker) throw new Error('no worker');
+        return await worker.rowsGrid(ask, { etag: entry.etag, body: entry.body });
+    } catch (err) {
+        warn(`/api/rows-grid: worker failed, building on the server thread: ${err && err.message}`);
+        return local();
+    }
+}
+
+module.exports = { readQuery, answer, answerVia, parseIds, resolveRows, buildRowsGrid, rowsContext, countRow, problemFilter, officialSetOf, strengthOf, keepOfKey, signature, ROWS_MAX, ID_MAX, ROWS_KEEPS, ATTEMPTS };

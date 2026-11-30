@@ -14,6 +14,11 @@
 // TASK HISTORY TOO (2026-11-30, Kyle: the Lab "just said 'no live state' forever"): GET /api/models/tasks (the Live view's
 // per-task baselines) is the same index, and it was built on the server's thread, every five minutes per open Live view:
 // the whole dashboard stood still for 40-55 s each time. `ask: 'tasks'` builds it here, on the index this thread keeps warm.
+//
+// THE GRID OF ANY ROWS TOO (2026-11-30, GET /api/rows-grid, lib/rowsgrid.js): a fit of the whole catalog and the counting of its rows'
+// runs, over a second of them. `ask: 'rows-grid'` carries the ETag of the catalog the server serves; this thread keeps the bytes of its
+// last build and parses them when first asked, and is handed the bytes ({ need: 'catalog' }, then `catalog`) when the ETag is not its
+// own (it has just been replaced, or the server built the catalog itself). One thread for all of it: a question behind a build waits.
 
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 
@@ -24,9 +29,24 @@ if (!isMainThread && workerData && workerData.role === ROLE) {
     const modelScan = require('./core').lib('modelscan');
     const { packAll } = require('./catalogcache');
     const strengthBoot = require('./strengthboot');   // the cached strength bootstrap, carried by the catalog (2026-10-25)
-    parentPort.on('message', async ({ id, roots, ask }) => {
+    const path = require('path');
+    let held = null;        // { etag, body (bytes), obj (parsed on the first rows-grid question) } of the last catalog
+    let leaderboard = null;
+    async function rowsGrid({ etag, query, catalog }) {
+        if (catalog) held = { etag, body: Buffer.from(catalog.buffer, catalog.byteOffset, catalog.byteLength), obj: null };
+        if (!held || held.etag !== etag) return { need: 'catalog' };
+        if (!held.obj) held.obj = JSON.parse(held.body.toString('utf-8'));   // exactly what the server serves, and the fits are kept with it
+        if (!leaderboard) leaderboard = import(require('url').pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js')).href).catch((err) => { leaderboard = null; throw err; });
+        const L = await leaderboard;
+        const Database = require('better-sqlite3');
+        const db = new Database(require('./core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
+        try { const a = await require('./rowsgrid').answer(query, { catalog: held.obj, L, db }); return { grid: { code: a.code, etag: a.etag, body: Buffer.from(a.body) } }; }
+        finally { try { db.close(); } catch { /* closed */ } }
+    }
+    parentPort.on('message', async ({ id, roots, ask, etag, query, catalog }) => {
         const t0 = Date.now();
         try {
+            if (ask === 'rows-grid') return parentPort.postMessage({ id, ok: true, ...(await rowsGrid({ etag, query, catalog })), ms: Date.now() - t0 });
             if (ask === 'tasks') return parentPort.postMessage({ id, ok: true, text: JSON.stringify(modelsModel.taskHistory()), ms: Date.now() - t0 });
             let out = modelsModel.listModels({ fresh: true });
             // diskBytes for local models whose runs never recorded a model_path (lib/modelscan.js)
@@ -34,6 +54,7 @@ if (!isMainThread && workerData && workerData.role === ROLE) {
             catch (err) { console.warn('/api/models/catalog: disk sizes from the model scan failed:', err.message); }
             strengthBoot.attach(out);   // `strengthBootstrap`: the ranges the pages apply (ui/shared/leaderboard.js fitFor)
             const p = await packAll(out);
+            held = { etag: p.etag, body: p.body, obj: null };
             parentPort.postMessage({ id, ok: true, body: p.body, br: p.br, gzip: p.gzip, etag: p.etag, ms: Date.now() - t0 });
         } catch (err) {
             parentPort.postMessage({ id, ok: false, error: (err && err.stack) || String(err) });
@@ -44,8 +65,10 @@ if (!isMainThread && workerData && workerData.role === ROLE) {
 const asBuffer = (u8) => (Buffer.isBuffer(u8) ? u8 : Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength));
 
 /**
- * createCatalogWorker({ roots }) -> { build() -> Promise<{ body, br, gzip, etag, ms }>, tasks() -> Promise<string>, stop() }.
- * tasks(): the task history (lib/models.js taskHistory) as JSON text.
+ * createCatalogWorker({ roots }) -> { build() -> Promise<{ body, br, gzip, etag, ms }>, tasks() -> Promise<string>,
+ * rowsGrid(ask, { etag, body }) -> Promise<{ code, body (bytes), etag }>, stop() }.
+ * tasks(): the task history (lib/models.js taskHistory) as JSON text. rowsGrid(): the grid of any rows (lib/rowsgrid.js answer) of the
+ * catalog whose ETag and bytes the caller serves.
  * roots: the model dirs to scan for disk sizes (or a function returning them, read per build). The thread is started on
  * the first build and kept; if it dies or a build takes longer than timeoutMs it is replaced on the next one.
  * `file` / `role` are for the test (a stand-in worker); the server uses the defaults.
@@ -62,6 +85,8 @@ function createCatalogWorker({ roots = [], timeoutMs = 180000, file = __filename
             waiting.delete(m.id); clearTimeout(p.timer);
             if (!m.ok) return p.reject(new Error('catalog worker: ' + m.error));
             if (typeof m.text === 'string') return p.resolve(m.text);
+            if (m.need) return p.resolve({ need: m.need });
+            if (m.grid) return p.resolve({ code: m.grid.code, etag: m.grid.etag, body: asBuffer(m.grid.body) });
             p.resolve({ body: asBuffer(m.body), br: asBuffer(m.br), gzip: asBuffer(m.gzip), etag: m.etag, ms: m.ms });
         });
         me.on('error', (err) => { if (w === me) w = null; failAll(err, me); });
@@ -86,8 +111,14 @@ function createCatalogWorker({ roots = [], timeoutMs = 180000, file = __filename
     }
     const build = () => send({ roots: typeof roots === 'function' ? roots() : roots });
     const tasks = () => send({ ask: 'tasks' });
+    async function rowsGrid(query, { etag, body }) {
+        const first = await send({ ask: 'rows-grid', etag, query });
+        const out = first.need ? await send({ ask: 'rows-grid', etag, query, catalog: body }) : first;
+        if (out.need) throw new Error('catalog worker: it wants a catalog it has just been handed');
+        return out;
+    }
     function stop() { const me = w; w = null; failAll(new Error('catalog worker stopped')); return me ? me.terminate() : Promise.resolve(); }
-    return { build, tasks, stop };
+    return { build, tasks, rowsGrid, stop };
 }
 
 module.exports = { createCatalogWorker, ROLE };
