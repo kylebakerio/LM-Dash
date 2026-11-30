@@ -48,6 +48,13 @@
 // tool calls were each leg's own, so the box sums them over every leg (continuationLegs: the item's CODEBENCH_CONTINUE_FROM,
 // else the label less its "-cont", as the compaction watcher walks a chain). `legs` says how many.
 //
+// NON-LOCAL ROWS, FOR COMPARISON (Kyle 11-29: "add a toggle, off by default, to inject non-local rows into this for comparison"):
+// buildCompare(), served apart (GET /api/official-grid/compare, asked only when the toggle is on), so the grid itself never carries
+// them. One row per cloud model x effort, as the Leaderboard's cloud configs (a scaffold or advisor variant is left out there and
+// here), with attempts on at least COMPARE_MIN of the grid's problems; its runs are exactly the batteries the catalog files under
+// that model key (effort and scaffold are part of it), counted by the board's own rules (countEntry). They are not official runs:
+// they are whatever was run on these problems, from several dates and harness versions (the row's `detail` says which).
+//
 // PUBLIC: publicGrid() keeps a whitelist of fields (no battery dirs, result files or the entry's lab label; the driver's choice
 // stays in the lab, as no public page shows it); the public site's server.js then passes it through lib/publicdata.js too.
 const fs = require('fs');
@@ -265,6 +272,82 @@ function attemptRecord(a, n, modelOf, totals = null) {
     };
 }
 
+/** An entry's counted attempts (countEntry's `detail` answer) -> its row's cells and tallies. onAttempt(problem id, attempt): each. */
+function rowCells(c, problems, db, qe, modelOf, onAttempt = null) {
+    const out = { cells: {}, passes: 0, credit: 0, problemsRun: 0, problemsPassed: 0 };
+    for (const p of problems) {
+        const list = (c._per && c._per[p.id]) || [];
+        if (!list.length) continue;
+        if (onAttempt) for (const a of list) onAttempt(p.id, a);
+        out.cells[p.id] = list.map((a, i) => attemptRecord(a, i + 1, modelOf, chainTotals(db, a, qe)));
+        out.problemsRun += 1;
+        if (list.some((a) => a.solved)) out.problemsPassed += 1;
+        out.passes += list.filter((a) => a.solved).length;
+        out.credit += list.reduce((s, a) => s + (a.credit || 0), 0);
+    }
+    return out;
+}
+
+const COMPARE_MIN = 10;   // problems of the set a cloud model needs to be a comparison row
+/** The catalog's cloud models a comparison row may stand for: [{ key, family, effort, runner, runnerModel, batteries: [dir] }].
+ *  A scaffold or advisor variant ("/solo+advisor:...", any scaffold but solo) is left out, as on the Leaderboard. */
+function compareModels(catalog) {
+    const out = [];
+    for (const m of (catalog && catalog.models) || []) {
+        if (!m || m.provider !== 'cloud') continue;
+        const mm = /^cloud:[^:]+:([^@/~]+)(?:@([^/~]+))?(\/[^~]*)?$/.exec(String(m.key));
+        if (!mm || (mm[3] && mm[3] !== '/solo')) continue;
+        const batteries = [...new Set((m.batteries || []).filter((b) => b && b.dir && !b.invalid).map((b) => b.dir))];
+        const cfgs = (m.configs || []).slice().sort((a, b) => Object.keys((b && b.tasks) || {}).length - Object.keys((a && a.tasks) || {}).length);
+        const c = cfgs[0] || {};
+        if (!batteries.length || !c.runner) continue;
+        out.push({ key: m.key, family: m.family || mm[1], effort: mm[2] || (m.efforts || [])[0] || null, runner: c.runner, runnerModel: c.runnerModel || null, batteries });
+    }
+    return out;
+}
+/** The harness versions a set of batteries' runs recorded, oldest run first ([] when the table has no such column). */
+function harnessVersions(db, batteries) {
+    try {
+        return [...new Set(db.prepare(`SELECT runner_version AS v, min(started_at) AS at FROM runs WHERE runner_version IS NOT NULL AND battery IN (${batteries.map(() => '?').join(', ')})
+            GROUP BY runner_version ORDER BY at`).all(...batteries).map((r) => String(r.v).replace(/\s*\(.*\)\s*$/, '')))];   // "2.1.299 (Claude Code)" is 2.1.299
+    } catch { return []; }
+}
+/**
+ * The comparison rows: { v, set, min, rows: [a grid row + { compare: true, effort, modelKey }], hidden (cloud models with some
+ * attempts but fewer than `min` problems) }, strongest first. fit([{ id, modelKey, problems }]) -> { id: strength record } (the
+ * route: ui/shared/officialfit.js gridFit's `extra`), optional. The other arguments: buildGrid's.
+ */
+function buildCompare({ board, db, cfg, readers = null, catalog = null, fit = null, min = COMPARE_MIN, now = Date.now() }) {
+    if (!board || !cfg) return null;
+    const setId = gridSetId(board, cfg);
+    const set = setId ? board.sets[setId] : null;
+    if (!set) return null;
+    const rd = { ...OB.defaultReaders(), ...(readers || {}) };
+    const ql = OB.queueLaunches(db), qe = OB.queueEnvs(db), modelOf = batteryModels(catalog);
+    const problems = orderProblems(set.problems, rd.members);
+    const rows = [], toFit = [];
+    let hidden = 0;
+    for (const m of compareModels(catalog)) {
+        const e = { set: setId, id: m.key, label: m.family, row: m.key, fresh_prefix: null, fresh_prefixes: [],
+            filter: { model_path_like: [], battery_like: [], batteries: m.batteries, n_ctx: null, kv: null, engine: null, runner: m.runner } };
+        const c = OB.countEntry(db, set, e, ql, rd, qe, { detail: true });
+        const t = rowCells(c, problems, db, qe, modelOf);
+        if (t.problemsRun < min) { if (t.problemsRun) hidden += 1; continue; }
+        const used = [...new Set(Object.values(t.cells).flat().map((a) => a.dir))];
+        const vers = harnessVersions(db, used);
+        const detail = [`cloud, through ${m.runner === 'claude' ? 'Claude Code' : m.runner}${vers.length ? ` ${vers.length > 1 ? `${vers[0]} to ${vers[vers.length - 1]} (${vers.length} versions)` : vers[0]}` : ''}`,
+            m.runnerModel ? `model id ${m.runnerModel}` : null, m.effort ? `${m.effort} effort` : null, 'stock prompt'].filter(Boolean).join(', ');
+        rows.push({ entry: m.key, compare: true, model: m.family, effort: m.effort, detail, arm: null, armLabel: null, modelKey: m.key, counted: c.counted, needed: null,
+            passes: t.passes, credit: round(t.credit, 3), problemsRun: t.problemsRun, problemsPassed: t.problemsPassed, from: c.from, to: c.to, strength: null, cells: t.cells });
+        toFit.push({ id: m.key, modelKey: m.key, problems: c.problems });
+    }
+    const strengths = (fit && toFit.length && fit(toFit)) || {};
+    for (const r of rows) r.strength = strengths[r.entry] ? { ...strengths[r.entry], source: 'compare' } : null;
+    const s = (r) => (r.strength && Number.isFinite(r.strength.strength) ? r.strength.strength : -1);
+    rows.sort((a, b) => (s(b) - s(a)) || (b.problemsRun - a.problemsRun) || (a.entry < b.entry ? -1 : 1));
+    return { v: 1, set: setId, min, rows, hidden, generatedAt: now };
+}
+
 /**
  * The grid: { v, title, note, set: { id, attempts, cap_s, problems: [{ id, task, level, composite, firstDone }] (completionOrder) },
  * rows: [...], generatedAt }. A row: { entry, model, detail, arm, armLabel, label (the board's own label), counted, needed,
@@ -296,21 +379,10 @@ function buildGrid({ board, db, cfg, readers = null, catalog = null, strengths =
         if (!e || e.set !== setId) return { ...head, error: e ? `entry ${rc.entry} is on set ${e.set}, not ${setId}` : `no board entry ${rc.entry}` };
         let c;
         try { c = OB.countEntry(db, set, e, ql, rd, qe, { detail: true }); } catch (err) { return { ...head, label: e.label, error: String((err && err.message) || err) }; }
-        const cells = {};
-        let passes = 0, credit = 0, problemsRun = 0, problemsPassed = 0;
-        for (const p of byLevel) {
-            const list = (c._per && c._per[p.id]) || [];
-            if (!list.length) continue;
-            for (const a of list) {
-                const t = Date.parse(a.started_at) + (Number(a.wall_s) || 0) * 1000;
-                if (Number.isFinite(t) && !(firstDone.get(p.id) <= t)) firstDone.set(p.id, t);
-            }
-            cells[p.id] = list.map((a, i) => attemptRecord(a, i + 1, modelOf, chainTotals(db, a, qe)));
-            problemsRun += 1;
-            if (list.some((a) => a.solved)) problemsPassed += 1;
-            passes += list.filter((a) => a.solved).length;
-            credit += list.reduce((s, a) => s + (a.credit || 0), 0);
-        }
+        const { cells, passes, credit, problemsRun, problemsPassed } = rowCells(c, byLevel, db, qe, modelOf, (pid, a) => {
+            const t = Date.parse(a.started_at) + (Number(a.wall_s) || 0) * 1000;
+            if (Number.isFinite(t) && !(firstDone.get(pid) <= t)) firstDone.set(pid, t);
+        });
         // a running box's earlier legs (a -cont leg's): summed now, as their rows do not change while it runs; liveGrid adds the live leg
         const running = {};
         for (const [pid, run] of Object.entries(qs.running.get(e.id) || {})) running[pid] = { ...run, prior: priorLegs(db, run.dir, run.task, qe) };
@@ -392,5 +464,5 @@ function signature({ db, boardFile = OB.FILE, file = FILE, orderFile = ORDER_FIL
     return [mt(boardFile), mt(file), mt(orderFile), runs, queue, catalogTag].join('|');
 }
 
-module.exports = { loadConfig, normaliseConfig, buildGrid, gridSetId, publicGrid, compute, signature, orderProblems, completionOrder, queueState, continuationLegs, chainTotals, priorLegs, liveGrid,
+module.exports = { loadConfig, normaliseConfig, buildGrid, buildCompare, compareModels, COMPARE_MIN, gridSetId, publicGrid, compute, signature, orderProblems, completionOrder, queueState, continuationLegs, chainTotals, priorLegs, liveGrid,
     loadOrder, normaliseOrder, infoOrder, problemOf, batteryModels, entryIds, FILE, ORDER_FILE, PUBLIC_ATTEMPT, PUBLIC_ROW };

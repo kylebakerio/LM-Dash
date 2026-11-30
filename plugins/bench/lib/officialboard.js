@@ -246,6 +246,12 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
     const where = [], args = [];
     if (e.filter.model_path_like.length) { where.push('(' + e.filter.model_path_like.map(() => 'model_path LIKE ?').join(' OR ') + ')'); args.push(...e.filter.model_path_like); }
     if (e.filter.runner_model_like) { where.push('(' + e.filter.runner_model_like.map(() => 'runner_model LIKE ?').join(' OR ') + ')'); args.push(...e.filter.runner_model_like); }
+    // exact battery dirs (2026-11-29, lib/officialgrid.js buildCompare: one cloud model at one effort and scaffold, which no other
+    // filter tells apart); never from the board's file (normalise drops it), so a board entry counts as before
+    if (Array.isArray(e.filter.batteries)) {
+        if (!e.filter.batteries.length) where.push('0');
+        else { where.push(`battery IN (${e.filter.batteries.map(() => '?').join(', ')})`); args.push(...e.filter.batteries); }
+    }
     if (e.filter.battery_like.length) { where.push('(' + e.filter.battery_like.map(() => 'battery LIKE ?').join(' OR ') + ')'); args.push(...e.filter.battery_like); }
     // the context filter; a battery the entry includes by name (2026-11-29) counts whatever its context
     const inc = new Set(e.filter.include_batteries || []), exc = new Set(e.filter.exclude_batteries || []);

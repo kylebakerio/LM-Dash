@@ -44,6 +44,45 @@ module.exports = function officialRoutes(ctx, state) {
         } finally { try { db.close(); } catch { /* closed */ } }
     }
 
+    // The comparison rows (2026-11-29, Kyle: "a toggle, off by default, to inject non-local rows into this for comparison"): the page
+    // asks only while its toggle is on. Kept like the grid; its fit (one more, with the rows as groups of their own) reruns when the
+    // catalog or the rows' counts move.
+    let cmpKept = { sig: null, body: null }, cmpBusy = null, cmpFit = { key: null, strengths: null, error: null };
+    async function buildCompare() {
+        const board = OB.load(), cfg = OG.loadConfig();
+        if (!board || !cfg) return { body: JSON.stringify({ error: 'no grid' }), sig: null };
+        const Database = require('better-sqlite3');
+        const db = new Database(require('../lib/core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
+        try {
+            const catalog = await state.aqCatalog();
+            const tag = state.aqCatalogEtag() || '';
+            const sig = OG.signature({ db, catalogTag: tag });
+            if (cmpKept.sig && cmpKept.sig === sig) return cmpKept;
+            const mod = await fit().catch((err) => ({ error: String((err && err.message) || err) }));
+            const fitRows = (extra) => {
+                const key = `${tag}|${JSON.stringify(extra.map((x) => [x.id, x.problems]))}`;
+                if (cmpFit.key !== key) {
+                    let strengths = null, error = mod.error || null;
+                    if (!error) { try { strengths = mod.gridFit(catalog, OG.entryIds(cfg), { setId: OG.gridSetId(board, cfg), extra }).strengths; } catch (err) { error = String((err && err.message) || err); } }
+                    cmpFit = { key, strengths, error };
+                }
+                return cmpFit.strengths;
+            };
+            const g = OG.buildCompare({ board, db, cfg, catalog, fit: fitRows });
+            if (g && cmpFit.error) g.fitError = cmpFit.error;
+            return { sig, body: JSON.stringify(g || { error: 'the grid names no set on the board' }) };
+        } finally { try { db.close(); } catch { /* closed */ } }
+    }
+    ctx.route({ method: 'GET', path: '/api/official-grid/compare', handle: async (req, res) => {
+        try {
+            if (!cmpBusy) cmpBusy = buildCompare().finally(() => { cmpBusy = null; });
+            const out = await cmpBusy;
+            if (out.sig) cmpKept = out;
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            return res.end(out.body);
+        } catch (err) { console.error('/api/official-grid/compare failed:', err); return json(res, 500, { error: err.message }); }
+    } });
+
     ctx.route({ method: 'GET', path: '/api/official-grid', handle: async (req, res) => {
         try {
             if (!busy) busy = build().finally(() => { busy = null; });

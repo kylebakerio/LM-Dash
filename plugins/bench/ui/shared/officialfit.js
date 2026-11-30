@@ -75,8 +75,13 @@ function fromLeaderboard(row) {
  * catalog (with officialBoard, as /api/models/catalog serves it) + the grid's entry ids -> { strengths: { <entry id>: widened()
  * record | null (no attempt yet, or not on the board) }, points: { <set problem>: its points of the strength's 100 | 0 (held) }
  * (a problem no group ran: absent) | null (no fit), held: [problem ids the fit holds] }. One fit; the caller caches it.
+ *
+ * `extra` (2026-11-29, the grid's comparison rows: lib/officialgrid.js buildCompare): [{ id, modelKey, problems }] fitted as groups of
+ * their own beside the entries, each in place of its cloud model's configs (and of its complete official entry), so no run counts
+ * twice; strengths carries them by id. A fit with extras is for THEIR strengths only -- the grid's own rows keep the fit without
+ * them, so the toggle never moves a local row's number.
  */
-export function gridFit(catalog, ids, { widen = GRID_WIDEN, setId = null } = {}) {
+export function gridFit(catalog, ids, { widen = GRID_WIDEN, setId = null, extra = [] } = {}) {
     const P = curatedPrepare(catalog);
     const out = Object.fromEntries((ids || []).map((id) => [id, null]));
     const none = { strengths: out, points: null, held: [] };
@@ -101,8 +106,20 @@ export function gridFit(catalog, ids, { widen = GRID_WIDEN, setId = null } = {})
             for (const cg of r.configs.values()) if (cg.cells && cg.cells.length && (!eng || (cg.x.engine && cg.x.engine.key === eng)) && entryMatches(e, cg.x)) replaced.add(cg.fitKey);
         }
     }
+    const gone = new Set();   // complete official groups an extra row stands for
+    for (const x of extra || []) {
+        out[x.id] = null;
+        const g = entryGroup(`grid|${x.id}`, x);
+        if (!g) continue;
+        mine.push(g); keyOf.set(x.id, g.key);
+        for (const r of P.rows.values()) for (const cg of r.configs.values()) {
+            if (![...cg.models].some((m) => m && m.key === x.modelKey)) continue;
+            replaced.add(cg.fitKey);
+            if (r.entry && r.entry.complete && r.chosen === cg) gone.add(`official|${r.id.key}`);
+        }
+    }
     if (!keyOf.size) return none;
-    const groups = [...P.groups.filter((g) => !replaced.has(g.key)), ...P.officialGroups, ...mine];
+    const groups = [...P.groups.filter((g) => !replaced.has(g.key)), ...P.officialGroups.filter((g) => !gone.has(g.key)), ...mine];
     const adj = difficultyAdjusted(groups);
     for (const [id, key] of keyOf) out[id] = widened(adj.get(key) || null, widen);
     const points = {};

@@ -12,13 +12,19 @@ async function load() {
     if (!j || !j.rows) throw new Error((j && j.error) || 'no grid (logs/official-grid.json missing?)');
     return j;
 }
+// the comparison rows (cloud models; asked only while the grid's toggle is on)
+async function loadCompare() {
+    const r = await fetch('/api/official-grid/compare', { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status === 404 ? 'the dashboard needs a restart for this' : `HTTP ${r.status}`);
+    return r.json();
+}
 const host = () => document.getElementById('official-grid');
 // Results › Official grid (2026-11-29, the redesign: the Official tab of 11-28 is a Results page, #results/official-grid;
 // #official still opens it): mounted when the page first opens, refreshed when it is opened again.
 function show() {
     const el = host();
     if (!el) return;
-    if (!grid) { el.className = ''; grid = mountGrid(el, { load, intervalMs: 60000, runHref: (a) => `#lab/live/${enc(a.dir)}/${enc(a.file || '')}`,
+    if (!grid) { el.className = ''; grid = mountGrid(el, { load, compare: loadCompare, intervalMs: 60000, runHref: (a) => `#lab/live/${enc(a.dir)}/${enc(a.file || '')}`,
         modelHref: (key) => `#results/${enc(key)}`, liveHref: (r, pid, run) => (run && run.dir ? `#lab/live/${enc(run.dir)}` : null) }); }
     else grid.refresh();
 }

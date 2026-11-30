@@ -565,3 +565,84 @@ test('the grid page: whole-set times -- a row that ran only the quick problems i
     assert.equal(G.wholeSetTimes(full, set, [full, quick]).estimated, 0);
     assert.equal(G.wholeSetTimes({ cells: { a: cell(60) } }, set, [full]), null, 'too few problems to estimate from');
 });
+
+// ---- the comparison rows (Kyle 11-29: "a toggle, off by default, to inject non-local rows into this for comparison")
+function cloudFixture() {
+    const Database = require('better-sqlite3');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'official-grid-cmp-'));
+    const db = new Database(path.join(dir, 'bench.sqlite'));
+    db.exec(`CREATE TABLE runs (result_path TEXT, battery TEXT, task TEXT, prompt_level TEXT, status TEXT, wall_s REAL, timeout_s REAL, started_at TEXT,
+        launch_command TEXT, model_path TEXT, n_ctx INTEGER, excluded INTEGER, build_info TEXT, runner TEXT, runner_model TEXT, runner_version TEXT, effort TEXT, scaffold TEXT, indexed_at TEXT);
+        CREATE TABLE queue_items (label TEXT, launch_cmd TEXT, env_json TEXT);`);
+    const ins = db.prepare('INSERT INTO runs (result_path, battery, task, prompt_level, status, wall_s, timeout_s, started_at, excluded, runner, runner_model, runner_version, effort, scaffold) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    const run = (bat, task, effort, o = {}) => ins.run(`results/${bat}/${task}.json`, bat, task, o.lvl || 'L2', o.status || 'pass', o.wall ?? 100, o.timeout ?? 7200, o.at || '2026-11-01T00:00:00Z', o.excluded || 0,
+        o.runner || 'claude', 'claude-x', o.v || '2.1', effort, o.scaffold || 'solo');
+    const f = path.join(dir, 'official-board.json');
+    fs.writeFileSync(f, JSON.stringify({ current: 'official-v1', sets: { 'official-v1': { status: 'current', problems: ['a', 'b', 'c@L3'], attempts: 3, cap_s: 7200 } },
+        entries: [{ set: 'official-v1', id: 'p', label: 'p', row: 'local|m||hipfire:v0.4.8', fresh_prefix: 'official-v1-p-', filter: FILTER }] }));
+    const m = (key, dirs, o = {}) => ({ key, provider: 'cloud', family: 'Claude X', efforts: [], batteries: dirs.map((d) => ({ dir: d })), configs: [{ runner: 'claude', runnerModel: 'claude-x', tasks: { a: {} } }], ...o });
+    return { dir, db, run, f, m };
+}
+
+test('compare rows: one per cloud model x effort by its own batteries (a medium row never counts a high run), the board\'s rules, a floor; local and advisor models left out', () => {
+    const OB = require('../lib/officialboard');
+    const OG = require('../lib/officialgrid');
+    const { dir, db, run, f, m } = cloudFixture();
+    try {
+        run('x_med-1', 'a', 'medium', { v: '2.1 (Claude Code)' }); run('x_med-1', 'b', 'medium', { status: 'fail', wall: 900, v: '2.2', at: '2026-11-02T00:00:00Z' });
+        run('x_med-2', 'a', 'medium', { status: 'TIMEOUT', wall: 7200, at: '2026-11-03T00:00:00Z' });
+        run('x_med-2', 'c', 'medium', { lvl: 'L3+docs', at: '2026-11-03T00:00:00Z' });               // the offline docs: the same row
+        run('x_med-2', 'b', 'medium', { lvl: 'L2+careful-tone', at: '2026-11-03T00:00:00Z' });       // a prompt study: never
+        run('x_med-2', 'b', 'medium', { timeout: 3600, at: '2026-11-03T00:00:00Z' });                // a shorter cap: never
+        run('xAmed-1', 'b', 'medium');                                                               // "_" is no wildcard
+        run('x-high', 'a', 'high'); run('x-high', 'b', 'high'); run('x-high', 'c', 'high', { lvl: 'L3' });
+        run('x-adv', 'a', 'medium', { scaffold: 'solo+advisor:y' }); run('x-adv', 'b', 'medium', { scaffold: 'solo+advisor:y' });
+        run('x-low', 'a', 'low');
+        const catalog = { models: [m('cloud:v:x@medium/solo', ['x_med-1', 'x_med-2']), m('cloud:v:x@high/solo', ['x-high']), m('cloud:v:x@low/solo', ['x-low']),
+            m('cloud:v:x@medium/solo+advisor:y', ['x-adv']), m('cloud:v:x@none', []), { key: 'local:z', provider: 'local', batteries: [{ dir: 'x-high' }], configs: [{ runner: 'claude' }] }] };
+        assert.deepEqual(OG.compareModels(catalog).map((x) => [x.key, x.effort]), [['cloud:v:x@medium/solo', 'medium'], ['cloud:v:x@high/solo', 'high'], ['cloud:v:x@low/solo', 'low']]);
+        const board = OB.load(f), cfg = OG.normaliseConfig({ set: 'official-v1', rows: [{ entry: 'p', model: 'M', arm: 'plain' }] });
+        let asked = null;
+        const g = OG.buildCompare({ board, db, cfg, readers: { readResult: () => null, members: () => null }, catalog, min: 2, now: 1,
+            fit: (x) => { asked = x; return { 'cloud:v:x@high/solo': { strength: 80, loW: 60, hiW: 90, source: 'fit' }, 'cloud:v:x@medium/solo': { strength: 50 } }; } });
+        assert.deepEqual([g.set, g.min, g.hidden, g.rows.map((r) => r.entry)], ['official-v1', 2, 1, ['cloud:v:x@high/solo', 'cloud:v:x@medium/solo']], 'strongest first; the low row is under the floor');
+        const [hi, med] = g.rows;
+        assert.deepEqual([med.model, med.effort, med.compare, med.arm, med.needed, med.counted, med.passes, med.problemsRun, med.problemsPassed], ['Claude X', 'medium', true, null, null, 4, 2, 3, 2]);
+        assert.deepEqual(med.cells.a.map((x) => [x.dir, x.status]), [['x_med-1', 'pass'], ['x_med-2', 'TIMEOUT']]);
+        assert.deepEqual(med.cells.b.map((x) => [x.dir, x.status]), [['x_med-1', 'fail']]);
+        assert.deepEqual(hi.cells.a.map((x) => x.dir), ['x-high']);
+        assert.equal(med.detail, 'cloud, through Claude Code 2.1 to 2.2 (2 versions), model id claude-x, medium effort, stock prompt');
+        assert.deepEqual(hi.strength, { strength: 80, loW: 60, hiW: 90, source: 'compare' });
+        assert.deepEqual(asked.map((x) => [x.id, x.modelKey, x.problems.a.attempts]).sort(), [['cloud:v:x@high/solo', 'cloud:v:x@high/solo', 1], ['cloud:v:x@medium/solo', 'cloud:v:x@medium/solo', 2]]);
+        // the grid itself never carries them
+        assert.ok(!JSON.stringify(OG.buildGrid({ board, db, cfg, readers: { readResult: () => null, members: () => null }, catalog })).includes('x-high'));
+        // a board entry's filter cannot name batteries: the file's field is dropped
+        fs.writeFileSync(f, JSON.stringify({ current: 's', sets: { s: { problems: ['a'] } }, entries: [{ set: 's', id: 'q', row: 'local|m', filter: { model_path_like: ['%'], batteries: ['x-high'] } }] }));
+        assert.equal(OB.load(f).entries[0].filter.batteries, undefined);
+    } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the grid page: off, the comparison rows change nothing; on, they sit under the grid\'s own with a note', async () => {
+    const G = await ui('official/grid.js');
+    const at = (solved, wall_s) => ({ n: 1, solved, status: solved ? 'pass' : 'fail', wall_s, modelKey: 'cloud:v:x@high' });
+    const data = { set: { id: 's', attempts: 3, problems: [{ id: 'a', task: 'a', level: 'L2' }] }, rows: [{ entry: 'e', model: 'Local', arm: 'plain', counted: 1, needed: 3, passes: 1, problemsRun: 1, cells: { a: [at(true, 600)] } }] };
+    const cmp = { min: 10, hidden: 3, rows: [{ entry: 'cloud:v:x@high', compare: true, model: 'Claude <X>', effort: 'high', detail: 'cloud, through claude', counted: 1, needed: null, passes: 1, problemsRun: 1, modelKey: 'cloud:v:x@high',
+        cells: { a: [at(true, 60)] }, strength: { strength: 80, loW: 60, hiW: 90, source: 'compare', n: 1 } }] };
+    assert.equal(G.withCompare(data, null), data); assert.equal(G.withCompare(data, { rows: [] }), data, 'nothing to add: the same grid');
+    const before = G.gridHtml(data);
+    const on = G.withCompare(data, cmp);
+    assert.deepEqual(on.rows.map((r) => r.model), ['Local', 'Claude <X>']); assert.equal(data.rows.length, 1, 'a copy');
+    const html = G.gridHtml(on);
+    assert.equal(G.gridHtml(data), before);
+    assert.match(html, /<tr class="og-sep"><th colspan="2"><span>Non-local, for comparison: 1 cloud row \(a model at one effort\) with at least 10 of the set&#39;s 1 problems; 3 more with fewer are not shown\. Not official runs\.<\/span>/);
+    assert.equal((html.match(/og-sep/g) || []).length, 1); assert.match(html, /<tr class="og-cmp/); assert.match(html, /data-info="1"/); assert.match(html, /data-row="1"/);
+    assert.match(html, /is-cloud" title="[^"]*">cloud · high</); assert.ok(html.includes('Claude &lt;X&gt;') && !html.includes('Claude <X>'));
+    assert.match(html, /pass 1\/1 · ran 1\/1<\/div>/, 'no attempts needed: it is not an official run');
+    assert.match(html, /from this row&#39;s boxes here alone/);
+    assert.match(html, /<i>min<\/i> <b>1m<\/b>/, 'the column times count the rows shown'); assert.match(before, /<i>min<\/i> <b>10m<\/b>/);
+    const items = Object.fromEntries(G.infoItems(on.rows[1], data.set, { rows: data.rows }));
+    assert.equal(items.attempts, '1 counted, 1 passed'); assert.match(items['counted as'], /^not official runs/); assert.equal(items.setup, 'cloud, through claude');
+    const panel = G.panelHtml(on.rows[1], data.set.problems[0], on.rows[1].cells.a, data.set);
+    assert.match(panel, /<h3>Claude &lt;X&gt; <span class="og-arm is-cloud">cloud · high<\/span><\/h3>/); assert.match(panel, /a cloud model&#39;s run, for comparison/);
+    assert.equal(G.compareNote({ rows: [], min: 10 }, data.set), 'Non-local: no cloud model has at least 10 of the set\'s 1 problems.');
+});
