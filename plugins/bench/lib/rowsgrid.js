@@ -3,6 +3,11 @@
 // in a 'detailed' view? Perhaps a few rows can be selected from the solve map to generate this view with whatever rows are
 // desired, like our 'comparison' mode? Maybe a button from comparison mode offers to open the selected rows in this view?"
 //
+// DETAILED (2026-11-30, Kyle: "the best way to look at the leaderboard and solve map in a 'detailed' view"): a Leaderboard row is a row
+// here too, as `lb:<its fit key>` (ui/shared/curated.js): `lb:official|<board entry id>` is the entry's own counted attempts, exactly
+// the official grid's, and `lb:config|...` the chosen config's batteries; both read the strength and range the Leaderboard shows.
+// The official grid itself is this view's preset "official" (GET /api/rows-grid?preset=official, routes/official.js): its own answer.
+//
 // WHICH ROWS: a Solve map row = a catalog group under the page's facets. Its id is the one the compare page takes: a model's key
 // or its weights key (the row that pools every config of its weights), or a config group's key (leaderboard.js groupConfigs: JSON
 // [["weights", w], ["<facet>", value], ...]), which says its own grouping. The ids are looked up in the catalog the server holds
@@ -75,7 +80,7 @@ function strengthOf(a) {
  * (its name), detail, dirs (battery dirs), configs, modelKey, keep, strength, fitKey, error }. L: the leaderboard module (ui/shared/
  * leaderboard.js); view: the page's row switches (overviewView); keep: the page's facets, a pooled row's grouping.
  */
-function resolveRows(ids, catalog, L, { view = null, keep = null } = {}) {
+function resolveRows(ids, catalog, L, { view = null, keep = null, C = null, board = null } = {}) {
     const v = view || L.overviewView({ store: { getItem: () => null } });
     const cat = L.overviewCatalog(catalog, v);
     const fits = new Map();
@@ -85,12 +90,13 @@ function resolveRows(ids, catalog, L, { view = null, keep = null } = {}) {
         return fits.get(key);
     };
     const pageKeep = keep && keep.length ? keep : L.FACET_DEFAULTS.quality;
-    // the groupings first: they are limited before any fit runs
-    const keys = ids.map((id) => keepOfKey(id, L)), wanted = new Set([...keys.map((k) => JSON.stringify(k ? k.keep : pageKeep))]);
+    // the groupings first: they are limited before any fit runs (a Leaderboard row has its own fit, not these)
+    const keys = ids.map((id) => (isLb(id) ? null : keepOfKey(id, L))), wanted = new Set(ids.map((id, i) => (isLb(id) ? null : JSON.stringify(keys[i] ? keys[i].keep : pageKeep))).filter(Boolean));
     if (wanted.size > ROWS_KEEPS) return { error: `at most ${ROWS_KEEPS} facet groupings in one grid (${wanted.size} given)` };
     const weights = L.weightsOf;
     const none = (id, error) => ({ id, kind: 'unknown', model: id.length > 60 ? `${id.slice(0, 57)}…` : id, detail: null, dirs: [], configs: 0, modelKey: null, keep: null, strength: null, fitKey: null, error });
     const rows = ids.map((id, i) => {
+        if (isLb(id)) return lbRow(id, catalog, { C, board }) || none(id, 'not a row of the current data');
         const key = keys[i];
         if (key) {
             const fit = fitOf(key.keep), g = fit.qAll.find((x) => x.key === id);
@@ -106,7 +112,35 @@ function resolveRows(ids, catalog, L, { view = null, keep = null } = {}) {
         return { id, kind: 'pooled', model: rep.m.display, detail: n > 1 ? `every config pooled (${n} configs)` : 'its one config', dirs: [...new Set(list.flatMap((g) => g.dirs))], configs: n, modelKey: rep.m.key, keep: pageKeep,
             strength: strengthOf(fit.adj.models && fit.adj.models.get(w)), fitKey: w };
     });
-    return { rows, fits: [...fits.values()], view: v };
+    // only Leaderboard rows: the columns' points are the Leaderboard fit's
+    const lb = lbMemo.get(catalog), lbAdj = lb && C && rows.some((r) => isLb(r.id) && !r.error) ? C.curatedPick(lb.P).adj : null;
+    return { rows, fits: [...fits.values()], lbAdj, view: v };
+}
+
+const isLb = (id) => id.startsWith('lb:');
+const lbMemo = new WeakMap();   // catalog -> { P (curatedPrepare), byKey (fit key -> Leaderboard row, its superseded row too) }
+/** A Leaderboard row (ui/shared/curated.js) as a grid row, or null when the board has none of that key. */
+function lbRow(id, catalog, { C, board }) {
+    if (!C) return null;
+    const key = id.slice(3);
+    let m = lbMemo.get(catalog);
+    if (!m) {
+        const P = C.curatedPrepare(catalog), byKey = new Map();
+        for (const r of C.curatedBoard(catalog).rows) { byKey.set(r.fitKey, r); if (r.superseded && !byKey.has(r.superseded.fitKey)) byKey.set(r.superseded.fitKey, r.superseded); }
+        m = { P, byKey };
+        lbMemo.set(catalog, m);
+    }
+    const row = m.byKey.get(key);
+    if (!row) return null;
+    const strength = Number.isFinite(row.strength) ? { strength: row.strength, lo: row.postLo ?? row.lo, hi: row.postHi ?? row.hi, loW: row.lo, hiW: row.hi, widen: 1,
+        rangeFrom: row.rangeFrom || { lo: 'fit', hi: 'fit' }, coverage: row.coverage ?? null, n: row.problems ?? null, source: key.startsWith('official|') ? 'leaderboard' : 'leaderboard-row' } : null;
+    const head = { id, model: row.label, detail: (row.config && row.config.label) || null, modelKey: row.modelKey || null, keep: null, fitKey: key, strength };
+    if (key.startsWith('official|')) {
+        const e = board && board.entries.find((x) => x.id === key.slice('official|'.length));
+        return e && board.sets[e.set] ? { ...head, kind: 'official', entryDef: e, dirs: [], configs: 1 } : null;
+    }
+    for (const r of m.P.rows.values()) for (const g of r.configs.values()) if (g.fitKey === key) return { ...head, kind: 'config', dirs: [...new Set(g.entries.flatMap((x) => x.c.dirs || []))], configs: 1 };
+    return null;
 }
 
 /** The columns a fit can score: the active problems of the corpus, its diagnostics and retired tasks out. -> (problem id) => bool */
@@ -126,10 +160,11 @@ const roundTo = (x, d) => (x == null || !Number.isFinite(Number(x)) ? null : Mat
 /** What every row is counted by: the official set (its cap and attempts per problem), the readers, the queue's envs. */
 function rowsContext({ board = null, cfg = null, db, readers = null }) {
     const off = officialSetOf(board, cfg);
-    return { off, attempts: (off && off.set.attempts) || ATTEMPTS, cap: (off && off.set.cap_s) || 7200, rd: { ...OB.defaultReaders(), ...(readers || {}) }, qe: OB.queueEnvs(db) };
+    return { off, board, attempts: (off && off.set.attempts) || ATTEMPTS, cap: (off && off.set.cap_s) || 7200, rd: { ...OB.defaultReaders(), ...(readers || {}) }, qe: OB.queueEnvs(db), ql: OB.queueLaunches(db) };
 }
 /** One row's counted attempts (the slow part: it reads the composites' results), or null for an unknown row. */
 function countRow(db, r, cx) {
+    if (r.entryDef) return OB.countEntry(db, cx.board.sets[r.entryDef.set], r.entryDef, cx.ql, cx.rd, cx.qe, { detail: true });   // an official entry's own counting, as the official grid's
     if (r.error || !r.dirs.length) return null;
     return OB.countEntry(db, { problems: [], attempts: cx.attempts, cap_s: cx.cap },
         { id: r.id, fresh_prefixes: [], fresh_prefix: null, filter: { model_path_like: [], battery_like: [], batteries: r.dirs, n_ctx: null, kv: null, engine: null, any: true } }, new Map(), cx.rd, cx.qe, { detail: true });
@@ -146,7 +181,8 @@ function buildRowsGrid({ board = null, cfg = null, db, rows, readers = null, cat
     const { off, attempts, cap, rd, qe } = cx;
     const modelOf = OG.batteryModels(catalog);
     const scope = officialOnly && off ? 'official' : 'all', inSet = new Set(off ? off.set.problems : []);
-    const want = (pid) => (!keepProblem || keepProblem(pid)) && (scope !== 'official' || inSet.has(pid));
+    const mine = new Set(rows.flatMap((r) => (r.entryDef && board && board.sets[r.entryDef.set] ? board.sets[r.entryDef.set].problems : [])));   // an official entry's own set keeps its columns
+    const want = (pid) => (!keepProblem || keepProblem(pid) || mine.has(pid)) && (scope !== 'official' || inSet.has(pid));
     counted = counted || rows.map((r) => countRow(db, r, cx));
     const firstDone = new Map(), ids = new Set();
     for (const c of counted) if (c) for (const [pid, list] of Object.entries(c._per)) if (want(pid)) {
@@ -162,7 +198,7 @@ function buildRowsGrid({ board = null, cfg = null, db, rows, readers = null, cat
         infoPerMin: rank && rank.has(p.id) && rank.get(p.id).infoPerMin != null ? roundTo(rank.get(p.id).infoPerMin, 6) : null, infoRank: rank && rank.has(p.id) ? rank.get(p.id).rank : null }));
     const setPoints = points ? roundTo(problems.reduce((sum, p) => sum + (p.points || 0), 0), 2) : null;
     const out = rows.map((r, i) => {
-        const head = { entry: r.id, model: r.model, detail: r.detail || null, arm: null, armLabel: null, free: true, modelKey: r.modelKey || null, configs: r.configs || 0, kind: r.kind || null };
+        const head = { entry: r.id, model: r.model, detail: r.detail || null, arm: null, armLabel: null, free: true, modelKey: r.modelKey || null, configs: r.configs || 0, kind: r.kind || null, ...(r.entryDef ? { official: { label: r.entryDef.label, set: r.entryDef.set } } : {}) };
         if (!counted[i]) return { ...head, error: r.error || 'no runs of this row in the current data', strength: null, cells: {} };
         const t = OG.rowCells(counted[i], problems, db, qe, modelOf);
         const all = Object.values(t.cells).flat();
@@ -204,16 +240,16 @@ function readQuery(sp) {
 
 /**
  * A question's answer -> { code, body (JSON text), etag (200 only) }: the whole of the work -- the fit, the rows' counting, the
- * grid's text and its ETag. catalog: the parsed catalog; L: the leaderboard module; db: a read-only bench.sqlite handle; breathe():
+ * grid's text and its ETag. catalog: the parsed catalog; L, C: the leaderboard and curated modules (uiModules); db: a read-only bench.sqlite handle; breathe():
  * awaited between two rows (the server's thread only, when the worker has failed).
  */
-async function answer(ask, { catalog, L, db, board = OB.load(), cfg = OG.loadConfig(), breathe = null, now = Date.now() }) {
+async function answer(ask, { catalog, L, C = null, db, board = OB.load(), cfg = OG.loadConfig(), breathe = null, now = Date.now() }) {
     const bad = (error) => ({ code: 400, body: JSON.stringify({ error }), etag: null });
     const known = new Set([...L.FACETS.map((f) => f.id), L.FILE_FACET]);
     if (ask.keep && ask.keep.some((f) => !known.has(f))) return bad('keep names an unknown facet');
-    const r = resolveRows(ask.ids, catalog, L, { view: ask.view, keep: ask.keep });
+    const r = resolveRows(ask.ids, catalog, L, { view: ask.view, keep: ask.keep, C, board });
     if (r.error) return bad(r.error);
-    const fit = r.fits[0] || null;   // the points are one fit's: the first row's grouping
+    const fit = r.fits[0] || (r.lbAdj ? { adj: r.lbAdj } : null);   // the points are one fit's: the first row's grouping (Leaderboard rows alone: its fit)
     const cx = rowsContext({ board, cfg, db }), counted = [];
     for (const row of r.rows) { counted.push(countRow(db, row, cx)); if (breathe) await breathe(); }
     const g = buildRowsGrid({ board, cfg, db, rows: r.rows, catalog, points: (fit && fit.adj.taskPoints) || null, held: (fit && fit.adj.levelUnscored) ? new Set(fit.adj.levelUnscored.keys()) : null,
@@ -236,4 +272,15 @@ async function answerVia(ask, entry, { worker, local, warn = console.warn }) {
     }
 }
 
-module.exports = { readQuery, answer, answerVia, parseIds, resolveRows, buildRowsGrid, rowsContext, countRow, problemFilter, officialSetOf, strengthOf, keepOfKey, signature, ROWS_MAX, ID_MAX, ROWS_KEEPS, ATTEMPTS };
+let uiMods = null;
+/** The page modules the answer reads with: { L (ui/shared/leaderboard.js), C (ui/shared/curated.js) }; imported once. */
+function uiModules() {
+    if (!uiMods) {
+        const path = require('path'), { pathToFileURL } = require('url');
+        const get = (f) => import(pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', f)).href);
+        uiMods = Promise.all([get('leaderboard.js'), get('curated.js')]).then(([L, C]) => ({ L, C })).catch((err) => { uiMods = null; throw err; });
+    }
+    return uiMods;
+}
+
+module.exports = { uiModules, readQuery, answer, answerVia, parseIds, resolveRows, buildRowsGrid, rowsContext, countRow, problemFilter, officialSetOf, strengthOf, keepOfKey, signature, ROWS_MAX, ID_MAX, ROWS_KEEPS, ATTEMPTS };

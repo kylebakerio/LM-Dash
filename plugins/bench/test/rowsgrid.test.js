@@ -157,13 +157,15 @@ async function route(cat, opts = {}) {
     fs.rmSync(process.env.BENCH_DB, { force: true });
     const { db, run, board } = fixture(process.env.BENCH_DB);
     run('bat-1', 'a'); run('bat-3', 'a', { status: 'fail' }); run('bat-4', 'b');
+    run('official-v1-p-l2-pass1-a-1', 'a', { at: '2026-11-20T00:00:00Z', mp: '/m/alpha.gguf' });
     db.close();
-    fs.writeFileSync(process.env.OFFICIAL_BOARD_FILE, JSON.stringify(board));
+    fs.writeFileSync(process.env.OFFICIAL_BOARD_FILE, JSON.stringify(opts.board || board));
+    if (opts.grid) fs.writeFileSync(process.env.OFFICIAL_GRID_FILE, JSON.stringify(opts.grid)); else fs.rmSync(process.env.OFFICIAL_GRID_FILE, { force: true });
     const handlers = {};
     const ctx = { route: ({ method, path: p, handle }) => { handlers[`${method} ${p}`] = handle; } };
     const asked = [], entry = { etag: '"e1"', body: Buffer.from(JSON.stringify(cat)) };
     // the stand-in for lib/state.js rowsGrid: the real answer, as the worker builds it
-    const state = { catalog: () => ({ get: async () => ({ entry, refresh: null }) }),
+    const state = { aqCatalog: async () => cat, aqCatalogEtag: () => '"e1"', catalog: () => ({ get: async () => ({ entry, refresh: null }) }),
         rowsGrid: async (ask, e) => { asked.push(ask); if (opts.slow) await new Promise((r) => setTimeout(r, opts.slow)); const d = new (require('better-sqlite3'))(process.env.BENCH_DB, { readonly: true, fileMustExist: true });
             try { return await RG.answer(ask, { catalog: JSON.parse(e.body.toString()), L: await L(), db: d }); } finally { d.close(); } } };
     require('../routes/official')(ctx, state);
@@ -482,4 +484,122 @@ test('the route: no count, fit or catalog parse here; the kept answer and the 30
     await Promise.all([slow, fresh]);
     assert.equal(asked.length, n0 + 5, 'the question after the run is asked again, not given the answer in flight');
     void handlers;
+});
+
+// ------------------------------------------------------------------------------------------------ step 2: the official grid is a preset; Detailed
+// Kyle 11-30: "I am thinking this might be the best way to look at the leaderboard and solve map in a 'detailed' view?"
+const OFF_BOARD = (o = {}) => ({ current: 'official-v1', sets: { 'official-v1': { status: 'current', problems: ['a'], attempts: 3, cap_s: 7200 } },
+    entries: [{ set: 'official-v1', id: 'p', label: 'P entry', row: 'local|alpha|q4|x', fresh_prefix: 'official-v1-p-', filter: { model_path_like: ['%alpha.gguf'] } }], ...o });
+const OFF_GRID = { set: 'official-v1', title: 'Official runs', rows: [{ entry: 'p', model: 'Alpha', detail: 'cfg', arm: 'plain' }] };
+
+test('the official grid is a preset of the rows view: the same answer, no rows with it, nothing else is a preset', async () => {
+    const { get } = await route(CATALOG(), { board: OFF_BOARD(), grid: OFF_GRID });
+    const a = await get('/api/official-grid'), b = await get('/api/rows-grid?preset=official');
+    assert.deepEqual([a.code, b.code], [200, 200]);
+    assert.deepEqual(noClock(b.body), noClock(a.body), 'identical to today\'s grid for the same entries');
+    assert.ok(noClock(b.body).rows[0].cells.a.length, 'a grid with a counted attempt');
+    assert.match((await get('/api/rows-grid?preset=nope')).json().error, /preset/);
+    assert.match((await get('/api/rows-grid?preset=official&rows=local:alpha:q4')).json().error, /preset/);
+    // no grid file: the preset says what the official grid says
+    const none = await route(CATALOG(), { board: OFF_BOARD() });
+    assert.deepEqual((await none.get('/api/rows-grid?preset=official')).json(), (await none.get('/api/official-grid')).json());
+});
+
+test('a Leaderboard row as a grid row: its official entry\'s own counted attempts, or its chosen config\'s batteries; strength is the Leaderboard\'s; nothing else resolves', async () => {
+    const C = await import(require('url').pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', 'curated.js')).href);
+    const lb = await L(), OB = require('../lib/officialboard'), OG = require('../lib/officialgrid');
+    const Database = require('better-sqlite3');
+    const f = path.join(TMP, 'lb.sqlite'); fs.rmSync(f, { force: true });
+    const { db, run } = fixture(f);
+    try {
+        run('official-v1-p-l2-pass1-a-1', 'a', { at: '2026-11-20T00:00:00Z' }); run('official-v1-p-l2-pass1-a-2', 'a', { at: '2026-11-21T00:00:00Z', status: 'fail' });
+        run('bat-1', 'a', { at: '2026-11-22T00:00:00Z' }); run('bat-1', 'b', { at: '2026-11-22T00:00:00Z' });
+        fs.writeFileSync(process.env.OFFICIAL_BOARD_FILE, JSON.stringify(OFF_BOARD()));
+        const board = OB.load(process.env.OFFICIAL_BOARD_FILE), cat = CATALOG();
+        cat.officialBoard = OB.compute(board, db, READ);
+        const B = C.curatedBoard(cat), rowOf = (k) => B.rows.find((r) => r.fitKey === k);
+        const prelim = B.rows.find((r) => r.kind === 'preliminary' && /Beta/.test(r.label));
+        assert.ok(prelim, B.rows.map((r) => `${r.label} ${r.kind}`).join('; '));
+        const ids = ['lb:official|p', `lb:${prelim.fitKey}`, 'lb:official|nobody', 'lb:config|x|y', 'lb:../../etc', 'lb:'];
+        const { rows } = RG.resolveRows(ids, cat, lb, { view: VIEW, keep: KEEP, C, board });
+        assert.deepEqual(rows.map((r) => r.kind), ['official', 'config', 'unknown', 'unknown', 'unknown', 'unknown']);
+        assert.deepEqual([rows[1].dirs, rows[1].model, rows[1].configs], [['bat-4'], prelim.label, 1]);
+        assert.equal(rows[0].entryDef.id, 'p');
+        assert.equal(rows[1].strength.source, 'leaderboard-row'); assert.equal(rows[1].strength.strength, prelim.strength);
+        assert.deepEqual([rows[1].strength.loW, rows[1].strength.hiW, rows[1].strength.rangeFrom], [prelim.lo, prelim.hi, prelim.rangeFrom]);
+        if (rowOf('official|p')) assert.equal(rows[0].strength.strength, rowOf('official|p').strength);
+        assert.deepEqual(rows.slice(2).map((r) => [r.dirs.length, r.strength, r.error]), Array(4).fill([0, null, 'not a row of the current data']));
+        // without the modules a Leaderboard id is an unknown row, never a guess
+        assert.equal(RG.resolveRows(['lb:official|p'], cat, lb, { view: VIEW, keep: KEEP }).rows[0].kind, 'unknown');
+        assert.equal(rows[0].strength.source, 'leaderboard');
+        // the cells: the entry's own counting, as the official grid's
+        const g = RG.buildRowsGrid({ board, cfg: { rows: [] }, db, rows, readers: READ, catalog: cat, order: null, now: 1, keepProblem: RG.problemFilter(cat, lb) });
+        const G = OG.buildGrid({ board, db, cfg: OG.normaliseConfig(OFF_GRID), readers: READ, now: 1, order: null, catalog: cat });
+        assert.deepEqual(g.rows[0].cells.a, G.rows[0].cells.a, 'the official entry\'s box is the official grid\'s');
+        assert.deepEqual([g.rows[0].official, g.rows[0].free], [{ label: 'P entry', set: 'official-v1' }, true]);
+        assert.deepEqual(g.rows[1].cells.a, undefined); assert.equal(g.rows[1].counted, 0, 'that config has no run in this table');
+    } finally { db.close(); }
+});
+
+test('the links: at most 12 rows and how many there were, a preset\'s address, the note over the grid', async () => {
+    const { need } = require('./dash');
+    const R = need('ui/shared/route.js');
+    require('../ui/routes.js');
+    const ids = Array.from({ length: 60 }, (_, i) => `local:m${i}`);
+    const r = R.gridRoute(ids);
+    assert.deepEqual([r.tab, r.page, r.rows.length, r.of], ['models', 'grid', 12, 60]);
+    assert.deepEqual(R.gridRoute(ids.slice(0, 3)), { tab: 'models', page: 'grid', rows: ids.slice(0, 3) });
+    assert.deepEqual(R.gridRoute(['lb:a', 'lb:a', null, '']), { tab: 'models', page: 'grid', rows: ['lb:a'] }, 'a repeat and an empty id are not rows');
+    assert.equal(R.gridRoute([]), null);
+    const h = R.format(r);
+    assert.match(h, /\/~of=60$/); assert.deepEqual(R.parse(h), r); assert.equal(R.format(R.parse(h)), h);
+    assert.deepEqual(R.parse('#results/grid/a/~of=zz'), { tab: 'models', page: 'grid', rows: ['a', '~of=zz'] }, 'only a number is a count');
+    assert.deepEqual(R.parse('#results/grid/official'), { tab: 'models', page: 'official-grid' }, 'the official preset\'s other spelling');
+    assert.equal(R.format({ tab: 'models', page: 'official-grid' }), '#results/official-grid', 'its own address is unchanged');
+    const V = await ui('official/rows.js');
+    assert.match(V.barHtml(ids.slice(0, 12), (x) => x, { of: 60 }), /60 rows on screen; the first 12 are shown/);
+    assert.ok(!/first 12/.test(V.barHtml(ids.slice(0, 3), (x) => x, { of: null })));
+});
+
+test('the official page is the preset: it asks for it, falls back to the old address on a server without it, and keeps its comparison switch', async () => {
+    const S = await ui('official/sources.js');
+    const asked = [];
+    const reply = (x) => async (u) => { asked.push(u); return x(u); };
+    const ok = (b) => ({ ok: true, status: 200, json: async () => b });
+    const src = S.officialSource({ fetcher: reply((u) => (u.includes('preset=official') ? ok({ rows: [], title: 'x' }) : ok({ rows: [] }))) });
+    assert.deepEqual(await src.load(), { rows: [], title: 'x' });
+    assert.deepEqual(asked, ['/api/rows-grid?preset=official']);
+    assert.equal(typeof src.compare, 'function');
+    asked.length = 0;
+    const old = S.officialSource({ fetcher: reply((u) => (u.includes('rows-grid') ? { ok: false, status: 404, json: async () => ({}) } : ok({ rows: [{ entry: 'e' }] }))) });
+    assert.deepEqual(await old.load(), { rows: [{ entry: 'e' }] });
+    assert.deepEqual(asked, ['/api/rows-grid?preset=official', '/api/official-grid']);
+    const dead = S.officialSource({ fetcher: async () => ({ ok: false, status: 500, json: async () => ({ error: 'boom' }) }) });
+    await assert.rejects(dead.load(), /HTTP 500|boom/, 'a real failure is not hidden by the fallback');
+    const no = S.officialSource({ fetcher: reply(() => ok({ error: 'no grid: logs/official-grid.json is missing' })) });
+    await assert.rejects(no.load(), /no grid/);
+});
+
+test('an official row in the grid of any rows says what its boxes count, a Leaderboard row whose strength it is; its set\'s problems stay when the corpus drops one', async () => {
+    const G = await ui('official/grid.js');
+    const a = { n: 1, status: 'pass', solved: true, wall_s: 60, assertions: { passed: 1, total: 1 }, dir: 'b', file: 'a', started_at: '2026-11-01T00:00:00Z', fresh: true };
+    const set = { id: 'rows', attempts: 3, problems: [{ id: 'a', task: 'a', level: 'L2' }], points: null, order: 'completed' };
+    const row = { entry: 'k', model: 'Alpha', detail: 'cfg', free: true, kind: 'official', official: { label: 'P entry', set: 'official-v1' }, counted: 1, needed: null, passes: 1, problemsRun: 1, configs: 1, strength: { strength: 55, loW: 40, hiW: 70, lo: 41, hi: 69, widen: 1, source: 'leaderboard', n: 1 }, cells: { a: [a] }, running: {} };
+    assert.match(G.panelHtml(row, set.problems[0], [a], set), /fresh \(an official run of this entry\)/);
+    assert.ok(!/not an official count/.test(G.panelHtml(row, set.problems[0], [a], set)));
+    const items = Object.fromEntries(G.infoItems(row, set, {}));
+    assert.match(items['counted as'], /official attempts of "P entry" on official-v1: 1 fresh, 0 leveraged/);
+    assert.match(G.strengthText(row.strength).title, /this entry's official row there/);
+    assert.match(G.strengthText({ ...row.strength, source: 'leaderboard-row' }).title, /the Leaderboard's row for it/);
+    // the official set's columns are the entry's, also one the active corpus no longer has (a retired task, a scrubbed name)
+    const { db, run, board } = fixture();
+    try {
+        run('official-v1-p-l2-pass1-a-1', 'a'); run('official-v1-p-l2-pass1-b-1', 'b', { lvl: 'L3' });
+        const b2 = OFF_BOARD({ sets: { 'official-v1': { status: 'current', problems: ['a', 'b@L3'], attempts: 3, cap_s: 7200 } } });
+        fs.writeFileSync(process.env.OFFICIAL_BOARD_FILE, JSON.stringify(b2));
+        const bd = require('../lib/officialboard').load(process.env.OFFICIAL_BOARD_FILE);
+        const r = [{ id: 'lb:official|p', kind: 'official', model: 'P', dirs: [], entryDef: bd.entries[0], strength: null }];
+        const g = rowsFor({ board: bd, db, rows: r, keepProblem: (id) => id === 'a' });
+        assert.deepEqual(Object.keys(g.rows[0].cells).sort(), ['a', 'b@L3']);
+    } finally { db.close(); }
 });

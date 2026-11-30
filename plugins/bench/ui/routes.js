@@ -11,7 +11,10 @@
 //                                                        Results opens on the Leaderboard (11-23), so the overview needs a name
 //   #results/grid/<id>[/<id>...]                         the rows picked in compare mode (one or more Solve map rows), as the official grid
 //                                                        shows its (2026-11-30, Kyle: "a button from comparison mode offers to open the
-//                                                        selected rows in this view"); ids as in a comparison, a link is shareable
+//                                                        selected rows in this view"); ids as in a comparison, a link is shareable.
+//                                                        A last segment "~of=60" says there were 60 rows and these are the first
+//                                                        of them (gridRoute); #results/grid/official is the official preset,
+//                                                        whose own address is #results/official-grid
 //   #results/compare/<a>/<b>[/<c>...]                    two Solve map rows head to head (2026-10-11), or more side by side
 //                                                        (2026-10-20); each id is a model's key (its pooled row) or a config
 //                                                        group's key (one config's row), its own "/" encoded
@@ -104,8 +107,14 @@
         words: ['results', 'official'],     // and the tab's id, the old spelling; #official was its own tab for a day
         parse(seg) {
             if (seg[0] === 'official') return { tab: 'models', page: 'official-grid' };
-            // #results/grid/<id>[/<id>...]: one id or more, one per segment, as a comparison's
-            if (seg[1] === 'grid') { const ids = seg.slice(2).filter((x) => x !== '').map(dec); return ids.length ? { tab: 'models', page: 'grid', rows: ids } : { tab: 'models', page: 'grid' }; }
+            // #results/grid/<id>[/<id>...][/~of=<n>]: one id or more, one per segment, as a comparison's
+            if (seg[1] === 'grid') {
+                const ids = seg.slice(2).filter((x) => x !== '').map(dec);
+                if (ids.length === 1 && ids[0] === 'official') return { tab: 'models', page: 'official-grid' };   // the official preset's other spelling
+                const of = /^~of=(\d{1,5})$/.exec(ids[ids.length - 1] || '');
+                if (of) ids.pop();
+                return ids.length ? { tab: 'models', page: 'grid', rows: ids, ...(of ? { of: Number(of[1]) } : {}) } : { tab: 'models', page: 'grid' };
+            }
             if (RESULT_PAGES.includes(seg[1]) && seg.slice(2).every((x) => x === '')) return { tab: 'models', page: seg[1] };
             // #results/task/<id> is a task page; any other #results/<key> is a model (a key's own "/" is encoded,
             // and an old link with it unencoded still reads as one key). #models/... reads the same.
@@ -128,7 +137,7 @@
             return model ? { tab: 'models', model, view } : { tab: 'models' };
         },
         format(r) {
-            if (r.page === 'grid') return RESULTS + '/grid' + (Array.isArray(r.rows) ? r.rows.filter(Boolean).map((x) => '/' + enc(x)).join('') : '');
+            if (r.page === 'grid') { const ids = Array.isArray(r.rows) ? r.rows.filter(Boolean) : []; return RESULTS + '/grid' + ids.map((x) => '/' + enc(x)).join('') + (ids.length && r.of ? '/~of=' + r.of : ''); }
             if (RESULT_PAGES.includes(r.page)) return RESULTS + '/' + r.page;
             if (r.curated) return RESULTS + '/leaderboard';   // renamed 11-23 (Kyle: "don't call them curated leaderboards"); old links still parse
             if (r.task) return RESULTS + '/task/' + enc(r.task);
@@ -137,6 +146,13 @@
             return RESULTS + '/' + enc(r.model) + (r.view !== 'speed' && MODEL_VIEWS.includes(r.view) ? '/' + r.view : '');
         },
     });
+    /** Row ids -> the grid's route: at most GRID_MAX rows (repeats and blanks out), and how many there were (`of`) when that cut any; null: none. */
+    const GRID_MAX = 12;   // lib/rowsgrid.js ROWS_MAX
+    Route.GRID_MAX = GRID_MAX;
+    Route.gridRoute = (list) => {
+        const ids = [...new Set((list || []).filter((x) => typeof x === 'string' && x))];
+        return ids.length ? { tab: 'models', page: 'grid', rows: ids.slice(0, GRID_MAX), ...(ids.length > GRID_MAX ? { of: ids.length } : {}) } : null;
+    };
     Route.MODEL_VIEWS = MODEL_VIEWS;
     Route.RESULT_PAGES = RESULT_PAGES;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -88,7 +88,8 @@ function rowsGrid(ask, entry) {
         const Database = require('better-sqlite3');
         const db = new Database(core.lib('db').DB_PATH, { readonly: true, fileMustExist: true });
         try {
-            return await require('./rowsgrid').answer(ask, { catalog: await aqCatalog(), L: await require('./autoqueue').leaderboardModule(), db,
+            const RG = require('./rowsgrid');
+            return await RG.answer(ask, { catalog: await aqCatalog(), ...(await RG.uiModules()), db,
                 breathe: () => new Promise((done) => setImmediate(done)) });
         } finally { try { db.close(); } catch { /* closed */ } }
     } });

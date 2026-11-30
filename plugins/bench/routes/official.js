@@ -115,7 +115,15 @@ module.exports = function officialRoutes(ctx, state) {
     }
     ctx.route({ method: 'GET', path: '/api/rows-grid', handle: async (req, res) => {
         try {
-            const ask = RG.readQuery(new URL(String(req.url), 'http://x').searchParams);
+            const sp = new URL(String(req.url), 'http://x').searchParams;
+            // THE OFFICIAL GRID IS A PRESET of this view (2026-11-30): its own answer, whoever asks
+            if (sp.has('preset')) {
+                if (sp.get('preset') !== 'official') return json(res, 400, { error: 'the preset is official' });
+                if ([...sp.keys()].some((k) => k !== 'preset')) return json(res, 400, { error: 'a preset takes nothing else (its rows are its own)' });
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                return res.end(await officialBody());
+            }
+            const ask = RG.readQuery(sp);
             if (ask.error) return json(res, 400, { error: ask.error });
             const out = await rowsAnswer(ask.ask);
             const head = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(out.etag ? { ETag: out.etag } : {}) };
@@ -125,12 +133,16 @@ module.exports = function officialRoutes(ctx, state) {
         } catch (err) { console.error('/api/rows-grid failed:', err); return json(res, 500, { error: err.message }); }
     } });
 
+    /** The official grid's answer (built when what it is a function of moved, kept otherwise), with the running boxes as of now. */
+    async function officialBody() {
+        if (!busy) busy = build().finally(() => { busy = null; });
+        const out = await busy;
+        if (out.sig) kept = out;
+        return out.grid ? JSON.stringify(OG.liveGrid(out.grid, { taskDir })) : out.body;
+    }
     ctx.route({ method: 'GET', path: '/api/official-grid', handle: async (req, res) => {
         try {
-            if (!busy) busy = build().finally(() => { busy = null; });
-            const out = await busy;
-            if (out.sig) kept = out;
-            const body = out.grid ? JSON.stringify(OG.liveGrid(out.grid, { taskDir })) : out.body;
+            const body = await officialBody();
             res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
             return res.end(body);
         } catch (err) { console.error('/api/official-grid failed:', err); return json(res, 500, { error: err.message }); }

@@ -331,6 +331,7 @@ function init() {
     let comparePicks = [];         // in the order ticked: { id, cid (the id the compare page takes), name }
     let comparePicksRows = null;   // the Rows view the ticks were made in
     const GRID_ROWS_MAX = 12;      // ui/official/rows.js ROWS_MAX: the rows a grid of any rows shows
+    let mapRowsShown = [];         // the Solve map's rows as drawn, for its "Detailed" link (2026-11-30)
     let compareHint = '';          // one line in the bar: a refused third tick, ticks dropped by a view change
     // row i's identity colour and letter: leaderboard.js compareColor / compareTag (never a status colour)
     const rowPickId = (r) => (!r || !r._g || r.pending ? null : chartRows === 'all' ? r._g.key : weightsOf(r._g.m));
@@ -945,6 +946,7 @@ function init() {
                   <span class="ctl" title="Compare mode: a box appears beside every row. Tick two rows, then Compare, to see them head to head: what each solved that the other missed, where each one's wins sit, speed, and how sure the difference is."><span class="ctl-label">Compare</span><span class="chip-group">
                     <button type="button" data-compare-mode="off" class="${compareOn ? 'chip' : 'chip is-on'}" aria-pressed="${compareOn ? 'false' : 'true'}">off</button>
                     <button type="button" data-compare-mode="on" class="${compareOn ? 'chip is-on' : 'chip'}" aria-pressed="${compareOn ? 'true' : 'false'}">on</button></span></span>
+                  ${PUBLIC ? '' : '<button type="button" id="mv-detailed" class="btn btn-sm" title="These rows (the first 12) as the official grid shows its own: every problem they have run, attempt by attempt">Detailed</button>'}
                 </div>
               </div>
               <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 mb-1 text-[11px] text-gray-400">
@@ -1452,6 +1454,7 @@ function init() {
                 if (gridChart) { try { gridChart.draw(); } catch { /* destroyed under us */ } }
                 paintCompareBar();
             };
+            mapRowsShown = rows;
             const box = overviewEl.querySelector('#mv-grid-box');
             if (box) box.style.height = Math.max(160, rows.length * 22 + 44) + 'px';   // + the header strip (layout.padding.top)
             // easiest -> hardest by the fit's task difficulty; never-attempted tasks after
@@ -1678,6 +1681,9 @@ function init() {
         });
         // compare mode: its switch, and the bar's buttons (delegated: the bar is filled again on every tick)
         overviewEl.querySelectorAll('[data-compare-mode]').forEach((b) => b.addEventListener('click', () => setCompare(b.dataset.compareMode === 'on')));
+        // Detailed (2026-11-30, Kyle: "the best way to look at the leaderboard and solve map in a 'detailed' view"): the rows on screen, in the map's
+        // order, in the grid (at most 12; the page says how many there were)
+        { const b = overviewEl.querySelector('#mv-detailed'); if (b) b.addEventListener('click', () => openDetailed(mapRowsShown.filter((r) => rowPickId(r)).map(rowCompareId))); }
         { const bar = overviewEl.querySelector('#mv-cmp-bar');
             if (bar) bar.addEventListener('click', (e) => {
                 const drop = e.target.closest('[data-cmp-drop]');
@@ -1987,6 +1993,7 @@ function init() {
               <input id="cu-find" type="search" class="cu-find" placeholder="Find a model" aria-label="Find a model" value="${esc(curatedFind)}">
               <div class="flex gap-1" role="group" aria-label="Which models">${[['all', 'All'], ['local', 'Local'], ['cloud', 'Cloud']].map(([k, w]) => `<button type="button" class="seg-btn${curatedProv === k ? ' is-on' : ''}" data-cu-prov="${k}" aria-pressed="${curatedProv === k}">${w}</button>`).join('')}</div>
               <span class="text-[11px] text-gray-500" data-cu-shown></span>
+              ${PUBLIC ? '' : '<button id="cu-detailed" class="btn btn-sm" title="These rows (the first 12) as the official grid shows its own: every problem they have run, attempt by attempt">Detailed</button>'}
             </div>
             <div class="cu-legend flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-400">
               <span class="inline-flex items-center gap-1.5"><svg class="cu-key" viewBox="0 0 24 10" aria-hidden="true"><rect class="cu-bar-off" x="1" y="1.5" width="22" height="7" rx="1.5"></rect></svg>official: one exact config on the official set (tentative until its 3 passes are in)</span>
@@ -2073,12 +2080,17 @@ function init() {
         }));
         drawer.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
         // FIND / LOCAL / CLOUD (2026-11-29): rows that do not match are hidden, both layouts; a row keeps its place number
-        const applyFilter = () => {
+        const onScreen = (r) => {
             const q = curatedFind.trim().toLowerCase();
+            const hay = `${r.label} ${(r.config && r.config.label) || ''} ${(r.mix && r.mix.models || []).join(' ')}`.toLowerCase();
+            return (curatedProv === 'all' || r.provider === curatedProv) && (!q || q.split(/\s+/).every((w) => hay.includes(w)));
+        };
+        // Detailed (2026-11-30): these rows' configs in the grid, an official row as its entry's counted attempts
+        { const b = detailEl.querySelector('#cu-detailed'); if (b) b.addEventListener('click', () => openDetailed(list.filter((r) => r.fitKey && onScreen(r)).map((r) => `lb:${r.fitKey}`))); }
+        const applyFilter = () => {
             let shown = 0;
             list.forEach((r, i) => {
-                const hay = `${r.label} ${(r.config && r.config.label) || ''} ${(r.mix && r.mix.models || []).join(' ')}`.toLowerCase();
-                const ok = (curatedProv === 'all' || r.provider === curatedProv) && (!q || q.split(/\s+/).every((w) => hay.includes(w)));
+                const ok = onScreen(r);
                 if (ok && !r.historyOf) shown++;
                 for (const el of detailEl.querySelectorAll(`[data-curated-row="${i}"], [data-curated-nrow="${i}"]`)) el.classList.toggle('hidden', !ok);
                 if (!ok) { const d = detailEl.querySelector(`[data-curated-detail="${i}"]`); if (d) d.classList.add('hidden'); if (drawerRow === i) closeDrawer(); }
@@ -2217,6 +2229,11 @@ function init() {
     // With three or more rows the router must keep every id (an older route.js kept two): probed with as many as asked.
     const compareRouted = (n = 2) => { try { const ids = Array.from({ length: Math.max(2, n) }, (_, i) => 'r' + i); const c = window.Route.parse(window.Route.format({ tab: 'models', compare: ids })).compare; return !!NAV && Array.isArray(c) && c.length === ids.length; } catch { return false; } };
     const compareHash = (ids) => '#results/compare/' + ids.map((x) => encodeURIComponent(x)).join('/');
+    // the rows `ids` in the grid (ui/routes.js gridRoute caps them; an older copy of the router has none: nothing happens)
+    function openDetailed(ids) {
+        const r = !PUBLIC && window.Route && window.Route.gridRoute ? window.Route.gridRoute(ids) : null;
+        if (r) routeTo(r);
+    }
     // ids: the rows, in order (two: the head-to-head page; more: side by side). An old caller's (a, b) still works.
     function openCompare(ids, fromHistory, more) {
         if (!Array.isArray(ids)) { ids = [ids, fromHistory]; fromHistory = more; }

@@ -161,7 +161,8 @@ export function strengthText(s, { problems = null } = {}) {
     const w = (x) => (x === 'refits' ? 'how far the row moves when the table is refitted on redrawn problems' : 'the fit\'s own range');
     const from = f.lo === f.hi ? `both ends from ${w(f.lo)}` : `the low end from ${w(f.lo)}, the high end from ${w(f.hi)}`;
     const title = `Estimated strength ${s.strength.toFixed(1)} / 100: the Leaderboard's difficulty-adjusted fit (the same 2PL model and groups)`
-        + (s.source === 'row' ? ', this row as the Solve map has it (it is fitted on the row\'s whole record; its boxes here are its earliest runs per problem). '
+        + (s.source === 'leaderboard-row' ? ', the Leaderboard\'s row for it: the config it shows, fitted on that config\'s whole record. '
+            : s.source === 'row' ? ', this row as the Solve map has it (it is fitted on the row\'s whole record; its boxes here are its earliest runs per problem). '
             : s.source === 'compare' ? ', from this row\'s boxes here alone (its Leaderboard row also counts its runs on other problems). ' : s.source === 'leaderboard' ? ', this entry\'s official row there. '
             : ', with this entry\'s counted attempts as a group of its own (it has no Leaderboard row until complete). ')
         + 'It is the expected difficulty-weighted score over the whole corpus, so a row with few attempts sits near the typical config\'s value and its range is wide. '
@@ -289,7 +290,8 @@ export function infoItems(r, set, { publicSite = false, rows = [] } = {}) {
         ['time, tried', t.tried && `${line(t.tried)} (${t.tried.n} problems, fails included)`],
         ['time, whole set', whole && `about ${line(whole)} (${whole.estimated} of ${nProb} problems estimated: this row's pace on the rows' usual times)`],
         ['runs from', all.length && (r.from || r.to) ? `${fmtWhen(r.from)} to ${fmtWhen(r.to)}` : null],
-        ['counted as', r.compare ? 'not official runs: the earliest runs of this model and effort on these problems, counted by the board\'s rules' : r.free ? (all.length ? `this row's earliest ${(set && set.attempts) || 3} scored runs per problem, at whatever prompt setup, harness and cap it ran them (bonus tests, and INVALID batteries, left out)` : null)
+        ['counted as', r.compare ? 'not official runs: the earliest runs of this model and effort on these problems, counted by the board\'s rules' : r.free && r.official ? (all.length ? `official attempts of "${r.official.label}" on ${r.official.set}: ${fresh} fresh, ${all.length - fresh} leveraged (earlier runs of the same config)` : null)
+            : r.free ? (all.length ? `this row's earliest ${(set && set.attempts) || 3} scored runs per problem, at whatever prompt setup, harness and cap it ran them (bonus tests, and INVALID batteries, left out)` : null)
             : all.length ? `${fresh} fresh, ${all.length - fresh} leveraged (earlier runs of the same config)` : null],
         ...(publicSite ? [] : [
             ['running now', run.length ? run.join(', ') : null],
@@ -522,7 +524,7 @@ export function panelHtml(r, p, list, set, { publicSite = false, modelHref = nul
             ...(a.tool_calls != null ? [['tool calls', `${fmtNum(a.tool_calls)}${a.legs > 1 ? ` (summed over its ${a.legs} legs)` : ''}`]] : []),
             ...(a.legs > 1 ? [['legs', `${a.legs}: stopped and continued ${a.legs - 1}× in the same session; the wall time runs over the whole chain`]] : []),
             ['started', fmtWhen(a.started_at)],
-            ['counted as', r.compare ? 'a cloud model\'s run, for comparison (not official)' : r.free ? 'one of this row\'s earliest runs on the problem (not an official count)' : a.fresh ? 'fresh (an official run of this entry)' : 'leveraged (an earlier run of the same config)'],
+            ['counted as', r.compare ? 'a cloud model\'s run, for comparison (not official)' : r.free && !r.official ? 'one of this row\'s earliest runs on the problem (not an official count)' : a.fresh ? 'fresh (an official run of this entry)' : 'leveraged (an earlier run of the same config)'],
             ...(!publicSite && a.choice ? [['driver chose', a.choice === 'single' ? 'single task (start_single_task)' : a.choice === 'multi' ? 'several tasks' : a.choice]] : []),
             ...(!publicSite && a.dir ? [['battery', a.dir]] : []),
         ];
@@ -683,7 +685,7 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
               <span class="og-key">${esc(orderNote(data.set))} · <span class="og-l3t">violet</span> = the L3 prompt</span>
               ${worthNote(data.set) ? `<span class="og-key">${esc(worthNote(data.set))}</span>` : ''}</div></details>
             ${gridHtml(shown, { running: runningRows() })}
-            <div class="og-foot">${free ? `Strength /100 is the row's own in the Solve map's fit, with its 95% range as on the map (hover a row for where it comes from): it counts the row's whole record. A box is the row's earliest ${data.set.attempts} scored runs on the problem at whatever prompt setup, harness and cap they ran (a single-bug problem's cap is judged at 2 h).`
+            <div class="og-foot">${free ? `Strength /100 is the row's own in the Solve map's fit, with its 95% range as on the map (hover a row for where it comes from): it counts the row's whole record. A box is the row's earliest ${data.set.attempts} scored runs on the problem at whatever prompt setup, harness and cap they ran (a single-bug problem's cap is judged at 2 h); an official entry's row is its counted attempts.`
                 : `Strength /100 is an estimate from the Leaderboard's fit, with its 95% range as on the Leaderboard (hover a row for where it comes from). Attempts are the ones the official board counts: the earliest ${data.set.attempts} scored runs of each row's exact config per problem.`}</div>`;
         const tg = el.querySelector('.og-toggle'); if (tg) tg.addEventListener('click', free ? setOfficial : setCompare);
         const hp = el.querySelector('.og-help'); if (hp) hp.addEventListener('toggle', () => { helpOpen = hp.open; });

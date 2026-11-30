@@ -29,18 +29,15 @@ if (!isMainThread && workerData && workerData.role === ROLE) {
     const modelScan = require('./core').lib('modelscan');
     const { packAll } = require('./catalogcache');
     const strengthBoot = require('./strengthboot');   // the cached strength bootstrap, carried by the catalog (2026-10-25)
-    const path = require('path');
     let held = null;        // { etag, body (bytes), obj (parsed on the first rows-grid question) } of the last catalog
-    let leaderboard = null;
     async function rowsGrid({ etag, query, catalog }) {
         if (catalog) held = { etag, body: Buffer.from(catalog.buffer, catalog.byteOffset, catalog.byteLength), obj: null };
         if (!held || held.etag !== etag) return { need: 'catalog' };
         if (!held.obj) held.obj = JSON.parse(held.body.toString('utf-8'));   // exactly what the server serves, and the fits are kept with it
-        if (!leaderboard) leaderboard = import(require('url').pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', 'leaderboard.js')).href).catch((err) => { leaderboard = null; throw err; });
-        const L = await leaderboard;
+        const RG = require('./rowsgrid'), { L, C } = await RG.uiModules();
         const Database = require('better-sqlite3');
         const db = new Database(require('./core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
-        try { const a = await require('./rowsgrid').answer(query, { catalog: held.obj, L, db }); return { grid: { code: a.code, etag: a.etag, body: Buffer.from(a.body) } }; }
+        try { const a = await RG.answer(query, { catalog: held.obj, L, C, db }); return { grid: { code: a.code, etag: a.etag, body: Buffer.from(a.body) } }; }
         finally { try { db.close(); } catch { /* closed */ } }
     }
     parentPort.on('message', async ({ id, roots, ask, etag, query, catalog }) => {
