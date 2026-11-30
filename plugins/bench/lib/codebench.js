@@ -1727,10 +1727,11 @@ function runningBatteries() {
         dir: r.dir, runner: (r.battery && r.battery.runner) || null, model: (r.battery && r.battery.model) || null,
         lane: batteryLane(r.battery && r.battery.runner, r.dir), started: r.started, state: r.state,
         tasks: Array.isArray(r.battery && r.battery.tasks) ? r.battery.tasks.length : null,
+        cap_s: num(r.battery && r.battery.timeout_s),   // the run's time cap: the lane strip's bar for a one-task run
     }));
     if (child && live.battery && live.battery.name && !out.some((b) => b.dir === live.battery.name)) {
         const cfg = live.battery.config || {};
-        out.unshift({ dir: live.battery.name, runner: cfg.runner || null, model: cfg.model || null, lane: batteryLane(cfg.runner, live.battery.name), started: live.startedAt ? live.startedAt / 1000 : null, state: live.running ? 'running' : null, tasks: Array.isArray(live.battery.tasks) ? live.battery.tasks.length : null });
+        out.unshift({ dir: live.battery.name, runner: cfg.runner || null, model: cfg.model || null, lane: batteryLane(cfg.runner, live.battery.name), started: live.startedAt ? live.startedAt / 1000 : null, state: live.running ? 'running' : null, tasks: Array.isArray(live.battery.tasks) ? live.battery.tasks.length : null, cap_s: num(cfg.timeout_s) });
     }
     return out;
 }

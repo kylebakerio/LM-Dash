@@ -54,14 +54,17 @@ export function stripCards({ batteries = [], running = [], lanes = [], selected 
             dir: b.dir, lane: b.lane || null, card: l ? (l.gpu || l.label || null) : null, engine: l ? l.engine || null : null,
             phase: l ? l.phase || 'idle' : null, gen: l ? l.gen || 0 : 0, prefill: l ? l.prefill || 0 : 0,
             model, chips, done, total, task: r.task || null,
-            elapsed: b.started ? now / 1000 - Number(b.started) : null,
+            elapsed: b.started ? now / 1000 - Number(b.started) : null, cap: Number(b.cap_s) > 0 ? Number(b.cap_s) : null,
             paused: b.state === 'paused', selected: !!selected && b.dir === selected,
         };
     });
 }
 
 function cardHtml(c, laneName) {
-    const pct = c.total ? Math.max(3, Math.min(100, Math.round(100 * (c.done || 0) / c.total))) : 4;
+    // a one-task run (every official item) is 0 of 1 until it ends: its bar is the time used of the run's cap instead (Kyle 11-30)
+    const timed = (c.total == null || c.total <= 1) && c.elapsed != null && c.cap ? Math.max(1, Math.min(100, Math.round(100 * c.elapsed / c.cap))) : null;
+    const pct = timed != null ? timed : c.total ? Math.max(3, Math.min(100, Math.round(100 * (c.done || 0) / c.total))) : 4;
+    const barTitle = timed != null ? `time: ${since(c.elapsed)} of the ${since(c.cap)} cap` : c.total ? `tasks finished: ${c.done || 0} of ${c.total}` : '';
     const rate = c.paused ? 'paused' : rateText(c);
     const name = laneName(c.lane);
     const where = [c.card && c.card !== name ? c.card : null, c.engine].filter(Boolean).join(' · ');   // a lane named after its card says it once
@@ -70,8 +73,8 @@ function cardHtml(c, laneName) {
         <span class="lv-lane-top"><span class="lv-dot ph-${esc(c.paused ? 'paused' : c.phase || 'none')}" aria-hidden="true"></span><span class="lv-lane-name">${esc(name)}</span>${where ? `<span class="lv-lane-card">${esc(where)}</span>` : ''}<span class="lv-lane-rate">${esc(rate || '')}</span></span>
         <span class="lv-lane-model">${esc(c.model)}</span>
         ${c.chips.length ? `<span class="lv-lane-chips">${c.chips.map((x) => `<span class="lv-chip">${esc(x)}</span>`).join('')}</span>` : ''}
-        <span class="lv-pbar"><i style="width:${pct}%"></i></span>
-        <span class="lv-lane-foot"><span class="lv-lane-task">${esc([step, c.task].filter(Boolean).join(' · '))}</span><span>${c.elapsed != null ? esc(since(c.elapsed)) : ''}</span></span>
+        <span class="lv-pbar${timed != null ? ' is-time' : ''}" title="${esc(barTitle)}"><i style="width:${pct}%"></i></span>
+        <span class="lv-lane-foot"><span class="lv-lane-task">${esc([step, c.task].filter(Boolean).join(' · '))}</span><span>${c.elapsed != null ? esc(timed != null ? `${since(c.elapsed)} / ${since(c.cap)}` : since(c.elapsed)) : ''}</span></span>
     </button>`;
 }
 
@@ -100,6 +103,7 @@ export const STRIP_CSS = `
 .lv-chip{display:inline-block;padding:0 .35rem;border-radius:4px;font:500 10.5px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:rgb(var(--c-gray-800));color:rgb(var(--c-gray-300));border:1px solid rgb(var(--c-gray-700));white-space:nowrap}
 .lv-pbar{display:block;height:4px;border-radius:999px;background:rgb(var(--c-gray-800));overflow:hidden}
 .lv-pbar>i{display:block;height:100%;background:rgb(var(--c-emerald-400));border-radius:999px}
+.lv-pbar.is-time>i{background:rgb(var(--c-sky-400, 56 189 248))}
 .lv-lane-foot{display:flex;justify-content:space-between;gap:.5rem;font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:rgb(var(--c-gray-400));min-width:0}
 .lv-lane-task{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .lv-lane-foot>span:last-child{flex:none;white-space:nowrap}

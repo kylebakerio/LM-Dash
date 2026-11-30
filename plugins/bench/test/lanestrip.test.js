@@ -55,3 +55,18 @@ test('reading the prompt, paused, and nothing running', async () => {
     assert.equal(S.since(40), '40s');
     assert.equal(S.since(12 * 60), '12m');
 });
+
+test('a one-task run: the bar is the time used of its cap, not 0 of 1 task', async () => {
+    const S = await load();
+    const mk = (over) => S.stripCards({ batteries: [{ dir: 'd1', lane: 'laptop-3060', started: NOW / 1000 - 31 * 60, state: 'running', tasks: 1, cap_s: 7200, ...over }], running: [{ dir: 'd1', tasks: 1, task: 't', planned: [] }], now: NOW })[0];
+    const c = mk({});
+    assert.equal(c.done, 0);
+    assert.equal(c.cap, 7200);
+    const html = S.stripHtml([c]);
+    assert.match(html, /class="lv-pbar is-time" title="time: 31m of the 2h 00m cap"><i style="width:26%">/);
+    assert.match(html, />31m \/ 2h 00m</);
+    const many = S.stripHtml([S.stripCards({ batteries: [{ dir: 'd2', lane: 'local-gpu', started: NOW / 1000 - 60, tasks: 8, cap_s: 7200 }], running: [{ dir: 'd2', tasks: 8, task: 'x', planned: ['a'] }], now: NOW })[0]]);
+    assert.match(many, /class="lv-pbar" title="tasks finished: 6 of 8"><i style="width:75%">/, 'a run of several tasks keeps its task bar');
+    assert.match(S.stripHtml([mk({ cap_s: null })]), /class="lv-pbar" title="tasks finished: 0 of 1"><i style="width:3%">/, 'no cap known: the task bar');
+    assert.match(S.stripHtml([mk({ started: NOW / 1000 - 9000 })]), /width:100%/, 'past the cap: full, not over');
+});
