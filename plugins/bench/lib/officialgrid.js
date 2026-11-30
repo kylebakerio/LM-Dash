@@ -126,9 +126,10 @@ function infoOrder(problems, order) {
     return [...ranked, ...problems.filter((p) => !order.has(p.id)).sort(byName)];
 }
 
-/** A set's problem id -> { id, task, level }: `T` is the L2 prompt, `T@L3` the L3 one. */
+/** A set's problem id -> { id, task, level }: `T` is the L2 prompt, `T@L3` the L3 one (`T@L2+seq` a sequential run's, 2026-11-30: a
+ *  grid of any rows; a set has none). */
 function problemOf(pid) {
-    const m = /^(.*)@(L\d+)$/.exec(pid);
+    const m = /^(.*)@(L\d+(?:\+seq)?)$/.exec(pid);
     return m ? { id: pid, task: m[1], level: m[2] } : { id: pid, task: pid, level: 'L2' };
 }
 /** The set's problems in the grid's column order: L2 then L3, by task id within a level; composites marked (`bugs`). */
@@ -464,5 +465,5 @@ function signature({ db, boardFile = OB.FILE, file = FILE, orderFile = ORDER_FIL
     return [mt(boardFile), mt(file), mt(orderFile), runs, queue, catalogTag].join('|');
 }
 
-module.exports = { loadConfig, normaliseConfig, buildGrid, buildCompare, compareModels, COMPARE_MIN, gridSetId, publicGrid, compute, signature, orderProblems, completionOrder, queueState, continuationLegs, chainTotals, priorLegs, liveGrid,
+module.exports = { loadConfig, normaliseConfig, buildGrid, rowCells, buildCompare, compareModels, COMPARE_MIN, gridSetId, publicGrid, compute, signature, orderProblems, completionOrder, queueState, continuationLegs, chainTotals, priorLegs, liveGrid,
     loadOrder, normaliseOrder, infoOrder, problemOf, batteryModels, entryIds, FILE, ORDER_FILE, PUBLIC_ATTEMPT, PUBLIC_ROW };

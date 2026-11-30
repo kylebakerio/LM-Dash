@@ -294,7 +294,10 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
             coalesce(launch_command, '') || ' ' || coalesce(build_info, '') AS lc, result_path, ${runner} AS runner${detail ? ', ' + detailColumns(db) : ''} FROM runs
         WHERE ${where.join(' AND ')} AND excluded = 0 AND battery NOT LIKE 'INVALID-%' AND task NOT LIKE '%+bonus'
           AND status IN ('pass', 'pass*', 'fail', 'TIMEOUT') ORDER BY started_at, result_path`).all(...args);
-    const want = new Set(set.problems), cap = set.cap_s;
+    // a row of the grid of any rows (2026-11-30, lib/rowsgrid.js): its own runs at any prompt setup, harness and cap, on any problem.
+    // Never from the board's file (normalise drops it), so a board entry counts as before
+    const any = e.filter.any === true;
+    const want = any ? null : new Set(set.problems), cap = set.cap_s;
     // a variant entry (2026-11-27): its suffix after L2 / L3, its own env keys exempt from the plain-row check, its values exact
     const suf = e.filter.level_suffix || '', own = e.filter.variant_env || null;
     const xenv = own ? PLAIN_ONLY_ENV.filter((k) => !Object.prototype.hasOwnProperty.call(own, k)) : PLAIN_ONLY_ENV;
@@ -304,16 +307,19 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
     for (const r of rows) {
         if (gone.has(r.battery)) continue;                                       // extended by a later run: that run is the attempt
         if (exc.has(r.battery)) continue;                                        // a battery the entry excludes by name (2026-11-29)
-        let lvl = r.lvl;
-        if (suf) { if (!lvl.endsWith(suf)) continue; lvl = lvl.slice(0, -suf.length); }   // a variant entry: exactly its prompt
-        { const dm = DOCS_MARK.exec(lvl); if (dm) lvl = dm[1]; }               // with or without the offline docs: the same row (11-29)
-        if (lvl !== 'L2' && lvl !== 'L3') continue;                           // plain prompts only (+ a variant entry's suffix)
-        if (own && envs.has(r.battery) && Object.entries(own).some(([k, v]) => envs.get(r.battery)[k] !== v)) continue;   // another sysprompt / driver
-        const pid = lvl === 'L2' ? r.task : `${r.task}@L3`;
-        if (!want.has(pid)) continue;
-        if ((r.timeout_s || 0) < cap - 5) continue;                           // a shorter cap is another protocol
-        if (e.filter.runner ? r.runner !== e.filter.runner : !PLAIN_RUNNERS.has(r.runner)) continue;   // another harness (tau, opencode2)
-        { const q = ql.get(r.battery) || ''; if (xenv.some((k) => q.includes(`"${k}"`))) continue; }   // a variant row (another than the entry's own)
+        let lvl = r.lvl, pid;
+        if (any) pid = require('./models').problemId(r.task, lvl);             // the Solve map's problem: the task at its level, whatever the prompt setup
+        else {
+            if (suf) { if (!lvl.endsWith(suf)) continue; lvl = lvl.slice(0, -suf.length); }   // a variant entry: exactly its prompt
+            { const dm = DOCS_MARK.exec(lvl); if (dm) lvl = dm[1]; }           // with or without the offline docs: the same row (11-29)
+            if (lvl !== 'L2' && lvl !== 'L3') continue;                        // plain prompts only (+ a variant entry's suffix)
+            if (own && envs.has(r.battery) && Object.entries(own).some(([k, v]) => envs.get(r.battery)[k] !== v)) continue;   // another sysprompt / driver
+            pid = lvl === 'L2' ? r.task : `${r.task}@L3`;
+            if (!want.has(pid)) continue;
+            if ((r.timeout_s || 0) < cap - 5) continue;                        // a shorter cap is another protocol
+            if (e.filter.runner ? r.runner !== e.filter.runner : !PLAIN_RUNNERS.has(r.runner)) continue;   // another harness (tau, opencode2)
+            { const q = ql.get(r.battery) || ''; if (xenv.some((k) => q.includes(`"${k}"`))) continue; }   // a variant row (another than the entry's own)
+        }
         if (e.filter.kv) { const m = /--cache-type-k\s+(\S+)/.exec(r.lc); if (!(m && m[1] === e.filter.kv)) continue; }
         if (e.filter.engine && !new RegExp(e.filter.engine).test(`${ql.get(r.battery) || ''} ${r.lc}`)) continue;   // another engine build
         const list = per.get(pid) || []; if (list.length >= set.attempts) continue;

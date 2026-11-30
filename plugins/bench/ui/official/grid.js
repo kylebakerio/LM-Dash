@@ -42,6 +42,10 @@
 //             grid, off on every load; on: the cloud models' rows (lib/officialgrid.js buildCompare, read only then) under the
 //             grid's own, strongest first. Off is exactly the grid without them. The column times count the rows shown; the rows'
 //             own numbers, the totals and the whole-set estimates never use them. Only where the page gives `compare`
+//   any rows  (Kyle 11-30: "Perhaps a few rows can be selected from the solve map to generate this view with whatever rows are desired")
+//             the same page over Solve map rows (data.kind 'rows', lib/rowsgrid.js, GET /api/rows-grid, ui/official/rows.js mounts it): a row
+//             is `free` (no arm, no board entry, no attempts needed: "pass 5/6 · ran 4/46 · 6 attempts"), its config under its name; a switch,
+//             off on every load, shows the official set's columns only (data.officialSet). Where the page gives `officialSwitch` (load({ officialOnly }))
 //   a click   the box's attempts in full in a panel: status, assertions, time, tokens, started, fresh / leveraged, and
 //             (the lab) the task driver's start choice, the battery and a link into Live
 
@@ -125,8 +129,9 @@ export function worthNote(set) {
     const probs = (set && set.problems) || [];
     if (!probs.some((p) => p.points != null) || set.points == null) return null;
     const tot = Number(set.points);
+    const who = set.id === 'rows' ? `the ${probs.length} problem${probs.length === 1 ? '' : 's'} shown carry` : `the set's ${probs.length} problems carry`;
     return `% under each problem: its share of the strength score's 100 points, the fit's difficulty weight (the same for every row; it moves a little with each refit). `
-        + `The strength is over the whole corpus: the set's ${probs.length} problems carry ${tot.toFixed(1)} of the 100, the other problems the rest. `
+        + `The strength is over the whole corpus: ${who} ${tot.toFixed(1)} of the 100, the other problems the rest. `
         + 'A row earns a problem\'s share × its fitted chance of solving it, not the full share for a pass.';
 }
 
@@ -156,7 +161,8 @@ export function strengthText(s, { problems = null } = {}) {
     const w = (x) => (x === 'refits' ? 'how far the row moves when the table is refitted on redrawn problems' : 'the fit\'s own range');
     const from = f.lo === f.hi ? `both ends from ${w(f.lo)}` : `the low end from ${w(f.lo)}, the high end from ${w(f.hi)}`;
     const title = `Estimated strength ${s.strength.toFixed(1)} / 100: the Leaderboard's difficulty-adjusted fit (the same 2PL model and groups)`
-        + (s.source === 'compare' ? ', from this row\'s boxes here alone (its Leaderboard row also counts its runs on other problems). ' : s.source === 'leaderboard' ? ', this entry\'s official row there. '
+        + (s.source === 'row' ? ', this row as the Solve map has it (it is fitted on the row\'s whole record; its boxes here are its earliest runs per problem). '
+            : s.source === 'compare' ? ', from this row\'s boxes here alone (its Leaderboard row also counts its runs on other problems). ' : s.source === 'leaderboard' ? ', this entry\'s official row there. '
             : ', with this entry\'s counted attempts as a group of its own (it has no Leaderboard row until complete). ')
         + 'It is the expected difficulty-weighted score over the whole corpus, so a row with few attempts sits near the typical config\'s value and its range is wide. '
         + `95% range ${range}, as on the Leaderboard: ${from}.`
@@ -271,7 +277,7 @@ export function infoItems(r, set, { publicSite = false, rows = [] } = {}) {
     const all = Object.values(r.cells || {}).flat();
     const fresh = all.filter((a) => a && a.fresh).length;
     const run = Object.keys(r.running || {});
-    const need = r.compare ? null : r.needed ?? nProb * ((set && set.attempts) || 0);
+    const need = r.compare || r.free ? null : r.needed ?? nProb * ((set && set.attempts) || 0);
     return [
         ['setup', r.detail],
         ['arm', r.armLabel && r.arm && r.armLabel.startsWith(r.arm) ? r.armLabel : [ARM_WORD[r.arm] || r.arm, r.armLabel].filter(Boolean).join(': ')],
@@ -283,10 +289,12 @@ export function infoItems(r, set, { publicSite = false, rows = [] } = {}) {
         ['time, tried', t.tried && `${line(t.tried)} (${t.tried.n} problems, fails included)`],
         ['time, whole set', whole && `about ${line(whole)} (${whole.estimated} of ${nProb} problems estimated: this row's pace on the rows' usual times)`],
         ['runs from', all.length && (r.from || r.to) ? `${fmtWhen(r.from)} to ${fmtWhen(r.to)}` : null],
-        ['counted as', r.compare ? 'not official runs: the earliest runs of this model and effort on these problems, counted by the board\'s rules' : all.length ? `${fresh} fresh, ${all.length - fresh} leveraged (earlier runs of the same config)` : null],
+        ['counted as', r.compare ? 'not official runs: the earliest runs of this model and effort on these problems, counted by the board\'s rules' : r.free ? (all.length ? `this row's earliest ${(set && set.attempts) || 3} scored runs per problem, at whatever prompt setup, harness and cap it ran them (bonus tests, and INVALID batteries, left out)` : null)
+            : all.length ? `${fresh} fresh, ${all.length - fresh} leveraged (earlier runs of the same config)` : null],
         ...(publicSite ? [] : [
             ['running now', run.length ? run.join(', ') : null],
             ['board entry', r.label ? `${r.label} (${r.entry})` : null],
+            ['configs', r.free && r.configs > 1 ? `${r.configs} pooled` : null],
             ['batteries', (r.prefixes || []).filter(Boolean).map((p) => `${p}…`).join('\n')],
         ]),
     ].filter(([, v]) => v);
@@ -345,6 +353,7 @@ const CSS = `
 .og-arm { display: inline-block; font-size: 10px; padding: 0 .35rem; border-radius: 4px; margin-left: .3rem; vertical-align: 1px; background: var(--og-s2); color: var(--og-t2); }
 .og-arm.is-up { color: #c7d2fe; background: rgba(129,140,248,.18); }
 .og-tags { white-space: nowrap; }
+.og-detail2 { color: var(--og-t2); font-size: 10.5px; line-height: 1.35; margin-top: .1rem; overflow-wrap: anywhere; }
 .og-arm.is-cloud { color: #7dd3fc; background: rgba(56,189,248,.14); }
 .og-t tbody tr.og-cmp th { box-shadow: inset 3px 0 0 #38bdf8; }
 .og-t tbody tr.og-sep th { position: static; max-width: none; padding: .3rem .6rem; font-size: 11px; color: var(--og-t2); background: var(--og-s2); border-bottom: 2px solid #3a3f4d; }
@@ -446,12 +455,12 @@ export function rowHeaderHtml(r, set, i = 0) {
     const hue = strengthHue(r.strength && r.strength.strength);
     const arm = r.compare ? `<span class="og-arm is-cloud" title="a cloud model, for comparison: not an official run">cloud${r.effort ? ` · ${esc(r.effort)}` : ''}</span>` : r.arm ? `<span class="og-arm${r.arm === 'upgraded' ? ' is-up' : ''}" title="${esc(r.armLabel || '')}">${esc(ARM_WORD[r.arm] || r.arm)}</span>` : '';
     const info = `<button type="button" class="og-i" data-info="${i}" aria-label="${esc(`details of ${r.model}`)}" aria-expanded="false">i</button>`;
-    const name = `<div class="og-model">${esc(r.model)} <span class="og-tags">${arm}${info}</span></div>`;
+    const name = `<div class="og-model">${esc(r.model)} <span class="og-tags">${arm}${info}</span></div>${r.free && r.detail ? `<div class="og-detail2">${esc(r.detail)}</div>` : ''}`;
     if (r.error) return `${name}<div class="og-err">${esc(r.error)}</div>`;
     return `${name}
         <div class="og-str" title="${esc(st.title)}"><b${hue == null ? '' : ` class="og-hue" style="--og-h:${hue}"`}>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>
         ${timesHtml(r, set)}
-        <div class="og-counts" title="attempts passed / attempts counted so far · problems with a counted attempt / problems in the set${r.compare ? '' : ' · attempts counted / attempts the set needs'}">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)} · ran ${fmtNum(r.problemsRun)}/${nProb}${r.compare ? '' : ` · ${fmtNum(r.counted)}/${fmtNum(need)}`}</div>`;
+        <div class="og-counts" title="attempts passed / attempts counted so far · problems with a counted attempt / problems in the ${r.free ? 'grid' : 'set'}${r.compare ? '' : r.free ? ' · attempts shown' : ' · attempts counted / attempts the set needs'}">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)} · ran ${fmtNum(r.problemsRun)}/${nProb}${r.compare ? '' : r.free ? ` · ${fmtNum(r.counted)} attempt${r.counted === 1 ? '' : 's'}` : ` · ${fmtNum(r.counted)}/${fmtNum(need)}`}</div>`;
 }
 
 /** One attempt's line in a box. */
@@ -468,7 +477,7 @@ export function headTitle(p, set = null) {
     const tot = set && set.points != null ? Number(set.points) : null;
     const worth = p.held ? ' · worth 0 points: held (the fit scores a level problem only once enough configs have run it)'
         : p.points != null ? ` · worth ${Number(p.points).toFixed(2)} of the strength's 100 points`
-            + (tot ? ` (${((100 * Number(p.points)) / tot).toFixed(1)}% of the ${tot.toFixed(2)} the set's ${n} problems carry)` : '') : '';
+            + (tot ? ` (${((100 * Number(p.points)) / tot).toFixed(1)}% of the ${tot.toFixed(2)} ${set.id === 'rows' ? `the ${n} problem${n === 1 ? '' : 's'} shown carry` : `the set's ${n} problems carry`})` : '') : '';
     const info = p.infoPerMin != null ? ` · information per minute ${Number(p.infoPerMin).toPrecision(3)}${p.infoRank != null ? ` (rank ${p.infoRank} of ${n}: the ranking the queues follow)` : ''}` : '';
     return `${p.id} (the ${p.level} prompt)`
         + (p.firstDone ? ` · first completed ${fmtWhen(p.firstDone)}` : ' · not completed on any row yet')
@@ -513,7 +522,7 @@ export function panelHtml(r, p, list, set, { publicSite = false, modelHref = nul
             ...(a.tool_calls != null ? [['tool calls', `${fmtNum(a.tool_calls)}${a.legs > 1 ? ` (summed over its ${a.legs} legs)` : ''}`]] : []),
             ...(a.legs > 1 ? [['legs', `${a.legs}: stopped and continued ${a.legs - 1}× in the same session; the wall time runs over the whole chain`]] : []),
             ['started', fmtWhen(a.started_at)],
-            ['counted as', r.compare ? 'a cloud model\'s run, for comparison (not official)' : a.fresh ? 'fresh (an official run of this entry)' : 'leveraged (an earlier run of the same config)'],
+            ['counted as', r.compare ? 'a cloud model\'s run, for comparison (not official)' : r.free ? 'one of this row\'s earliest runs on the problem (not an official count)' : a.fresh ? 'fresh (an official run of this entry)' : 'leveraged (an earlier run of the same config)'],
             ...(!publicSite && a.choice ? [['driver chose', a.choice === 'single' ? 'single task (start_single_task)' : a.choice === 'multi' ? 'several tasks' : a.choice]] : []),
             ...(!publicSite && a.dir ? [['battery', a.dir]] : []),
         ];
@@ -562,15 +571,18 @@ export function withCompare(data, cmp) {
  *   liveRunning()       -> Promise of the live API's running batteries [{ dir, task }] (the public page; polled each minute)
  *   liveHref(row, pid)  where to follow a running box (the lab: Live on its battery), or null
  *   compare()           -> Promise of the comparison rows ({ rows, min, hidden }), asked while the toggle is on; null: no toggle
+ *   officialSwitch      (a grid of any rows) the switch "Official set only" while the grid names an official set: load({ officialOnly }) is
+ *                       asked again when it is turned (off on every load); false: no switch, load() without arguments' meaning
  * -> { refresh(), stop() }
  */
-export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, modelHref = null, runHref = null, liveRunning = null, liveHref = null, compare = null } = {}) {
+export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, modelHref = null, runHref = null, liveRunning = null, liveHref = null, compare = null, officialSwitch = false } = {}) {
     const doc = el.ownerDocument;
     ensureStyle(doc);
     el.classList.add('og');
     let data = null, timer = null, stopped = false, panel = null, open = null, live = null;
     // the (i) popover: { i (the row), pinned (by a click: stays until closed; a hover's goes with the pointer) }
     let pop = null, popAt = null, popTimer = null;
+    let officialOnly = false;   // a grid of any rows: the official set's columns only, off on every load
     let cmpOn = false, cmp = null, cmpError = null;   // the comparison rows: off on every load, read only while on
     const view = () => (cmpOn ? withCompare(data, cmp) : data);   // what is drawn: the grid's own rows first, so their places never move
     let helpOpen = false;   // the 'How to read this grid' fold, kept across repaints
@@ -649,9 +661,13 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
         const x = el.querySelector('.og-wrap');
         const keep = x ? { left: x.scrollLeft, top: x.scrollTop } : null;
         const shown = view();
-        const toggle = compare ? `<button type="button" class="og-toggle" role="switch" aria-checked="${cmpOn}" title="cloud models' runs on these problems, under the grid's own rows, for comparison"><i></i>Non-local rows${cmpOn && !cmp && !cmpError ? ' (loading…)' : cmpOn && cmp && !cmp.rows.length ? ' (none)' : ''}</button>` : '';
+        const free = data.kind === 'rows';   // a grid of any rows (lib/rowsgrid.js)
+        const toggle = free ? (officialSwitch && data.officialSet ? `<button type="button" class="og-toggle" role="switch" aria-checked="${officialOnly}" title="only the ${data.officialSet.problems} problems of the official set ${esc(data.officialSet.id)}; off: every problem any of the rows has run"><i></i>Official set only</button>` : '')
+            : compare ? `<button type="button" class="og-toggle" role="switch" aria-checked="${cmpOn}" title="cloud models' runs on these problems, under the grid's own rows, for comparison"><i></i>Non-local rows${cmpOn && !cmp && !cmpError ? ' (loading…)' : cmpOn && cmp && !cmp.rows.length ? ' (none)' : ''}</button>` : '';
+        const head = free ? `${data.rows.length} row${data.rows.length === 1 ? '' : 's'} · ${data.set.problems.length} problem${data.set.problems.length === 1 ? '' : 's'}${data.scope === 'official' ? ` of the official set ${esc(data.officialSet.id)}` : ''} · up to ${data.set.attempts} earliest runs per problem · ${fmtNum(totalAttempts)} runs shown · updated ${esc(stamp)}`
+            : `set ${esc(data.set.id)}: ${data.set.problems.length} problems × ${data.set.attempts} attempts · ${fmtNum(totalAttempts)}/${fmtNum(totalNeeded)} attempts counted so far · updated ${esc(stamp)}`;
         el.innerHTML = `<div class="og-top"><span class="og-title">${esc(data.title || 'Official runs')}</span>
-              <span class="og-note" style="margin:0">set ${esc(data.set.id)}: ${data.set.problems.length} problems × ${data.set.attempts} attempts · ${fmtNum(totalAttempts)}/${fmtNum(totalNeeded)} attempts counted so far · updated ${esc(stamp)}</span>${toggle}</div>${cmpOn && cmpError ? `<div class="og-err">The non-local rows could not be loaded (${esc(cmpError)}).</div>` : ''}
+              <span class="og-note" style="margin:0">${head}</span>${toggle}</div>${cmpOn && cmpError ? `<div class="og-err">The non-local rows could not be loaded (${esc(cmpError)}).</div>` : ''}
             <details class="og-help"${helpOpen ? ' open' : ''}><summary>How to read this grid</summary>
             ${data.note ? `<p class="og-note">${esc(data.note)}</p>` : ''}
             <div class="og-legend" role="note"><span class="og-key"><i style="background:#10b981"></i>pass</span><span class="og-key"><i style="background:#ef4444"></i>fail</span>
@@ -667,8 +683,9 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
               <span class="og-key">${esc(orderNote(data.set))} · <span class="og-l3t">violet</span> = the L3 prompt</span>
               ${worthNote(data.set) ? `<span class="og-key">${esc(worthNote(data.set))}</span>` : ''}</div></details>
             ${gridHtml(shown, { running: runningRows() })}
-            <div class="og-foot">Strength /100 is an estimate from the Leaderboard's fit, with its 95% range as on the Leaderboard (hover a row for where it comes from). Attempts are the ones the official board counts: the earliest ${data.set.attempts} scored runs of each row's exact config per problem.</div>`;
-        const tg = el.querySelector('.og-toggle'); if (tg) tg.addEventListener('click', setCompare);
+            <div class="og-foot">${free ? `Strength /100 is the row's own in the Solve map's fit, with its 95% range as on the map (hover a row for where it comes from): it counts the row's whole record. A box is the row's earliest ${data.set.attempts} scored runs on the problem at whatever prompt setup, harness and cap they ran (a single-bug problem's cap is judged at 2 h).`
+                : `Strength /100 is an estimate from the Leaderboard's fit, with its 95% range as on the Leaderboard (hover a row for where it comes from). Attempts are the ones the official board counts: the earliest ${data.set.attempts} scored runs of each row's exact config per problem.`}</div>`;
+        const tg = el.querySelector('.og-toggle'); if (tg) tg.addEventListener('click', free ? setOfficial : setCompare);
         const hp = el.querySelector('.og-help'); if (hp) hp.addEventListener('toggle', () => { helpOpen = hp.open; });
         const w = el.querySelector('.og-wrap');
         if (w && keep) { w.scrollLeft = keep.left; w.scrollTop = keep.top; }
@@ -685,6 +702,12 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
         try { const c = await compare(); if (!c || !Array.isArray(c.rows)) throw new Error((c && c.error) || 'no rows'); cmp = c; cmpError = null; }
         catch (e) { cmpError = cmp ? null : (e && e.message) || 'failed'; }
     }
+    async function setOfficial() {
+        officialOnly = !officialOnly;
+        closePanel(); closeInfo();   // either may be on a column that goes
+        await refresh();
+        const t = el.querySelector('.og-toggle'); if (t) t.focus({ preventScroll: true });
+    }
     async function setCompare() {
         cmpOn = !cmpOn;
         closePanel(); closeInfo();   // either may be on a row that goes
@@ -692,8 +715,10 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
         const t = el.querySelector('.og-toggle'); if (t) t.focus({ preventScroll: true });
         if (cmpOn) { await readCompare(); if (cmpOn) paint(); }
     }
+    let asked = 0;   // a grid of any rows: the switch may ask again before the last answer is in; only the newest answer is drawn
     async function refresh() {
-        try { [data] = await Promise.all([load(), readLive(), readCompare()]); paint(); }
+        const my = ++asked;
+        try { const [d] = await Promise.all([load({ officialOnly }), readLive(), readCompare()]); if (my !== asked) return; data = d; paint(); }
         catch (e) { if (!data) el.innerHTML = `<div class="og-err">The grid could not be loaded (${esc(e && e.message)}). It retries every minute.</div>`; }
     }
     // each minute, only while it can be seen (the page in front, the grid not inside a hidden tab / section): the grid again

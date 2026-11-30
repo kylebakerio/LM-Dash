@@ -330,6 +330,7 @@ function init() {
     let compareOn = false;
     let comparePicks = [];         // in the order ticked: { id, cid (the id the compare page takes), name }
     let comparePicksRows = null;   // the Rows view the ticks were made in
+    const GRID_ROWS_MAX = 12;      // ui/official/rows.js ROWS_MAX: the rows a grid of any rows shows
     let compareHint = '';          // one line in the bar: a refused third tick, ticks dropped by a view change
     // row i's identity colour and letter: leaderboard.js compareColor / compareTag (never a status colour)
     const rowPickId = (r) => (!r || !r._g || r.pending ? null : chartRows === 'all' ? r._g.key : weightsOf(r._g.m));
@@ -349,10 +350,14 @@ function init() {
         const head = PUBLIC ? document.querySelector('.site-head') : null;
         bar.style.top = `${head ? head.offsetHeight : 0}px`;
         const n = comparePicks.length;
-        const say = compareHint || (n === 0 ? 'Tick two or more rows: click a row\u2019s box or its name.' : n === 1 ? 'Tick at least one more row.'
+        // the rows as the official grid shows its own (2026-11-30, Kyle: "a button from comparison mode offers to open the selected rows in
+        // this view"): #results/grid/<ids>, one row or more; not on the public site, which has no such page
+        const gridBtn = PUBLIC ? '' : `<button type="button" id="mv-cmp-grid" class="btn btn-sm" ${n >= 1 && n <= GRID_ROWS_MAX ? '' : 'disabled'} title="${n === 0 ? 'Tick a row first' : n > GRID_ROWS_MAX ? `At most ${GRID_ROWS_MAX} rows in the grid` : 'Every problem these rows have run, attempt by attempt, as the official grid shows its rows'}">Open in grid (${n})</button>`;
+        const say = compareHint || (n === 0 ? `Tick two or more rows${PUBLIC ? '' : ' to compare, one or more to open in the grid'}: click a row\u2019s box or its name.` : n === 1 ? (PUBLIC ? 'Tick at least one more row.' : 'Tick at least one more row to compare, or open this one in the grid.')
             : n === 2 ? 'Two rows ticked: Compare opens them head to head, or tick more to see them side by side.' : `${n} rows ticked: Compare opens them side by side.`);
         bar.innerHTML = `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.4rem 0.6rem;padding:0.4rem 0.55rem;margin-bottom:0.5rem;border-radius:10px;border:1px solid var(--accent-line);background:var(--surface-2, #1b1b1b)">`
             + `<button type="button" id="mv-cmp-go" class="btn btn-sm ${n >= 2 ? 'btn-primary' : ''}" ${n >= 2 ? '' : 'disabled'} title="${n === 2 ? 'Open the two ticked rows head to head' : n > 2 ? `Open the ${n} ticked rows side by side` : 'Tick two or more rows first'}">Compare (${n})</button>`
+            + gridBtn
             + comparePicks.map((p, i) => `<span class="stat-chip" style="max-width:100%"><b style="color:${compareColor(i)}">${compareTag(i)}</b><span style="max-width:24rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</span>`
                 + `<button type="button" data-cmp-drop="${i}" style="padding:0 0.15rem;color:#a1a1a1" aria-label="Untick ${esc(p.name)}" title="Untick this row">\u2715</button></span>`).join('')
             + `<span style="font-size:11.5px;color:${compareHint ? '#fcd34d' : '#a1a1a1'}" aria-live="polite">${esc(say)}</span>`
@@ -1678,6 +1683,7 @@ function init() {
                 const drop = e.target.closest('[data-cmp-drop]');
                 if (drop) { comparePicks.splice(Number(drop.dataset.cmpDrop), 1); compareHint = ''; if (gridChart) { try { gridChart.draw(); } catch { /* destroyed under us */ } } paintCompareBar(); return; }
                 if (e.target.closest('#mv-cmp-exit')) { setCompare(false); return; }
+                if (e.target.closest('#mv-cmp-grid') && comparePicks.length && comparePicks.length <= GRID_ROWS_MAX) { routeTo({ tab: 'models', page: 'grid', rows: comparePicks.map((p) => p.cid) }); return; }
                 if (e.target.closest('#mv-cmp-go') && comparePicks.length >= 2) openCompare(comparePicks.map((p) => p.cid));
             }); }
         wireToggle('wall-metric', 'models_wall_metric', () => wallMetric, (v) => { wallMetric = v; }, paintWall);

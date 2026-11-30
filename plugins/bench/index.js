@@ -160,7 +160,7 @@ exports.register = (ctx) => {
     ctx.tab({ id: 'lab', label: 'Lab', order: 10, icon: ui('ui/lab/icon.svg'), html: 'ui/lab/view.html',
               early: 'ui/routes.js', modules: ['ui/benchmarks/index.js'] });
     ctx.tab({ id: 'models', label: 'Results', order: 20, icon: ui('ui/models/icon.svg'), html: 'ui/models/view.html',
-              modules: ['ui/models/index.js', 'ui/results/pages.js', 'ui/official/index.js'] });
+              modules: ['ui/models/index.js', 'ui/results/pages.js', 'ui/official/index.js', 'ui/official/rows.js'] });
     ctx.tab({ id: 'speed', label: 'Speed', order: 30, icon: ui('ui/speed/icon.svg'), html: 'ui/speed/view.html',
               scripts: 'ui/bench/bench.js', modules: ['ui/leaderboards/index.js'] });
     ctx.page({ scripts: ['ui/livechat/model.js', 'ui/bench/postslink.js'], modules: ['ui/modelpicker/index.js', 'ui/profilepicker/rank.js', 'ui/livechat/monitor.js'] });
