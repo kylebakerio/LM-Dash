@@ -63,7 +63,11 @@ module.exports = function modelsRoutes(ctx, state) {
     } });
 
     ctx.route({ method: 'GET', path: '/api/models/leaderboards', handle: wrapped('/api/models/leaderboards', (req, res) => json(res, 200, modelsModel.listLeaderboards(), noStore)) });
-    ctx.route({ method: 'GET', path: '/api/models/tasks', handle: wrapped('/api/models/tasks', (req, res) => json(res, 200, modelsModel.taskHistory(), noStore)) });
+    ctx.route({ method: 'GET', path: '/api/models/tasks', handle: wrapped('/api/models/tasks', async (req, res) => {
+        const text = await state.tasksText();
+        res.writeHead(200, { 'Content-Type': 'application/json', ...noStore });
+        return res.end(text);
+    }) });
 
     ctx.route({ method: 'GET', path: '/api/model', handle: wrapped('/api/model', (req, res) => {
         const q = new URLSearchParams(String(req.url).split('?')[1] || '');

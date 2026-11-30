@@ -110,4 +110,22 @@ function createCatalogCache({ build, buildPacked = null, signature, now = Date.n
     return { get, rebuild, tick, peek: () => entry, building: () => !!busy };
 }
 
-module.exports = { createCatalogCache, decide, pack, packAll, compress, etagMatches, SOFT_MS, MAX_AGE_MS };
+/**
+ * One answer kept and refreshed behind the requests (2026-11-30, GET /api/models/tasks): the first request waits for the
+ * build, every later one gets the kept answer at once, and an answer older than maxAgeMs is rebuilt in the background.
+ * build(): async. A failed rebuild keeps the old answer and is tried again on the next request.
+ */
+function createKept({ build, maxAgeMs = SOFT_MS, now = Date.now, onError = null }) {
+    let kept = null, busy = null;
+    const rebuild = () => {
+        if (!busy) busy = (async () => { const value = await build(); kept = { value, at: now() }; return value; })().finally(() => { busy = null; });
+        return busy;
+    };
+    return async function get() {
+        if (!kept) return rebuild();
+        if (now() - kept.at >= maxAgeMs) rebuild().catch((err) => { if (onError) onError(err); });
+        return kept.value;
+    };
+}
+
+module.exports = { createCatalogCache, createKept, decide, pack, packAll, compress, etagMatches, SOFT_MS, MAX_AGE_MS };

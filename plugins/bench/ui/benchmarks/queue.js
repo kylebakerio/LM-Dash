@@ -15,7 +15,7 @@
 // own when open (see "lanes" below); a paused lane says who paused it, when and why, with a "Resume lane" button in
 // its header; and "again" on a finished item queues the copy at the TOP of its lane (/api/queue/item/duplicate
 // position 'top'), not at the end.
-import { esc, fmtDur, api, post, setHtml, harnessLabel, pollEvery, ctxLabel } from './util.js';
+import { esc, loadingHtml, fmtDur, api, post, setHtml, harnessLabel, pollEvery, ctxLabel } from './util.js';
 import { describeRun } from './runname.js';
 
 const BTN = 'px-2 py-0.5 rounded border border-gray-700 text-[11px] text-gray-300 hover:bg-gray-800';
@@ -660,7 +660,7 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
     }
     function render() {
         st.renderedAt = Date.now();
-        if (!st.data) { setHtml(root, `<div class="text-xs ${st.err ? 'text-red-300' : 'text-gray-500'}">${esc(st.err || 'loading the queue…')}</div>`); return; }
+        if (!st.data) { setHtml(root, st.err ? `<div class="text-xs text-red-300">${esc(st.err)}</div>` : loadingHtml('Reading the queue…')); return; }
         const lanes = st.data.laneNames || ['local-gpu', 'cloud'];
         // Lanes in use first. A parked lane (/api/queue lanes[].parked: paused with no live runner, or set up for
         // cards this machine does not have) is folded into one line below them, with how many items wait on it --

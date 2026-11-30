@@ -27,7 +27,7 @@
 // is a persistent element loaded only when first opened and moved back in after every redraw (like the
 // live chat), so a long transcript is never rebuilt by the 1 s tick; open/closed is remembered per
 // accordion in localStorage.
-import { esc, fmtS, fmtDur, fmtN, fmtDate, xy, xyClass, p2pCell, statusChip, anomalyChips, configLine, runInfoHtml, mergeTailEvents, isAtBottom, followScroll, btn, btnPrimary, post, api, setHtml, livePhase, pollEvery } from './util.js';
+import { esc, loadingHtml, drawLoading, fmtS, fmtDur, fmtN, fmtDate, xy, xyClass, p2pCell, statusChip, anomalyChips, configLine, runInfoHtml, mergeTailEvents, isAtBottom, followScroll, btn, btnPrimary, post, api, setHtml, livePhase, pollEvery } from './util.js';
 import { toolSummary, createTranscriptView, renderTaskPanel, renderResultDetails, subHue } from './transcript.js';   // the renderer library behind the accordions
 import { verifyNoteText } from './experiments.js';
 import { mountLiveChat } from '../livechat/index.js';
@@ -103,7 +103,7 @@ export function createLiveView(root, opts) {
     const nav = { task: (opts && opts.onTask) || viewTask, back: (opts && opts.onBack) || backToLive, battery: (opts && opts.onBattery) || choose };
     let snap = null; let receivedAt = 0; let lastError = null;   // lastError: why updates stopped, if they did
     function setError(j) { lastError = { msg: j.error, kind: j.errorKind || null, at: Date.now() }; render(); } let timer = null; let pollTimer = null; let polling = false; let dialog = false; let stopMode = 'after-task';
-    let shown = false; let ext = null;
+    let shown = false; let ext = null; let waitSince = 0;   // waitSince: when this view first came on show with nothing to draw
     // "last text" vs "live chat" for the running task's text box; the chat element outlives the
     // 1 s re-render (render() detaches and re-attaches it), its stream only while it is on screen.
     let textMode = 'text'; let chat = null;
@@ -119,17 +119,18 @@ export function createLiveView(root, opts) {
     // config that has ever attempted it. Turns "this has been going 11 minutes" into "this has
     // been going 11 minutes and nothing has ever needed more than 5". Cheap: aggregated from
     // results already indexed, cached for 5 minutes, and a 404 (routes not live yet) is silent.
-    let baselines = null; let baselinesAt = 0;
+    let baselines = null; let baselinesAt = 0; let baselinesBusy = false;
     const BASELINE_TTL = 5 * 60 * 1000;
     async function loadBaselines() {
-        if (baselines && Date.now() - baselinesAt < BASELINE_TTL) return;
+        if (baselinesBusy || (baselines && Date.now() - baselinesAt < BASELINE_TTL)) return false;   // -> true: new ones to draw
+        baselinesBusy = true;
+        let got = null;
         try {
             const r = await fetch('/api/models/tasks');
-            if (!r.ok) { baselines = baselines || {}; baselinesAt = Date.now(); return; }
-            const j = await r.json();
-            baselines = j.tasks || {};
-            baselinesAt = Date.now();
-        } catch { baselines = baselines || {}; baselinesAt = Date.now(); }
+            if (r.ok) got = (await r.json()).tasks || {};
+        } catch { got = null; } finally { baselinesBusy = false; }
+        baselines = got || baselines || {}; baselinesAt = Date.now();
+        return !!got;
     }
     // DIFFICULTY + ODDS (Kyle, 2026-10-24: "the live view should show the problem difficulty of the problem being worked on,
     // and a predicted odds of success, and should also show those numbers in columns next to the status column for the
@@ -421,7 +422,8 @@ export function createLiveView(root, opts) {
             }
             if ((j.batteries || []).length) loadRunning();
             if (j.error) setError(j); else {
-                await loadBaselines();
+                // never waited for (2026-11-30): the first answer can take seconds, and this view has everything else
+                loadBaselines().then((moved) => { if (moved && shown) render(); });
                 const c = j.current, dir = j.battery && j.battery.name;
                 if (c && dir && !viewing) await loadParsedTail(dir, c.run > 1 ? `${c.task}__r${c.run}` : c.task);
                 update(j);
@@ -430,8 +432,9 @@ export function createLiveView(root, opts) {
     }
     function show() {
         shown = true;
+        if (!snap && !waitSince) waitSince = Date.now();
         render();
-        if (!timer) timer = setInterval(() => { if (snap && snap.running && !viewing) render(); }, 1000);   // a finished task has no clock
+        if (!timer) timer = setInterval(() => { if (!viewing && (!snap || snap.running)) render(); }, 1000);   // a finished task has no clock; a wait has one
         if (!pollTimer) pollTimer = pollEvery(poll, POLL_MS, { now: true });   // nothing while the page is hidden (ui/shared/poll.js)
     }
     function hide() { shown = false; unmountChat(); resetAccBodies(); if (timer) { clearInterval(timer); timer = null; } if (pollTimer) { pollTimer.stop(); pollTimer = null; } }
@@ -691,11 +694,14 @@ export function createLiveView(root, opts) {
         const vs = viewing ? viewing.snap : null;
         if (viewing && !vs) {
             detachAccBodies(); unmountChat();
-            setHtml(root, backBarHtml(null) + (viewing.error ? `<div class="text-xs text-red-300 mt-2">${esc(viewing.error)}</div>` : '<div class="text-xs text-gray-500 mt-2">reading the finished task…</div>'));
+            setHtml(root, backBarHtml(null) + (viewing.error ? `<div class="text-xs text-red-300 mt-2">${esc(viewing.error)}</div>` : loadingHtml('Reading the finished task…')));
             root.querySelector('[data-act=back-live]')?.addEventListener('click', () => nav.back());
             return;
         }
-        if (!snap && !vs) { setHtml(root, '<div class="text-xs text-gray-500">no live state yet</div>'); return; }
+        if (!snap && !vs) {   // nothing has answered yet: say so, for how long, and why the last try failed
+            drawLoading(root, 'Asking the dashboard what is running…', { waitedMs: waitSince ? Date.now() - waitSince : 0, error: lastError && lastError.msg, errorKind: lastError && lastError.kind });
+            return;
+        }
         const fin = !!vs;
         const s = vs || snap; const b = s.battery || {}; const c = s.current;
         // The TASKS table: the live battery's own rows when the viewed task belongs to it (the running row

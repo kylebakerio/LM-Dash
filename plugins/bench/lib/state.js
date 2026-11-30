@@ -18,7 +18,7 @@
 const core = require('./core');
 
 const deps = { topology: () => null, modelRoots: () => [] };
-let q = null, cat = null, worker = null, boot = null, refill = null;
+let q = null, cat = null, worker = null, boot = null, refill = null, tasksKept = null;
 let aqMemo = { etag: null, obj: null };
 
 function configure(d) {
@@ -52,6 +52,21 @@ function catalog() {
     });
     return cat;
 }
+// GET /api/models/tasks, as JSON text: built on the catalog's thread, kept, refreshed behind the requests; on this thread
+// only when that thread fails (lib/catalogworker.js TASK HISTORY)
+function tasksText() {
+    if (!tasksKept) {
+        catalog();   // the worker
+        tasksKept = require('./catalogcache').createKept({
+            build: () => worker.tasks().catch((err) => {
+                console.warn('/api/models/tasks: worker failed, building on the server thread:', err.message);
+                return JSON.stringify(require('./models').taskHistory());
+            }),
+            onError: (err) => console.warn('/api/models/tasks:', err.message),
+        });
+    }
+    return tasksKept();
+}
 function strengthBoot() {
     if (!boot) boot = require('./strengthboot').createStrengthBoot({
         catalog: () => { const e = catalog().peek(); return e ? { body: e.body, inputs: e.sig && e.sig.inputs } : null; },
@@ -73,4 +88,4 @@ function stop() {
     if (refill) refill.stop();
     if (boot) boot.stop();
 }
-module.exports = { configure, queue, catalog, strengthBoot, aqCatalog, aqCatalogEtag, refillTimer, stop };
+module.exports = { configure, queue, catalog, tasksText, strengthBoot, aqCatalog, aqCatalogEtag, refillTimer, stop };

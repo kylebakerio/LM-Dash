@@ -6,17 +6,20 @@
 // 2026-10-06 (Kyle's Back requirement, quoted in ui/shared/route.js): the battery list and a battery's task rows
 // are routes (#bench/codebench/runs[/<battery>]). A row or "← runs" click asks index.js for the route
 // (opts.onOpenRun / opts.onBack); its route handler calls show(), as it does for Back/Forward.
-import { esc, fmtS, fmtDate, fmtN, fmtPct, xy, xyClass, p2pCell, statusChip, unfinishedChip, supersededChip, continuationChip, answeredChip, overflowChip, conditionalRowChip, anomalyChips, countChips, configLine, api, btn, th, td, setHtml } from './util.js';
+import { esc, loadingHtml, fmtS, fmtDate, fmtN, fmtPct, xy, xyClass, p2pCell, statusChip, unfinishedChip, supersededChip, continuationChip, answeredChip, overflowChip, conditionalRowChip, anomalyChips, countChips, configLine, api, btn, th, td, setHtml } from './util.js';
 
 export function createRunsView(root, opts) {
     const onOpenTask = (opts && opts.onOpenTask) || null;
     const onOpenRun = (opts && opts.onOpenRun) || openRun;
     const onBack = (opts && opts.onBack) || (() => show(null));
-    let runs = []; let sel = { dir: null, task: null }; let cacheRun = null;
+    let runs = null; let busy = false; let sel = { dir: null, task: null }; let cacheRun = null;   // runs: null until the list has been read
 
     async function load() {
-        const j = await api('/api/codebench/runs');
-        if (j.error) { setHtml(root, `<div class="text-xs text-red-300">${esc(j.error)}</div>`); return; }
+        if (busy) return;
+        busy = true;
+        if (!runs && !sel.dir) setHtml(root, loadingHtml('Reading the runs…'));
+        const j = await api('/api/codebench/runs', null, 60000).finally(() => { busy = false; });
+        if (j.error) { if (!sel.dir) setHtml(root, `<div class="text-xs text-red-300">${esc(j.error)}</div>`); return; }
         runs = j.runs || [];
         if (!sel.dir) render();   // a late list refresh must not tear down an open transcript
     }
@@ -40,6 +43,7 @@ export function createRunsView(root, opts) {
         return renderRun();
     }
     function renderList() {
+        if (!runs) { setHtml(root, loadingHtml('Reading the runs…')); load(); return; }   // (nothing while a read is under way)
         const rows = runs.map((r) => `
             <tr class="hover:bg-gray-800/40 cursor-pointer" data-dir="${esc(r.dir)}">
                 <td class="${td} font-mono text-gray-200">${esc(r.dir)}${r.status_derived ? `<span class="text-yellow-500 ml-1" title="${r.status_derived} rows without a status field (derived)">?</span>` : ''}</td>
@@ -73,7 +77,7 @@ export function createRunsView(root, opts) {
         root.querySelector('[data-act=back-list]')?.addEventListener('click', () => onBack());
     }
     function renderRun() {
-        if (!cacheRun) { setHtml(root, crumbs() + '<div class="text-xs text-gray-500 mt-2">loading…</div>'); wireCrumbs(); return; }
+        if (!cacheRun) { setHtml(root, crumbs() + loadingHtml('Reading the run…')); wireCrumbs(); return; }
         if (cacheRun.error) { setHtml(root, crumbs() + `<div class="text-xs text-red-300 mt-2">${esc(cacheRun.error)}</div>`); wireCrumbs(); return; }
         const r = cacheRun;
         // failing rows whose "Yes, please do so." follow-up passed (2026-11-21): display only, they stay fails in solved / scored

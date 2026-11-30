@@ -168,7 +168,16 @@ function init() {
         if (liveCount && Array.isArray(s.batteries)) liveCount.textContent = s.batteries.length ? String(s.batteries.length) : '';
         else if (liveCount && !s.running) liveCount.textContent = '';
     }
-    async function pollLive() { const s = await api('/api/codebench/live'); if (!s.error) { live.update(s); updateBadge(s); } else if (live.setError) live.setError(s); }
+    let pollingLive = false;
+    async function pollLive() {
+        if (pollingLive) return;
+        pollingLive = true;
+        const s = await api('/api/codebench/live').finally(() => { pollingLive = false; });
+        if (!s.error) { live.update(s); updateBadge(s); return; }
+        live.setError(s);
+        // nothing drawn yet: ask again soon, not at the next 15 s tick (a signed-out page stays as it is)
+        if (!live.snapshot && s.errorKind !== 'auth') setTimeout(pollLive, 2000);
+    }
     function openSse() {
         if (es) return;
         try {
@@ -177,7 +186,7 @@ function init() {
                 let m; try { m = JSON.parse(e.data).codebench || {}; } catch { return; }   // server4.js wraps {event, live} in the normal state envelope under `codebench`
                 if (m.live) { live.update(m.live); updateBadge(m.live); }
                 const ev = m.event && m.event.ev;
-                if (ev === 'task_done' || ev === 'battery_done' || ev === 'process_exit') { runs.refresh(); if (shownPage === 'by-config') board.refresh(); }
+                if (ev === 'task_done' || ev === 'battery_done' || ev === 'process_exit') { if (view === 'runs') runs.refresh(); if (shownPage === 'by-config') board.refresh(); }
             });
             // Plain state frames: `external` carries the unmanaged server's live rates (server4.js pollExternalSlots).
             es.onmessage = (e) => { let j; try { j = JSON.parse(e.data); } catch { return; } live.setLiveTps(j && j.external); };
@@ -186,7 +195,7 @@ function init() {
     }
 
     function activate() {
-        if (!active) { active = true; runs.load(); openSse(); pollTimer = pollEvery(pollLive, 15000, { now: true }); }
+        if (!active) { active = true; openSse(); pollTimer = pollEvery(pollLive, 15000, { now: true }); }   // (Runs asks for its 8 MB list when it is on show)
     }
 
     // Leaving the Lab only hides #lab-view (script.js), which never reaches setView: watch it, so the Live view stops

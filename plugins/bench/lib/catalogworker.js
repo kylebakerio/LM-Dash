@@ -10,6 +10,10 @@
 // One file, two sides: required by the server it exports createCatalogWorker(); started as a worker it builds.
 // The build is the one server4.js always ran: listModels({ fresh: true }), then the disk sizes from the model scan, then
 // (2026-10-25) the cached strength bootstrap (lib/strengthboot.js attach).
+//
+// TASK HISTORY TOO (2026-11-30, Kyle: the Lab "just said 'no live state' forever"): GET /api/models/tasks (the Live view's
+// per-task baselines) is the same index, and it was built on the server's thread, every five minutes per open Live view:
+// the whole dashboard stood still for 40-55 s each time. `ask: 'tasks'` builds it here, on the index this thread keeps warm.
 
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 
@@ -20,9 +24,10 @@ if (!isMainThread && workerData && workerData.role === ROLE) {
     const modelScan = require('./core').lib('modelscan');
     const { packAll } = require('./catalogcache');
     const strengthBoot = require('./strengthboot');   // the cached strength bootstrap, carried by the catalog (2026-10-25)
-    parentPort.on('message', async ({ id, roots }) => {
+    parentPort.on('message', async ({ id, roots, ask }) => {
         const t0 = Date.now();
         try {
+            if (ask === 'tasks') return parentPort.postMessage({ id, ok: true, text: JSON.stringify(modelsModel.taskHistory()), ms: Date.now() - t0 });
             let out = modelsModel.listModels({ fresh: true });
             // diskBytes for local models whose runs never recorded a model_path (lib/modelscan.js)
             try { out = modelScan.fillDiskBytes(out, await modelScan.scanModelDirs(roots || []), (p) => modelsModel.canonicalModel(p).key); }
@@ -39,7 +44,8 @@ if (!isMainThread && workerData && workerData.role === ROLE) {
 const asBuffer = (u8) => (Buffer.isBuffer(u8) ? u8 : Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength));
 
 /**
- * createCatalogWorker({ roots }) -> { build() -> Promise<{ body, br, gzip, etag, ms }>, stop() }.
+ * createCatalogWorker({ roots }) -> { build() -> Promise<{ body, br, gzip, etag, ms }>, tasks() -> Promise<string>, stop() }.
+ * tasks(): the task history (lib/models.js taskHistory) as JSON text.
  * roots: the model dirs to scan for disk sizes (or a function returning them, read per build). The thread is started on
  * the first build and kept; if it dies or a build takes longer than timeoutMs it is replaced on the next one.
  * `file` / `role` are for the test (a stand-in worker); the server uses the defaults.
@@ -55,6 +61,7 @@ function createCatalogWorker({ roots = [], timeoutMs = 180000, file = __filename
             const p = waiting.get(m && m.id); if (!p) return;
             waiting.delete(m.id); clearTimeout(p.timer);
             if (!m.ok) return p.reject(new Error('catalog worker: ' + m.error));
+            if (typeof m.text === 'string') return p.resolve(m.text);
             p.resolve({ body: asBuffer(m.body), br: asBuffer(m.br), gzip: asBuffer(m.gzip), etag: m.etag, ms: m.ms });
         });
         me.on('error', (err) => { if (w === me) w = null; failAll(err, me); });
@@ -62,7 +69,7 @@ function createCatalogWorker({ roots = [], timeoutMs = 180000, file = __filename
         me.unref();   // never keeps the process alive on its own
         return me;
     }
-    function build() {
+    function send(extra) {
         if (!w) w = spawn();
         const me = w, id = ++seq;
         return new Promise((resolve, reject) => {
@@ -74,11 +81,13 @@ function createCatalogWorker({ roots = [], timeoutMs = 180000, file = __filename
             }, timeoutMs);
             if (timer.unref) timer.unref();
             waiting.set(id, { resolve, reject, timer, me });
-            me.postMessage({ id, roots: typeof roots === 'function' ? roots() : roots });
+            me.postMessage({ id, ...extra });
         });
     }
+    const build = () => send({ roots: typeof roots === 'function' ? roots() : roots });
+    const tasks = () => send({ ask: 'tasks' });
     function stop() { const me = w; w = null; failAll(new Error('catalog worker stopped')); return me ? me.terminate() : Promise.resolve(); }
-    return { build, stop };
+    return { build, tasks, stop };
 }
 
 module.exports = { createCatalogWorker, ROLE };

@@ -633,6 +633,27 @@ export function setHtml(root, html) {
     // the reader left it, and is only written when it must move (pinned to the bottom as a tail grows)
     restoreUiState(q(), st);
 }
+/**
+ * A wait, drawn (2026-11-30, Kyle: "the lab needs a loading spinner or something... it just said 'no live state' forever"):
+ * a spinner, what is being waited for, how long it has been past 3 s, and why the last try failed. `.loading`:
+ * tailwind.src.css. A view that redraws while it waits uses drawLoading: only the words change, so the spinner keeps
+ * turning (setHtml puts a fresh node in its place, which starts the turn over).
+ */
+export function loadingHtml(what, { waitedMs = 0, error = null, errorKind = null } = {}) {
+    const s = Math.floor(waitedMs / 1000);
+    const sub = errorKind === 'auth' ? '<div class="loading-sub is-error">Signed out: reload the page to sign in again.</div>'
+        : error ? `<div class="loading-sub is-error">${esc(error[0].toUpperCase() + error.slice(1))}. Asking again…${s >= 3 ? ` (${fmtDur(s)} so far)` : ''}</div>`
+            : s >= 3 ? `<div class="loading-sub">${fmtDur(s)} so far${s >= 10 ? '; the dashboard is busy' : ''}</div>` : '';
+    return `<div class="loading" role="status"><span class="loading-spin" aria-hidden="true"></span><div class="loading-text"><div>${esc(what)}</div>${sub}</div></div>`;
+}
+export function drawLoading(root, what, opts) {
+    const text = root.querySelector(':scope > .loading > .loading-text');
+    if (!text) return setHtml(root, loadingHtml(what, opts));
+    const tpl = root.ownerDocument.createElement('template');
+    tpl.innerHTML = loadingHtml(what, opts);
+    const now = tpl.content.querySelector('.loading-text').innerHTML;
+    if (text.innerHTML !== now) text.innerHTML = now;
+}
 // Every request has a timeout and never throws: a fetch left hanging (a dashboard restart mid-response,
 // a flaky hotspot/tunnel) used to leave the Live view's poll stuck forever, showing only "last poll
 // 9 min ago" (Kyle, 2026-09-25). Errors come back as { error, errorKind } so views can say WHY.

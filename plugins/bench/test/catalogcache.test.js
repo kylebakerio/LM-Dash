@@ -153,7 +153,7 @@ function standIn(body) {
     fs.writeFileSync(f, `const { parentPort, workerData } = require('worker_threads');
 const { packAll } = require(${JSON.stringify(path.join(__dirname, '..', 'lib', 'catalogcache.js'))});
 let n = 0;
-parentPort.on('message', async ({ id, roots }) => { n++; ${body} });`);
+parentPort.on('message', async ({ id, roots, ask }) => { n++; ${body} });`);
     return f;
 }
 
@@ -192,4 +192,44 @@ test('catalog worker: an error in the build rejects; a build past the timeout re
     await assert.rejects(w.build(), /no answer in/);
     roots = 'ok';
     assert.equal(JSON.parse((await w.build()).body.toString()).n, 1, 'a fresh thread after the timeout');
+});
+
+test('a kept answer: the first request waits, later ones get it at once, an old one is rebuilt behind them', async () => {
+    const { createKept } = require('../lib/catalogcache');
+    let at = 0, n = 0, fail = false, release = null;
+    const errs = [];
+    const get = createKept({ now: () => at, maxAgeMs: 100, onError: (e) => errs.push(e.message),
+        build: () => new Promise((ok, no) => { n++; release = () => (fail ? no(new Error('nope')) : ok('v' + n)); }) });
+    const a = get(), b = get();
+    release();
+    assert.deepEqual([await a, await b, n], ['v1', 'v1', 1], 'one build for both');
+    at = 99; assert.equal(await get(), 'v1'); assert.equal(n, 1);
+    at = 100; assert.equal(await get(), 'v1', 'the old answer, at once'); assert.equal(n, 2);
+    fail = true; release(); await new Promise((r) => setImmediate(r));
+    assert.deepEqual([await get(), errs], ['v1', ['nope']], 'a failed rebuild keeps it');
+    fail = false; release(); await new Promise((r) => setImmediate(r));
+    assert.equal(await get(), 'v3');
+    const bad = createKept({ build: async () => { throw new Error('first'); } });
+    await assert.rejects(bad(), /first/);
+});
+
+test('catalog worker: tasks() answers with text, on the same thread as the builds', async (t) => {
+    const keep = setInterval(() => {}, 1000); t.after(() => clearInterval(keep));
+    const file = standIn(`if (ask === 'tasks') return parentPort.postMessage({ id, ok: true, text: JSON.stringify({ tasks: { a: n } }) });
+        const p = await packAll({ n }); parentPort.postMessage({ id, ok: true, body: p.body, br: p.br, gzip: p.gzip, etag: p.etag });`);
+    const w = W.createCatalogWorker({ file, role: 'test' });
+    t.after(() => w.stop());
+    const [b, x] = await Promise.all([w.build(), w.tasks()]);
+    assert.equal(JSON.parse(b.body.toString()).n, 1);
+    assert.equal(x, '{"tasks":{"a":2}}');
+});
+
+test('loadingHtml: what it waits for, how long past 3 s, and why the last try failed', async () => {
+    const { loadingHtml } = await import('../ui/benchmarks/util.js');
+    assert.match(loadingHtml('Reading <it>'), /loading-spin.*Reading &lt;it&gt;/s);
+    assert.ok(!/so far/.test(loadingHtml('x', { waitedMs: 2900 })));
+    assert.match(loadingHtml('x', { waitedMs: 4000 }), /4s so far</);
+    assert.match(loadingHtml('x', { waitedMs: 12000 }), /12s so far; the dashboard is busy/);
+    assert.match(loadingHtml('x', { waitedMs: 22000, error: 'no answer from the dashboard in 20 s' }), /No answer from the dashboard in 20 s\. Asking again… \(22s so far\)/);
+    assert.match(loadingHtml('x', { error: '401', errorKind: 'auth' }), /Signed out/);
 });
