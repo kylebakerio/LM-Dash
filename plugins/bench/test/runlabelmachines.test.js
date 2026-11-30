@@ -319,3 +319,48 @@ test('lib/db.js: the machines table and each request\'s own device list, as lib/
     assert.ok(!DB.requestsBetween('2026-10-22T17:00:00Z', '2026-10-22T19:00:00Z').length);
     assert.equal(DB.newestNonCsvRequestKeys(1)[0].id, untimed, 'History still lists it');
 });
+
+// 2026-11-30: the kept rows were compared with the stamp of EVERY source, so one untimed backfill row made every index build
+// read the whole table three times over (44 s on the live one, the server frozen for it).
+test('the index keeps its request rows: an unchanged table is not read again, a grown one only above the last id', (t) => {
+    const DB = need('lib/db');
+    const d = DB.open();
+    const ins = d.prepare("INSERT INTO requests (source, csv_run_id, completed_at, model_path, launch_command, config_json) VALUES (?, ?, ?, '/m/a.gguf', 'llama-server -m /m/a.gguf', '{\"ngl\":\"99\",\"argString\":\"-c 4096\"}')");
+    ins.run(DB.UNTIMED_SOURCE, 'kept-untimed', '2026-10-22T18:00:00Z');
+    ins.run('live', 'kept-1', '2026-11-30T01:00:00Z');
+    assert.notEqual(DB.requestsStamp().n, DB.readRequests().length, 'the stamp counts rows the index does not read');
+    const reads = [];
+    const real = DB.readRequests;
+    DB.readRequests = (o) => { reads.push(o); return real(o); };
+    t.after(() => { DB.readRequests = real; M.resetCaches(); });
+    M.resetCaches();
+    const a = M.readRequests();
+    assert.equal(reads.length, 1);
+    assert.equal(M.readRequests(), a, 'the same rows');
+    assert.equal(M.readRequests(), a);
+    assert.equal(reads.length, 1, 'an unchanged table is read once');
+    const k1 = a.find((r) => r.runId === 'kept-1');
+    assert.deepEqual([k1.modelName, k1.ngl, k1.argString, k1.launchCommand], ['a.gguf', 99, '-c 4096', 'llama-server -m /m/a.gguf']);
+    // it grows: only what is above the last id is read, and late times go back in order
+    const top = DB.requestsStamp().maxId;
+    ins.run('live', 'kept-2', '2026-11-30T02:00:00Z');
+    ins.run('llama-log-import', 'kept-late', '2026-11-30T00:30:00Z');
+    const b = M.readRequests();
+    assert.equal(reads.length, 2);
+    assert.deepEqual([reads[1].afterId, reads[1].upToId], [top, top + 2]);
+    assert.equal(b.length, a.length + 2);
+    assert.equal(a.length, b.length - 2, 'rows handed out before are not changed');
+    assert.deepEqual(b.map((r) => r.timestamp), b.map((r) => r.timestamp).sort());
+    M.resetCaches();
+    assert.deepEqual(M.readRequests(), b, 'the same as reading all of it');
+    // a row deleted: a whole read, not a wrong tail
+    d.prepare("DELETE FROM requests WHERE csv_run_id = 'kept-1'").run();
+    ins.run('live', 'kept-3', '2026-11-30T03:00:00Z');
+    const c = M.readRequests();
+    assert.equal(reads.at(-1).afterId, 0);
+    assert.ok(!c.some((r) => r.runId === 'kept-1') && c.some((r) => r.runId === 'kept-3'));
+    // a row changed in place shows at the hourly whole read
+    d.prepare("UPDATE requests SET depth_end = 5 WHERE csv_run_id = 'kept-3'").run();
+    assert.equal(M.readRequests().find((r) => r.runId === 'kept-3').depthEnd, null);
+    assert.equal(M.readRequests(Date.now() + 61 * 60 * 1000).find((r) => r.runId === 'kept-3').depthEnd, 5);
+});

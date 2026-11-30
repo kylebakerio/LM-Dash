@@ -1570,48 +1570,95 @@ const numOrNull = (s) => {
     const n = Number(t); return Number.isFinite(n) ? n : null;
 };
 
-let dbCache = { n: -1, last: null, rows: [] };
+// The request rows as the index reads them, kept between builds. `key` is the table's stamp when they were read (its row
+// count and highest id, of EVERY source). Until 2026-11-30 the kept ROW count was compared with the stamp's: the Strata
+// backfill's rows (10-22, db.js UNTIMED_SOURCE) are in the stamp and not among the rows, so the two never matched and
+// every index build read the whole table three times over (382k rows: 44 s, with the server frozen for it).
+//
+// Requests are added, not changed, so a moved stamp reads only the rows above the last id. A row changed in place (the
+// depth join and the build / machine re-keys in codebench's tools) shows with the next whole read: REQUESTS_FULL_MS.
+let dbCache = { key: null, n: 0, maxId: 0, fullAt: 0, rows: [], shared: null };
 let csvCache = { sig: null, rows: null };
-/** Every completed request logged by logCompletedRequest(), newest last. mtime-cached. */
-function readRequests() {
+const REQUESTS_FULL_MS = 60 * 60 * 1000;
+/** One text shared by every row that repeats it (640 launch commands over 382k rows: 107 MB of copies), and each distinct
+ *  config_json parsed once. */
+function sharedRequestText() {
+    const texts = new Map(), configs = new Map();
+    const text = (s) => { if (!s) return ''; const hit = texts.get(s); if (hit !== undefined) return hit; texts.set(s, s); return s; };
+    const config = (s) => {
+        const hit = configs.get(s); if (hit) return hit;
+        const cfg = (() => { try { return JSON.parse(s || 'null') || {}; } catch { return {}; } })();
+        const v = { weights: cfg.weights && cfg.weights.id ? { id: String(cfg.weights.id) } : null, ngl: numOrNull(cfg.ngl), argString: cfg.argString || '' };
+        configs.set(s, v); return v;
+    };
+    const name = new Map();
+    const modelName = (p) => { let v = name.get(p); if (v === undefined) { v = (p || '').split('/').pop(); name.set(p, v); } return v; };
+    return { text, config, modelName };
+}
+function requestRow(r, shared, machines, deviceNames) {
+    const t = Date.parse(r.completed_at);
+    const cfg = shared.config(r.config_json);
+    const modelPath = shared.text(r.model_path);
+    return {
+        timestamp: r.completed_at, t: Number.isFinite(t) ? t : null, runId: r.csv_run_id,
+        modelName: shared.modelName(modelPath), modelPath, weights: cfg.weights,
+        ctx: r.n_ctx, ngl: cfg.ngl, launchCommand: shared.text(r.launch_command), argString: cfg.argString,
+        promptTps: r.prefill_tps, genTps: r.gen_tps, promptLatency: r.prompt_latency_s, promptTokens: r.prompt_tokens,
+        genTokens: r.gen_tokens, wallTime: r.wall_s, loadTime: null,
+        draftAcceptRate: r.draft_accept_rate, aborted: !!r.aborted,
+        // Context DEPTH. `ctxDepth` is how full the context was when prefill finished
+        // (tokens already there + the new ones) -- the number a prefill rate depends on.
+        // Null for rows that never recorded it; those must not be placed on a depth axis.
+        depthStart: r.depth_start, depthEnd: r.depth_end, depthSource: r.depth_source ? shared.text(r.depth_source) : null,
+        ctxDepth: r.depth_start != null && r.prompt_tokens != null ? r.depth_start + r.prompt_tokens : null,
+        buildFp: r.build_fp ? shared.text(r.build_fp) : null, machineFp: r.machine_fp ? shared.text(r.machine_fp) : null, source: shared.text(r.source),
+        // What each request's own record says about its hardware (lib/runlabel.js names device ids from it, never
+        // from the machine that reads the row): the `machines` row its machine_fp points at, and the device list
+        // logged with it. Read with the rows, so the two never disagree about which requests exist.
+        machine: (r.machine_fp && machines.get(r.machine_fp)) || null, deviceNames: deviceNames.get(r.id) || null,
+    };
+}
+function readRequestRows(db, shared, afterId, upToId) {
+    try {
+        const machines = db.readMachines() || new Map();
+        const deviceNames = db.readRequestDeviceNames(afterId) || new Map();
+        return db.readRequests({ afterId, upToId, map: (r) => requestRow(r, shared, machines, deviceNames) });
+    } catch { return null; }
+}
+/** Every completed request logged by logCompletedRequest(), newest last. Kept: see dbCache. */
+function readRequests(now = Date.now()) {
     // SQLite (lib/db.js) is the request record from 2026-09-24; it also holds the imported CSV
     // history. The CSV is read only when the database is unavailable.
     // Only when the request source is the real one: a caller that points PATHS.csv elsewhere (the
     // fixture tests) means that file, not the live database.
-    const useDb = PATHS.csv === DEFAULT_PATHS.csv;
-    // Ask the table whether it changed (count + highest id: 3 ms) before reading all of it (2026-10-06: the full
-    // SELECT of 44k rows cost ~500 ms per index rebuild, only to find nothing new).
-    const stamp = useDb ? (() => { try { return require('./core').lib('db').requestsStamp(); } catch { return null; } })() : null;
-    if (stamp && dbCache.rows.length && dbCache.n === stamp.n && dbCache.maxId === stamp.maxId) return dbCache.rows;
-    const dbRows = useDb ? (() => { try { return require('./core').lib('db').readRequests(); } catch { return null; } })() : null;
-    if (dbRows && dbRows.length) {
-        if (dbCache.n === dbRows.length && dbCache.last === (dbRows[dbRows.length - 1] || {}).id) { if (stamp) dbCache.maxId = stamp.maxId; return dbCache.rows; }
-        // What each request's own record says about its hardware (lib/runlabel.js names device ids from it, never
-        // from the machine that reads the row): the `machines` row its machine_fp points at, and the device list
-        // logged with it. Read with the rows, so the two never disagree about which requests exist.
-        const machines = (() => { try { return require('./core').lib('db').readMachines(); } catch { return null; } })() || new Map();
-        const deviceNames = (() => { try { return require('./core').lib('db').readRequestDeviceNames(); } catch { return null; } })() || new Map();
-        const rows = dbRows.map((r) => {
-            const t = Date.parse(r.completed_at);
-            const cfg = (() => { try { return JSON.parse(r.config_json || 'null') || {}; } catch { return {}; } })();
-            return {
-                timestamp: r.completed_at, t: Number.isFinite(t) ? t : null, runId: r.csv_run_id,
-                modelName: (r.model_path || '').split('/').pop(), modelPath: r.model_path || '', weights: cfg.weights && cfg.weights.id ? { id: String(cfg.weights.id) } : null,
-                ctx: r.n_ctx, ngl: numOrNull(cfg.ngl), launchCommand: r.launch_command || '', argString: cfg.argString || '',
-                promptTps: r.prefill_tps, genTps: r.gen_tps, promptLatency: r.prompt_latency_s, promptTokens: r.prompt_tokens,
-                genTokens: r.gen_tokens, wallTime: r.wall_s, loadTime: null,
-                draftAcceptRate: r.draft_accept_rate, aborted: !!r.aborted,
-                // Context DEPTH. `ctxDepth` is how full the context was when prefill finished
-                // (tokens already there + the new ones) -- the number a prefill rate depends on.
-                // Null for rows that never recorded it; those must not be placed on a depth axis.
-                depthStart: r.depth_start, depthEnd: r.depth_end, depthSource: r.depth_source || null,
-                ctxDepth: r.depth_start != null && r.prompt_tokens != null ? r.depth_start + r.prompt_tokens : null,
-                buildFp: r.build_fp || null, machineFp: r.machine_fp || null, source: r.source,
-                machine: (r.machine_fp && machines.get(r.machine_fp)) || null, deviceNames: deviceNames.get(r.id) || null,
-            };
-        });
-        dbCache = { n: dbRows.length, last: (dbRows[dbRows.length - 1] || {}).id, rows, maxId: stamp && stamp.n === dbRows.length ? stamp.maxId : null };
-        return rows;
+    const db = PATHS.csv === DEFAULT_PATHS.csv ? (() => { try { return require('./core').lib('db'); } catch { return null; } })() : null;
+    // The stamp is read BEFORE the rows, and the rows only up to its highest id: a request logged meanwhile is the next
+    // read's, and is never read twice.
+    const stamp = db ? (() => { try { return db.requestsStamp(); } catch { return null; } })() : null;
+    const key = stamp ? `${stamp.n}:${stamp.maxId}` : null;
+    if (key && dbCache.rows.length) {
+        const recent = now - dbCache.fullAt < REQUESTS_FULL_MS;
+        if (dbCache.key === key && recent) return dbCache.rows;
+        // only new rows: as many above the last id as the table grew by (a deleted or re-imported row fails this)
+        if (recent && dbCache.maxId && db.requestsAfter(dbCache.maxId) === stamp.n - dbCache.n) {
+            const added = readRequestRows(db, dbCache.shared, dbCache.maxId, stamp.maxId);
+            if (added) {
+                const last = dbCache.rows[dbCache.rows.length - 1].timestamp;
+                const rows = added.length ? dbCache.rows.concat(added) : dbCache.rows;
+                // a log imported late brings older times: back in order (stable, so ties stay in id order)
+                if (added.some((r) => String(r.timestamp) < String(last))) rows.sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0));
+                dbCache = { ...dbCache, key, n: stamp.n, maxId: stamp.maxId, rows };
+                return rows;
+            }
+        }
+    }
+    if (stamp) {
+        const shared = sharedRequestText();
+        const rows = readRequestRows(db, shared, 0, stamp.maxId);
+        if (rows && rows.length) {
+            dbCache = { key, n: stamp.n, maxId: stamp.maxId, fullAt: now, rows, shared };
+            return rows;
+        }
     }
     let st;
     try { st = fs.statSync(PATHS.csv); } catch { return []; }
@@ -3756,6 +3803,7 @@ function shortAttemptLabel(d) {
 }
 
 function resetCaches() {
+    dbCache = { key: null, n: 0, maxId: 0, fullAt: 0, rows: [], shared: null };
     csvCache = { sig: null, rows: null };
     benchLogCache = { sig: null, blocks: null };
     indexCache = { sig: null, requests: null, at: 0, value: null };
@@ -3770,7 +3818,7 @@ module.exports = {
     listModels, getModel, listLeaderboards, taskHistory, canonicalModel, configure, resetCaches, catalogSignature,
     // pure pieces, exported for tests
     MAYA_QUALITY_WORDS, MAYA_FIELDS, MAYA_ARGS, mayaClassify, mayaFacets, mayaServing, strataServing, strataServingKey, speedServing, hipfireLabel, requestSpeedKey, runServed, servedOf, launchSnapOf, speedLaunchKey, speedConfigsFor, servingSpeedOf, normalizeLaunch,
-    splitGgufName, parseFlags, configKey, ctxLabel, effectiveContext, filedFacets, withScaffold, withLocalVariant, controlVectorVariant, withWeightsFile, batteryIdentity, primeWeights, queueLaunchByBattery, buildIndex, rowVariant, isInternalRow, reliabilityNotes, buildIdFor, strataVariant, strataLaunchName, strataLaunchInfo, mayaLaunch, mayaLaunchName, mayaVariant, mayaIdentity, requestModel, describeRunning, runDescriptor, parseBestConfigs, parseTaskYaml, retiredTaskIds, diagnosticTaskIds, isDiagnosticTask, scoredTaskTotal, foldDiagnosticRows, diagnosticMap,
+    splitGgufName, parseFlags, configKey, ctxLabel, effectiveContext, filedFacets, withScaffold, withLocalVariant, controlVectorVariant, withWeightsFile, batteryIdentity, primeWeights, readRequests, queueLaunchByBattery, buildIndex, rowVariant, isInternalRow, reliabilityNotes, buildIdFor, strataVariant, strataLaunchName, strataLaunchInfo, mayaLaunch, mayaLaunchName, mayaVariant, mayaIdentity, requestModel, describeRunning, runDescriptor, parseBestConfigs, parseTaskYaml, retiredTaskIds, diagnosticTaskIds, isDiagnosticTask, scoredTaskTotal, foldDiagnosticRows, diagnosticMap,
     parseLlamaBenchLog, foldQualityRows, aggregateQuality, bucketPrompt, prefillCurve, readSkills, skillsOf, readTaskMeta, overflowedOfRuns, conditionalOfRuns,
     promptLevelOf, promptWithoutLevel, problemId, problemOf, metaOf, withLevelProblems, LEVEL_MIN_CONFIGS, isUnscoredProblem,
     mean, median, spread, quantile, matchBestConfigs, splitCsvLine, runSpeed, sumRunSpeed,
