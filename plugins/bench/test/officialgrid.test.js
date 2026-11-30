@@ -476,3 +476,50 @@ test('the grid page: compact boxes, the strength with the Leaderboard\'s range a
     assert.match(pub, /results#results\/local:x/);
     assert.match(pub, /0 of 1 hidden-test assertions passed/);
 });
+
+test('the grid page: a row\'s median and average times, each problem once, solved and tried (Kyle 11-29: "median and average solve times across the whole map")', async () => {
+    const G = await ui('official/grid.js');
+    const set = { id: 's', attempts: 3, problems: ['a', 'b', 'c', 'd', 'e'].map((id) => ({ id, task: id, level: 'L2' })) };
+    const at = (solved, wall_s, status = solved ? 'pass' : 'fail') => ({ n: 1, solved, status, wall_s });
+    const r = { model: 'M', needed: 15, counted: 7, passes: 4, problemsRun: 4, cells: {
+        a: [at(true, 60), at(true, 120), at(false, 600)],   // three attempts, one problem: 260 tried, 90 solved
+        b: [at(true, 300)], c: [at(true, 1200)], d: [at(false, 7200, 'TIMEOUT'), at(false, null)],   // an attempt with no time is left out
+        z: [at(true, 1)] } };                               // not in the set: never counted
+    const t = G.rowTimes(r, set);
+    assert.deepEqual(t.solved, { n: 3, median: 300, mean: 530 });
+    assert.deepEqual(t.tried, { n: 4, median: 750, mean: 2240 });
+    assert.deepEqual(G.rowTimes({ cells: {} }, set), { solved: null, tried: null });
+    assert.equal(G.timesHtml({ cells: {} }, set), '', 'nothing before the first attempt');
+    const html = G.rowHeaderHtml(r, set);
+    assert.match(html, /<span>solved 3<\/span><span><b>5m<\/b> med<\/span><span><b>9m<\/b> avg<\/span>/);
+    assert.match(html, /<span>tried 4<\/span><span><b>13m<\/b> med<\/span><span><b>37m<\/b> avg<\/span>/);
+    assert.match(html, /1 of the set(&#39;|')s 5 problems have no counted attempt here yet/);
+    assert.match(G.timesHtml({ cells: { a: [at(false, 60)] } }, set), /<span>solved 0<\/span><span><b>—<\/b> med/, 'tried, none solved yet');
+});
+
+test('the grid page: the strength score\'s colour is one fixed scale, orange to lime; no estimate, no colour', async () => {
+    const G = await ui('official/grid.js');
+    assert.deepEqual([0, 30, 55, 80, 100].map(G.strengthHue), [18, 18, 51, 84, 84]);
+    assert.deepEqual([G.strengthHue(null), G.strengthHue(undefined), G.strengthHue('x')], [null, null, null]);
+    const set = { id: 's', attempts: 3, problems: [{ id: 'a', task: 'a', level: 'L2' }] };
+    assert.match(G.rowHeaderHtml({ model: 'M', cells: {}, strength: { strength: 55, loW: 40, hiW: 70, n: 1 } }, set), /<b class="og-hue" style="--og-h:51">55\.0<\/b>/);
+    assert.match(G.rowHeaderHtml({ model: 'M', cells: {}, strength: null }, set), /<b>—<\/b>/);
+});
+
+test('the grid page: a column\'s median, fastest and slowest solve over the rows, each row once in the median (Kyle 11-29: "median/min/max solve times in the column card")', async () => {
+    const G = await ui('official/grid.js');
+    const at = (solved, wall_s) => ({ n: 1, solved, status: solved ? 'pass' : 'fail', wall_s });
+    const rows = [{ model: 'A <x>', arm: 'plain', cells: { a: [at(true, 60), at(true, 180), at(false, 9000)] } },
+        { model: 'B', arm: 'upgraded', cells: { a: [at(true, 600)] } }, { model: 'C', cells: { a: [at(true, 3900)], b: [at(false, 240)] } },
+        { model: 'D', cells: {} }, { model: 'E', error: 'no board entry' }];
+    const t = G.colTimes(rows, 'a');
+    assert.deepEqual(t.solved, { n: 3, median: 600, min: { s: 60, row: 'A <x> (plain)' }, max: { s: 3900, row: 'C' } });
+    assert.deepEqual([t.tried.n, t.tried.median, t.tried.max], [3, 3080, { s: 9000, row: 'A <x> (plain)' }]);
+    assert.deepEqual(G.colTimes(rows, 'zz'), { solved: null, tried: null });
+    const html = G.gridHtml({ set: { id: 's', attempts: 3, problems: ['a', 'b', 'zz'].map((id) => ({ id, task: id, level: 'L2' })) }, rows });
+    assert.equal((html.match(/class="og-ct"/g) || []).length, 2, 'nothing under a problem no row has tried');
+    assert.match(html, /<i>med<\/i> <b>10m<\/b><\/span><span><i>min<\/i> <b>1m<\/b><\/span><span><i>max<\/i> <b>1h05<\/b>/);
+    assert.match(html, /solved by 3 of the 3 rows that tried it: median 10m \(each row once\), fastest 1m on A &lt;x&gt; \(plain\), slowest 1h05 on C\./);
+    assert.match(html, /Not solved by any of the 1 row that tried it\. All tries/); assert.match(html, /<i>med<\/i> <b>—<\/b>/);
+    assert.ok(!html.includes('A <x>'), 'escaped');
+});

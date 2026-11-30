@@ -9,6 +9,13 @@
 //
 //   a row     the entry's model, its arm (upgraded / plain) and config; its estimated strength /100 with its 95% range as on the
 //             Leaderboard (the hover says where each end comes from); attempts passed / counted, problems run / in the set
+//   times     (Kyle 11-29: "median and average solve times across the whole map (weighted for problems attempted) in the card for
+//             each row") under the strength: the median and average wall time over the problems the row solved, and over every
+//             problem it tried (rowTimes): a problem's time is the mean of its counted attempts, so each problem counts once
+//             A column likewise ("likewise median/min/max solve times in the column card"): under its share, the median over the rows
+//             that solved it (colTimes: a row counts once, at the mean of its solves), the fastest and the slowest single solve
+//   colour    (Kyle 11-29: "I'd like its strength score to have color in it") the score, orange (30 and under) to lime (80 and
+//             over), one fixed scale for every row (strengthHue) -- no red or emerald, which the boxes use for fail and pass
 //   a column  one problem of the set, most information per minute first (Kyle 11-29: "the columns order should switch
 //             dynamically when their calculated information density updates": the live ranking the queues follow,
 //             lib/officialgrid.js infoOrder; its info/min under the name), the ones it lacks last by name; with no ranking, in
@@ -150,6 +157,77 @@ export function strengthText(s, { problems = null } = {}) {
     return { big: s.strength.toFixed(1), range, title };
 }
 
+/** A strength's hue on the fixed scale: 18 (orange) at 30 and under to 84 (lime) at 80 and over. null: no estimate. */
+export function strengthHue(v) {
+    if (v == null || !Number.isFinite(Number(v))) return null;
+    return Math.round(18 + 66 * Math.min(1, Math.max(0, (Number(v) - 30) / 50)));
+}
+
+const mean = (xs) => xs.reduce((t, x) => t + x, 0) / xs.length;
+function median(xs) {
+    const s = xs.slice().sort((a, b) => a - b), k = Math.floor(s.length / 2);
+    return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2;
+}
+/**
+ * A row's wall times over the whole map -> { solved, tried }, each { n, median, mean } (seconds; n: problems) or null with none.
+ * Every problem counts once, however many attempts it has: its time is the mean of its counted attempts (`tried`), or of the
+ * ones that solved it (`solved`). A continued attempt's time is its whole chain's; a running box is not counted yet.
+ */
+export function rowTimes(r, set) {
+    const solved = [], tried = [];
+    for (const p of (set && set.problems) || []) {
+        const list = ((r && r.cells && r.cells[p.id]) || []).filter((a) => a && a.wall_s != null && Number.isFinite(Number(a.wall_s)));
+        if (!list.length) continue;
+        tried.push(mean(list.map((a) => Number(a.wall_s))));
+        const ok = list.filter((a) => a.solved);
+        if (ok.length) solved.push(mean(ok.map((a) => Number(a.wall_s))));
+    }
+    const of = (xs) => (xs.length ? { n: xs.length, median: median(xs), mean: mean(xs) } : null);
+    return { solved: of(solved), tried: of(tried) };
+}
+/**
+ * A problem's times over the grid's rows -> { solved, tried }, each { n (rows), median, min: { s, row }, max: { s, row } } or null.
+ * The median counts each row once (the mean of its solving / counted attempts); min and max are single attempts, with their row.
+ */
+export function colTimes(rows, pid) {
+    const make = (want) => {
+        const per = [], all = [];
+        for (const r of rows || []) {
+            const list = ((r && r.cells && r.cells[pid]) || []).filter((a) => a && want(a) && a.wall_s != null && Number.isFinite(Number(a.wall_s)));
+            if (!list.length) continue;
+            per.push(mean(list.map((a) => Number(a.wall_s))));
+            for (const a of list) all.push({ s: Number(a.wall_s), row: `${r.model}${r.arm ? ` (${r.arm})` : ''}` });
+        }
+        if (!per.length) return null;
+        all.sort((a, b) => a.s - b.s);
+        return { n: per.length, median: median(per), min: all[0], max: all[all.length - 1] };
+    };
+    return { solved: make((a) => a.solved), tried: make(() => true) };
+}
+/** A column header's three time lines ('' before any row has tried it; dashes while no row has solved it). */
+export function colTimesHtml(rows, pid) {
+    const t = colTimes(rows, pid);
+    if (!t.tried) return '';
+    const x = t.solved;
+    const title = (x ? `Solve time, solved by ${x.n} of the ${t.tried.n} row${t.tried.n === 1 ? '' : 's'} that tried it: median ${fmtWall(x.median)} (each row once), fastest ${fmtWall(x.min.s)} on ${x.min.row}, slowest ${fmtWall(x.max.s)} on ${x.max.row}.`
+        : `Not solved by any of the ${t.tried.n} row${t.tried.n === 1 ? '' : 's'} that tried it.`)
+        + ` All tries, fails and TIMEOUTs included: median ${fmtWall(t.tried.median)}, ${fmtWall(t.tried.min.s)} to ${fmtWall(t.tried.max.s)}.`;
+    const line = (word, v) => `<span><i>${word}</i> <b>${esc(v)}</b></span>`;
+    return `<span class="og-ct" title="${esc(title)}">${line('med', x ? fmtWall(x.median) : '—')}${line('min', x ? fmtWall(x.min.s) : '—')}${line('max', x ? fmtWall(x.max.s) : '—')}</span>`;
+}
+/** The row header's two time lines ('' before the first counted attempt). */
+export function timesHtml(r, set) {
+    const t = rowTimes(r, set);
+    if (!t.tried) return '';
+    const total = ((set && set.problems) || []).length;
+    const line = (word, x) => `<span>${word} ${x ? fmtNum(x.n) : 0}</span><span><b>${esc(x ? fmtWall(x.median) : '—')}</b> med</span><span><b>${esc(x ? fmtWall(x.mean) : '—')}</b> avg</span>`;
+    const title = `Wall time per problem, median and average. solved: the ${t.solved ? t.solved.n : 0} problems with a passing attempt, the passing attempts' time. `
+        + `tried: all ${t.tried.n} problems with a counted attempt, fails and TIMEOUTs included. `
+        + `Each problem counts once, at the mean of its counted attempts.`
+        + (t.tried.n < total ? ` ${total - t.tried.n} of the set's ${total} problems have no counted attempt here yet, so a row that has run other problems is not timed on the same ones.` : '');
+    return `<div class="og-times" title="${esc(title)}">${line('solved', t.solved)}${line('tried', t.tried)}</div>`;
+}
+
 const CSS = `
 .og { --og-bg: #0c0d11; --og-s1: #15171d; --og-s2: #1c1f27; --og-b: #2a2e39; --og-t1: #e6e8ee; --og-t2: #a3a9b7; --og-t3: #6f7686;
   --og-pass: #10b981; --og-fail: #ef4444; --og-time: #f59e0b; --og-part: #a3a635; --og-up: #818cf8; color: var(--og-t1); font-size: 12px; }
@@ -172,6 +250,9 @@ const CSS = `
 .og-ph.og-l3 > div { color: #c4b5fd; }
 .og-ph .og-pts { display: block; text-align: center; font: 500 10px/1.2rem ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--og-t2); border-top: 1px solid var(--og-b); padding: .1rem 0; }
 .og-ph .og-pts > span { display: block; } .og-ph .og-pts .og-ipm { color: var(--og-t3); }
+.og-ph .og-ct { display: block; padding: .15rem .45rem .2rem; border-top: 1px solid var(--og-b); font: 10px/1.2rem ui-monospace, SFMono-Regular, Menlo, monospace; cursor: help; }
+.og-ph .og-ct > span { display: flex; justify-content: space-between; gap: .3rem; max-width: 5rem; margin: 0 auto; }
+.og-ph .og-ct i { font-style: normal; font-weight: 400; color: var(--og-t3); } .og-ph .og-ct b { font-weight: 600; color: var(--og-t1); }
 .og-ph .og-comp { color: var(--og-time); }
 .og-t tbody th { position: sticky; left: 0; z-index: 1; background: var(--og-s1); text-align: left; font-weight: 400; padding: .5rem .6rem; min-width: 15.5rem; max-width: 17rem; }
 .og-t tbody tr.og-up th { box-shadow: inset 3px 0 0 var(--og-up); }
@@ -183,6 +264,12 @@ const CSS = `
 .og-str { display: flex; align-items: baseline; gap: .45rem; margin-top: .35rem; cursor: help; }
 .og-str b { font: 600 17px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .og-str span { color: var(--og-t2); font-size: 10.5px; }
+.og-str b.og-hue { color: hsl(var(--og-h) 88% 60%); }
+.og-legend i.og-ramp { width: 46px; background: linear-gradient(90deg, hsl(18 88% 60%), hsl(51 88% 60%), hsl(84 88% 60%)); }
+.og-times { display: grid; grid-template-columns: max-content max-content max-content; gap: 0 .7rem; margin-top: .35rem; cursor: help; color: var(--og-t3);
+  font: 10.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; }
+.og-times b { font-weight: 600; color: var(--og-t1); }
+.og-times span:nth-child(3n+1) { color: var(--og-t2); }
 .og-counts { color: var(--og-t2); font: 10.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: .25rem; }
 .og-c { background: var(--og-bg); cursor: pointer; }
 .og-c:hover { background: var(--og-s2); }
@@ -221,6 +308,9 @@ const CSS = `
 html[data-motion="off"] .og-runnow { animation: none; }
 /* the lab dashboard's light / e-ink theme (ui/shared/themepref.js sets html[data-theme]); the public site is dark only */
 html[data-theme="light"] .og { --og-bg: #ffffff; --og-s1: #f3f4f6; --og-s2: #e7e9ee; --og-b: #c7ccd6; --og-t1: #111318; --og-t2: #3b4150; --og-t3: #5c6372; --og-up: #4f46e5; }
+/* on white a legible hue is brown or olive: the hue goes behind dark digits instead */
+html[data-theme="light"] .og-str b.og-hue { color: #111318; background: hsl(var(--og-h) 92% 68%); padding: .1rem .3rem; border-radius: 4px; }
+html[data-theme="light"] .og-legend i.og-ramp { background: linear-gradient(90deg, hsl(18 92% 68%), hsl(51 92% 68%), hsl(84 92% 68%)); }
 html[data-theme="light"] .og-a.k-pass .r { color: #047857; } html[data-theme="light"] .og-a.k-fail .r { color: #b91c1c; }
 html[data-theme="light"] .og-a.k-timeout .r { color: #b45309; } html[data-theme="light"] .og-a.k-partial .r { color: #5b5d12; }
 html[data-theme="light"] .og-ph.og-l3 > div, html[data-theme="light"] .og-l3t { color: #6d28d9; } html[data-theme="light"] .og-ph .og-comp { color: #b45309; }
@@ -230,7 +320,8 @@ html[data-theme="light"] .og-run a { color: #4338ca; } html[data-theme="light"] 
 html[data-theme="light"] .og-panel { box-shadow: 0 12px 40px rgba(0,0,0,.18); }
 html[data-theme="light"] .og-runnow { color: #075985; border-left-color: #0284c7; background: repeating-linear-gradient(135deg, rgba(2,132,199,.22) 0 6px, rgba(2,132,199,.06) 6px 12px); background-size: 17px 17px; }
 html[data-theme="light"] .og-legend .og-runswatch { border-left-color: #0284c7; }
-@media (max-width: 640px) { .og-t thead th.og-corner, .og-t tbody th { min-width: 11rem; max-width: 12rem; } .og-wrap { max-height: none; } }
+@media (max-width: 640px) { .og-t thead th.og-corner, .og-t tbody th { min-width: 11rem; max-width: 12rem; } .og-wrap { max-height: none; }
+  .og-times { font-size: 9.5px; column-gap: .4rem; } }
 `;
 function ensureStyle(doc) {
     if (!doc || doc.getElementById('og-style')) return;
@@ -247,11 +338,13 @@ export function rowHeaderHtml(r, set) {
     const nProb = (set && set.problems && set.problems.length) || 0;
     const need = r.needed ?? nProb * ((set && set.attempts) || 0);
     const st = strengthText(r.strength, { problems: nProb });
+    const hue = strengthHue(r.strength && r.strength.strength);
     const arm = r.arm ? `<span class="og-arm${r.arm === 'upgraded' ? ' is-up' : ''}" title="${esc(r.armLabel || '')}">${esc(ARM_WORD[r.arm] || r.arm)}</span>` : '';
     if (r.error) return `<div class="og-model">${esc(r.model)}${arm}</div><div class="og-err">${esc(r.error)}</div>`;
     return `<div class="og-model">${esc(r.model)}${arm}</div>
         ${r.detail ? `<div class="og-detail">${esc(r.detail)}</div>` : ''}
-        <div class="og-str" title="${esc(st.title)}"><b>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>
+        <div class="og-str" title="${esc(st.title)}"><b${hue == null ? '' : ` class="og-hue" style="--og-h:${hue}"`}>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>
+        ${timesHtml(r, set)}
         <div class="og-counts" title="attempts passed / attempts counted so far · problems with a counted attempt / problems in the set · attempts counted / attempts the set needs">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)} · ran ${fmtNum(r.problemsRun)}/${nProb} · ${fmtNum(r.counted)}/${fmtNum(need)}</div>`;
 }
 
@@ -283,7 +376,7 @@ export function gridHtml(data, { running = null, now = Date.now() } = {}) {
     const head = set.problems.map((p) => {
         const pts = fmtPts(p), ipm = p.infoPerMin != null && Number.isFinite(Number(p.infoPerMin)) ? `${Number(p.infoPerMin).toFixed(3)}/min` : null;
         const under = pts || ipm ? `<span class="og-pts">${pts ? `<span>${esc(pts)}</span>` : ''}${ipm ? `<span class="og-ipm">${esc(ipm)}</span>` : ''}</span>` : '';
-        return `<th class="og-ph${p.level !== 'L2' ? ' og-l3' : ''}" title="${esc(headTitle(p, set))}"><div>${p.composite ? `<span class="og-comp" title="${esc(`composite: ${p.composite} bugs in one session; the cell shows bugs fixed/${p.composite}`)}">◆ </span>` : ''}${esc(p.level !== 'L2' ? p.task : p.id)}${p.level !== 'L2' ? ` <span class="og-dim">${esc(p.level)}</span>` : ''}</div>${under}</th>`;
+        return `<th class="og-ph${p.level !== 'L2' ? ' og-l3' : ''}" title="${esc(headTitle(p, set))}"><div>${p.composite ? `<span class="og-comp" title="${esc(`composite: ${p.composite} bugs in one session; the cell shows bugs fixed/${p.composite}`)}">◆ </span>` : ''}${esc(p.level !== 'L2' ? p.task : p.id)}${p.level !== 'L2' ? ` <span class="og-dim">${esc(p.level)}</span>` : ''}</div>${under}${colTimesHtml(data.rows, p.id)}</th>`;
     }).join('');
     const rows = (data.rows || []).map((r, i) => {
         const next = data.rows[i + 1];
@@ -297,7 +390,7 @@ export function gridHtml(data, { running = null, now = Date.now() } = {}) {
         }).join('');
         return `<tr class="${r.arm === 'upgraded' ? 'og-up' : ''}${pairEnd ? ' og-pair' : ''}"><th>${rowHeaderHtml(r, set)}</th>${cells}</tr>`;
     }).join('');
-    return `<div class="og-wrap"><table class="og-t"><thead><tr><th class="og-corner">row · strength /100 (95%) · counts</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    return `<div class="og-wrap"><table class="og-t"><thead><tr><th class="og-corner">row · strength /100 (95%) · time per problem · counts</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /** The detail panel's HTML for one box: every counted attempt of row `r` on problem `p`. opts: { publicSite, modelHref, runHref }. */
@@ -389,6 +482,9 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
               <span class="og-key"><i style="background:#f59e0b"></i>TIMEOUT</span><span class="og-key"><span class="og-runswatch"></span>running now (tokens in/out so far)</span>
               <span class="og-key"><b class="og-comp">◆</b> composite: several bugs in one session; its box shows bugs fixed / bugs</span>
               <span class="og-key"><i style="background:#a3a635"></i>composite, some bugs fixed</span>
+              <span class="og-key"><i class="og-ramp"></i>strength's colour: orange 30 and under, lime 80 and over, the same scale for every row</span>
+              <span class="og-key">solved / tried: median and average wall time per problem, over the problems the row solved and all it tried (fails included); each problem counts once</span>
+              <span class="og-key">under each problem: the median, fastest and slowest solve over the rows (hover for which rows, and for all tries)</span>
               <span class="og-key">each line: result (hidden-test assertions passed/total) · wall time · tokens in/out</span>
               <span class="og-key">${esc(orderNote(data.set))} · <span class="og-l3t">violet</span> = the L3 prompt</span>
               ${worthNote(data.set) ? `<span class="og-key">${esc(worthNote(data.set))}</span>` : ''}</div></details>
