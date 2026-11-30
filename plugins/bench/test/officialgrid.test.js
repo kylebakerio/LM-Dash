@@ -523,3 +523,45 @@ test('the grid page: a column\'s median, fastest and slowest solve over the rows
     assert.match(html, /Not solved by any of the 1 row that tried it\. All tries/); assert.match(html, /<i>med<\/i> <b>—<\/b>/);
     assert.ok(!html.includes('A <x>'), 'escaped');
 });
+
+test('the grid page: a row\'s (i) holds its setup and every detail; the row itself no longer shows the gray text (Kyle 11-29)', async () => {
+    const G = await ui('official/grid.js');
+    const set = { id: 's', attempts: 3, problems: ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, task: id, level: 'L2' })) };
+    const at = (solved, wall_s, fresh = true) => ({ n: 1, solved, status: solved ? 'pass' : 'fail', wall_s, fresh, modelKey: 'local:x' });
+    const r = { entry: 'the-entry', label: 'LAB LABEL', model: 'M <b>', arm: 'upgraded', armLabel: 'v1.3 + 4.3-2', detail: 'Avalon 3f0b124e1 <fork>, 262K context, KV q8_0', counted: 5, needed: 18, passes: 4,
+        problemsRun: 5, problemsPassed: 4, from: '2026-11-20T00:00:00Z', to: '2026-11-29T00:00:00Z', prefixes: ['official-v1-x-'], running: { f: { since: null } },
+        strength: { strength: 74.8, loW: 63, hiW: 86, n: 5 }, cells: { a: [at(true, 100)], b: [at(true, 200)], c: [at(true, 400)], d: [at(false, 800)], e: [at(true, 1600, false)] } };
+    const head = G.rowHeaderHtml(r, set, 3);
+    assert.ok(!head.includes('Avalon 3f0b'), 'the setup is not in the row');
+    assert.match(head, /<button type="button" class="og-i" data-info="3" aria-label="details of M &lt;b&gt;" aria-expanded="false">i<\/button>/);
+    const items = Object.fromEntries(G.infoItems(r, set, { rows: [r] }));
+    assert.equal(items.setup, r.detail); assert.equal(items.arm, 'upgraded: v1.3 + 4.3-2');
+    assert.equal(items.strength, '74.8 of 100 (95% range 63–86)');
+    assert.equal(items.attempts, '5 of 18 counted, 4 passed'); assert.equal(items.problems, '5 of 6 run, 4 solved');
+    assert.match(items['time, solved'], /^median 5m, average 10m \(4 problems\)$/);
+    assert.match(items['time, whole set'], /1 of 6 problems estimated/);
+    assert.match(items['counted as'], /^4 fresh, 1 leveraged/); assert.equal(items['running now'], 'f');
+    assert.equal(items['board entry'], 'LAB LABEL (the-entry)'); assert.equal(items.batteries, 'official-v1-x-…');
+    const pub = Object.fromEntries(G.infoItems(r, set, { rows: [r], publicSite: true }));
+    for (const k of ['board entry', 'batteries', 'running now']) assert.equal(pub[k], undefined, `${k} stays in the lab`);
+    const html = G.infoHtml(r, set, { rows: [r], modelHref: (k) => `#results/${k}` });
+    assert.match(html, /<h3>M &lt;b&gt; <span class="og-arm is-up">upgraded<\/span><\/h3>/);
+    assert.equal(Object.fromEntries(G.infoItems({ ...r, armLabel: 'upgraded: v1.3' }, set)).arm, 'upgraded: v1.3', 'the arm is said once'); assert.ok(html.includes('&lt;fork&gt;') && !html.includes('<fork>'), 'escaped'); assert.match(html, /href="#results\/local:x"/);
+    const bare = Object.fromEntries(G.infoItems({ model: 'N', error: 'no board entry n' }, set));
+    assert.deepEqual(bare, { error: 'no board entry n' });
+});
+
+test('the grid page: whole-set times -- a row that ran only the quick problems is not timed as if the rest were as quick', async () => {
+    const G = await ui('official/grid.js');
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    const set = { id: 's', attempts: 3, problems: ids.map((id) => ({ id, task: id, level: 'L2' })) };
+    const cell = (s) => [{ solved: true, status: 'pass', wall_s: s }];
+    const base = { a: 60, b: 60, c: 60, d: 60, e: 60, f: 600, g: 600, h: 600 };
+    const full = { cells: Object.fromEntries(ids.map((id) => [id, cell(base[id])])) };
+    const quick = { cells: Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((id) => [id, cell(2 * base[id])])) };   // half the speed, the quick five
+    const w = G.wholeSetTimes(quick, set, [full, quick]);
+    assert.equal(w.estimated, 3); assert.equal(Math.round(w.median), 120); assert.equal(Math.round(w.mean), 525, '5 x 120 + 3 x 1200, over 8');
+    assert.equal(G.rowTimes(quick, set).tried.mean, 120, 'its own average says nothing of the other three');
+    assert.equal(G.wholeSetTimes(full, set, [full, quick]).estimated, 0);
+    assert.equal(G.wholeSetTimes({ cells: { a: cell(60) } }, set, [full]), null, 'too few problems to estimate from');
+});

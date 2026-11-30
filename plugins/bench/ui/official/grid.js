@@ -34,6 +34,10 @@
 //             saw shows nothing
 //   a box     its counted attempts in order (up to 3): the result and the hidden tests' assertion count (a composite: bugs
 //             fixed), wall time, tokens in / out (a continued attempt: summed over its legs; its wall time is the chain's). Green pass, red fail, amber TIMEOUT, olive a composite's partial fix
+//   (i)       (Kyle 11-29: the gray setup text takes "a lot of vertical space in these rows; let's hide that behind an (i) icon that
+//             is clickable/hoverable that shares all the details of the run") by each row's name: hover shows, click or tap pins
+//             the row's setup, harness, strength and its range, counts, times (and the whole set's, estimated: wholeSetTimes),
+//             dates and, in the lab, its board entry and batteries (infoHtml); Escape or a click elsewhere closes it
 //   a click   the box's attempts in full in a panel: status, assertions, time, tokens, started, fresh / leveraged, and
 //             (the lab) the task driver's start choice, the battery and a link into Live
 
@@ -215,6 +219,77 @@ export function colTimesHtml(rows, pid) {
     const line = (word, v) => `<span><i>${word}</i> <b>${esc(v)}</b></span>`;
     return `<span class="og-ct" title="${esc(title)}">${line('med', x ? fmtWall(x.median) : '—')}${line('min', x ? fmtWall(x.min.s) : '—')}${line('max', x ? fmtWall(x.max.s) : '—')}</span>`;
 }
+const ESTIMATE_MIN = 5;   // problems a row needs before its whole-set times are estimated
+/**
+ * A row's times over the WHOLE set -> { median, mean, estimated (how many problems are estimates) }, or null with fewer than
+ * ESTIMATE_MIN problems. Rows have tried different problems, so their own medians are not over the same ones. A problem the row tried
+ * keeps its own time; one it has not is the rows' usual time for it x the row's pace (log-additive: time = problem x row,
+ * fitted on `rows`; a problem no row has tried is taken as a typical one). The average of the estimates is corrected for the spread
+ * of the row's own times about that fit (Duan's smearing factor), as the exponential of a mean log is not a mean.
+ */
+export function wholeSetTimes(r, set, rows) {
+    const ids = ((set && set.problems) || []).map((p) => p.id);
+    const logs = (x) => {
+        const out = new Map();
+        for (const id of ids) {
+            const w = ((x && x.cells && x.cells[id]) || []).filter((a) => a && a.wall_s != null && Number(a.wall_s) > 0).map((a) => Number(a.wall_s));
+            if (w.length) out.set(id, Math.log(mean(w)));
+        }
+        return out;
+    };
+    const own = logs(r);
+    if (own.size < ESTIMATE_MIN) return null;
+    const fit = (rows || []).map(logs).filter((m) => m.size >= ESTIMATE_MIN);
+    if (!fit.length) return null;
+    const pace = fit.map(() => 0), q = new Map();
+    for (let k = 0; k < 100; k++) {
+        for (const id of ids) {
+            const v = fit.flatMap((m, i) => (m.has(id) ? [m.get(id) - pace[i]] : []));
+            if (v.length) q.set(id, mean(v));
+        }
+        fit.forEach((m, i) => { pace[i] = mean([...m].map(([id, t]) => t - q.get(id))); });
+    }
+    const typical = mean([...q.values()]);
+    const qOf = (id) => (q.has(id) ? q.get(id) : typical);
+    const mine = mean([...own].map(([id, t]) => t - qOf(id)));
+    const smear = mean([...own].map(([id, t]) => Math.exp(t - qOf(id) - mine)));
+    const full = ids.map((id) => (own.has(id) ? Math.exp(own.get(id)) : Math.exp(qOf(id) + mine) * smear));
+    return { median: median(full), mean: mean(full), estimated: ids.length - own.size };
+}
+/** Everything about a row, for its (i): [[label, text]] pairs (text only; the caller escapes). */
+export function infoItems(r, set, { publicSite = false, rows = [] } = {}) {
+    const nProb = ((set && set.problems) || []).length;
+    const st = strengthText(r.strength, { problems: nProb });
+    const t = rowTimes(r, set), whole = t.tried && t.tried.n < nProb ? wholeSetTimes(r, set, rows) : null;
+    const line = (x) => `median ${fmtWall(x.median)}, average ${fmtWall(x.mean)}`;
+    const all = Object.values(r.cells || {}).flat();
+    const fresh = all.filter((a) => a && a.fresh).length;
+    const run = Object.keys(r.running || {});
+    return [
+        ['setup', r.detail],
+        ['arm', r.armLabel && r.arm && r.armLabel.startsWith(r.arm) ? r.armLabel : [ARM_WORD[r.arm] || r.arm, r.armLabel].filter(Boolean).join(': ')],
+        ['error', r.error],
+        ['strength', r.error ? null : r.strength && r.strength.strength != null ? `${st.big} of 100 (95% range ${st.range})` : 'no counted attempt yet'],
+        ['attempts', r.error ? null : `${fmtNum(r.counted)} of ${fmtNum(r.needed ?? nProb * ((set && set.attempts) || 0))} counted, ${fmtNum(r.passes)} passed`],
+        ['problems', r.error ? null : `${fmtNum(r.problemsRun)} of ${nProb} run${r.problemsPassed != null ? `, ${fmtNum(r.problemsPassed)} solved` : ''}`],
+        ['time, solved', t.solved && `${line(t.solved)} (${t.solved.n} problems)`],
+        ['time, tried', t.tried && `${line(t.tried)} (${t.tried.n} problems, fails included)`],
+        ['time, whole set', whole && `about ${line(whole)} (${whole.estimated} of ${nProb} problems estimated: this row's pace on the rows' usual times)`],
+        ['runs from', all.length && (r.from || r.to) ? `${fmtWhen(r.from)} to ${fmtWhen(r.to)}` : null],
+        ['counted as', all.length ? `${fresh} fresh, ${all.length - fresh} leveraged (earlier runs of the same config)` : null],
+        ...(publicSite ? [] : [
+            ['running now', run.length ? run.join(', ') : null],
+            ['board entry', r.label ? `${r.label} (${r.entry})` : null],
+            ['batteries', (r.prefixes || []).filter(Boolean).map((p) => `${p}…`).join('\n')],
+        ]),
+    ].filter(([, v]) => v);
+}
+/** The (i) popover's HTML. */
+export function infoHtml(r, set, { publicSite = false, rows = [], modelHref = null } = {}) {
+    const key = Object.values(r.cells || {}).flat().map((a) => a && a.modelKey).find(Boolean);
+    return `<h3>${esc(r.model)}${r.arm ? ` <span class="og-arm${r.arm === 'upgraded' ? ' is-up' : ''}">${esc(ARM_WORD[r.arm] || r.arm)}</span>` : ''}</h3><dl>${infoItems(r, set, { publicSite, rows }).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`
+        + (modelHref && key ? `<a href="${esc(modelHref(key))}">the model's results page →</a>` : '');
+}
 /** The row header's two time lines ('' before the first counted attempt). */
 export function timesHtml(r, set) {
     const t = rowTimes(r, set);
@@ -227,6 +302,8 @@ export function timesHtml(r, set) {
         + (t.tried.n < total ? ` ${total - t.tried.n} of the set's ${total} problems have no counted attempt here yet, so a row that has run other problems is not timed on the same ones.` : '');
     return `<div class="og-times" title="${esc(title)}">${line('solved', t.solved)}${line('tried', t.tried)}</div>`;
 }
+
+const ARM_WORD = { upgraded: 'upgraded', plain: 'plain' };
 
 const CSS = `
 .og { --og-bg: #0c0d11; --og-s1: #15171d; --og-s2: #1c1f27; --og-b: #2a2e39; --og-t1: #e6e8ee; --og-t2: #a3a9b7; --og-t3: #6f7686;
@@ -260,7 +337,17 @@ const CSS = `
 .og-model { font-weight: 600; font-size: 12.5px; }
 .og-arm { display: inline-block; font-size: 10px; padding: 0 .35rem; border-radius: 4px; margin-left: .3rem; vertical-align: 1px; background: var(--og-s2); color: var(--og-t2); }
 .og-arm.is-up { color: #c7d2fe; background: rgba(129,140,248,.18); }
-.og-detail { color: var(--og-t3); font-size: 10.5px; margin-top: .15rem; line-height: 1.35; }
+.og-tags { white-space: nowrap; }
+.og-i { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: .35rem; padding: 0; vertical-align: 1px; position: relative;
+  border: 1px solid var(--og-t3); border-radius: 999px; background: none; color: var(--og-t2); font: italic 600 10px/1 Georgia, 'Times New Roman', serif; cursor: pointer; }
+.og-i::after { content: ''; position: absolute; inset: -9px; }   /* a finger-sized target */
+.og-i:hover, .og-i:focus-visible, .og-i[aria-expanded="true"] { color: var(--og-bg); background: var(--og-t1); border-color: var(--og-t1); }
+.og-pop { position: fixed; z-index: 70; width: min(27rem, calc(100vw - 1rem)); max-height: min(34rem, calc(100vh - 1rem)); overflow: auto; background: var(--og-s1);
+  border: 1px solid var(--og-b); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.55); padding: .7rem .85rem .8rem; }
+.og-pop h3 { font-size: 13px; font-weight: 600; margin: 0 0 .4rem; }
+.og-pop dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .2rem .8rem; margin: 0; font-size: 11.5px; line-height: 1.4; }
+.og-pop dt { color: var(--og-t3); } .og-pop dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.og-pop a { display: inline-block; margin-top: .5rem; font-size: 11.5px; color: #a5b4fc; }
 .og-str { display: flex; align-items: baseline; gap: .45rem; margin-top: .35rem; cursor: help; }
 .og-str b { font: 600 17px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .og-str span { color: var(--og-t2); font-size: 10.5px; }
@@ -317,7 +404,8 @@ html[data-theme="light"] .og-ph.og-l3 > div, html[data-theme="light"] .og-l3t { 
 html[data-theme="light"] .og-arm.is-up { color: #3730a3; background: rgba(79,70,229,.12); }
 html[data-theme="light"] .og-t tbody tr.og-pair td, html[data-theme="light"] .og-t tbody tr.og-pair th { border-bottom-color: #8f96a3; }
 html[data-theme="light"] .og-run a { color: #4338ca; } html[data-theme="light"] .og-err { color: #b91c1c; }
-html[data-theme="light"] .og-panel { box-shadow: 0 12px 40px rgba(0,0,0,.18); }
+html[data-theme="light"] .og-pop a { color: #4338ca; }
+html[data-theme="light"] .og-panel, html[data-theme="light"] .og-pop { box-shadow: 0 12px 40px rgba(0,0,0,.18); }
 html[data-theme="light"] .og-runnow { color: #075985; border-left-color: #0284c7; background: repeating-linear-gradient(135deg, rgba(2,132,199,.22) 0 6px, rgba(2,132,199,.06) 6px 12px); background-size: 17px 17px; }
 html[data-theme="light"] .og-legend .og-runswatch { border-left-color: #0284c7; }
 @media (max-width: 640px) { .og-t thead th.og-corner, .og-t tbody th { min-width: 11rem; max-width: 12rem; } .og-wrap { max-height: none; }
@@ -331,18 +419,17 @@ function ensureStyle(doc) {
     doc.head.appendChild(st);
 }
 
-const ARM_WORD = { upgraded: 'upgraded', plain: 'plain' };
-
-/** A row's header cell (the left column). */
-export function rowHeaderHtml(r, set) {
+/** A row's header cell (the left column). i: the row's place, for its (i). */
+export function rowHeaderHtml(r, set, i = 0) {
     const nProb = (set && set.problems && set.problems.length) || 0;
     const need = r.needed ?? nProb * ((set && set.attempts) || 0);
     const st = strengthText(r.strength, { problems: nProb });
     const hue = strengthHue(r.strength && r.strength.strength);
     const arm = r.arm ? `<span class="og-arm${r.arm === 'upgraded' ? ' is-up' : ''}" title="${esc(r.armLabel || '')}">${esc(ARM_WORD[r.arm] || r.arm)}</span>` : '';
-    if (r.error) return `<div class="og-model">${esc(r.model)}${arm}</div><div class="og-err">${esc(r.error)}</div>`;
-    return `<div class="og-model">${esc(r.model)}${arm}</div>
-        ${r.detail ? `<div class="og-detail">${esc(r.detail)}</div>` : ''}
+    const info = `<button type="button" class="og-i" data-info="${i}" aria-label="${esc(`details of ${r.model}`)}" aria-expanded="false">i</button>`;
+    const name = `<div class="og-model">${esc(r.model)} <span class="og-tags">${arm}${info}</span></div>`;
+    if (r.error) return `${name}<div class="og-err">${esc(r.error)}</div>`;
+    return `${name}
         <div class="og-str" title="${esc(st.title)}"><b${hue == null ? '' : ` class="og-hue" style="--og-h:${hue}"`}>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>
         ${timesHtml(r, set)}
         <div class="og-counts" title="attempts passed / attempts counted so far · problems with a counted attempt / problems in the set · attempts counted / attempts the set needs">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)} · ran ${fmtNum(r.problemsRun)}/${nProb} · ${fmtNum(r.counted)}/${fmtNum(need)}</div>`;
@@ -388,7 +475,7 @@ export function gridHtml(data, { running = null, now = Date.now() } = {}) {
             if (!list.length && !now_) return `<td class="og-c is-empty" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}: no counted attempt yet`)}"></td>`;
             return `<td class="og-c" data-row="${i}" data-pid="${esc(p.id)}" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}${now_ ? ': running now' : ''}: click for the run details`)}">${list.map(attemptHtml).join('')}${now_}</td>`;
         }).join('');
-        return `<tr class="${r.arm === 'upgraded' ? 'og-up' : ''}${pairEnd ? ' og-pair' : ''}"><th>${rowHeaderHtml(r, set)}</th>${cells}</tr>`;
+        return `<tr class="${r.arm === 'upgraded' ? 'og-up' : ''}${pairEnd ? ' og-pair' : ''}"><th>${rowHeaderHtml(r, set, i)}</th>${cells}</tr>`;
     }).join('');
     return `<div class="og-wrap"><table class="og-t"><thead><tr><th class="og-corner">row · strength /100 (95%) · time per problem · counts</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -448,6 +535,8 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
     ensureStyle(doc);
     el.classList.add('og');
     let data = null, timer = null, stopped = false, panel = null, open = null, live = null;
+    // the (i) popover: { i (the row), pinned (by a click: stays until closed; a hover's goes with the pointer) }
+    let pop = null, popAt = null, popTimer = null;
     let helpOpen = false;   // the 'How to read this grid' fold, kept across repaints
     const runningRows = () => (data ? (live ? liveRunningOf(data.rows, live, data.set.problems).map((x, i) => ({ ...((data.rows[i] && data.rows[i].running) || {}), ...x })) : data.rows.map((r) => r.running || {})) : []);
     const closePanel = () => { if (panel) { panel.remove(); panel = null; open = null; } };
@@ -467,6 +556,55 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
         open = { ri, pid };
         panel.innerHTML = panelHtml(r, p, list, data.set, { publicSite, modelHref, runHref, running: run, liveHref: run && liveHref ? liveHref(r, pid, run) : null });
     }
+    const infoBtn = (i) => el.querySelector(`.og-i[data-info="${i}"]`);
+    function closeInfo() {
+        clearTimeout(popTimer);
+        if (!pop) return;
+        const b = infoBtn(popAt.i); if (b) b.setAttribute('aria-expanded', 'false');
+        pop.remove(); pop = null; popAt = null;
+    }
+    const closeSoon = () => { clearTimeout(popTimer); popTimer = setTimeout(() => { if (popAt && !popAt.pinned) closeInfo(); }, 200); };
+    function showInfo(i, pinned) {
+        clearTimeout(popTimer);
+        const r = data && data.rows[i], b = infoBtn(i);
+        if (!r || !b) return closeInfo();
+        if (popAt && popAt.i !== i) closeInfo();
+        if (!pop) {
+            pop = doc.createElement('div');
+            pop.className = 'og og-pop';
+            pop.setAttribute('role', 'dialog');
+            pop.addEventListener('pointerenter', () => clearTimeout(popTimer));
+            pop.addEventListener('pointerleave', closeSoon);
+            doc.body.appendChild(pop);
+        }
+        popAt = { i, pinned };
+        pop.setAttribute('aria-label', `details of ${r.model}`);
+        pop.innerHTML = infoHtml(r, data.set, { publicSite, rows: data.rows, modelHref });
+        b.setAttribute('aria-expanded', 'true');
+        placeInfo();
+    }
+    // beside the icon, or under it where there is no room (a phone); always inside the window
+    function placeInfo() {
+        const b = popAt && infoBtn(popAt.i), win = doc.defaultView;
+        if (!b || !pop || !win) return;
+        const a = b.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+        const beside = a.right + 10 + w <= win.innerWidth - 8;
+        pop.style.left = `${Math.max(8, beside ? a.right + 10 : Math.min(a.left, win.innerWidth - w - 8))}px`;
+        pop.style.top = `${Math.max(8, Math.min(beside ? a.top - 10 : a.bottom + 10, win.innerHeight - h - 8))}px`;
+    }
+    const onInfo = (e) => (e.target && e.target.closest ? e.target.closest('.og-i') : null);
+    el.addEventListener('click', (e) => {
+        const b = onInfo(e);
+        if (!b) return;
+        const i = Number(b.dataset.info);
+        if (popAt && popAt.i === i && popAt.pinned) closeInfo(); else showInfo(i, true);
+    });
+    el.addEventListener('pointerover', (e) => { const b = e.pointerType === 'mouse' && onInfo(e); if (b && !(popAt && popAt.pinned)) showInfo(Number(b.dataset.info), false); });
+    el.addEventListener('pointerout', (e) => { if (e.pointerType === 'mouse' && onInfo(e)) closeSoon(); });
+    const onDown = (e) => { if (pop && !pop.contains(e.target) && !onInfo(e)) closeInfo(); };
+    const onKey = (e) => { if (e.key === 'Escape') { closePanel(); closeInfo(); } };
+    // the grid scrolls inside its box and with the page: a pinned one follows its icon, a hovered one closes
+    const onScroll = (e) => { if (!popAt || (pop && e.target === pop)) return; if (popAt.pinned) placeInfo(); else closeInfo(); };
     function paint() {
         if (!data) return;
         const stamp = data.generatedAt ? new Date(data.generatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—';
@@ -485,6 +623,7 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
               <span class="og-key"><i class="og-ramp"></i>strength's colour: orange 30 and under, lime 80 and over, the same scale for every row</span>
               <span class="og-key">solved / tried: median and average wall time per problem, over the problems the row solved and all it tried (fails included); each problem counts once</span>
               <span class="og-key">under each problem: the median, fastest and slowest solve over the rows (hover for which rows, and for all tries)</span>
+              <span class="og-key">ⓘ by a row's name: its setup and every detail of its runs</span>
               <span class="og-key">each line: result (hidden-test assertions passed/total) · wall time · tokens in/out</span>
               <span class="og-key">${esc(orderNote(data.set))} · <span class="og-l3t">violet</span> = the L3 prompt</span>
               ${worthNote(data.set) ? `<span class="og-key">${esc(worthNote(data.set))}</span>` : ''}</div></details>
@@ -495,6 +634,7 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
         if (w && keep) { w.scrollLeft = keep.left; w.scrollTop = keep.top; }
         el.querySelectorAll('td.og-c[data-row]').forEach((td) => td.addEventListener('click', () => showPanel(Number(td.dataset.row), td.dataset.pid)));
         if (open) showPanel(open.ri, open.pid);
+        if (popAt) showInfo(popAt.i, popAt.pinned);   // the repaint replaced its icon
     }
     async function readLive() {
         if (!liveRunning) return;
@@ -515,6 +655,11 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
     };
     refresh();
     timer = setInterval(tick, Math.min(60000, intervalMs > 0 ? intervalMs : 60000));
-    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePanel(); });
-    return { refresh, stop() { stopped = true; if (timer) clearInterval(timer); closePanel(); } };
+    doc.addEventListener('keydown', onKey);
+    doc.addEventListener('pointerdown', onDown);
+    doc.addEventListener('scroll', onScroll, true);
+    return { refresh, stop() {
+        stopped = true; if (timer) clearInterval(timer); closePanel(); closeInfo();
+        doc.removeEventListener('keydown', onKey); doc.removeEventListener('pointerdown', onDown); doc.removeEventListener('scroll', onScroll, true);
+    } };
 }
