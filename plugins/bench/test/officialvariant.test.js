@@ -115,10 +115,10 @@ const entry = (id, row, label, problems) => ({ set: 'official-v1', id, label, ro
     complete: Object.values(problems).every((p) => p.attempts >= 3), problems, score: Object.values(problems).reduce((s, p) => s + p.passes, 0) / 12,
     leveraged: 0, fresh: 0, atCap: 0, from: null, to: null, predates: 0, freshBatteries: [], speed: null });
 
-test('curatedBoard: a v1.2 + v4.2 entry is a row of its own once complete; never pooled into, or picked for, the plain row', async () => {
+test('curatedBoard: a v1.2 + v4.2 entry shares the model row with the plain one, never pooled: the row shows the strongest ready one (Kyle 11-30)', async () => {
     const { curatedBoard } = await ui('shared/curated.js');
     const set = { status: 'current', problems: ['t1', 't2', 't3', 't4'], attempts: 3, cap_s: 7200, note: null };
-    // the catalog's plain config, and a v1.2 + v4.2 config of the same model (a prompt variant: never a Leaderboard config itself)
+    // the catalog's plain config, and a v1.2 + v4.2 config of the same model (its own config, never pooled with the plain one)
     const A = model('local:qwen3.8-27b:q4-k-xl', 'Qwen3.8-27B', 'Q4_K_XL', [cfg({ t1: cell(1, 1), t2: cell(0, 1), t3: cell(0, 1), t4: cell(0, 1) }), cfg({ t1: cell(1, 1), t2: cell(1, 1) }, `L2${SUF}`)]);
     const plainE = entry('q27', 'local|Qwen3.8-27B|Q4_K_XL|llama.cpp:b11815', 'q27 official', probs({ t1: [3, 3], t2: [0, 3], t3: [1, 3], t4: [0, 3] }));
     const vRow = `local|Qwen3.8-27B|Q4_K_XL~${SUF.slice(1)}|llama.cpp:b11815`;
@@ -128,15 +128,16 @@ test('curatedBoard: a v1.2 + v4.2 entry is a row of its own once complete; never
     // filling: only the plain row, whose official entry is still the plain one
     const b1 = curatedBoard(cat([A], { officialBoard: { current: 'official-v1', sets: { 'official-v1': set }, entries: [plainE, filling] } }));
     assert.deepEqual(b1.rows.map((r) => [r.key, r.kind, r.official && r.official.id]), [['local|Qwen3.8-27B|Q4_K_XL', 'official', 'q27']]);
-    // complete: two rows, each its own entry's results
+    // both ready: one row (Kyle 11-30: "the strongest config of a given quant file"), showing the stronger entry
     const b2 = curatedBoard(cat([A], { officialBoard: { current: 'official-v1', sets: { 'official-v1': set }, entries: [plainE, done] } }));
-    const byKey = Object.fromEntries(b2.rows.map((r) => [r.key, r]));
-    assert.deepEqual(Object.keys(byKey).sort(), ['local|Qwen3.8-27B|Q4_K_XL', `local|Qwen3.8-27B|Q4_K_XL~${SUF.slice(1)}`]);
-    const p = byKey['local|Qwen3.8-27B|Q4_K_XL'], v = byKey[`local|Qwen3.8-27B|Q4_K_XL~${SUF.slice(1)}`];
-    assert.equal(p.official.id, 'q27'); assert.equal(p.setScore, 4 / 12);
-    assert.equal(v.kind, 'official'); assert.equal(v.official.id, 'q27-v12'); assert.equal(v.label, vLabel); assert.equal(v.setScore, 8 / 12);
-    assert.ok(Number.isFinite(v.strength) && Number.isFinite(p.strength) && v.strength > p.strength, 'each row its own fit group');
-    assert.equal(v.superseded, null, 'no preliminary row stands under the variant: the prompt-variant config never joins one');
+    assert.deepEqual(b2.rows.map((r) => [r.key, r.kind, r.official.id]), [['local|Qwen3.8-27B|Q4_K_XL', 'official', 'q27-v12']]);
+    const v = b2.rows[0];
+    assert.equal(v.config.label, vLabel, 'the row says which entry it shows'); assert.equal(v.setScore, 8 / 12);
+    assert.equal(v.otherConfigs >= 1, true, 'the plain entry is counted as another config');
+    // and the weaker one when it is the stronger: swap the results
+    const plainStrong = entry('q27', 'local|Qwen3.8-27B|Q4_K_XL|llama.cpp:b11815', 'q27 official', probs({ t1: [3, 3], t2: [3, 3], t3: [3, 3], t4: [2, 3] }));
+    const b3 = curatedBoard(cat([A], { officialBoard: { current: 'official-v1', sets: { 'official-v1': set }, entries: [plainStrong, done] } }));
+    assert.equal(b3.rows[0].official.id, 'q27');
 });
 
 // ---------------------------------------------------------------- 2026-11-29: the offline docs, one row either way

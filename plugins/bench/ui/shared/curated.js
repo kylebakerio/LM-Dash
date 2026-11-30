@@ -9,14 +9,19 @@
 // "--jinja" alone is the default) + effort (cloud). Within one config these pool: cards and split, copies of the weights file,
 // backend build dirs of one version, prompt levels L2 / L3, time caps, dates. The other configs live on the Solve map and the
 // model's page.
-// WHICH CONFIG: the model's official entry's config when it has one (official-v1; the most complete entry when several), else
-// the config with the most problems covered (tie: more attempts).
+// WHICH CONFIG (2026-11-30, Kyle: "the leaderboard is just meant to show the strongest config of a given quant file"): the strongest
+// official entry with a full first pass over its set (tentative until its passes are complete: "Official tentative rows should show even
+// when one pass is done"), else the strongest config with enough results (leaderboard.js bestConfigOf, the one evidence rule). A prompt
+// setup (system prompt, task driver) is part of a config and no suffix keeps a run off ("why should any suffix exclude a row?"); the
+// offline docs are part of none (they are the default, and earlier runs were repaired). BONUS TESTS COUNT, each a problem of its own in
+// the fit, as on the Solve map (Kyle 11-30); problem counts and the raw pass rate stay the main problems'. Until 11-30: the official
+// entry's config or the config with the most problems, plain prompts only, no bonus tests.
 // THINKING OFF AND REFUSAL PROJECTION ON ARE ROWS OF THEIR OWN (Kyle 11-24 ~22:35: "Those should be separate rows. Those
 // might as well be different models."; CURATED_OWN_ROW): "<model> <quant> (thinking off)" with its own configs, strength,
 // range, problems, attempts and speed; never pooled into the base row. Other quality variants (scaffolds / helpers /
 // advisors, chat-template / rope variants, declared experiments) are left out and named on the row (CURATED_PROTOCOL).
 //
-//   problems   active tasks (not retired, not diagnostic) at L2 and L3; no +bonus tests; plain prompts, agentic
+//   problems   active tasks (not retired, not diagnostic) at L2 and L3 (+bonus tests count in the fit); any prompt setup, agentic
 //   weighting  per problem, its pass rate over every scored attempt of the config (a conditional follow-up stamped a pass is
 //              one); each PROBLEM weighs once. A COMPOSITE (several bugs in one task, task.yaml `members`) counts its BUGS FIXED
 //              instead (curatedCredit, 2026-11-25). The headline is the Results page's difficulty-adjusted strength
@@ -28,12 +33,12 @@
 //
 // OFFICIAL ROWS (lib/officialboard.js): an official entry is one exact config on the current official set (the earliest
 // `attempts` scored runs per problem, a single-bug problem's cap judged at 2 h; a composite counts by its own result, its
-// standard cap 8 h: Kyle 2026-11-25). A COMPLETE entry SUPERSEDES its model's preliminary row; one still filling shows as
-// "official in progress (n / N)" and picks the row's config. A cloud entry's row is "cloud|<model>|effort:<effort>": the
+// standard cap 8 h: Kyle 2026-11-25). An entry with a full first pass SUPERSEDES its model's preliminary row (2026-11-30; it was a complete
+// entry); one with part of a pass shows as "official in progress (n / N)". A cloud entry's row is "cloud|<model>|effort:<effort>": the
 // effort picks its config (2026-11-25, Gemini 4 Carbon high).
 // CONFIDENCE ("ahead of next", "#1"; 2026-11-24): a cluster bootstrap of THIS fit, computed on the server (lib/strengthboot.js)
 // and carried by the catalog as strengthBootstrap.leaderboard -- see "how sure a row's place is" at the end of this file.
-import { qualityEntries, mergeTasks, difficultyAdjusted, problemOf, promptVariant, SPEED_MIN_REQ, taskGroupOf, bootGroups, bugShares } from './leaderboard.js';
+import { qualityEntries, mergeTasks, difficultyAdjusted, problemOf, promptVariant, SPEED_MIN_REQ, taskGroupOf, bootGroups, bugShares, bestConfigOf, strengthRank } from './leaderboard.js';
 
 // COMPOSITES BY BUGS FIXED (2026-11-25). Kyle 11-24: the Leaderboard includes composites, "scored by bugs fixed (member-level
 // pass/fail), not all-or-nothing"; single-bug problems stay pass/fail (on 210 single-bug problems x 14 configs split-half rank
@@ -180,23 +185,43 @@ export function curatedEngineOf(c, m) {
     return unknown();
 }
 
-/** May this config's results enter a curated row? (plain prompt, agentic). A thinking-off config enters its model's
- *  thinking-off row (curatedRowOf), never the base row (2026-11-24; before, it was dropped). */
+/** THE PROMPT SETUP a run used beyond the plain prompt: 'sysprompt-v1-3+taskdriver-v4.3-2', or null. The offline docs are not
+ *  one (Kyle 2026-11-30: "docs are the new default, and we're backwards repaired, so those also shouldn't invalidate it"):
+ *  'L2+docs' is a plain run, and a run with and one without the docs pool. Until 11-30 any suffix kept a run off this board
+ *  ("why should any suffix exclude a row?"), docs included. */
+export function curatedSetup(pl) {
+    const v = promptVariant(pl);
+    const bits = v == null ? [] : v.split('+').map((b) => b.trim()).filter((b) => b && b.toLowerCase() !== 'docs');
+    return bits.length ? bits.join('+') : null;
+}
+/** A setup in words, for a row's config line. */
+export function curatedSetupWords(setup) {
+    if (!setup) return null;
+    return String(setup).split('+').map((b) => {
+        const m = /^(sysprompt|taskdriver)-v(.+)$/.exec(b);
+        if (!m) return b;
+        return m[1] === 'sysprompt' ? `system prompt v${m[2].replace(/-/g, '.')}` : `driver v${m[2]}`;
+    }).join(' + ');
+}
+
+/** May this config's results enter a row? (agentic; any prompt setup: a setup is part of the CONFIG, and only the strongest
+ *  config of a quant is shown). A thinking-off config enters its model's thinking-off row (curatedRowOf), never the base row
+ *  (2026-11-24; before, it was dropped). */
 export function curatedConfigOk(c) {
     if (!c || !c.agg || !c.agg.attempted) return false;
     const h = (c.facets && c.facets.harness) || {};
-    if (promptVariant(c.prompt_level ?? h.prompt_level) != null) return false;
     if ((c.harness_mode || h.harness_mode || 'agentic') !== 'agentic') return false;
     return true;
 }
 
-/** The problems a curated row may hold: active tasks (not retired, not diagnostic) at L2 / L3, no +bonus tests. */
-export function curatedProblemFilter(catalog) {
+/** The problems a row may hold: active tasks (not retired, not diagnostic) at L2 / L3, and their +bonus tests (Kyle 2026-11-30:
+ *  the Leaderboard counts bonus tests, as the Solve map does). `{ bonus: false }`: the main problems alone. */
+export function curatedProblemFilter(catalog, { bonus = true } = {}) {
     const diag = new Set((catalog && catalog.diagnosticTaskIds) || []);
     const active = new Set(((catalog && catalog.allTaskIds) || []).filter((t) => !String(t).endsWith('+bonus') && !diag.has(t)));
     return (id) => {
         const p = problemOf(id);
-        return !p.bonus && (p.level === 'L2' || p.level === 'L3') && active.has(p.base);
+        return (bonus || !p.bonus) && (p.level === 'L2' || p.level === 'L3') && active.has(p.base);
     };
 }
 
@@ -278,10 +303,11 @@ export function curatedConfigOf(c, m) {
     const output = outputOf(c);
     const h = (c.facets && c.facets.harness) || {};
     const effort = m && m.provider === 'cloud' ? (c.effort || h.effort || ((m.efforts || [])[0]) || null) : null;
-    const key = [eng ? eng.key : 'cloud', 'ctx:' + (ctx || '?'), 'kv:' + (kv || 'default'), 'out:' + (output || '-'), 'effort:' + (effort || '-')].join('|');
+    const setup = curatedSetup(c.prompt_level ?? h.prompt_level);
+    const key = [eng ? eng.key : 'cloud', 'ctx:' + (ctx || '?'), 'kv:' + (kv || 'default'), 'out:' + (output || '-'), 'effort:' + (effort || '-'), ...(setup ? ['prompt:' + setup] : [])].join('|');
     // the context as the catalog labels it (ctxlabel.js: never formatted here); a config without one shows its token count
-    const label = [eng ? eng.label : null, effort ? `${effort} effort` : null, c.ctx_label || (ctx ? `${ctx} ctx` : null), kv ? `KV ${kv}` : null, output].filter(Boolean).join(' · ');
-    return { key, label, engine: eng, ctx, kv, output, effort };
+    const label = [eng ? eng.label : null, effort ? `${effort} effort` : null, c.ctx_label || (ctx ? `${ctx} ctx` : null), kv ? `KV ${kv}` : null, output, curatedSetupWords(setup)].filter(Boolean).join(' · ');
+    return { key, label, engine: eng, ctx, kv, output, effort, setup };
 }
 
 // an official entry's filter -> does config `x` (curatedConfigOf) match it? (n_ctx: one value or [lo, hi]; kv: e.g. q8_0)
@@ -298,12 +324,15 @@ function entryMatches(e, x) {
 /**
  * Everything the Leaderboard's fits are made from (no fit is run here): { rows: Map model key -> { id, configs, chosen
  * (the config shown), chosenBy, entry (its official entry), others, left }, groups (fit A: every config a group of its
- * own), officialGroups (the COMPLETE official entries), replaced (the fit keys those stand for in fit B), set, board,
+ * own), officialGroups (the official entries with a full first pass), replaced (the fit keys those stand for), readyEntries,
+ * entryInfo (entry id -> its row and the configs holding its runs), set, board,
  * total, keepProblem }. curatedBoard fits it once; curatedBootstrap refits it per resample.
  */
 export function curatedPrepare(catalog) {
     const models = (catalog && catalog.models) || [];
-    const keepProblem = curatedProblemFilter(catalog);
+    const keepProblem = curatedProblemFilter(catalog), keepMain = curatedProblemFilter(catalog, { bonus: false });
+    // the bonus tests the catalog scores (models.js drops a retired or held one): an official entry's bonus results count only where one exists
+    const knownBonus = new Set([...((catalog && catalog.allTaskIds) || []), ...models.flatMap((m) => (m.configs || []).flatMap((c) => Object.keys(c.tasks || {})))].filter((t) => String(t).endsWith('+bonus')));
     const board = (catalog && catalog.officialBoard) || null;
     // SEVERAL OFFICIAL SETS (2026-11-29; Kyle 11-29 approved a new problem set, official-v1.1, for the 8 official rows only -- the
     // other entries stay on official-v1): every official set (status 'current') counts, and each entry is judged on its OWN set (its
@@ -313,13 +342,18 @@ export function curatedPrepare(catalog) {
     const setId = board && board.current && sets[board.current] ? board.current : null;
     const set = setId ? sets[setId] : null;
     const entries = ((board && board.entries) || []).filter((e) => sets[e.set] && !e.error && e.row);
-    // an entry's row key is "<model key>|<engine key>" (local|family|quant|engine): the model part picks the row
-    const modelOfEntry = (e) => { const s = String(e.row).split('|'); return s[0] === 'local' ? s.slice(0, 3).join('|') : s.slice(0, 2).join('|'); };
-    const engineOfEntry = (e) => { const s = String(e.row).split('|'); return s[0] === 'local' ? s.slice(3).join('|') : null; };
+    // an entry's row key is "<model key>|<engine key>" (local|family|quant|engine): the model part picks the row. A variant entry's third
+    // field is "<quant>~<setup>" (an own-row tag such as ~nothink stays part of the row; the prompt setup does not: 2026-11-30)
+    const splitEntry = (e) => {
+        const f = String(e.row).split('|'); if (f[0] !== 'local') return { model: f.slice(0, 2).join('|'), engine: null, setup: null };
+        const [quant, ...tags] = String(f[2] || '').split('~');
+        const own = tags.filter((t) => CURATED_OWN_ROW.some(([re]) => re.test(t)));
+        const setup = tags.filter((t) => !CURATED_OWN_ROW.some(([re]) => re.test(t))).join('+') || null;
+        return { model: `local|${f[1]}|${quant}${own.map((t) => `~${t}`).join('')}`, engine: f.slice(3).join('|') || null, setup };
+    };
+    const modelOfEntry = (e) => splitEntry(e).model, engineOfEntry = (e) => splitEntry(e).engine;
     // a cloud entry's effort ("cloud|<model>|effort:high"): only that effort's config is the entry's
-    const effortOfEntry = (e) => { const s = String(e.row).split('|'); return s[0] !== 'local' ? ((/^effort:(.+)$/.exec(s[2] || '') || [])[1] || null) : null; };
-    const entriesBy = new Map();
-    for (const e of entries) { const k = modelOfEntry(e); if (!entriesBy.has(k)) entriesBy.set(k, []); entriesBy.get(k).push(e); }
+    const effortOfEntry = (e) => { const f = String(e.row).split('|'); return f[0] !== 'local' ? ((/^effort:(.+)$/.exec(f[2] || '') || [])[1] || null) : null; };
 
     const rows = new Map();   // model key -> { id, configs: Map(config key -> { x, entries: [{m, c}], models: Set }), left }
     const leftBy = new Map();
@@ -337,50 +371,105 @@ export function curatedPrepare(catalog) {
         if (!r.configs.has(x.key)) r.configs.set(x.key, { x, entries: [], models: new Set() });
         const g = r.configs.get(x.key);
         g.entries.push({ m, c }); g.models.add(m);
-        for (const t of Object.keys(c.tasks || {})) if (keepProblem(t) && problemOf(t).level === 'L3') l3.add(t);
+        for (const t of Object.keys(c.tasks || {})) if (keepMain(t) && problemOf(t).level === 'L3') l3.add(t);
     }
-    const l2 = new Set(((catalog && catalog.allTaskIds) || []).filter((t) => keepProblem(t)));
+    const l2 = new Set(((catalog && catalog.allTaskIds) || []).filter((t) => keepMain(t)));
     const total = l2.size + l3.size;
 
     // every config is a group of its own in the fit (nothing pooled across configs)
-    const groups = [];
+    const groups = [], byDir = new Map();   // battery dir -> [{ row, g }]
     for (const r of rows.values()) {
         r.left = leftBy.get(r.id.key) || [];
         for (const g of r.configs.values()) {
             g.tasks = mergeTasks(g.entries.map((e) => pick(e.c.tasks, keepProblem)));
-            g.cells = Object.entries(g.tasks).filter(([, t]) => scored(t));
+            const all = Object.entries(g.tasks).filter(([, t]) => scored(t));
+            g.cells = all.filter(([id]) => keepMain(id)); g.bonusCells = all.filter(([id]) => !keepMain(id));
             g.attempts = g.cells.reduce((s, [, t]) => s + (t.attempts || 0), 0);
             g.fitKey = `config|${r.id.key}|${g.x.key}`;
-            if (g.cells.length) groups.push({ key: g.fitKey, m: { key: g.fitKey }, c: {}, tasks: Object.fromEntries(g.cells.map(([id, t]) => [id, { attempts: 1, credit: curatedCredit(t), excluded: false, ...itemsField(t) }])) });
+            if (g.cells.length) groups.push({ key: g.fitKey, m: { key: g.fitKey }, c: {}, tasks: Object.fromEntries(all.map(([id, t]) => [id, { attempts: 1, credit: curatedCredit(t), excluded: false, ...itemsField(t) }])) });
+            for (const { c } of g.entries) for (const d of c.dirs || []) { if (!byDir.has(d)) byDir.set(d, []); byDir.get(d).push({ row: r, g }); }
         }
     }
-    // the config a row shows: its official entry's (the most complete entry when several), else the most problems
+    // WHICH ROW AN OFFICIAL ENTRY BELONGS TO, and the configs holding its runs: by its own counted batteries (the catalog files every
+    // run under its config: exact), else by its row key (an entry with no run in the catalog yet)
+    const readyEntries = [], entryInfo = new Map();   // entry id -> { row, stands }
+    for (const e of entries) {
+        const hits = new Map();   // row -> { n, gs: Set }
+        for (const b of e.freshBatteries || []) for (const { row, g } of byDir.get(b) || []) { if (!hits.has(row)) hits.set(row, { n: 0, gs: new Set() }); const h = hits.get(row); h.n += 1; h.gs.add(g); }
+        const top = [...hits.entries()].sort((a, b) => b[1].n - a[1].n)[0];
+        let row = top ? top[0] : rows.get(modelOfEntry(e)) || null;
+        let stands = top ? [...top[1].gs] : [];
+        if (!top && row) {
+            const eng = engineOfEntry(e), eff = effortOfEntry(e), setup = splitEntry(e).setup;
+            stands = [...row.configs.values()].filter((g) => g.cells.length && (!eng || (g.x.engine && g.x.engine.key === eng)) && (!eff || g.x.effort === eff) && (g.x.setup || null) === setup && entryMatches(e, g.x));
+        }
+        if (!row) {
+            row = { id: { key: modelOfEntry(e), label: e.label, provider: String(e.row).startsWith('local|') ? 'local' : 'cloud' }, configs: new Map(), left: [] };
+            rows.set(row.id.key, row);
+        }
+        if (!row.entriesAll) row.entriesAll = [];
+        row.entriesAll.push(e);
+        entryInfo.set(e.id, { row, stands });
+        if (entryReady(e, sets[e.set])) { const og = { key: officialKey(e), entry: e, row, stands }; readyEntries.push(og); if (!row.ready) row.ready = []; row.ready.push(og); }
+    }
+    // the entry a row names while nothing is ready: the most complete one
     for (const r of rows.values()) {
-        const withData = [...r.configs.values()].filter((g) => g.cells.length);
-        const most = (gs) => gs.slice().sort((a, b) => (b.cells.length - a.cells.length) || (b.attempts - a.attempts) || a.x.key.localeCompare(b.x.key))[0] || null;
-        const es = (entriesBy.get(r.id.key) || []).slice().sort((a, b) => (Number(b.complete) - Number(a.complete)) || (b.counted - a.counted));
-        r.entry = es[0] || null;
-        r.chosen = null; r.chosenBy = null;
-        if (r.entry) {
-            const eng = engineOfEntry(r.entry), eff = effortOfEntry(r.entry);
-            const match = withData.filter((g) => (!eng || (g.x.engine && g.x.engine.key === eng)) && (!eff || g.x.effort === eff) && entryMatches(r.entry, g.x));
-            if (match.length) { r.chosen = most(match); r.chosenBy = 'official'; }
-        }
-        if (!r.chosen) { r.chosen = most(withData); r.chosenBy = r.chosen ? 'most problems' : null; }
-        r.others = withData.length - (r.chosen ? 1 : 0);
+        r.entriesAll = (r.entriesAll || []).slice().sort((a, b) => (Number(b.complete) - Number(a.complete)) || (b.counted - a.counted));
+        r.entry = r.entriesAll[0] || null; r.ready = r.ready || [];
     }
-    for (const e of entries) if (!rows.has(modelOfEntry(e))) rows.set(modelOfEntry(e), { id: { key: modelOfEntry(e), label: e.label, provider: String(e.row).startsWith('local|') ? 'local' : 'cloud' }, configs: new Map(), left: [], entry: e, chosen: null, chosenBy: 'official', others: 0 });
 
-    // official groups for COMPLETE entries; fit B puts them in place of the config they stand for
-    const officialGroups = [];
-    for (const r of rows.values()) {
-        const e = r.entry;
-        if (!e || !e.complete) continue;
-        const cells = Object.entries(e.problems || {}).filter(([, p]) => p.attempts > 0);
-        officialGroups.push({ key: officialKey(r), m: { key: officialKey(r) }, c: {}, tasks: Object.fromEntries(cells.map(([id, p]) => [id, { attempts: 1, credit: officialCredit(p), excluded: false, ...itemsField(p) }])) });
+    // OFFICIAL GROUPS (2026-11-30: an entry counts from its first full pass -- every problem of its set has a run; Kyle: "Official
+    // tentative rows should show even when one pass is done"; it was "complete", all attempts, before). Each stands in place of the
+    // configs that hold its runs, so nothing counts twice.
+    const officialGroups = [], replaced = new Set();
+    for (const og of readyEntries) {
+        const cells = Object.entries(og.entry.problems || {}).filter(([, p]) => p.attempts > 0);
+        const bonus = entryBonusCells(og.entry, { keepProblem, knownBonus });
+        og.cells = cells; og.bonusCells = bonus;
+        officialGroups.push({ key: og.key, m: { key: og.key }, c: {}, tasks: Object.fromEntries([...cells, ...bonus].map(([id, p]) => [id, { attempts: 1, credit: officialCredit(p), excluded: false, ...itemsField(p) }])) });
+        for (const g of og.stands) replaced.add(g.fitKey);
     }
-    const replaced = new Set([...rows.values()].filter((r) => r.entry && r.entry.complete && r.chosen).map((r) => r.chosen.fitKey));
-    return { rows, groups, officialGroups, replaced, set, sets, board, total, keepProblem };
+    return { rows, groups, officialGroups, replaced, readyEntries, entryInfo, knownBonus, set, sets, board, total, keepProblem, keepMain };
+}
+/** An entry's bonus tests that the catalog scores: [[bonus problem, { attempts, passes }]]. */
+export function entryBonusCells(e, { keepProblem, knownBonus }) {
+    return Object.entries((e && e.bonus) || {}).filter(([id, p]) => p && p.attempts > 0 && keepProblem(id) && knownBonus.has(id));
+}
+/** Is every problem of the entry's set attempted at least once (a full first pass)? `set`: its set (else its own problem list). */
+export function entryReady(e, set = null) {
+    const ids = set && Array.isArray(set.problems) ? set.problems : Object.keys((e && e.problems) || {});
+    return ids.length > 0 && ids.every((id) => { const p = ((e && e.problems) || {})[id]; return !!p && p.attempts > 0; });
+}
+/** How many full passes an entry has: the fewest attempts of any of its problems. */
+export function entryPasses(e) { const ps = Object.values((e && e.problems) || {}); return ps.length ? Math.min(...ps.map((p) => (p && p.attempts) || 0)) : 0; }
+
+// THE PICK (2026-11-30; Kyle: "the leaderboard is just meant to show the strongest config of a given quant file"). One fit holds every
+// config and every ready official entry (in place of the configs it stands for). A row with ready official entries shows the strongest of
+// them; otherwise the strongest config by leaderboard.js bestConfigOf (the one evidence rule: at least 10 scored problems and a quarter
+// of the most-tested config's, ranked by the low end of the range). Fitted once per prepared catalog.
+const pickCache = new WeakMap();   // P -> { adj }
+export function curatedFitGroups(P) { return P.officialGroups.length ? [...P.groups.filter((g) => !P.replaced.has(g.key)), ...P.officialGroups] : P.groups; }
+export function curatedPick(P) {
+    let out = pickCache.get(P);
+    if (out) return out;
+    const gs = curatedFitGroups(P);
+    const adj = gs.length ? difficultyAdjusted(gs) : new Map();
+    for (const r of P.rows.values()) {
+        const withData = [...r.configs.values()].filter((g) => g.cells.length), open = withData.filter((g) => !P.replaced.has(g.fitKey));
+        r.others = open.length + r.ready.length;
+        if (r.ready.length) {
+            const og = r.ready.slice().sort((a, b) => (strengthRank(adj.get(b.key)) - strengthRank(adj.get(a.key))) || (b.entry.counted - a.entry.counted))[0];
+            r.pick = { kind: 'official', og, key: og.key }; r.entry = og.entry;
+            r.chosen = og.stands.filter((g) => g.cells.length).sort((a, b) => b.cells.length - a.cells.length)[0] || null; r.chosenBy = 'official';
+        } else {
+            const g = bestConfigOf(open, (x) => strengthRank(adj.get(x.fitKey)), (x) => x.cells.length);
+            r.pick = g ? { kind: 'preliminary', g, key: g.fitKey } : null; r.chosen = g; r.chosenBy = g ? (open.length > 1 ? 'strongest' : 'only config') : null;
+        }
+        r.others = Math.max(0, r.others - (r.pick ? 1 : 0));
+    }
+    out = { adj };
+    pickCache.set(P, out);
+    return out;
 }
 /** [[problem, cell]] -> the composites among them, by bugs fixed: [{ id, fixed, of, attempts, runs, byStatus }] (id order). */
 export function compositesOf(cells) {
@@ -394,7 +483,7 @@ export function curatedRec(tasks) {
     for (const t of Object.values(tasks || {})) { if (!t || t.excluded || t.credit == null) continue; n += 1; c += t.credit; }
     return [n, Math.round(c * 1000) / 1000];
 }
-const officialKey = (r) => `official|${r.id.key}`;
+const officialKey = (e) => `official|${e.id}`;
 /**
  * The Leaderboard of a catalog: { rows, total, set, drafts, method }.
  *   rows   one per MODEL (local: model + quant; cloud: model), sorted by strength: { key, label, provider, family, quant,
@@ -412,7 +501,9 @@ const officialKey = (r) => `official|${r.id.key}`;
  *          one first -- an official row is judged on its own (its setId)
  */
 export function curatedBoard(catalog) {
-    const { rows, groups, officialGroups, replaced, set, sets, board, total, keepProblem } = curatedPrepare(catalog);
+    const P = curatedPrepare(catalog);
+    const { rows, groups, officialGroups, set, sets, board, total, keepMain } = P;
+    const { adj } = curatedPick(P);
     const byKey = new Map(((catalog && catalog.models) || []).map((m) => [m.key, m]));   // the models requests are filed under
     // which rows' runs each serving config served ('<model>\u0000<id>' -> Set of row keys; a run outside every row -- a
     // left-out variant, a prompt variant -- under its model's own key): a config another row's runs used is that row's
@@ -436,22 +527,22 @@ export function curatedBoard(catalog) {
         }).map((s) => [m, s]));
         return [...own, ...loose];
     };
-    const adjA = groups.length ? difficultyAdjusted(groups) : new Map();
-    const adjB = officialGroups.length ? difficultyAdjusted([...groups.filter((g) => !replaced.has(g.key)), ...officialGroups]) : new Map();
+    // the preliminary configs alone: only for what an official row superseded
+    const adjA = officialGroups.length && groups.length ? difficultyAdjusted(groups) : adj;
     const recOf = new Map([...groups, ...officialGroups].map((g) => [g.key, curatedRec(g.tasks)]));
 
     const scoreOf = (a) => ({ strength: a ? a.strength : null, lo: a && a.lo != null ? a.lo * 100 : null, hi: a && a.hi != null ? a.hi * 100 : null, coverage: a ? a.coverage : null });
     const base = (r) => ({ key: r.id.key, label: r.id.label, provider: r.id.provider, family: r.id.family, quant: r.id.quant,
         left: (r.left || []).slice(), otherConfigs: r.others, chosenBy: r.chosenBy, official: r.entry || null });
-    const prelimRow = (r) => {
-        const g = r.chosen;
+    const bonusOf = (cells) => (cells.length ? { of: cells.length, solved: cells.reduce((n, [, t]) => n + curatedCredit(t), 0) } : null);
+    const prelimRow = (r, g, A = adj) => {
         const rates = g.cells.map(([, t]) => curatedCredit(t));
-        const byProblems = [...g.models].map((m) => [m, Object.keys(pick(g.entries.filter((e) => e.m === m).reduce((o, e) => Object.assign(o, e.c.tasks || {}), {}), keepProblem)).length]).sort((a, b) => b[1] - a[1]);
+        const byProblems = [...g.models].map((m) => [m, Object.keys(pick(g.entries.filter((e) => e.m === m).reduce((o, e) => Object.assign(o, e.c.tasks || {}), {}), keepMain)).length]).sort((a, b) => b[1] - a[1]);
         return {
             ...base(r), kind: 'preliminary', effort: g.x.effort, config: { key: g.x.key, label: g.x.label, ctx: g.x.ctx, kv: g.x.kv, output: g.x.output, effort: g.x.effort },
             engine: g.x.engine ? g.x.engine.label : null, engineKey: g.x.engine ? g.x.engine.key : null, engineReported: g.x.engine ? g.x.engine.reported : null,
-            ...scoreOf(adjA.get(g.fitKey) || null), fitKey: g.fitKey, rec: recOf.get(g.fitKey) || null,
-            problems: g.cells.length, attempts: g.attempts,
+            ...scoreOf(A.get(g.fitKey) || null), fitKey: g.fitKey, rec: recOf.get(g.fitKey) || null,
+            problems: g.cells.length, attempts: g.attempts, bonus: bonusOf(g.bonusCells),
             rawRate: rates.length ? rates.reduce((s, x) => s + x, 0) / rates.length : null,
             composites: compositesOf(g.cells),
             mix: mixOf(g.entries, g.tasks),
@@ -466,28 +557,36 @@ export function curatedBoard(catalog) {
     };
     const out = [];
     for (const r of rows.values()) {
-        const p = r.chosen ? prelimRow(r) : null;
-        if (r.entry && r.entry.complete) out.push(officialRow(r, p));
-        else if (p) out.push(p);
+        if (!r.pick) continue;
+        if (r.pick.kind === 'official') out.push(officialRow(r, r.pick.og));
+        else out.push(prelimRow(r, r.pick.g));
     }
-    function officialRow(r, p) {
-        const e = r.entry;
-        const a = adjB.get(officialKey(r)) || null;
-        const cells = Object.values(e.problems || {}).filter((x) => x.attempts > 0);
-        const rates = cells.map((x) => officialCredit(x));
+    function officialRow(r, og) {
+        const e = og.entry;
+        const a = adj.get(og.key) || null;
+        const cells = og.cells;
+        const rates = cells.map(([, x]) => officialCredit(x));
+        // the config that holds its runs (the one with the most problems), for its config line, what it mixes and its model
+        const g = r.chosen, s0 = g ? prelimRow(r, g, adjA) : null;
+        // what this row would show without the official runs: the row's strongest config
+        const sup = bestConfigOf([...r.configs.values()].filter((x) => x.cells.length), (x) => strengthRank(adjA.get(x.fitKey)), (x) => x.cells.length);
+        const credit = cells.reduce((n, [, x]) => n + officialCredit(x) * x.attempts, 0);
         return {
-            ...base(r), kind: 'official', setId: e.set, label: p ? p.label : (r.id.label || e.label),
-            config: p ? p.config : { key: e.row, label: e.label }, effort: p ? p.effort : null,
-            engine: p ? p.engine : null, engineKey: p ? p.engineKey : null, engineReported: p ? p.engineReported : null,
-            ...scoreOf(a), fitKey: officialKey(r), rec: recOf.get(officialKey(r)) || null,
-            problems: cells.length, attempts: e.counted, setProblems: sets[e.set].problems.length, setScore: e.score,
-            rawRate: rates.length ? rates.reduce((s, x) => s + x, 0) / rates.length : null,
-            composites: compositesOf(Object.entries(e.problems || {}).filter(([, x]) => x.attempts > 0)),
-            mix: p ? p.mix : { models: [], configs: 0, engines: [], contexts: [], caps: [], runners: [], from: null, to: null },
-            deploy: p ? p.deploy : [], modelKeys: p ? p.modelKeys : [], modelKey: p ? p.modelKey : null,
+            ...base(r), kind: 'official', setId: e.set, label: r.id.label || e.label, tentative: !e.complete, passesDone: entryPasses(e),
+            config: { key: g ? g.x.key : e.row, label: e.label, ctx: g ? g.x.ctx : null, kv: g ? g.x.kv : null, output: g ? g.x.output : null, effort: g ? g.x.effort : null },
+            effort: g ? g.x.effort : null,
+            engine: s0 ? s0.engine : null, engineKey: s0 ? s0.engineKey : null, engineReported: s0 ? s0.engineReported : null,
+            ...scoreOf(a), fitKey: og.key, rec: recOf.get(og.key) || null,
+            // while passes are missing: the share of the attempts made so far (a pass not run yet counts nothing only in the final score)
+            problems: cells.length, attempts: e.counted, setProblems: sets[e.set].problems.length, setScore: e.complete ? e.score : (e.counted ? credit / e.counted : null),
+            bonus: og.bonusCells.length ? { of: og.bonusCells.length, solved: og.bonusCells.reduce((n, [, x]) => n + officialCredit(x), 0) } : null,
+            rawRate: rates.length ? rates.reduce((x, y) => x + y, 0) / rates.length : null,
+            composites: compositesOf(cells),
+            mix: s0 ? s0.mix : { models: [], configs: 0, engines: [], contexts: [], caps: [], runners: [], from: null, to: null },
+            deploy: s0 ? s0.deploy : [], modelKeys: s0 ? s0.modelKeys : [], modelKey: s0 ? s0.modelKey : null,
             speed: e.speed || null,
             speedNote: e.speed ? `only its fresh ${e.set} runs' own requests` : `no fresh ${e.set} runs with logged requests yet: no speed`,
-            superseded: p,
+            superseded: sup ? prelimRow(r, sup, adjA) : null,
         };
     }
     out.sort((a, b) => ((b.strength ?? -1) - (a.strength ?? -1)) || a.label.localeCompare(b.label));
@@ -500,7 +599,7 @@ export function curatedBoard(catalog) {
     return { rows: out, total, set, sets: setList, drafts, method: CURATED_METHOD };
 }
 
-export const CURATED_METHOD = 'One row per model (a local model + quant, or a cloud model; thinking off and refusal projection on are rows of their own), showing ONE config: its official entry\'s config when it has one, else the config with the most problems covered. A config is one engine version, context, KV type, output settings and (cloud) effort; within it, cards, prompt levels, caps and dates pool, and each problem counts once at its pass rate over its attempts (a composite task -- several bugs in one task -- at its share of bugs fixed: 8 of 9 bugs is 0.89; in the strength fit each of its bugs is an item of its own, weighted down because the bugs of one run go together: nine bugs weigh about as much as three and a half problems). The other configs are on the Solve map and the model\'s page. Strength is the Results page\'s difficulty-adjusted fit, over every config as a group of its own. Each end of a row\'s 95% range is the wider of two: the fit\'s own range, and how far the row moves when the table is refitted on redrawn problems (that spread includes the shift every row shares when the problems are harder or easier; a row with too few problems for the refits shows the fit\'s range). Ahead of next (and the top row\'s #1) is how often the row comes out above the next one (or on top) when the table is refitted on redrawn problems: whole problem groups are resampled, every row is refitted together, and a row\'s own range is added where it has too few problems for the refits to show its uncertainty. It cannot see repeats that were chosen after seeing a result, which can lift a row.';
+export const CURATED_METHOD = 'One row per model (a local model + quant, or a cloud model; thinking off and refusal projection on are rows of their own), showing ONE config: the strongest official entry with a full pass over its set (tentative until all its passes are in), else the strongest config with enough results (at least 10 problems and a quarter of the most-tested config\'s). A config includes its prompt setup (system prompt, task driver); the offline docs are part of no config. Bonus tests count, each as a problem of its own in the strength. A config is one engine version, context, KV type, output settings and (cloud) effort; within it, cards, prompt levels, caps and dates pool, and each problem counts once at its pass rate over its attempts (a composite task -- several bugs in one task -- at its share of bugs fixed: 8 of 9 bugs is 0.89; in the strength fit each of its bugs is an item of its own, weighted down because the bugs of one run go together: nine bugs weigh about as much as three and a half problems). The other configs are on the Solve map and the model\'s page. Strength is the Results page\'s difficulty-adjusted fit, over every config as a group of its own. Each end of a row\'s 95% range is the wider of two: the fit\'s own range, and how far the row moves when the table is refitted on redrawn problems (that spread includes the shift every row shares when the problems are harder or easier; a row with too few problems for the refits shows the fit\'s range). Ahead of next (and the top row\'s #1) is how often the row comes out above the next one (or on top) when the table is refitted on redrawn problems: whole problem groups are resampled, every row is refitted together, and a row\'s own range is added where it has too few problems for the refits to show its uncertainty. It cannot see repeats that were chosen after seeing a result, which can lift a row.';
 
 // ---------------------------------------------------------------- the Leaderboard's layout (2026-11-24)
 // Kyle: "The leaderboard layout: rows are too tall on mobile and not readable". Two causes, both fixed in
@@ -584,14 +683,10 @@ export const CURATED_BOOT = Object.freeze({ VERSION: 1, B: 200, SEED: 20261124, 
 export const CURATED_CONF_COPIES = 50, CURATED_CONF_DRAWS = 20000, CURATED_CONF_SEED = 20261124;
 const Z95 = 1.959964;
 
-/** The fit groups the board SHOWS: [{ key, fit: 'A' | 'B' }] -- a complete official entry's group (fit B), else the chosen config's. */
+/** The fit groups the board SHOWS: their keys in the one fit (curatedPick). */
 function shownFits(P) {
-    const out = [];
-    for (const r of P.rows.values()) {
-        if (r.entry && r.entry.complete) out.push({ key: officialKey(r), fit: 'B' });
-        else if (r.chosen && r.chosen.cells.length) out.push({ key: r.chosen.fitKey, fit: 'A' });
-    }
-    return out;
+    curatedPick(P);
+    return [...P.rows.values()].filter((r) => r.pick).map((r) => ({ key: r.pick.key }));
 }
 /** What the bootstrap is a function of, as one string (lib/strengthboot.js hashes it with the code, B and the seed). */
 export function curatedBootInputs(catalog, P = curatedPrepare(catalog)) {
@@ -601,23 +696,22 @@ export function curatedBootInputs(catalog, P = curatedPrepare(catalog)) {
         const cells = Object.entries(g.tasks).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0)).map(([pid, t]) => `${pid}:${groupOf(pid)}:${t.credit}${t.bugItems ? ':' + t.bugItems.join(',') : ''}`);
         parts.push(g.key + '|' + cells.join('|'));
     }
-    return [parts.join('\n'), [...P.replaced].sort().join('|'), shownFits(P).map((s) => s.fit + s.key).join('|')].join('\n#\n');
+    return [parts.join('\n'), [...P.replaced].sort().join('|'), shownFits(P).map((s) => s.key).join('|')].join('\n#\n');
 }
 /**
  * The refits: -> { B, seed, groups (task groups), problems, rows: Map fit key -> Float64Array(B) of the shown rows'
- * strengths (NaN in a refit that drew none of the row's problems) }. Fit B is refitted only when there are official groups.
+ * strengths (NaN in a refit that drew none of the row's problems) }. One fit (curatedFitGroups) per refit.
  */
 export function curatedBootstrap(catalog, { B = CURATED_BOOT.B, seed = CURATED_BOOT.SEED, onStep = null, P = curatedPrepare(catalog) } = {}) {
     const groupOf = taskGroupOf(catalog && catalog.taskMeta);
     const shown = shownFits(P);
-    const fitB = P.officialGroups.length ? [...P.groups.filter((g) => !P.replaced.has(g.key)), ...P.officialGroups] : null;
+    const fitted = curatedFitGroups(P);
     const tg = new Set(), probs = new Set();
-    for (const g of [...P.groups, ...P.officialGroups]) for (const pid of Object.keys(g.tasks)) { probs.add(pid); tg.add(groupOf(pid)); }
+    for (const g of fitted) for (const pid of Object.keys(g.tasks)) { probs.add(pid); tg.add(groupOf(pid)); }
     const rows = new Map(shown.map((s) => [s.key, new Float64Array(B).fill(NaN)]));
     for (let b = 0; b < B; b++) {
-        const A = P.groups.length ? difficultyAdjusted(bootGroups(P.groups, b, { seed, groupOf }), { ranges: false }) : new Map();
-        const Bf = fitB ? difficultyAdjusted(bootGroups(fitB, b, { seed, groupOf }), { ranges: false }) : new Map();
-        for (const s of shown) { const e = (s.fit === 'B' ? Bf : A).get(s.key); if (e && e.n > 0) rows.get(s.key)[b] = e.strength; }
+        const A = fitted.length ? difficultyAdjusted(bootGroups(fitted, b, { seed, groupOf }), { ranges: false }) : new Map();
+        for (const s of shown) { const e = A.get(s.key); if (e && e.n > 0) rows.get(s.key)[b] = e.strength; }
         if (onStep) onStep(b);
     }
     return { B, seed, groups: tg.size, problems: probs.size, rows };
@@ -638,7 +732,7 @@ export function curatedBootRun(catalog, { B = CURATED_BOOT.B, seed = CURATED_BOO
         if (present < CURATED_BOOT.MIN_PRESENCE * B) { thin.push({ key: r.fitKey, present }); continue; }
         rows.push({ key: r.fitKey, rec: r.rec, s0: Math.round(r.strength * 1000) / 1000, present, d: Array.from(arr, (v) => (Number.isFinite(v) ? Math.round(v * 10) : null)) });
     }
-    return { v: CURATED_BOOT.VERSION, method: 'cluster bootstrap of the Leaderboard\'s own fit: task groups drawn Poisson(1) times, both fits refitted, joint draws', at,
+    return { v: CURATED_BOOT.VERSION, method: 'cluster bootstrap of the Leaderboard\'s own fit: task groups drawn Poisson(1) times, the fit refitted, joint draws', at,
         B, seed, minPresence: CURATED_BOOT.MIN_PRESENCE, groups: boot.groups, problems: boot.problems, rows, thin };
 }
 export const curatedBootUsable = (p) => !!(p && p.v === CURATED_BOOT.VERSION && Array.isArray(p.rows) && p.B > 0);

@@ -354,6 +354,6 @@ test('the child also bootstraps the Leaderboard\'s own fit: cached as `leaderboa
         assert.equal(calls, 3, logs[logs.length - 1]);
         assert.equal(done.fp, old.fp);
         assert.notEqual(done.leaderboard.fp, lb.fp);
-        assert.ok(done.leaderboard.rows.some((r) => r.key === 'official|local|m0|'), 'the official row has refits of its own');
+        assert.ok(done.leaderboard.rows.some((r) => r.key === 'official|e'), 'the official row has refits of its own');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

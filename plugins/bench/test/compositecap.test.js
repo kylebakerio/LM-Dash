@@ -136,7 +136,7 @@ test('official board: a local entry still counts only opencode runs (an agy run 
 const cell = (passes, attempts) => ({ status: passes ? 'pass' : 'fail', solved: passes > 0, excluded: false, attempts, passes, credit: passes / attempts, ran_at: 1790000000000 });
 const ccfg = (effort, tasks) => ({ key: `cfg-${effort}`, effort, facets: { harness: { runner: 'agy', effort, prompt_level: 'L2', harness_mode: 'agentic', timeout_s: 7200 } },
     runner: 'agy', prompt_level: 'L2', harness_mode: 'agentic', timeout_s: 7200, dirs: ['b'], agg: { attempted: Object.keys(tasks).length, scored: Object.keys(tasks).length }, tasks });
-test('Leaderboard: a cloud official entry ("cloud|<model>|effort:high") shows its effort\'s config even when another effort has more problems', async () => {
+test('Leaderboard: a cloud official entry ("cloud|<model>|effort:high") names its effort; it picks the row once a full pass is in, not before (Kyle 11-30)', async () => {
     const C = await ui('ui/shared/curated.js');
     const t = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i + 1}`, cell(1, 1)]));
     const models = [
@@ -145,18 +145,22 @@ test('Leaderboard: a cloud official entry ("cloud|<model>|effort:high") shows it
         { key: 'cloud:google:gemini-4-carbon@high', display: 'Gemini 4 Carbon', family: 'Gemini 4 Carbon', quant: null, provider: 'cloud', efforts: ['high'],
           counts: { qualityTasks: 1, requests: 0 }, quality: {}, configs: [ccfg('high', t(2))], speedConfigs: [] },
     ];
-    const catalog = { models, allTaskIds: ['t1', 't2', 't3', 't4'], diagnosticTaskIds: [], taskTotal: 4,
+    const mk = (problems) => ({ models, allTaskIds: ['t1', 't2', 't3', 't4'], diagnosticTaskIds: [], taskTotal: 4,
         officialBoard: { current: 'official-v1', sets: { 'official-v1': { status: 'current', problems: ['t1', 't2', 't3', 't4'], attempts: 3, cap_s: 7200 } },
             entries: [{ set: 'official-v1', id: 'gemini4-carbon-high', label: 'Gemini 4 Carbon (High)', row: 'cloud|Gemini 4 Carbon|effort:high',
-                needed: 12, counted: 2, complete: false, problems: {}, score: 2 / 12, leveraged: 0, fresh: 2, atCap: 0, from: null, to: null, predates: null, freshBatteries: [], speed: null }] } };
-    const P = C.curatedPrepare(catalog);
-    const r = P.rows.get('cloud|Gemini 4 Carbon');
-    assert.ok(r, 'one row for the model');
-    assert.equal(r.chosenBy, 'official');
-    assert.equal(r.chosen.x.effort, 'high');
-    // without the effort in the row key the most-problems config (medium) would show
-    const P2 = C.curatedPrepare({ ...catalog, officialBoard: { ...catalog.officialBoard, entries: [{ ...catalog.officialBoard.entries[0], row: 'cloud|Gemini 4 Carbon' }] } });
-    assert.equal(P2.rows.get('cloud|Gemini 4 Carbon').chosen.x.effort, 'medium');
+                needed: 12, counted: Object.values(problems).reduce((n, p) => n + p.attempts, 0), complete: false, problems, score: 2 / 12, leveraged: 0, fresh: 2, atCap: 0, from: null, to: null, predates: null, freshBatteries: [], speed: null }] } });
+    const started = C.curatedPrepare(mk({ t1: { attempts: 1, passes: 1 }, t2: { attempts: 1, passes: 1 }, t3: { attempts: 0, passes: 0 }, t4: { attempts: 0, passes: 0 } }));
+    C.curatedPick(started);
+    const r1 = started.rows.get('cloud|Gemini 4 Carbon');
+    assert.ok(r1, 'one row for the model');
+    assert.equal(r1.entry.id, 'gemini4-carbon-high', 'named as in progress');
+    assert.equal(r1.pick.kind, 'preliminary');
+    assert.equal(r1.chosen.x.effort, 'medium', 'half a pass picks nothing: the strongest config with evidence');
+    const pass1 = C.curatedPrepare(mk({ t1: { attempts: 1, passes: 1 }, t2: { attempts: 1, passes: 1 }, t3: { attempts: 1, passes: 0 }, t4: { attempts: 1, passes: 1 } }));
+    C.curatedPick(pass1);
+    const r2 = pass1.rows.get('cloud|Gemini 4 Carbon');
+    assert.equal(r2.pick.kind, 'official');
+    assert.equal(r2.chosen.x.effort, 'high', 'its own effort\'s runs');
 });
 
 test('Leaderboard: a cloud official entry with no runs yet makes a cloud row (not a local one)', async () => {

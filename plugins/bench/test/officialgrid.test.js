@@ -353,7 +353,7 @@ test('gridStrengths: a complete entry reads exactly as its Leaderboard row (stre
     const s0 = curatedBoard(base).rows.find((r) => r.kind === 'official').strength;
     // the Leaderboard's refits for the official row, spread wider than its posterior: its shown range takes them
     const draws = Array.from({ length: 40 }, (_, k) => Math.round((s0 - 30 + (60 * k) / 39) * 10));
-    const boot = { v: CURATED_BOOT.VERSION, B: 40, rows: [{ key: 'official|local|Qwen3.8-27B|Q4_K_XL', s0: s0 * 10, d: draws }] };
+    const boot = { v: CURATED_BOOT.VERSION, B: 40, rows: [{ key: 'official|q27', s0: s0 * 10, d: draws }] };
     for (const catalog of [base, { ...base, strengthBootstrap: { leaderboard: boot } }]) {
         const lb = curatedBoard(catalog).rows.find((r) => r.kind === 'official');
         assert.equal(lb.official.id, 'q27');

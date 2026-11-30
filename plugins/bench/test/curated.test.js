@@ -68,11 +68,11 @@ test('curatedKeyOf: deployment parts pool into the model + quant row; protocol p
     assert.equal(c('cloud:anthropic:claude-opus-5', 'Claude Opus 5', []).key, 'cloud|Claude Opus 5');
 });
 
-test('curatedBoard: ONE row per model, showing ONE config (the most problems); configs never pool; cards / builds of one version do', async () => {
+test('curatedBoard: ONE row per model, showing ONE config (the strongest); configs never pool; cards / builds of one version do', async () => {
     const { curatedBoard } = await ui('shared/curated.js');
     const A = model('local:qwen3.8-27b:q4-k-xl', 'Qwen3.8-27B', 'Q4_K_XL', [
         cfg({ t1: cell(10, 10), t2: cell(0, 1), 't1+bonus': cell(1, 1), t9: cell(1, 1), d1: cell(1, 1), 't3@L3': cell(1, 2) }, { ctxLabel: '128k' }),
-        cfg({ t4: cell(1, 1), t5: cell(0, 1) }, { pl: 'L2+careful-tone' }),                       // a prompt variant: left out
+        cfg({ t4: cell(1, 1), t5: cell(0, 1) }, { pl: 'L2+careful-tone' }),                       // a prompt setup: another config (11-30: it was left out)
         cfg({ t6: cell(1, 1) }, { output: ['--jinja', '--reasoning off'] }),                       // thinking off: the thinking-off row (11-24)
         cfg({ t4: cell(1, 1) }, { dir: 'llama.cpp/build-cuda', cap: 14400 }),                     // same version + context, other cards / cap: the SAME config
         cfg({ t2: cell(1, 1), t7: cell(0, 2) }, { ctx: 262144, ctxLabel: '256k' }),               // another CONTEXT: another config
@@ -88,9 +88,9 @@ test('curatedBoard: ONE row per model, showing ONE config (the most problems); c
     assert.equal(off.problems, 1);
     assert.equal(r.kind, 'preliminary');
     assert.equal(r.label, 'Qwen3.8-27B Q4_K_XL', 'the row is the model; the config is beneath it');
-    assert.equal(r.chosenBy, 'most problems');
+    assert.equal(r.chosenBy, 'strongest');
     assert.equal(r.config.label, 'llama.cpp b10499 · 128k');
-    assert.equal(r.otherConfigs, 2, 'the 256k and the Strata configs live on the Solve map and the model page');
+    assert.equal(r.otherConfigs, 3, 'the 256k, the Strata and the careful-tone configs live on the Solve map and the model page');
     // the chosen config only: t1 (10/10), t2 (0/1), t3@L3 (1/2), t4 (1/1, other cards) -- never t7 / the 256k t2 / t8 (other configs)
     assert.equal(r.problems, 4);
     assert.equal(r.attempts, 10 + 1 + 2 + 1);
@@ -528,7 +528,7 @@ test('curatedBootRun: the board\'s own fit refitted on redrawn task groups -- se
     assert.ok(later.some((c) => c.stale));
 });
 
-test('curatedBootstrap: a complete official entry is refitted in fit B and keyed official|<row>', async () => {
+test('curatedBootstrap: an official entry is refitted as a group of its own, keyed official|<entry id>', async () => {
     const C = await ui('shared/curated.js');
     const A = model('local:qwen3.8-27b:q4-k-xl', 'Qwen3.8-27B', 'Q4_K_XL', [cfg(weakTasks)]);
     const B = model('local:other:q8', 'Other', 'Q8', [cfg(strongTasks)]);
@@ -538,7 +538,7 @@ test('curatedBootstrap: a complete official entry is refitted in fit B and keyed
     const catalog = cat([A, B], { officialBoard: { current: 'official-v1', sets: { 'official-v1': set }, entries: [entry] } });
     const board = C.curatedBoard(catalog);
     const off = board.rows.find((r) => r.kind === 'official');
-    assert.equal(off.fitKey, 'official|local|Qwen3.8-27B|Q4_K_XL');
+    assert.equal(off.fitKey, 'official|x');
     const boot = C.curatedBootstrap(catalog, { B: 30 });
     assert.deepEqual([...boot.rows.keys()].sort(), board.rows.map((r) => r.fitKey).sort(), 'the shown rows, and only those (not the superseded preliminary one)');
     const arr = [...boot.rows.get(off.fitKey)].filter(Number.isFinite);
@@ -639,4 +639,89 @@ test('curatedBoard applies the catalog\'s Leaderboard bootstrap to the shown ran
     const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf8');
     assert.match(page, /data-cu-strength\$\{r\.lo != null \? ` title="\$\{esc\(curatedRangeNote\(r\)\)\}"` : ''\}/);
     assert.match(page, /per end the wider of the fit's own range and how far the row moves/);
+});
+
+// ---------------------------------------------------------------- Kyle 2026-11-30: no suffix excludes, docs are no config, the strongest config, bonus tests, tentative rows
+test('curatedSetup: the docs are no setup; system prompt and driver are', async () => {
+    const { curatedSetup, curatedSetupWords } = await ui('shared/curated.js');
+    for (const [pl, want] of [['L2', null], ['L3', null], [null, null], ['L2+docs', null], ['L3+docs', null], ['L2+seq', null],
+        ['L2+docs+sysprompt-v1-3+taskdriver-v4.3-2', 'sysprompt-v1-3+taskdriver-v4.3-2'], ['L3+sysprompt-v1-3+taskdriver-v4.3-2', 'sysprompt-v1-3+taskdriver-v4.3-2'], ['L2+careful-tone', 'careful-tone']])
+        assert.equal(curatedSetup(pl), want, String(pl));
+    assert.equal(curatedSetupWords('sysprompt-v1-3+taskdriver-v4.3-2'), 'system prompt v1.3 + driver v4.3-2');
+    assert.equal(curatedSetupWords('careful-tone'), 'careful-tone');
+    assert.equal(curatedSetupWords(null), null);
+});
+
+test('curatedBoard: docs-on and docs-off runs are one config; a system-prompt + driver run is another, and the strongest shows', async () => {
+    const { curatedBoard } = await ui('shared/curated.js');
+    const ids = Array.from({ length: 12 }, (_, i) => `q${i + 1}`);
+    const tasks = (n, from = 0) => Object.fromEntries(ids.slice(from, from + n).map((t) => [t, cell(1, 1)]));
+    const fails = (n, from = 0) => Object.fromEntries(ids.slice(from, from + n).map((t) => [t, cell(0, 1)]));
+    const up = 'L2+docs+sysprompt-v1-3+taskdriver-v4.3-2';
+    const A = model('local:m:q4', 'M', 'Q4', [cfg({ ...tasks(4), ...fails(2, 4) }, { pl: 'L2' }), cfg({ ...fails(3, 6) }, { pl: 'L2+docs', cap: 28800 }),   // plain, docs off and on: one config (9 problems)
+        cfg({ ...tasks(11), ...fails(1, 11) }, { pl: up })]);                                                                    // the upgraded setup
+    const b = curatedBoard({ ...cat([A]), allTaskIds: ids });
+    assert.equal(b.rows.length, 1, 'one row per quant file');
+    const r = b.rows[0];
+    assert.equal(r.chosenBy, 'strongest');
+    assert.match(r.config.label, /system prompt v1\.3 \+ driver v4\.3-2/);
+    assert.equal(r.problems, 12);
+    assert.equal(r.otherConfigs, 1, 'plain (docs on and off pooled) is the other config');
+});
+
+test('curatedBoard: a thin config cannot win the row, however lucky (bestConfigOf: 10 problems and a quarter of the most-tested)', async () => {
+    const { curatedBoard } = await ui('shared/curated.js');
+    const ids = Array.from({ length: 20 }, (_, i) => `q${i + 1}`);
+    const A = model('local:m:q4', 'M', 'Q4', [cfg(Object.fromEntries(ids.map((t, i) => [t, cell(i % 2, 1)])), { pl: 'L2' }),
+        cfg(Object.fromEntries(ids.slice(0, 4).map((t) => [t, cell(1, 1)])), { pl: 'L2+taskdriver-v9' })]);
+    assert.equal(curatedBoard({ ...cat([A]), allTaskIds: ids }).rows[0].problems, 20, 'the 4-of-4 config stays off');
+});
+
+test('curatedBoard: bonus tests count in the strength as problems of their own, not in the problem counts', async () => {
+    const { curatedBoard } = await ui('shared/curated.js');
+    const ids = Array.from({ length: 12 }, (_, i) => `q${i + 1}`);
+    const base = Object.fromEntries(ids.map((t, i) => [t, cell(i < 8 ? 1 : 0, 1)]));
+    const mk = (bonus) => curatedBoard({ ...cat([model('local:m:q4', 'M', 'Q4', [cfg({ ...base, ...bonus })])]), allTaskIds: [...ids, 'q1+bonus', 'q2+bonus'] }).rows[0];
+    const won = mk({ 'q1+bonus': cell(1, 1), 'q2+bonus': cell(1, 1) }), lost = mk({ 'q1+bonus': cell(0, 1), 'q2+bonus': cell(0, 1) }), none = mk({});
+    assert.equal(won.problems, 12); assert.equal(won.attempts, 12); assert.equal(won.rawRate, none.rawRate, 'the raw rate is the main problems\'');
+    assert.deepEqual(won.bonus, { of: 2, solved: 2 }); assert.deepEqual(lost.bonus, { of: 2, solved: 0 }); assert.equal(none.bonus, null);
+    assert.ok(won.strength > lost.strength, `${won.strength} > ${lost.strength}`);
+});
+
+test('curatedBoard: an official entry counts from its first full pass, marked tentative; part of a pass does not; the strongest ready entry of the quant shows', async () => {
+    const { curatedBoard } = await ui('shared/curated.js');
+    const ids = ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8'];
+    const probs = (n, passes) => Object.fromEntries(ids.map((t, i) => [t, { attempts: i < n ? 1 : 0, passes: i < Math.min(n, passes) ? 1 : 0 }]));
+    const set = { status: 'current', problems: ids, attempts: 3, cap_s: 7200, note: null };
+    const e = (id, problems, dir) => ({ set: 'official-v1.1', id, label: `${id} label`, row: 'local|Nothing|In The Catalog|nowhere', needed: 24, counted: Object.values(problems).reduce((n, p) => n + p.attempts, 0),
+        complete: false, problems, score: 0, leveraged: 0, fresh: 8, atCap: 0, from: null, to: null, predates: null, freshBatteries: [dir], speed: null });
+    // the two configs in the catalog, each with its run dir: the entry's row key names no catalog row, its battery dirs do
+    const A = model('local:m:q4', 'M', 'Q4', [cfg({ t1: cell(1, 1), t2: cell(1, 1) }, { pl: 'L2+docs', dirs: ['plain-run'] }), cfg({ t1: cell(1, 1) }, { pl: 'L2+docs+sysprompt-v1-3+taskdriver-v4.3-2', dirs: ['up-run'] })]);
+    const brd = (entries) => ({ current: 'official-v1.1', sets: { 'official-v1.1': set }, entries });
+    const at = (entries) => curatedBoard({ ...cat([A]), allTaskIds: ids, officialBoard: brd(entries) }).rows;
+    const part = at([e('up', probs(7, 7), 'up-run')]);
+    assert.equal(part.length, 1); assert.equal(part[0].kind, 'preliminary', '7 of 8 problems is not a pass'); assert.equal(part[0].official.id, 'up', 'named as in progress');
+    const one = at([e('plain', probs(8, 4), 'plain-run'), e('up', probs(8, 7), 'up-run')]);
+    assert.equal(one.length, 1, 'one row for the quant');
+    assert.equal(one[0].kind, 'official'); assert.equal(one[0].official.id, 'up', 'the stronger of the two entries');
+    assert.equal(one[0].tentative, true); assert.equal(one[0].passesDone, 1); assert.equal(one[0].problems, 8); assert.equal(one[0].setScore, 7 / 8, 'of the attempts made so far');
+    assert.equal(one[0].key, 'local|M|Q4', 'found by its battery dirs, not by its row key');
+});
+
+test('lib/officialboard: the bonus results of the counted attempts, by the attempt\'s own battery; not in needed / counted / score', () => {
+    const OB = require('../lib/officialboard');
+    const Database = require('better-sqlite3');
+    const db = new Database(':memory:');
+    db.exec(`CREATE TABLE runs (battery TEXT, task TEXT, prompt_level TEXT, status TEXT, excluded INTEGER, wall_s REAL, timeout_s REAL, started_at TEXT, model_path TEXT, n_ctx INTEGER,
+        launch_command TEXT, build_info TEXT, result_path TEXT, runner TEXT)`);
+    const ins = db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    let n = 0;
+    const run = (battery, task, status, excluded = 0, pl = 'L3') => ins.run(battery, task, pl, status, excluded, 60, 7200, `2026-11-29T0${n++}:00:00Z`, 'M.gguf', 131072, '', '', `/r/${battery}`, 'opencode');
+    run('b1', 'p', 'pass'); run('b1', 'p+bonus', 'pass'); run('b2', 'p', 'fail'); run('b2', 'p+bonus', 'pass'); run('b3', 'p', 'pass'); run('b3', 'p+bonus', 'fail', 1);
+    const set = { status: 'current', problems: ['p@L3'], attempts: 3, cap_s: 7200 };
+    const e = { id: 'x', set: 's', label: 'x', row: 'local|M|Q|e', fresh_prefix: 'b', filter: { model_path_like: ['%M.gguf'], battery_like: [], n_ctx: null, kv: null, engine: null } };
+    const c = OB.countEntry(db, set, { ...e, set: 's' });
+    assert.equal(c.counted, 3); assert.equal(c.needed, 3);
+    assert.deepEqual(c.bonus, { 'p@L3+bonus': { attempts: 2, passes: 2 } }, 'a bonus pass counts though its main test failed; an excluded bonus row does not count');
+    db.close();
 });

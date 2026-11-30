@@ -66,8 +66,8 @@
 // (e.g. "+sysprompt-v1-2+taskdriver-v4.2" + { CODEBENCH_SYSPROMPT: "v1-2", CODEBENCH_TASK_DRIVER: "v4.2" }) make an entry count
 // ONLY runs at L2 / L3 + exactly that suffix (what codebench run.py writes for those switches), whose battery's queue item -- when
 // it has one -- sets exactly those values; the rest of PLAIN_ONLY_ENV still excludes. Its `row` names a model key of its own
-// ("local|<family>|<quant>~sysprompt-v1-2+taskdriver-v4.2|<engine>"), so ui/shared/curated.js gives it a row of its own (never
-// pooled with the plain row, memory leaderboard-variant-rows), shown once complete. A plain entry is unchanged: it never counts
+// ("local|<family>|<quant>~sysprompt-v1-2+taskdriver-v4.2|<engine>"), so it is its own entry (never
+// pooled with the plain one); since 2026-11-30 the Leaderboard shows the strongest ready entry of a quant in one row. A plain entry is unchanged: it never counts
 // such a run. One without both fields, or with a suffix not starting "+", is no entry (never "any prompt").
 // FRESH: `fresh_prefix` may be a list (2026-11-27): the official-fill items' prefix and the floor's (floor-<config>-).
 // SPEED: only from the FRESH runs' own requests (the leveraged ones span engine versions): logged requests completed
@@ -239,6 +239,32 @@ function extendedTimeouts(rows, rd) {
     return gone;
 }
 
+/** THE COUNTED ATTEMPTS' BONUS TESTS (2026-11-30, Kyle: the Leaderboard counts bonus tests): each attempt's own +bonus row in the same
+ *  battery, at its level -> { '<problem>+bonus': { attempts, passes } } ('T@L3+bonus' at L3). A bonus pass counts even when the main
+ *  test failed (Kyle 11-27). Not counted in needed / counted / score: those are the main problems'. */
+function bonusOf(db, per) {
+    const out = {}, want = new Map();
+    for (const [pid, list] of per) for (const a of list) {
+        if (!a.battery || !a.task0) continue;
+        if (!want.has(a.battery)) want.set(a.battery, []);
+        want.get(a.battery).push({ task: a.task0, pid: pid.endsWith('@L3') ? `${pid.slice(0, -3)}@L3+bonus` : `${pid}+bonus` });
+    }
+    if (!want.size) return out;
+    const bats = [...want.keys()], get = new Map();
+    for (let i = 0; i < bats.length; i += 400) {
+        const part = bats.slice(i, i + 400);
+        for (const r of db.prepare(`SELECT battery, task, status FROM runs WHERE excluded = 0 AND task LIKE '%+bonus' AND status IN ('pass', 'pass*', 'fail', 'TIMEOUT') AND battery IN (${part.map(() => '?').join(', ')})`).all(...part))
+            get.set(`${r.battery}\u0000${r.task}`, r.status);
+    }
+    for (const [b, list] of want) for (const x of list) {
+        const st = get.get(`${b}\u0000${x.task}+bonus`);
+        if (st == null) continue;
+        const o = out[x.pid] || (out[x.pid] = { attempts: 0, passes: 0 });
+        o.attempts += 1; if (st === 'pass' || st === 'pass*') o.passes += 1;
+    }
+    return out;
+}
+
 /** One entry's counted attempts from the runs table (`db`: a better-sqlite3 handle; `ql`: queueLaunches; `qe`: queueEnvs).
  *  `detail` (2026-11-28, lib/officialgrid.js): every counted attempt also keeps its result file, tokens, assertions and the
  *  task driver's start choice, and the answer carries them per problem as `_per` (never in compute()'s output). */
@@ -299,7 +325,7 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         let bugs = null;
         if (mem) bugs = composites.attemptBugs(status, (data && composites.runBugs(data, mem)) || { of: mem.length, fixed: null });
         const items = mem ? composites.attemptItems(status, mem.length, data ? composites.runFlags(data, mem) : null) : null;   // per bug, by position
-        list.push({ battery: r.battery, started_at: r.started_at, wall_s: r.wall_s, status, at_cap: late, result_path: r.result_path,
+        list.push({ task0: r.task, battery: r.battery, started_at: r.started_at, wall_s: r.wall_s, status, at_cap: late, result_path: r.result_path,
             fresh: (e.fresh_prefixes || [e.fresh_prefix]).some((p) => r.battery.startsWith(p)), solved, bugs, items, credit: bugs ? bugs.fixed / bugs.of : (solved ? 1 : 0),
             ...(detail ? { task: r.task, tokens_in: r.tokens_in ?? null, tokens_out: r.tokens_out ?? null, tool_calls: r.tool_calls ?? null,
                 assertions: r.assertions_total != null ? { passed: r.assertions_passed ?? 0, total: r.assertions_total } : null,
@@ -318,11 +344,12 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
         const bi = b ? composites.sumItems(l.map((a) => a.items)) : null;   // which bugs, by position: the fit's items (officialfit.js, curated.js)
         if (bi) problems[pid].bugItems = bi;
     }
+    const bonus = bonusOf(db, per);
     const times = all.map((a) => a.started_at).filter(Boolean).sort();
     const change = set.harness_change_at;
     return {
         set: e.set, id: e.id, label: e.label, row: e.row, needed, counted, complete: counted >= needed,
-        problems,
+        problems, bonus,
         // over the set's problems x attempts: an attempt not run yet counts nothing (the score is final only when complete);
         // a composite attempt counts its bugs fixed / bugs
         score: needed ? all.reduce((s, a) => s + a.credit, 0) / needed : null,

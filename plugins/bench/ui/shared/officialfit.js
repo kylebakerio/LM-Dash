@@ -27,28 +27,19 @@
 // A separate file from curated.js / leaderboard.js on purpose: the strength bootstrap fingerprints those two files' code
 // (lib/strengthboot.js codeHash), and a change to them would rerun its refits. The server imports this (lib/officialgrid.js
 // callers); a page never needs it.
-import { curatedPrepare, curatedBoard } from './curated.js';
+import { curatedPrepare, curatedBoard, entryBonusCells } from './curated.js';
 import { difficultyAdjusted, bugShares } from './leaderboard.js';
 
 export const GRID_WIDEN = 1;   // the Leaderboard's own range (no widening); kept as a knob, widened() applies it
 
-// an entry's row key "local|family|quant|engine" (cloud: "cloud|model|effort:x") -> its model part and its engine part
-const modelOfEntry = (e) => { const s = String(e.row).split('|'); return s[0] === 'local' ? s.slice(0, 3).join('|') : s.slice(0, 2).join('|'); };
-const engineOfEntry = (e) => { const s = String(e.row).split('|'); return s[0] === 'local' ? s.slice(3).join('|') || null : null; };
-// as curated.js entryMatches: does config x (curatedConfigOf) fit the entry's context / KV filter?
-function entryMatches(e, x) {
-    const f = (e && e.filter) || {};
-    const n = f.n_ctx;
-    if (n != null && x.ctx != null && (Array.isArray(n) ? !(x.ctx >= n[0] && x.ctx <= n[n.length - 1]) : Number(n) !== x.ctx)) return false;
-    if (f.kv && x.kv && f.kv !== x.kv) return false;
-    return true;
-}
 const officialCredit = (p) => (p.credit != null ? p.credit : p.passes) / p.attempts;
 
 /** An entry's problems -> its fit group (curatedPrepare's official groups' shape), or null with no attempt yet. */
-export function entryGroup(key, e) {
-    const cells = Object.entries((e && e.problems) || {}).filter(([, p]) => p && p.attempts > 0);
-    if (!cells.length) return null;
+export function entryGroup(key, e, P = null) {
+    const main = Object.entries((e && e.problems) || {}).filter(([, p]) => p && p.attempts > 0);
+    if (!main.length) return null;
+    // the bonus tests of its counted attempts, as the Leaderboard fits them (2026-11-30)
+    const cells = [...main, ...(P ? entryBonusCells(e, P) : [])];
     return { key, m: { key }, c: {}, tasks: Object.fromEntries(cells.map(([id, p]) => { const b = bugShares(p.bugItems); return [id, { attempts: 1, credit: officialCredit(p), excluded: false, ...(b ? { bugItems: b } : {}) }]; })) };
 }
 
@@ -95,27 +86,24 @@ export function gridFit(catalog, ids, { widen = GRID_WIDEN, setId = null, extra 
     for (const id of ids || []) {
         const e = entries.find((x) => x.id === id);
         if (!e) continue;
-        const r = P.rows.get(modelOfEntry(e));
-        // a complete entry the Leaderboard already fits as its row's official group: the same group, not a second copy
-        if (r && r.entry === e && e.complete && P.officialGroups.some((g) => g.key === `official|${r.id.key}`)) { keyOf.set(id, `official|${r.id.key}`); continue; }
-        const g = entryGroup(`grid|${id}`, e);
+        const info = P.entryInfo.get(id);
+        // an entry the Leaderboard already fits as an official group (a full first pass): the same group, not a second copy
+        if (P.officialGroups.some((g) => g.key === `official|${id}`)) { keyOf.set(id, `official|${id}`); continue; }
+        const g = entryGroup(`grid|${id}`, e, P);
         if (!g) continue;
         mine.push(g); keyOf.set(id, g.key);
-        if (r) {
-            const eng = engineOfEntry(e);
-            for (const cg of r.configs.values()) if (cg.cells && cg.cells.length && (!eng || (cg.x.engine && cg.x.engine.key === eng)) && entryMatches(e, cg.x)) replaced.add(cg.fitKey);
-        }
+        for (const cg of (info && info.stands) || []) if (cg.cells && cg.cells.length) replaced.add(cg.fitKey);
     }
-    const gone = new Set();   // complete official groups an extra row stands for
+    const gone = new Set();   // official groups an extra row stands for
     for (const x of extra || []) {
         out[x.id] = null;
-        const g = entryGroup(`grid|${x.id}`, x);
+        const g = entryGroup(`grid|${x.id}`, x, P);
         if (!g) continue;
         mine.push(g); keyOf.set(x.id, g.key);
         for (const r of P.rows.values()) for (const cg of r.configs.values()) {
             if (![...cg.models].some((m) => m && m.key === x.modelKey)) continue;
             replaced.add(cg.fitKey);
-            if (r.entry && r.entry.complete && r.chosen === cg) gone.add(`official|${r.id.key}`);
+            for (const og of P.readyEntries) if (og.stands.includes(cg)) gone.add(og.key);
         }
     }
     if (!keyOf.size) return none;
