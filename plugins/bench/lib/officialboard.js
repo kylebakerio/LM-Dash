@@ -226,6 +226,19 @@ function driverChoiceOf(d) {
     return typeof c === 'string' && /^[a-z][a-z0-9_-]{0,23}$/.test(c) ? c : null;
 }
 
+/** Batteries of TIMEOUT runs that a later run in `rows` CONTINUES: one attempt, not two -- the continuation's own result stands
+ *  (Kyle 2026-11-29: "remove its '8 hour' if the 10 hour is just a continuation of the 8 hour run"). The harness records the
+ *  source as continued_from (battery, previous_status) on the continuation's result; only a scored run is in `rows`. */
+function extendedTimeouts(rows, rd) {
+    const gone = new Set();
+    for (const r of rows) {
+        if (!/-cont$/.test(String(r.battery))) continue;
+        const cf = (rd.readResult(r.result_path) || {}).continued_from;
+        if (cf && typeof cf === 'object' && cf.previous_status === 'TIMEOUT' && cf.battery) gone.add(String(cf.battery));
+    }
+    return gone;
+}
+
 /** One entry's counted attempts from the runs table (`db`: a better-sqlite3 handle; `ql`: queueLaunches; `qe`: queueEnvs).
  *  `detail` (2026-11-28, lib/officialgrid.js): every counted attempt also keeps its result file, tokens, assertions and the
  *  task driver's start choice, and the answer carries them per problem as `_per` (never in compute()'s output). */
@@ -252,7 +265,9 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
     const xenv = own ? PLAIN_ONLY_ENV.filter((k) => !Object.prototype.hasOwnProperty.call(own, k)) : PLAIN_ONLY_ENV;
     const envs = own ? (qe || queueEnvs(db)) : null;
     const per = new Map();   // problem -> counted attempts, earliest first
+    const gone = extendedTimeouts(rows, rd);
     for (const r of rows) {
+        if (gone.has(r.battery)) continue;                                       // extended by a later run: that run is the attempt
         if (exc.has(r.battery)) continue;                                        // a battery the entry excludes by name (2026-11-29)
         let lvl = r.lvl;
         if (suf) { if (!lvl.endsWith(suf)) continue; lvl = lvl.slice(0, -suf.length); }   // a variant entry: exactly its prompt
