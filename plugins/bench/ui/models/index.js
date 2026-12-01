@@ -1896,7 +1896,7 @@ function init() {
         // a Strata config's cards lead its (truncated, 15rem) line: a two-card number is visibly two cards (2026-11-24)
         const cardsLead = (sp) => (sp && 'cards' in sp ? `<span class="text-gray-400">${sp.cards == null ? 'cards not known' : `${sp.cards} card${sp.cards === 1 ? '' : 's'}`}</span> · ` : '');
         const speedCell = (r) => (r.speed
-            ? `<span class="font-mono">${n1(r.speed.genTps)}</span> <span class="text-gray-500">t/s @${esc(r.speed.band)}</span><div class="text-[10px] text-gray-500 truncate" style="max-width:15rem" title="${esc(r.speedNote + ': ' + r.speed.config + ' (' + r.speed.model + ', ' + r.speed.n + ' requests)')}">${cardsLead(r.speed)}${esc(r.speed.config)}</div>`
+            ? `<span class="font-mono">${n1(r.speed.genTps)}</span> <span class="text-gray-500">t/s @${esc(r.speed.band)}</span><div class="text-[10px] text-gray-500 truncate" style="max-width:15rem" title="${esc(r.speedNote + ': ' + r.speed.config + ' (' + (r.speed.model ? r.speed.model + ', ' : '') + r.speed.n + ' requests)')}">${cardsLead(r.speed)}${esc(r.speed.config)}</div>`
             : '<span class="text-gray-600" title="no single serving config has enough logged requests">—</span>');
         const mixLine = (r) => {
             const m = r.mix;

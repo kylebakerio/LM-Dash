@@ -485,6 +485,17 @@ export function curatedRec(tasks) {
 }
 const officialKey = (e) => `official|${e.id}`;
 /**
+ * How many cards a speed was served on (2026-12-01: "[object Object] cards"). A serving config's `cards` is the number; an official entry's
+ * is its record per card setup (lib/officialboard.js freshSpeed), the one whose figure is shown first: "ROCm1" is 1 card, "ROCm0,ROCm1" 2 (a
+ * second record is another setup's own figure, never added). null: not known; undefined: the speed says nothing of cards.
+ */
+export function speedCards(sp) {
+    if (!sp || !('cards' in sp) || sp.cards === undefined) return undefined;
+    if (!Array.isArray(sp.cards)) return sp.cards;
+    const ids = new Set(String((sp.cards[0] && sp.cards[0].card) || '').split(',').map((x) => x.trim()).filter(Boolean));
+    return ids.size && !ids.has('card unknown') ? ids.size : null;
+}
+/**
  * The Leaderboard of a catalog: { rows, total, set, drafts, method }.
  *   rows   one per MODEL (local: model + quant; cloud: model), sorted by strength: { key, label, provider, family, quant,
  *          effort, kind: 'preliminary' | 'official', config ({ key, label, ... } the ONE config shown), chosenBy ('official'
@@ -589,7 +600,7 @@ export function curatedBoard(catalog) {
             composites: compositesOf(cells),
             mix: s0 ? s0.mix : { models: [], configs: 0, engines: [], contexts: [], caps: [], runners: [], from: null, to: null },
             deploy: s0 ? s0.deploy : [], modelKeys: s0 ? s0.modelKeys : [], modelKey: s0 ? s0.modelKey : null,
-            speed: e.speed || null,
+            speed: e.speed ? { ...e.speed, ...('cards' in e.speed ? { cards: speedCards(e.speed) } : {}) } : null,
             speedNote: e.speed ? `only its fresh ${e.set} runs' own requests` : `no fresh ${e.set} runs with logged requests yet: no speed`,
             superseded: sup ? prelimRow(r, sup, adjA) : null,
         };

@@ -219,6 +219,39 @@ test('curatedBoard: a COMPLETE official entry supersedes the preliminary row; on
     assert.equal(b2.rows.find((x) => x.kind === 'official').speed.genTps, 33.3);
 });
 
+test('the speed cell of an official row says how many cards: "1 card · <config>", never "[object Object] cards" (Kyle 12-01); the stored field keeps its records', async () => {
+    const C = await ui('shared/curated.js');
+    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf8');
+    const src = (name) => { const m = new RegExp(`\n        const ${name} = ([\\s\\S]*?);\n        (?:const|//)`).exec(page); assert.ok(m, name); return m[1]; };
+    // the page's own cell and lead
+    const { cell: speedCell, lead } = new Function('esc', 'n1', `const cardsLead = ${src('cardsLead')}; const speedCell = ${src('speedCell')}; return { cell: speedCell, lead: cardsLead };`)((x) => String(x), (v) => v.toFixed(1));
+    const set = { status: 'current', problems: ['t1', 't2', 't3', 't4', 't5', 't6'], attempts: 1, cap_s: 7200, note: null };
+    const problems = Object.fromEntries(Object.entries(strongTasks).map(([t, c]) => [t, { passes: c.passes, attempts: 1, fresh: 1 }]));
+    const rec = (card, g) => ({ card, band: '32k', genTps: g, prefillTps: 500, n: 20 });
+    const at = (cards, extra = {}) => {
+        const speed = cards && { band: '32k', genTps: cards[0].genTps, prefillTps: 500, n: 20, card: cards[0].card, config: `cfg -- its official-v1 runs on ${cards[0].card}`, cards, ...extra };
+        const e = { set: 'official-v1', id: 'x', label: 'x official', row: 'local|M|Q4|nowhere', needed: 6, counted: 6, complete: true, problems, score: 5 / 6, leveraged: 0, fresh: 6, atCap: 0, from: null, to: null, predates: null, freshBatteries: ['some-battery'], speed };
+        const r = C.curatedBoard(cat([model('local:m:q4', 'M', 'Q4', [cfg(strongTasks)])], { officialBoard: { current: 'official-v1', sets: { 'official-v1': set }, entries: [e] } })).rows[0];
+        assert.equal(r.kind, 'official');
+        if (speed) assert.deepEqual(r.official.speed.cards, cards, 'the stored field as it was');
+        return r;
+    };
+    const text = (r) => speedCell(r).replace(/<[^>]*>/g, '');
+    for (const [cards, says] of [[[rec('ROCm1', 89.6)], '1 card · cfg'], [[rec('ROCm0,ROCm1', 32.4)], '2 cards · cfg'], [[rec('LAPTOP4090,LAPTOP3060', 29.8)], '2 cards · cfg'], [[rec('laptop-3060', 29)], '1 card · cfg'], [[rec('ROCm0, ROCm0', 30)], '1 card · cfg'],
+        // a config whose passes ran on two cards, one at a time: the figure shown is the first record's, so its one card
+        [[rec('laptop-3060', 20), rec('laptop-4090', 40)], '1 card · cfg'], [[rec('card unknown', 20)], 'cards not known · cfg']]) {
+        const r = at(cards), html = speedCell(r);
+        assert.ok(!html.includes('[object Object]'), html); assert.ok(!/undefined/.test(html), html);
+        assert.ok(text(r).includes(says), `${cards.map((c) => c.card).join(' + ')}: ${text(r)}`);
+        assert.ok(!lead(r.speed).includes('[object Object]'), 'the drawer\'s line too');
+        assert.equal(typeof r.speed.cards === 'number' || r.speed.cards === null, true);
+    }
+    assert.equal(at(null).speed, null);
+    // a serving config's count is a number already: as before
+    assert.match(lead({ cards: 2 }), />2 cards</); assert.match(lead({ cards: null }), /cards not known/); assert.equal(lead({ config: 'x' }), '');
+    assert.equal(C.speedCards({ cards: 2 }), 2); assert.equal(C.speedCards({ cards: null }), null); assert.equal(C.speedCards({ config: 'x' }), undefined); assert.equal(C.speedCards({ cards: [] }), null);
+});
+
 test('curatedBoard: what an official row superseded is the strongest config it does NOT stand for, never the official runs again; none when there is no other (Kyle 12-01: Avalon\'s 69.0 listed twice)', async () => {
     const C = await ui('shared/curated.js');
     const set = { status: 'current', problems: ['t1', 't2', 't3', 't4', 't5', 't6'], attempts: 1, cap_s: 7200, note: null };
