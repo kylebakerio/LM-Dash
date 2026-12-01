@@ -68,8 +68,10 @@ export function fmtWall(s) {
 export function fmtTok(n) {
     const v = Number(n);
     if (n == null || !Number.isFinite(v)) return '—';
-    if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
-    if (v >= 1000) return `${Math.round(v / 1000)}k`;
+    // one decimal (2026-12-01, Kyle: "the live token counts on the grids: they should have a decimal point value"): 845, 12.3K, 1.2M. A
+    // running box and the finished ones beside it read the same way
+    if (v >= 999950) return `${(v / 1e6).toFixed(1)}M`;
+    if (Math.round(v) >= 1000) return `${(v / 1000).toFixed(1)}K`;
     return String(Math.round(v));
 }
 const fmtNum = (n) => (n == null || !Number.isFinite(Number(n)) ? '—' : Number(n).toLocaleString('en-US'));
@@ -180,6 +182,22 @@ export function strengthText(s, { problems = null } = {}) {
 export function strengthHue(v) {
     if (v == null || !Number.isFinite(Number(v))) return null;
     return Math.round(18 + 66 * Math.min(1, Math.max(0, (Number(v) - 30) / 50)));
+}
+
+/**
+ * A strength cell on E-ink: its hue's fill and the ink that reads on it (2026-12-01, Kyle: "the strength values also produce some dark numbers
+ * on e.g. darker red colors that aren't super legible (though the black on yellow looks good there at that font size"). By the cell's own
+ * luminance: a light one (the yellows and limes) keeps black; a mid one (the oranges and reds, where black could not be read) is taken darker in
+ * its own hue, and white. -> { fill, ink } (hex)
+ */
+export function einkStrength(h) {
+    const rgb = (l) => { const k = (n) => (n + h / 30) % 12, a = Math.min(l, 1 - l); return [0, 8, 4].map((n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))); };
+    const lum = (c) => c.map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const hex = (c) => `#${c.map((v) => Math.round(v * 255).toString(16).padStart(2, '0')).join('')}`;
+    if (lum(rgb(0.5)) >= 0.5) return { fill: hex(rgb(0.5)), ink: '#000000' };
+    let l = 0.5;
+    while (l > 0.1 && lum(rgb(l)) > 0.155) l -= 0.005;
+    return { fill: hex(rgb(l)), ink: '#ffffff' };
 }
 
 const mean = (xs) => xs.reduce((t, x) => t + x, 0) / xs.length;
@@ -328,6 +346,8 @@ export function timesHtml(r, set) {
 const ARM_WORD = { upgraded: 'upgraded', plain: 'plain' };
 
 const E = 'html[data-theme="light"][data-motion="off"]';   // E-ink
+// the legend's ramp there: the cells' own fills, a hard step where the ink changes
+const EINK_RAMP = Array.from({ length: 67 }, (_, i) => einkStrength(18 + i).fill).map((c, i) => `${c} ${Math.round(i / 67 * 1000) / 10}% ${Math.round((i + 1) / 67 * 1000) / 10}%`).join(', ');
 const CSS = `
 .og { --og-bg: #0c0d11; --og-s1: #15171d; --og-s2: #1c1f27; --og-b: #2a2e39; --og-t1: #e6e8ee; --og-t2: #a3a9b7; --og-t3: #6f7686;
   --og-pass: #10b981; --og-fail: #ef4444; --og-time: #f59e0b; --og-part: #a3a635; --og-up: #818cf8; color: var(--og-t1); font-size: 12px; }
@@ -448,7 +468,7 @@ html[data-theme="light"] .og-panel, html[data-theme="light"] .og-pop { box-shado
 html[data-theme="light"] .og-runnow { color: #075985; border-left-color: #0284c7; background: repeating-linear-gradient(135deg, rgba(2,132,199,.22) 0 6px, rgba(2,132,199,.06) 6px 12px); background-size: 17px 17px; }
 html[data-theme="light"] .og-legend .og-runswatch { border-left-color: #0284c7; }
 /* E-INK (2026-11-30, Kyle: "e-ink color should have vibrant colors where it uses it so that green or red are clear and don't look like a bunch of
-   gray/black on white for the 'official grid', et al."): solid saturated boxes with a black edge, black or white ink, dark greys for text; the palette
+   gray/black on white for the 'official grid', et al."): solid saturated boxes with a black edge, white ink on the dark fills (12-01: black on a mid fill could not be read), dark greys for text; the palette
    (--eink-*) and the rule are the dashboard's ui/shared/themecss.js; the public site has no theme switch */
 ${E} .og { --og-s1: #ffffff; --og-s2: #e6e6e6; --og-b: #8a8a8a; --og-t1: #000000; --og-t2: #1f1f1f; --og-t3: #333333; --og-up: var(--eink-purple); }
 ${E} .og-t tbody th, ${E} .og-model { color: #000; }
@@ -456,14 +476,16 @@ ${E} .og-a { border: 1px solid #000; border-left-width: 3px; font-weight: 600; }
 ${E} .og-a.k-pass { background: var(--eink-pass); color: var(--eink-pass-ink); } ${E} .og-a.k-fail { background: var(--eink-fail); color: var(--eink-fail-ink); }
 ${E} .og-a.k-timeout { background: var(--eink-timeout); color: var(--eink-timeout-ink); } ${E} .og-a.k-partial { background: var(--eink-partial); color: var(--eink-partial-ink); }
 ${E} .og-a .r, ${E} .og-a .m, ${E} .og-a.k-pass .r, ${E} .og-a.k-fail .r, ${E} .og-a.k-timeout .r, ${E} .og-a.k-partial .r, ${E} .og-runnow .og-runtok { color: inherit; }
+${E} .og-runnow .og-runtok { font-weight: 600; }
 ${E} .og-runnow { color: var(--eink-running-ink); background: var(--eink-running); border: 1px solid #000; border-left-width: 3px; }
 ${E} .og-legend .og-runswatch { background: var(--eink-running); border: 1px solid #000; }
 ${E} .og-q { color: var(--eink-queued-ink); background: var(--eink-queued); border: 1.5px solid #000; } ${E} .og-qmore { opacity: 1; }
 ${E} .og-legend .og-qswatch { background: var(--eink-queued); border: 1px solid #000; } ${E} .og-legend i { outline: 1px solid #000; }
 ${E} .og-arm { color: #000; background: #fff; box-shadow: inset 0 0 0 1px #000; } ${E} .og-arm.is-up { color: var(--eink-purple-ink); background: var(--eink-purple); }
 ${E} .og-arm.is-cloud { color: var(--eink-running-ink); background: var(--eink-running); } ${E} .og-t tbody tr.og-cmp th { box-shadow: inset 3px 0 0 var(--eink-running); }
-${E} .og-str b.og-hue { color: #000; background: hsl(var(--og-h) 100% 50%); outline: 1px solid #000; }
-${E} .og-legend i.og-ramp { background: linear-gradient(90deg, hsl(18 100% 50%), hsl(51 100% 50%), hsl(84 100% 50%)); }
+/* each strength value: its own fill and ink (einkStrength) */
+${E} .og-str b.og-hue { color: var(--og-ei); background: var(--og-ef); outline: 1px solid #000; }
+${E} .og-legend i.og-ramp { background: linear-gradient(90deg, ${EINK_RAMP}); }
 ${E} .og-c.is-empty, ${E} .og-c.is-empty:hover { background: var(--og-bg); } ${E} .og-err { color: var(--eink-fail); }
 ${E} .og-panel, ${E} .og-pop { box-shadow: none; border: 2px solid #000; }
 ${E} .og-toggle[aria-checked="true"] i { background: var(--eink-running); }
@@ -489,7 +511,7 @@ export function rowHeaderHtml(r, set, i = 0) {
     const name = `<div class="og-model">${esc(r.model)} <span class="og-tags">${arm}${info}</span></div>${r.free && r.detail ? `<div class="og-detail2">${esc(r.detail)}</div>` : ''}`;
     if (r.error) return `${name}<div class="og-err">${esc(r.error)}</div>`;
     return `${name}
-        ${r.queue && !r.strength ? '' : `<div class="og-str" title="${esc(st.title)}"><b${hue == null ? '' : ` class="og-hue" style="--og-h:${hue}"`}>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>`}
+        ${r.queue && !r.strength ? '' : `<div class="og-str" title="${esc(st.title)}"><b${hue == null ? '' : ` class="og-hue" style="--og-h:${hue};--og-ef:${einkStrength(hue).fill};--og-ei:${einkStrength(hue).ink}"`}>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>`}
         ${timesHtml(r, set)}
         <div class="og-counts" title="attempts passed / attempts counted so far · problems with a counted attempt / problems in the ${r.free ? 'grid' : 'set'}${r.compare ? '' : r.queue ? ' · upcoming runs of this row' : r.free ? ' · attempts shown' : ' · attempts counted / attempts the set needs'}">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)} · ran ${fmtNum(r.problemsRun)}${r.queue ? '' : `/${nProb}`}${r.queue ? ` · queued ${fmtNum(queuedCount(r))}` : r.compare ? '' : r.free ? ` · ${fmtNum(r.counted)} attempt${r.counted === 1 ? '' : 's'}` : ` · ${fmtNum(r.counted)}/${fmtNum(need)}`}</div>`;
 }

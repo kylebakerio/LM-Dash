@@ -405,7 +405,9 @@ test('the grid page: compact boxes, the strength with the Leaderboard\'s range a
     const G = await ui('official/grid.js');
     assert.deepEqual(['fmtWall', 'fmtTok'].map((f) => typeof G[f]), ['function', 'function']);
     assert.equal(G.fmtWall(42), '42s'); assert.equal(G.fmtWall(555.7), '9m'); assert.equal(G.fmtWall(3900), '1h05'); assert.equal(G.fmtWall(null), '—');
-    assert.equal(G.fmtTok(43268), '43k'); assert.equal(G.fmtTok(850), '850'); assert.equal(G.fmtTok(1.25e6), '1.3M');
+    // one decimal (Kyle 12-01: "the live token counts on the grids: they should have a decimal point value"), the finished boxes' the same
+    for (const [n, says] of [[0, '0'], [845, '845'], [999, '999'], [999.6, '1.0K'], [1000, '1.0K'], [12345, '12.3K'], [43268, '43.3K'], [99950, '100.0K'], [740400, '740.4K'], [999949, '999.9K'], [999950, '1.0M'], [1.2e6, '1.2M'], [1.25e6, '1.3M'], [12345678, '12.3M'], [null, '—'], [undefined, '—'], ['x', '—'], ['12345', '12.3K']])
+        assert.equal(G.fmtTok(n), says, String(n));
     assert.equal(G.resultText({ solved: true, status: 'pass', assertions: { passed: 1, total: 1 } }), '✓ 1/1');
     assert.equal(G.resultText({ solved: false, status: 'fail', bugs: { fixed: 5, of: 9 } }), '◐ 5/9');
     assert.equal(G.attemptKind({ solved: false, status: 'TIMEOUT' }), 'timeout');
@@ -432,7 +434,7 @@ test('the grid page: compact boxes, the strength with the Leaderboard\'s range a
     // live tokens on a running box (Kyle 11-29): the finished box's format, from the lab's row.running or the live API's batteries
     const tok = { since, tokens_in: 1994796, tokens_out: 27241, tool_calls: 87, legs: 2 };
     const runTok = G.gridHtml({ ...data, rows: [{ ...data.rows[0], running: { 'q@L3': tok } }] }, { now });
-    assert.match(runTok, /class="og-runnow"[^>]*>running · 23 min<br><span class="og-runtok">2\.0M\/27k<\/span><\/div>/);
+    assert.match(runTok, /class="og-runnow"[^>]*>running · 23 min<br><span class="og-runtok">2\.0M\/27\.2K<\/span><\/div>/);
     assert.match(runTok, /tokens in \/ out so far, summed over its 2 legs/);
     assert.doesNotMatch(run, /og-runtok/, 'no numbers yet: the box as before');
     assert.deepEqual(G.liveRunningOf([{ prefixes: ['official-v1-x-'] }], [{ dir: 'official-v1-x-l3-pass1-q-2026', task: 'q', tokens_in: 5000, tokens_out: 700, tool_calls: 3, legs: 1, model: 'M' }],
@@ -467,7 +469,7 @@ test('the grid page: compact boxes, the strength with the Leaderboard\'s range a
     assert.ok(!html.includes('M <b>') && html.includes('M &lt;b&gt;') && html.includes('p&lt;1&gt;') && !html.includes('p<1>'), 'escaped');
     assert.match(html, /pass 0\/1 · ran 1\/2 · 1\/6/, 'counts with denominators');
     assert.match(html, /28–79 <span class="og-dim">95%<\/span>/); assert.ok(!html.includes('widened'), 'the row says 95%, no widening');
-    assert.match(html, /✗ 0\/1/); assert.match(html, /9m/); assert.match(html, /43k\/42k/);
+    assert.match(html, /✗ 0\/1/); assert.match(html, /9m/); assert.match(html, /43\.3K\/41\.9K/);
     assert.match(html, /is-empty/, 'a box with no attempt yet');
     const lab = G.panelHtml(data.rows[0], data.set.problems[0], [a], data.set, { runHref: (x) => `#live/${x.dir}`, modelHref: (k) => `#m/${k}` });
     assert.match(lab, /driver chose/); assert.match(lab, /official-v1-battery/); assert.match(lab, /open this run in Live/);
@@ -502,7 +504,7 @@ test('the grid page: the strength score\'s colour is one fixed scale, orange to 
     assert.deepEqual([0, 30, 55, 80, 100].map(G.strengthHue), [18, 18, 51, 84, 84]);
     assert.deepEqual([G.strengthHue(null), G.strengthHue(undefined), G.strengthHue('x')], [null, null, null]);
     const set = { id: 's', attempts: 3, problems: [{ id: 'a', task: 'a', level: 'L2' }] };
-    assert.match(G.rowHeaderHtml({ model: 'M', cells: {}, strength: { strength: 55, loW: 40, hiW: 70, n: 1 } }, set), /<b class="og-hue" style="--og-h:51">55\.0<\/b>/);
+    assert.match(G.rowHeaderHtml({ model: 'M', cells: {}, strength: { strength: 55, loW: 40, hiW: 70, n: 1 } }, set), /<b class="og-hue" style="--og-h:51;--og-ef:#ffd900;--og-ei:#000000">55\.0<\/b>/);
     assert.match(G.rowHeaderHtml({ model: 'M', cells: {}, strength: null }, set), /<b>—<\/b>/);
 });
 

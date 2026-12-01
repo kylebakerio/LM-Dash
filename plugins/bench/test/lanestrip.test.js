@@ -20,7 +20,7 @@ test('a local battery: the catalog name, its level and tag, context in use, how 
         selected: DIR, now: NOW,
     });
     assert.equal(c.model, 'Qwen3.8 Flash-Next Avalon IQ3_KS');
-    assert.deepEqual(c.chips, ['L3', 'official-v1', '41k / 256k ctx'], 'a token count in use, the window by the context rule');
+    assert.deepEqual(c.chips, ['L3', 'official-v1', '41.2K / 256k ctx'], 'a token count in use, the window by the context rule');
     assert.equal(c.done, 3, '8 tasks, the current one and 4 planned left');
     assert.equal(c.total, 8);
     assert.equal(c.card, 'RX 7900 XTX');

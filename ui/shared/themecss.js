@@ -163,36 +163,39 @@
     // ---- E-INK'S OWN COLOURS (2026-11-30, Kyle: "my e-ink screen does show basic colors, and e-ink color should have vibrant colors
     // where it uses it so that green or red are clear and don't look like a bunch of gray/black on white for the 'official grid', et al.").
     // THE RULE for everything drawn on E-ink: a colour that means something is a SATURATED SOLID FILL, never a pale tint or a thin
-    // coloured edge (a colour panel is weak: those print as grey) and not so dark it prints black; its ink is black or white, the better of
-    // the two; outcomes also differ in lightness; and a mark, number or pattern says the same without the colour. Light and Dark are
-    // not touched. plugins/bench/test/eink.test.js measures it. One palette, as variables for the stylesheets (--eink-<name>,
+    // coloured edge (a colour panel is weak: those print as grey); outcomes also differ in lightness; and a mark, number or pattern says the
+    // same without the colour. ITS INK (2026-12-01, Kyle on the panel: "on the e-ink, black on green isn't very readable, should be white on
+    // dark green. the black on yellow also isn't super readable, darker yellow and a white as well perhaps?"): at these sizes
+    // white on dark fills reads better than black on mid fills; black only on a light yellow, at larger text. Two light fills keep black at box size: the timeout's orange (a dark orange with white ink reads as a fail on a weak panel) and the upcoming run's grey.
+    // Choose an ink by APCA, not by the WCAG ratio (it ranked black on that green, 6.7:1, over white, 3.1:1). Areas with no text on them (the Solve
+    // map's cells, the Leaderboard's bars) keep the brighter green and yellow. Light and Dark are not touched. plugins/bench/test/eink.test.js measures it. One palette, as variables for the stylesheets (--eink-<name>,
     // --eink-<name>-ink) and by value for the canvases and inline styles (einkFill): the translation to light above would darken
     // every one of these to the same luminance (the Solve map's pass and fail came out 1.02:1).
     const EINK = {
-        pass: ['#00a84a', '#000000'], fail: ['#e00000', '#ffffff'], timeout: ['#ff9a00', '#000000'], partial: ['#ffe600', '#000000'],
+        pass: ['#004e1e', '#ffffff'], fail: ['#e00000', '#ffffff'], timeout: ['#ff9a00', '#000000'], partial: ['#705400', '#ffffff'],
         running: ['#0050e6', '#ffffff'], special: ['#006428', '#ffffff'], purple: ['#6a1fd0', '#ffffff'], pink: ['#c2007a', '#ffffff'],
-        queued: ['#cfcfcf', '#000000'], excluded: ['#757575', '#000000'], unfinished: ['#c8c8c8', '#000000'], missing: ['#e6e6e6', '#000000'],
+        queued: ['#cfcfcf', '#000000'], passArea: ['#00a84a', '#000000'], partialArea: ['#ffe600', '#000000'], excluded: ['#757575', '#000000'], unfinished: ['#c8c8c8', '#000000'], missing: ['#e6e6e6', '#000000'],
     };
     const key = (c) => { const p = parse(c); return p && p.join(','); };
     // the dark theme's value -> the name above: the status palette (ui/shared/leaderboard.js STATUS_COLOR, the bench plugin's), the special
     // pass and unfinished looks (ui/benchmarks/util.js), the grid's legend, the Solve map's excluded / not attempted / queued and running marks
     const EINK_OF = new Map(Object.entries({
-        '#34c98a': 'pass', '#10b981': 'pass', '#d9434b': 'fail', '#ef4444': 'fail', '#f2a03d': 'timeout', '#f59e0b': 'timeout', '#a3a635': 'partial',
+        '#34c98a': 'passArea', '#10b981': 'pass', '#d9434b': 'fail', '#ef4444': 'fail', '#f2a03d': 'timeout', '#f59e0b': 'timeout', '#a3a635': 'partial',
         '#166534': 'special', '#8a909b': 'unfinished', '#4a4f5c': 'excluded', 'rgba(148,163,184,0.14)': 'missing', '#60a5fa': 'running', '#93c5fd': 'running',
     }).map(([c, n]) => [key(c), EINK[n][0]]).concat([[key('rgba(17,24,39,0.5)'), '#000000']]));   // the unfinished look's hatching
     /** A colour written for dark that means something -> its E-ink fill, or null (the light theme's counterpart then). */
     const einkFill = (c) => (typeof c === 'string' && EINK_OF.get(key(c))) || null;
     const EINK_PREFIX = ':root[data-theme="light"][data-motion="off"]';   // E-ink, as ui/shared/themepref.js sets it
-    const CHIPS = { green: 'pass', emerald: 'pass', lime: 'pass', teal: 'pass', red: 'fail', rose: 'fail', amber: 'timeout', orange: 'timeout', yellow: 'partial',
+    const CHIPS = { green: 'pass', emerald: 'pass', lime: 'pass', teal: 'pass', red: 'fail', rose: 'fail', amber: 'partial', orange: 'timeout', yellow: 'partial',
         sky: 'running', blue: 'running', cyan: 'running', indigo: 'running', purple: 'purple', violet: 'purple', fuchsia: 'purple', pink: 'pink' };
     /** E-ink's rules for the app's pages: the palette's variables; the badges (a <span> on a -900 tint: status chips, OFFICIAL, SUPERSEDED;
      *  a panel's tint stays quiet), a tentative one with a dashed edge; the Leaderboard's bars. */
     const einkCss = [
         `${EINK_PREFIX}{${Object.entries(EINK).map(([n, [fill, ink]]) => `--eink-${n}:${fill};--eink-${n}-ink:${ink}`).join(';')}}`,
         ...Object.entries(CHIPS).map(([fam, n]) => `${[40, 50, 60, 70].map((a) => `${EINK_PREFIX} span[class~="bg-${fam}-900/${a}"]`).join(',')}{background-color:var(--eink-${n});color:var(--eink-${n}-ink)}`),
-        `${EINK_PREFIX} span[data-tentative]{outline:2px dashed #000;outline-offset:-1px}`,
-        `${EINK_PREFIX} #cu-board .cu-bar-off{fill:var(--eink-pass)}`,
-        `${EINK_PREFIX} #cu-board .cu-bar-pre{fill:var(--eink-partial);stroke:#000}`,
+        `${EINK_PREFIX} span[data-tentative]{outline:2px dashed #000;outline-offset:1px}`,
+        `${EINK_PREFIX} #cu-board .cu-bar-off{fill:var(--eink-passArea)}`,
+        `${EINK_PREFIX} #cu-board .cu-bar-pre{fill:var(--eink-partialArea);stroke:#000}`,
     ].join('\n');
     if (root.document && root.document.head && !root.document.getElementById('eink-style')) {
         const st = root.document.createElement('style');

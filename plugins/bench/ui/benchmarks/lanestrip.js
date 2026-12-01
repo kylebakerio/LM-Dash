@@ -11,10 +11,11 @@
 // stripCards({ batteries, running, lanes, selected, now }) -> [card]      pure: plugins/bench/test/lanestrip.test.js
 // stripHtml(cards, { laneName }) -> html                                  [data-battery] on each card
 import { labelTag, cloudName, ctxShort } from './runname.js';
+import { fmtTok } from '../official/grid.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // tokens in the context right now (a token count, not a context size: ctxlabel.js's rule is for sizes only)
-const tok = (n) => (Number(n) >= 1000 ? `${Math.round(Number(n) / 1000)}k` : String(Math.round(Number(n))));
+const tok = fmtTok;   // the live counts of the grids and this strip read the same way (2026-12-01): 845, 12.3K, 1.2M
 const f1 = (v) => (Number(v) >= 100 ? Math.round(Number(v)).toLocaleString('en-US') : Number(v).toFixed(1));
 
 /** "3h 05m", "12m", "40s" from seconds */
