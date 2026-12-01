@@ -38,7 +38,7 @@
 // effort picks its config (2026-11-25, Gemini 4 Carbon high).
 // CONFIDENCE ("ahead of next", "#1"; 2026-11-24): a cluster bootstrap of THIS fit, computed on the server (lib/strengthboot.js)
 // and carried by the catalog as strengthBootstrap.leaderboard -- see "how sure a row's place is" at the end of this file.
-import { qualityEntries, mergeTasks, difficultyAdjusted, problemOf, promptVariant, SPEED_MIN_REQ, taskGroupOf, bootGroups, bugShares, bestConfigOf, strengthRank } from './leaderboard.js';
+import { qualityEntries, mergeTasks, difficultyAdjusted, problemOf, promptVariant, SPEED_MIN_REQ, taskGroupOf, bootGroups, bugShares, bestConfigOf, BEST_CONFIG_MIN_N, BEST_CONFIG_MIN_FRAC, strengthRank } from './leaderboard.js';
 
 // COMPOSITES BY BUGS FIXED (2026-11-25). Kyle 11-24: the Leaderboard includes composites, "scored by bugs fixed (member-level
 // pass/fail), not all-or-nothing"; single-bug problems stay pass/fail (on 210 single-bug problems x 14 configs split-half rank
@@ -492,7 +492,7 @@ const officialKey = (e) => `official|${e.id}`;
  *          and the model page), engine, strength, lo, hi, coverage, problems, attempts, rawRate, mix, deploy, left,
  *          modelKeys (the config's catalog models, most problems first), modelKey (the one to open), speed, speedNote,
  *          official (the entry, complete or filling), setScore / setProblems (an official row), superseded (an official row: the
- *          preliminary row of its strongest config no entry stands for, else null),
+ *          preliminary row of its strongest config no entry stands for and with enough results, else null),
  *          fitKey (its group in the fit: what the bootstrap's draws are keyed by), rec (curatedRec: [problems, credit]),
  *          lo / hi (the SHOWN 95% range: per end the wider of the fit's posterior and the refits' spread, see
  *          curatedApplyBootRanges), postLo / postHi (the posterior alone), rangeFrom ({ lo, hi }: 'refits' | 'fit') }
@@ -571,7 +571,10 @@ export function curatedBoard(catalog) {
         const g = r.chosen, s0 = g ? prelimRow(r, g, adjA) : null;
         // what an official entry superseded: the row's strongest config that is NOT one an entry stands for (2026-12-01, Kyle: Avalon's
         // official 69.0 was listed again as "superseded" -- the config holding the official runs, so the same runs). None without another
-        const sup = bestConfigOf([...r.configs.values()].filter((x) => x.cells.length && !P.replaced.has(x.fitKey)), (x) => strengthRank(adjA.get(x.fitKey)), (x) => x.cells.length);
+        // such config, nor when none has enough results (the pick's own rule, BEST_CONFIG_MIN_*, without its fall-back to the most-tested
+        // thin one: a 5-problem config read 51.2 under an official 43.5)
+        const open = [...r.configs.values()].filter((x) => x.cells.length && !P.replaced.has(x.fitKey)), enough = Math.max(BEST_CONFIG_MIN_N, BEST_CONFIG_MIN_FRAC * Math.max(0, ...open.map((x) => x.cells.length)));
+        const sup = bestConfigOf(open.filter((x) => x.cells.length >= enough), (x) => strengthRank(adjA.get(x.fitKey)), (x) => x.cells.length);
         const credit = cells.reduce((n, [, x]) => n + officialCredit(x) * x.attempts, 0);
         return {
             ...base(r), kind: 'official', setId: e.set, label: r.id.label || e.label, tentative: !e.complete, passesDone: entryPasses(e),

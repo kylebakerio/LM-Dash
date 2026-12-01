@@ -183,7 +183,7 @@ test('curatedBoard: speed is never pooled -- the fastest single serving config, 
 test('curatedBoard: a COMPLETE official entry supersedes the preliminary row; one still filling shows as in progress', async () => {
     const { curatedBoard } = await ui('shared/curated.js');
     const sc = (id, gen) => ({ id, configKey: id, at32k: { genTps: gen, prefillTps: 500, n: 50 } });
-    const A = model('local:qwen3.8-27b:q4-k-xl', 'Qwen3.8-27B', 'Q4_K_XL', [cfg(weakTasks), cfg({ t1: cell(1, 1), t2: cell(0, 1) }, { bi: 'b11815-b11815-tarball', dir: 'llama.cpp-b11815/build-hip' })],   // the entry's own engine (it stands for that config), and another
+    const A = model('local:qwen3.8-27b:q4-k-xl', 'Qwen3.8-27B', 'Q4_K_XL', [cfg(weakTasks), cfg({ t1: cell(1, 1), t2: cell(0, 1), ...Object.fromEntries(Array.from({ length: 9 }, (_, i) => [`u${i + 1}`, cell(0, 1)])) }, { bi: 'b11815-b11815-tarball', dir: 'llama.cpp-b11815/build-hip' })],   // the entry's own engine (it stands for that config), and another past the evidence bar
         { speedConfigs: [sc('some 27B config', 40)] });
     const B = model('local:other:q8', 'Other', 'Q8', [cfg(strongTasks)], { speedConfigs: [sc('other config', 30)] });
     A.configs[0].speedServed = [{ model: A.key, id: 'some 27B config', n: 50 }];   // the serving configs its runs used (11-24)
@@ -195,7 +195,7 @@ test('curatedBoard: a COMPLETE official entry supersedes the preliminary row; on
         leveraged: 9, fresh: 3, atCap: 1, from: '2026-10-20T00:00:00Z', to: '2026-11-23T00:00:00Z', predates: 9, freshBatteries: ['official-v1-x-l2-pass3-20261122'], speed: null, ...extra });
     const complete = entry('local|Qwen3.8-27B|Q4_K_XL|llama.cpp:b10499-6d0549831', probs({ t1: [3, 3, 1], t2: [1, 3, 1], t3: [2, 3, 1], t4: [0, 3, 0] }));
     const filling = entry('local|Other|Q8|llama.cpp:b10499-6d0549831', probs({ t1: [3, 3, 0], t2: [1, 2, 0], t3: [0, 0, 0], t4: [0, 0, 0] }));
-    const b = curatedBoard(cat([A, B], { officialBoard: { current: 'official-v1', sets: { 'official-v1': set, 'official-v2': { status: 'draft', problems: ['t1'], attempts: 3, note: 'later' } }, entries: [complete, filling] } }));
+    const b = curatedBoard(cat([A, B], { allTaskIds: [...ALL, ...Array.from({ length: 9 }, (_, i) => `u${i + 1}`)], officialBoard: { current: 'official-v1', sets: { 'official-v1': set, 'official-v2': { status: 'draft', problems: ['t1'], attempts: 3, note: 'later' } }, entries: [complete, filling] } }));
     const r = b.rows.find((x) => x.key === 'local|Qwen3.8-27B|Q4_K_XL');
     assert.equal(r.kind, 'official');
     assert.equal(r.setId, 'official-v1');
@@ -205,7 +205,7 @@ test('curatedBoard: a COMPLETE official entry supersedes the preliminary row; on
     assert.equal(r.speed, null, 'no fresh-run speed yet: no speed (never the pooled or fastest-config figure)');
     assert.match(r.speedNote, /no fresh official-v1 runs/);
     assert.ok(r.superseded && r.superseded.kind === 'preliminary' && r.superseded.speed.config === 'some 27B config');
-    assert.deepEqual([r.superseded.problems, r.superseded.engine], [2, 'llama.cpp b11815'], 'the config the entry does not stand for');
+    assert.deepEqual([r.superseded.problems, r.superseded.engine], [11, 'llama.cpp b11815'], 'the config the entry does not stand for');
     const o = b.rows.find((x) => x.key === 'local|Other|Q8');
     assert.equal(o.kind, 'preliminary', 'an entry still filling never supersedes');
     assert.equal(o.official.counted, 5);
@@ -226,16 +226,17 @@ test('curatedBoard: what an official row superseded is the strongest config it d
     const e = (id, dir, o = {}) => ({ set: 'official-v1', id, label: `${id} official`, row: 'local|M|Q4|nowhere', needed: 6, counted: 6, complete: true, problems: probs, score: 5 / 6, leveraged: 0, fresh: 6, atCap: 0, from: null, to: null, predates: null, freshBatteries: [dir], speed: null, ...o });
     // X holds the official runs (and one more problem, as Avalon's did); Y and Z are other configs, Z the weaker; X is the strongest of all
     const X = cfg({ ...strongTasks, t7: cell(1, 1) }, { pl: 'L2+docs', dirs: ['official-x'] });
-    const Y = cfg({ t1: cell(1, 1), t2: cell(1, 1), t3: cell(0, 1), t4: cell(0, 1), t5: cell(0, 1), t6: cell(0, 1) }, { pl: 'L2+docs+sysprompt-v1-2+taskdriver-v4.2', dirs: ['y-run'] });
-    const Z = cfg(Object.fromEntries(Object.keys(weakTasks).map((t) => [t, cell(0, 1)])), { pl: 'L2+docs+sysprompt-v1-1+taskdriver-v4.1', dirs: ['z-run'] });
+    const ids = [...ALL, ...Array.from({ length: 6 }, (_, i) => `u${i + 1}`)], fails = (n) => Object.fromEntries(ids.filter((t) => /^[tu]\d$/.test(t)).slice(0, n).map((t) => [t, cell(0, 1)]));   // past the evidence bar (10 problems)
+    const Y = cfg({ ...fails(12), t1: cell(1, 1), t2: cell(1, 1) }, { pl: 'L2+docs+sysprompt-v1-2+taskdriver-v4.2', dirs: ['y-run'] });
+    const Z = cfg(fails(12), { pl: 'L2+docs+sysprompt-v1-1+taskdriver-v4.1', dirs: ['z-run'] });
     const B = model('local:other:q8', 'Other', 'Q8', [cfg(weakTasks)]);   // another row, untouched
     const brd = (entries) => ({ current: 'official-v1', sets: { 'official-v1': set }, entries });
-    const at = (configs, entries) => curatedRows(C, cat([model('local:m:q4', 'M', 'Q4', configs), B], { officialBoard: brd(entries) }));
+    const at = (configs, entries) => curatedRows(C, cat([model('local:m:q4', 'M', 'Q4', configs), B], { officialBoard: brd(entries), allTaskIds: ids }));
     const curated = at([X, Y, Z], [e('x', 'official-x')]), r = curated.rows[0];
     assert.equal(r.kind, 'official');
     assert.ok(r.superseded, 'the other configs');
     assert.match(r.superseded.config.label, /v1\.2 \+ driver v4\.2/, 'the stronger of the two others');
-    assert.equal(r.superseded.problems, 6); assert.equal(r.superseded.kind, 'preliminary');
+    assert.equal(r.superseded.problems, 12); assert.equal(r.superseded.kind, 'preliminary');
     assert.ok(r.superseded.strength < r.strength - 1, `${r.superseded.strength} is not the official ${r.strength} again`);
     assert.ok(!curated.P.replaced.has(r.superseded.fitKey));
     // only the config the entry stands for: nothing was superseded
@@ -250,6 +251,25 @@ test('curatedBoard: what an official row superseded is the strongest config it d
     assert.equal(at([X, Y], [e('x', 'official-x'), e('y', 'y-run')]).rows[0].superseded, null);
     // a row with no official entry has none, as before
     assert.equal(at([X, Y, Z], []).rows.find((x) => x.key === 'local|M|Q4').superseded, undefined);
+});
+
+test('curatedBoard: a superseded row meets the board\'s own evidence rule (10 scored problems and a quarter of the most-tested config\'s), with no fallback: a thin config is none (12-01: Inkling\'s 51.2 on 5 problems)', async () => {
+    const C = await ui('shared/curated.js');
+    const ids = Array.from({ length: 60 }, (_, i) => `q${i + 1}`);
+    const some = (n, passes) => Object.fromEntries(ids.slice(0, n).map((t, i) => [t, cell(i < passes ? 1 : 0, 1)]));
+    const X = cfg(some(12, 6), { pl: 'L2+docs', dirs: ['official-x'] });
+    const set = { status: 'current', problems: ids.slice(0, 12), attempts: 1, cap_s: 7200, note: null };
+    const e = { set: 'official-v1', id: 'x', label: 'x official', row: 'local|M|Q4|nowhere', needed: 12, counted: 12, complete: true, score: 0.5, leveraged: 0, fresh: 12, atCap: 0, from: null, to: null, predates: null, freshBatteries: ['official-x'], speed: null,
+        problems: Object.fromEntries(ids.slice(0, 12).map((t, i) => [t, { passes: i < 6 ? 1 : 0, attempts: 1, fresh: 1 }])) };
+    const other = (n, passes, v) => cfg(some(n, passes), { pl: `L2+docs+sysprompt-v${v}+taskdriver-v4`, dirs: [`other-${v}`] });
+    const sup = (...others) => curatedRows(C, { ...cat([model('local:m:q4', 'M', 'Q4', [X, ...others])], { officialBoard: { current: 'official-v1', sets: { 'official-v1': set }, entries: [e] } }), allTaskIds: ids }).rows[0].superseded;
+    assert.equal(sup(other(5, 5, 1)), null, '5 of 5 solved, but 5 problems');
+    assert.equal(sup(other(9, 9, 1)), null, '9 is not 10');
+    assert.equal(sup(other(12, 4, 2)).problems, 12);
+    assert.equal(sup(other(5, 5, 1), other(12, 4, 2)).problems, 12, 'the thin one beside it does not win, however lucky');
+    assert.equal(sup(other(12, 12, 1), other(60, 20, 2)).problems, 60, '12 is under a quarter of 60');
+    assert.equal(sup(other(5, 5, 1), other(9, 3, 2)), null, 'none of several');
+    assert.equal(sup(other(10, 1, 1)).problems, 10);
 });
 
 test('the superseded row is where the page says it: the detail line names its config, and the switch is offered only where there is one', () => {
