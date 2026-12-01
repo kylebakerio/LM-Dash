@@ -1067,8 +1067,12 @@ test('Models page: Speed x quality and the cost charts follow the Rows switch; o
         assert.ok(/rowsPerModel\(/.test(body(c)) && !/bestPerModel\(/.test(body(c)), `${c}: the switch's rows`);
         assert.ok(/rowName\(/.test(body(c)), `${c}: the switch's names`);
     }
-    const sw = page.slice(page.indexOf("wireToggle('chart-rows'"), page.indexOf("wireToggle('chart-rows'") + 400);
-    for (const c of ['paintGrid', 'paintFrontier', 'paintLadder', 'paintTok', 'paintWall', 'paintGb', 'paintGbt']) assert.ok(sw.includes(c + '()'), `the switch repaints ${c}`);
+    // a Rows click repaints every chart on show and the boards (one setting, 2026-12-01: onerows.test.js draws the page)
+    const line = (name) => { const m = new RegExp(`const ${name} = (.*)`).exec(page); assert.ok(m, name); return m[1]; };
+    assert.match(line('setPageRows').concat(page.slice(page.indexOf('const setPageRows'), page.indexOf('const setPageRows') + 1200)), /paintRows\(\); paintSoon\('#mv-chart-prefill', paintPrefill\);[^]*boardNow\.render\(\)/);
+    for (const c of ['paintGrid', 'paintSpeedQuality', 'paintCost']) assert.ok(line('paintRows').includes(c), `the switch repaints ${c}`);
+    for (const c of ['paintFrontier', 'paintLadder']) assert.ok(line('paintSpeedQuality').includes(c + '()'), c);
+    for (const c of ['paintTok', 'paintWall', 'paintGb', 'paintGbt']) assert.ok(line('paintCost').includes(c + '()'), c);
     assert.ok(!/a \? a\.lo : -1/.test(page) && !/\.lo - x\.lo|y\.lo - x\.lo/.test(page), 'no local low-end order left');
     assert.ok(/return strengthRank\(a\);/.test(page), 'the Solve map\'s rank is strengthRank');
 });

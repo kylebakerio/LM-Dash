@@ -34,7 +34,7 @@ function openLiveFor(dir) {
     routeTo({ tab: 'lab', view: 'live', dir });   // Lab › Live, on that battery's running task
 }
 import { prefillSeries, lineIds, loadFocus, saveFocus, resolveFocus, toggleFocus, focusLabel } from './prefill.js';
-import { prefillVsContext, setLineFocus, setLineHover, focusLegend, lineStyle, solveRateVsCost, qualityLadder, statusMix, taskGrid, capWallLine, costPerSolve, destroyAll, colorFor, setHighlight, repaintHighlight, orderMapRows, rowLastAt, storedMapRows, mapLabelWidth } from './charts.js';
+import { prefillVsContext, manyLines, setLineFocus, setLineHover, focusLegend, lineStyles, solveRateVsCost, qualityLadder, taskGrid, capWallLine, costPerSolve, barRows, destroyAll, colorFor, setHighlight, repaintHighlight, orderMapRows, rowLastAt, loadRows, saveRows, firstRows, crowded, shownText, mapLabelWidth } from './charts.js';
 import { renderDetail } from './detail.js';
 import { renderTask, difficultyRank } from './task.js';
 
@@ -265,15 +265,19 @@ function init() {
     let wallSort = 'value';
     const gridRank = 'adjusted';
     let gridCells = 'outcome';   // 'outcome' (pass/fail per run) | 'subtests' (hidden-test assertions passed)
-    // 'combined' (one row per model: every config pooled, ranked by MODEL strength -- the default since 09-29)
-    // | 'top' (one row per model: its single best config, with an evidence floor; Kyle 10-03) | 'all' (every config)
-    let chartRows = 'combined';
-    // THE SOLVE MAP'S OWN ROWS AND ORDER (2026-12-01, Kyle: "ordered by most recently attempted on top, with an optional toggle to reorder by
-    // leaderboard rank (though unlike leaderboard, it wouldn't hide different model config runs)"): every config a row of its own unless the switch
-    // says otherwise. The other charts keep the Rows choice they had (chartRows) until the switch is used; a click sets both.
-    let mapRows = 'all';
+    // THE PAGE'S ROWS (2026-12-01, Kyle: "all charts on the page should always follow the same setting"): what a row is on EVERY chart and board here
+    // and on a task page. 'combined' (one row per model: every config pooled, ranked by MODEL strength) | 'top' (one row per model: its single best
+    // config, with an evidence floor; Kyle 10-03) | 'all' (every config a row of its own: the default). charts.js loadRows: its one key, and what the
+    // older ones become. Every card that follows it carries the same switch (rowsSwitch); a click on any changes them all (setPageRows).
+    const viewerStore = () => { try { return window.localStorage; } catch { return null; } };
+    let pageRows = loadRows(viewerStore());
+    const rowNoun = () => (pageRows === 'all' ? 'configs' : 'models');
+    // charts past ROWS_FULL rows draw their first ones; which the viewer asked to see whole (this visit only)
+    const showAll = {};
+    // THE SOLVE MAP'S ORDER (2026-12-01, Kyle: "ordered by most recently attempted on top, with an optional toggle to reorder by leaderboard rank
+    // (though unlike leaderboard, it wouldn't hide different model config runs)"). The map's alone: every other chart is ordered by what it measures.
     let mapOrder = 'recent';   // 'recent' | 'leaderboard' (strengthRank)
-    try { mapRows = storedMapRows((k) => localStorage.getItem(k)); mapOrder = localStorage.getItem('models_map_order') === 'leaderboard' ? 'leaderboard' : 'recent'; } catch { /* private mode */ }
+    try { mapOrder = localStorage.getItem('models_map_order') === 'leaderboard' ? 'leaderboard' : 'recent'; } catch { /* private mode */ }
     const frontierY = 'adjusted';
     // A facet chip bar's stored choice (facetBar keeps it in localStorage), for code that runs before the bar is mounted.
     const storedKeep = (store, dflt) => {
@@ -287,7 +291,8 @@ function init() {
     let frontierX = 'time';      // 'time' (task-weighted) | 'tokens'
     let wallMetric = 'relative'; // 'relative' (task-weighted) | 'raw'
     const gbRank = 'adjusted';
-    let prefillMode = 'model';   // prefill chart: 'model' (one line per model, its most-used config) | 'config' (every config)
+    // the prefill chart's lines (its own switch until 2026-12-01): every launch config, or one line per model at its most-used one. A speed is never pooled over configs, so 'combined' is the latter too.
+    const prefillModeNow = () => (pageRows === 'all' ? 'config' : 'model');
     let ladderOrder = 'quality'; // quality ladder rungs: 'quality' (price each step in cost) | 'cost' (price it in quality)
     let ladderX = 'time';        // quality ladder cost: 'time' (relative solve time) | 'tokens'
     // Speed x quality card (2026-10-01): one card, two views -- the frontier scatter or the ladder.
@@ -299,7 +304,6 @@ function init() {
     // (ui/shared/leaderboard.js difficultyAdjusted). The old difficulty-weighted / robust / pass-ratio / raw toggles are gone.
     const ladderY = 'adjusted';
     try {
-        prefillMode = localStorage.getItem('models_prefill_mode') === 'config' ? 'config' : 'model';
         ladderOrder = localStorage.getItem('models_ladder_order') === 'cost' ? 'cost' : 'quality';
         ladderX = localStorage.getItem('models_ladder_x') === 'tokens' ? 'tokens' : 'time';
         frontierX = localStorage.getItem('models_frontier_x') === 'tokens' ? 'tokens' : 'time';
@@ -319,7 +323,6 @@ function init() {
     }));
     try {
         gridCells = localStorage.getItem('models_grid_cells') === 'subtests' ? 'subtests' : 'outcome';
-        { const v = localStorage.getItem('models_chart_rows'); chartRows = v === 'all' ? 'all' : v === 'top' ? 'top' : 'combined'; }
     } catch { /* private mode */ }
     try { wallSort = localStorage.getItem('models_wall_sort') === 'quality' ? 'quality' : 'value'; } catch { /* private mode */ }
 
@@ -338,9 +341,9 @@ function init() {
     let mapRowsShown = [];         // the Solve map's rows as drawn, for its "Detailed" link (2026-11-30)
     let compareHint = '';          // one line in the bar: a refused third tick, ticks dropped by a view change
     // row i's identity colour and letter: leaderboard.js compareColor / compareTag (never a status colour)
-    const rowPickId = (r) => (!r || !r._g || r.pending ? null : mapRows === 'all' ? r._g.key : weightsOf(r._g.m));
+    const rowPickId = (r) => (!r || !r._g || r.pending ? null : pageRows === 'all' ? r._g.key : weightsOf(r._g.m));
     // what the compare page is asked for: the model (its pooled row) or that one config group
-    const rowCompareId = (r) => (mapRows === 'combined' ? r._g.m.key : r._g.key);
+    const rowCompareId = (r) => (pageRows === 'combined' ? r._g.m.key : r._g.key);
     const rowCompareName = (r) => r._g.label || r._g.m.display;
     function paintCompareBar() {
         overviewEl.querySelectorAll('[data-compare-mode]').forEach((b) => {
@@ -397,6 +400,16 @@ function init() {
     let boardNow = null;    // the leaderboard on show
     // The DOM half: the count beside the box, the All-models tiles (one per catalog entry: its own match) and the
     // ladder's step table.
+    // What each chart draws of its rows ([data-shown]: charts.js shownText). Kept, so a new search term re-says it without drawing the chart again.
+    const shownNow = new Map();
+    function paintShown(id) {
+        const a = shownNow.get(id); if (!a) return;
+        const html = shownText({ id, ...a, gold: (a.below || []).filter(rowHit).length });
+        overviewEl.querySelectorAll(`[data-shown="${id}"]`).forEach((el) => { if (el.$said !== html) { el.$said = html; el.innerHTML = html; } });
+    }
+    let ladderRows = new Map();   // the step table's rungs by key: a config's key is not its model's
+    const ladderRowOf = (key) => ladderRows.get(key) || { key };
+    const sayShown = (id, a) => { shownNow.set(id, { noun: rowNoun(), ...a }); paintShown(id); };
     function markHighlight() {
         const h = hits();
         const cnt = overviewEl.querySelector('#mv-search-n');
@@ -405,7 +418,8 @@ function init() {
             cnt.style.color = h.n ? `var(--hl-gold, ${HIGHLIGHT})` : '';
         }
         overviewEl.querySelectorAll('[data-pick]').forEach((b) => b.toggleAttribute('data-hl', h.match(h.byKey.get(b.dataset.pick))));
-        overviewEl.querySelectorAll('[data-ladder-key]').forEach((tr) => tr.toggleAttribute('data-hl', rowHit({ key: tr.dataset.ladderKey })));
+        overviewEl.querySelectorAll('[data-ladder-key]').forEach((tr) => tr.toggleAttribute('data-hl', rowHit(ladderRowOf(tr.dataset.ladderKey))));
+        for (const id of shownNow.keys()) paintShown(id);
     }
     // A new term only RE-STYLES: no fit, no chart and no DOM is rebuilt (the board is re-rendered from its kept rows).
     function applyHighlight() {
@@ -423,7 +437,7 @@ function init() {
     // "How these numbers are adjusted" -- behind the info button on each board.
     const M = (title, items) => `<div class="text-xs font-semibold text-gray-100 mb-1">${title}</div><ul class="list-disc ml-4 space-y-1 text-gray-300">${items.map((i) => `<li>${i}</li>`).join('')}</ul>`;
     const METHOD_GROUPING = [
-        '<b>One row per set of weights</b> (each quant is its own). Its runs are grouped into configs; the row shows the config that is best <i>for the column you rank by</i>. Hover or tap a row for everything that was rolled into it.',
+        '<b>What a row is</b> follows the page\'s Rows switch: every config; a set of weights (each quant is its own) under the config that is best <i>for the column you rank by</i>; or its configs pooled. Hover or tap a row for everything that was rolled into it.',
         '<b>What merges:</b> runs merge only when every setting that could change an answer matches (harness, context, sampling, KV type, time cap, unknown flags). On quality boards, speed-only settings (MTP/draft, GPU placement, engine version -- the llama.cpp build or Strata version --, machine) are folded; on time and speed boards they are kept apart.',
     ];
     const METHOD_SCORING = [
@@ -613,6 +627,16 @@ function init() {
         boardMemo = { of: catalog, key: mk, v };
         return v;
     }
+    // A model's row: every config of its weights pooled (the "combined" rows of the charts and the summary boards).
+    const pooledGroup = (w, list, rep) => {
+        const tasks = mergeTasks(list.map((g) => g.tasks));
+        const scored = Object.values(tasks).filter((t) => !t.excluded && t.credit != null);
+        const mg = { key: 'model:' + w, m: rep.m, c: rep.c, tasks, unfinished: mergeUnfinished(list.map((g) => g.unfinished)), members: list.flatMap((g) => g.members || []),
+            dirs: list.flatMap((g) => g.dirs || []), varies: [], q: qualityMetricsFor(tasks, null),
+            passed: scored.reduce((a, t) => a + t.credit, 0), label: rep.m.display, isModel: true, rep };
+        mg.failed = scored.length - mg.passed;
+        return mg;
+    };
     function buildBoardCandidates(id) {
         const spec = BOARDS[id];
         const groups = new Map();
@@ -678,7 +702,7 @@ function init() {
                                 gen32k: p.genTps != null ? { v: p.genTps, n: p.n, note } : null,
                                 requests: p.n,
                             },
-                            n: p.n, coverage: null, warnings: [],
+                            n: p.n, coverage: null, warnings: [], _m: m,
                         });
                     }
                 }
@@ -704,10 +728,27 @@ function init() {
                     });
                 }
             }
+            rows.of = { wk, fam, adj, rel, keep };
             if (rows.length) groups.set(wk, rows);
             for (const [tag, list] of copyRows) groups.set(`${wk}~${FILE_FACET}:${tag}`, list);
         }
         return groups;
+    }
+
+    // 'combined': the model's row, its configs pooled, as the charts pool them; made when first asked for and kept with its candidates. Quality boards
+    // only: a time or a speed is never pooled, so those boards keep one exact config.
+    function pooledRow(rows) {
+        if (rows.pooled) return rows.pooled;
+        const { wk, fam, adj, rel, keep } = rows.of, list = rows.map((r) => r._g);
+        const rep = rows.slice().sort((a, b) => b.coverage.attempted - a.coverage.attempted)[0]._g;   // represented by its most-tested config, as on the charts
+        const mg = pooledGroup(wk, list, rep), ms = adj.models && adj.models.get(wk);
+        if (!adj.withModels) { const w = new Map(adj); for (const k of Object.keys(adj)) w[k] = adj[k]; Object.defineProperty(adj, 'withModels', { value: w, enumerable: false }); }   // the fit's own map is every reader's
+        const adjW = adj.withModels;
+        if (ms) adjW.set(mg.key, { ...ms, strength: ms.strength });
+        const { q, metrics } = groupMetrics(mg, rel, adjW);
+        rows.pooled = { key: rep.m.key, label: fam, sublabel: list.length > 1 ? `${list.length} configs pooled` : rows[0].sublabel, sublabelFull: rows.map((r) => r.sublabelFull).join('\n'),
+            badges: rows[0].badges, metrics, n: q.scored, coverage: { attempted: q.counted ?? q.attempted, total: rep.m.taskTotal || catalog.taskTotal }, tasks: mg.tasks, warnings: [], _g: mg, _adj: adjW, _rel: rel, _keep: keep };
+        return rows.pooled;
     }
 
     const metricVal = (m) => {
@@ -715,6 +756,7 @@ function init() {
         if (v && typeof v === 'object') return v.total ? v.passed / v.total : null;   // assertions x/y
         return v == null || !Number.isFinite(Number(v)) ? null : Number(v);
     };
+    // What a row is follows the page's Rows ('all': every candidate; 'combined': the pooled model). Else
     // ONE row per set of weights: its best candidate on the column being ranked (ties go to more
     // evidence). A model with no value on that column is left off -- on Speed that is the rule
     // (no 32k measurement, not listed); elsewhere it falls back to its best row on the board's
@@ -722,7 +764,17 @@ function init() {
     function rowsForSort(id, colId, dir) {
         const spec = BOARDS[id];
         const out = [];
+        const colLabelOf = (colId) => ((spec.columns || []).find((c) => c.id === colId) || {}).label || colId;
+        if (pageRows === 'all') {   // every config a row (a speed row with nothing on the column is left off, as it always is)
+            let i = 0;
+            for (const rows of boardCandidates(id).values()) for (const r of rows) {
+                if (spec.source === 'speed' && metricVal(r.metrics[colId]) == null) continue;
+                out.push({ ...r, key: `${i++}|${r.key}`, modelKey: r.key, _others: rows.map((x) => x._g).filter(Boolean), _column: colLabelOf(colId) });
+            }
+            return out;
+        }
         for (const rows of boardCandidates(id).values()) {
+            if (pageRows === 'combined' && spec.source === 'quality') { out.push({ ...pooledRow(rows), _others: rows.map((r) => r._g).filter(Boolean), _column: colLabelOf(colId) }); continue; }
             // The strength column picks a model's config by the LOW END of its range, as the pickers and the
             // Benchmarks board do (Kyle 2026-10-15: "they should all agree"; the ladder stopped ranking this way on
             // 2026-11-01, its rungs climb by the plotted estimate); other columns pick by their value. On the
@@ -744,9 +796,8 @@ function init() {
             };
             const best = pick(colId) || (spec.source === 'speed' ? null : pick(spec.defaultSort));
             if (!best) continue;
-            const colLabel = ((spec.columns || []).find((c) => c.id === colId) || {}).label || colId;
             out.push({ ...best, sublabel: best.sublabel + (rows.length > 1 ? ` · best of ${rows.length} configs` : ''),
-                _others: rows.map((r) => r._g).filter(Boolean), _column: colLabel });
+                _others: rows.map((r) => r._g).filter(Boolean), _column: colLabelOf(colId) });
         }
         return out;
     }
@@ -818,7 +869,17 @@ function init() {
 
     // A row's SPEED CONFIGS: the time groups (every facet kept apart) of a quality group, or of every quality group of a
     // model for its pooled "combined" row ({ isModel, rep, m }). The compare page's per-config rates and fastestFor read it.
-    const speedGroupsOf = (qg) => CG.tG.filter((g) => (qg && qg.isModel ? (qg.rep && CG.qG.some((x) => x === g.qg && weightsOf(x.m) === weightsOf(qg.m))) : g.qg === qg));
+    // Indexed once per fit (2026-12-01: looked up for every row of every chart, this was a scan of every time group x every quality group, 265 ms of a
+    // switch to "combined"). A new array each time: callers sort it.
+    const speedIndex = () => {
+        if (!CG.speedIx) {
+            const byQ = new Map(), byW = new Map(), shownQ = new Set(CG.qG), put = (map, k, g) => { const l = map.get(k); if (l) l.push(g); else map.set(k, [g]); };
+            for (const g of CG.tG) { put(byQ, g.qg, g); if (shownQ.has(g.qg)) put(byW, weightsOf(g.qg.m), g); }
+            CG.speedIx = { byQ, byW };
+        }
+        return CG.speedIx;
+    };
+    const speedGroupsOf = (qg) => ((qg && qg.isModel ? (qg.rep ? speedIndex().byW.get(weightsOf(qg.m)) : null) : speedIndex().byQ.get(qg)) || []).slice();
     // The row at its fastest speed config (leaderboard.js fastSpeedOf: THE rule, and every task re-priced at that config's
     // rates), once per row per chart fit. null for a row with no measured rate (a cloud model, runs with no request log).
     const fastFor = (qg) => {
@@ -873,9 +934,24 @@ function init() {
 
     // the Speed x quality card's line under its title, per view (the card's first draw and the view switch)
     const FV_SUB = {
-        ladder: 'The quality ladder — every row a rung (the Solve map\'s Rows switch), rungs climbing by the plotted strength estimate, each step priced in the other measure',
-        frontier: 'Strength against what it costs to get a solve. Up and to the left is better; the staircase is the frontier — every row on it (the Solve map\'s Rows switch) is not beaten on both at once.',
+        ladder: 'The quality ladder — every row a rung, rungs climbing by the plotted strength estimate, each step priced in the other measure',
+        frontier: 'Strength against what it costs to get a solve. Up and to the left is better; the staircase is the frontier — every row on it is not beaten on both at once.',
     };
+    const COST_SUB = {
+        tok: 'Output tokens per solved task — mean over solved tasks, cheapest first',
+        wall: 'Wall clock per solve, each row at its fastest speed config',
+        gb: 'Strength per GB of weights, and per second per GB — most quality first; local only (a cloud model has no disk footprint here)',
+    };
+    const PREFILL_SUB = () => `Which model stays usable at 64k — local models only, ${pageRows === 'all' ? 'a line per launch config' : 'a line per model, at its most-used launch config'}`;
+    const BOARD_SUB = () => `Summary boards — ${pageRows === 'all' ? 'every config a row' : pageRows === 'top' ? 'a row per model, its best config for the column' : 'a row per model, its configs pooled'}; click any row for that model`;
+    // The Rows switch, on every card that follows it (one setting, pageRows): same buttons, same state, whichever is clicked.
+    const ROWS_BTNS = {
+        combined: ['combined', 'One row per model: every config\'s results pooled (a time or a speed is always of one exact config: its fastest)'],
+        top: ['best per model', `One row per model: its single best config (only configs with at least ${BEST_CONFIG_MIN_N} scored tasks and ${Math.round(BEST_CONFIG_MIN_FRAC * 100)}% of the model's most-tested config compete, so a thin lucky config can't win)`],
+        all: ['all configs', 'Every config a row of its own'],
+    };
+    const rowsSwitch = () => `<span class="ctl" title="What a row is, on every chart and board of this page: one setting"><span class="ctl-label">Rows</span><span class="chip-group">`
+        + Object.entries(ROWS_BTNS).map(([v, [label, title]]) => `<button type="button" data-chart-rows="${v}" class="${toggle('chart-rows', v, pageRows)}" aria-pressed="${v === pageRows}" title="${esc(title)}">${esc(label)}</button>`).join('') + '</span></span>';
 
     let renderGen = 0;      // a newer renderOverview() cancels the older one's deferred work
     function renderOverview() {
@@ -924,7 +1000,7 @@ function init() {
                 <span class="text-gray-500">— which settings split a model into separate rows and points</span>
               </summary>
               <div class="px-4 pb-3 pt-1 space-y-2 border-t border-gray-800">
-                <div class="text-[11px] text-gray-500 pt-2">Quality charts (task grid, status mix, frontier height, tokens, GB) collapse speed-only settings by default; time charts (wall clock, frontier position) keep every setting apart. Each chart shows one row / point per model (its best quality config); the Solve map lists every config as a row of its own unless its Rows switch says otherwise.${PUBLIC ? '' : ' <b class="text-gray-400">tensor split</b>: on, a run spread across two cards with llama.cpp\'s tensor split is a row of its own; off, it is pooled with the same model\'s other runs. <b class="text-gray-400">f32ssm copies</b> (Qwen3.8-27B-GSQ-RCO IQ2_XS / IQ2_S / IQ3_XXS run from local f32-SSM re-saves): off on both bars, their runs are pooled with the original -mtp file\'s; on the quality bar, each copy is a row of its own; on the time bar, the copies keep their own time rows, Speed board row and prefill line.'}</div>
+                <div class="text-[11px] text-gray-500 pt-2">Quality charts (task grid, status mix, frontier height, tokens, GB) collapse speed-only settings by default; time charts (wall clock, frontier position) keep every setting apart. The Rows switch (on every card) says whether each chart draws every one of these configs, a model's best one, or a model's configs pooled.${PUBLIC ? '' : ' <b class="text-gray-400">tensor split</b>: on, a run spread across two cards with llama.cpp\'s tensor split is a row of its own; off, it is pooled with the same model\'s other runs. <b class="text-gray-400">f32ssm copies</b> (Qwen3.8-27B-GSQ-RCO IQ2_XS / IQ2_S / IQ3_XXS run from local f32-SSM re-saves): off on both bars, their runs are pooled with the original -mtp file\'s; on the quality bar, each copy is a row of its own; on the time bar, the copies keep their own time rows, Speed board row and prefill line.'}</div>
                 <div class="flex flex-wrap items-center gap-2"><span class="ctl-label w-24">quality charts</span><div id="mv-cf-q"></div></div>
                 <div class="flex flex-wrap items-center gap-2"><span class="ctl-label w-24">time charts</span><div id="mv-cf-t"></div></div>
               </div>
@@ -937,11 +1013,8 @@ function init() {
                   <div class="card-sub" id="mv-map-sub"></div>
                 </div>
                 <div class="card-tools">
-                  <span class="ctl"><span class="ctl-label">Rows</span><span class="chip-group">
-                    <button type="button" data-chart-rows="combined" class="${toggle('chart-rows', 'combined', mapRows)}" title="One row per model: every config's results pooled">combined</button>
-                    <button type="button" data-chart-rows="top" class="${toggle('chart-rows', 'top', mapRows)}" title="One row per model: its single best config (only configs with at least ${BEST_CONFIG_MIN_N} scored tasks and ${Math.round(BEST_CONFIG_MIN_FRAC * 100)}% of the model's most-tested config compete, so a thin lucky config can't win)">best config per model</button>
-                    <button type="button" data-chart-rows="all" class="${toggle('chart-rows', 'all', mapRows)}" title="Every config a row of its own">all configs</button></span></span>
-                  <span class="ctl" title="The order of the rows. Recent: the most recently attempted on top, one being tested now above them. Leaderboard: by the low end of the strength range, ties by how much was tested."><span class="ctl-label">Order</span><span class="chip-group">
+                  ${rowsSwitch()}
+                  <span class="ctl" title="The order of the Solve map's rows (the other charts are ordered by what they measure). Recent: the most recently attempted on top, one being tested now above them. Leaderboard: by the low end of the strength range, ties by how much was tested."><span class="ctl-label">Order</span><span class="chip-group">
                     <button type="button" data-map-order="recent" class="${toggle('map-order', 'recent', mapOrder)}">recent</button>
                     <button type="button" data-map-order="leaderboard" class="${toggle('map-order', 'leaderboard', mapOrder)}">leaderboard</button></span></span>
                   <span class="ctl" title="Cloud models change behind the same name. Split keeps each day's runs of a cloud model as its own config, so you can follow it over time; combine pools them."><span class="ctl-label">Cloud over time</span><span class="chip-group">
@@ -982,13 +1055,14 @@ function init() {
                   <div class="card-sub" data-fv-sub>${FV_SUB[frontierView]}</div>
                 </div>
                 <div class="card-tools">
+                  ${rowsSwitch()}
                   <span class="ctl"><span class="ctl-label">View</span><span class="chip-group">
                     <button type="button" data-frontier-view="frontier" class="${toggle('frontier-view', 'frontier', frontierView)}">frontier</button>
                     <button type="button" data-frontier-view="ladder" class="${toggle('frontier-view', 'ladder', frontierView)}">ladder</button></span></span>
                   <span data-fv="frontier" class="ctl ${frontierView === 'ladder' ? 'hidden' : ''}" title="time: relative solve time — a joint fit of wall clock over every config and task (task length factored out; 1× = a typical config), so fast easy solves cannot outweigh fast hard ones. tokens: mean output tokens per solve."><span class="ctl-label">Cost</span><span class="chip-group">
                     <button type="button" data-frontier-x="time" class="${toggle('frontier-x', 'time', frontierX)}">time</button>
                     <button type="button" data-frontier-x="tokens" class="${toggle('frontier-x', 'tokens', frontierX)}">tokens</button></span></span>
-                  <span data-fv="frontier" data-fv-cfgs class="ctl ${frontierView === 'ladder' || chartRows === 'all' ? 'hidden' : ''}" title="Draw each model's other configs as small points joined to it by a thin line in the model's colour: how far quantization, context or speculative settings move a model along both axes."><span class="ctl-label">Configs</span><span class="chip-group">
+                  <span data-fv="frontier" data-fv-cfgs class="ctl ${frontierView === 'ladder' || pageRows === 'all' ? 'hidden' : ''}" title="Draw each model's other configs as small points joined to it by a thin line in the model's colour: how far quantization, context or speculative settings move a model along both axes."><span class="ctl-label">Configs</span><span class="chip-group">
                     <button type="button" data-frontier-cfgs="off" class="${toggle('frontier-cfgs', 'off', frontierCfgs)}">on hover</button>
                     <button type="button" data-frontier-cfgs="trail" class="${toggle('frontier-cfgs', 'trail', frontierCfgs)}">all</button></span></span>
                   <span data-fv="ladder" class="ctl ${frontierView === 'ladder' ? '' : 'hidden'}" title="quality: rungs by solve rate, each step priced in % more time (or tokens) per +1% of solve rate. speed: rungs by time (or tokens), each step priced in % of solve rate given up per halving."><span class="ctl-label">Rungs by</span><span class="chip-group">
@@ -1005,7 +1079,7 @@ function init() {
                   <span class="legend-item"><span class="legend-sw rotate-45 !rounded-[2px] !w-2 !h-2" style="background:rgb(var(--c-indigo-400))"></span>cloud</span>
                   <span class="legend-item"><span class="inline-block w-5 border-t-2 border-dashed" style="border-color:rgb(var(--c-indigo-300))"></span>frontier</span>
                   <span class="legend-item"><span class="inline-block w-px h-3 bg-gray-400"></span>95% range</span>
-                  <span class="legend-item text-gray-500">faded = beaten on both axes by a model on the frontier</span>
+                  <span class="legend-item text-gray-500">faded or small = beaten on both axes by a row on the frontier</span>
                   <details class="how ml-auto"><summary>How to read this</summary><div class="how-body">
                     Height is <b>strength /100</b> (whiskers: its 95% range); it accounts for which tasks each config ran, so configs with different task sets are comparable.
                     Horizontal position is the cost of a solve: <b>time</b> is the relative solve time of the model's fastest config (a joint fit of wall clock over every config and task, task length factored out; 1× = a typical config), <b>tokens</b> the mean output tokens per solve.
@@ -1016,13 +1090,16 @@ function init() {
                     ${cov.rowsCompared > 1 && !cov.allSame ? `<span class="${frontierY === 'raw' ? 'text-amber-300' : ''}">On <b>raw</b>, configs here attempted different task sets (${cov.ids.size} shared), so raw heights are not directly comparable.</span>` : ''}
                   </div></details>
                 </div>
+                <div data-shown="frontier" class="text-[11px] text-gray-500 mb-2"></div>
                 <div class="w-full" style="height:520px"><canvas id="mv-chart-frontier"></canvas></div>
               </div>
               <div data-fv="ladder" class="${frontierView === 'ladder' ? '' : 'hidden'}">
                 <details class="how mb-2"><summary>How to read this</summary><div id="mv-ladder-desc" class="how-body"></div></details>
+                <div data-shown="ladder" class="text-[11px] text-gray-500 mb-2"></div>
                 <div id="mv-ladder-box" class="w-full" style="height:460px"><canvas id="mv-chart-ladder"></canvas></div>
               </div>
               <details class="how mt-3" ${frontierView === 'ladder' ? 'open' : ''} data-key="mv-ladder-table"><summary>Step-by-step cost table</summary>
+                <div data-fv="frontier" data-shown="ladder" class="text-[11px] text-gray-500 mt-2 ${frontierView === 'ladder' ? 'hidden' : ''}"></div>
                 <div class="w-full overflow-x-auto mt-2"><div id="mv-ladder-table"></div></div>
               </details>
             </section>
@@ -1032,11 +1109,12 @@ function init() {
                 <div class="card-head">
                   <div class="min-w-0">
                     <h3 class="card-title">Prefill vs context</h3>
-                    <div class="card-sub">Which model stays usable at 64k — local models only</div>
+                    <div class="card-sub" data-prefill-sub>${PREFILL_SUB()}</div>
                   </div>
-                  <div class="card-tools"><span class="chip-group"><button type="button" data-prefill-mode="model" class="${toggle('prefill-mode', 'model', prefillMode)}" title="one line per model, at the launch config with the most logged requests">per model</button><button type="button" data-prefill-mode="config" class="${toggle('prefill-mode', 'config', prefillMode)}" title="one line per launch config with at least 20 logged requests">every config</button></span></div>
+                  <div class="card-tools">${rowsSwitch()}</div>
                 </div>
                 <details class="how mb-2"><summary>How to read this</summary><div class="how-body">Points are medians of logged requests bucketed by context depth when prefill finished (cache hits ≤64 tokens and requests with no recorded depth excluded), or llama-bench depths for a model with no such requests. Tap a legend entry to focus that line (the rest fade back); tap more entries to focus them too, tap a focused one again to let it go. With nothing focused every line is drawn normally. Hover a line to bring it forward. <span id="mv-prefill-note"></span></div></details>
+                <div data-shown="prefill" class="text-[11px] text-gray-500 mb-2"></div>
                 <div class="w-full" style="height:520px"><canvas id="mv-chart-prefill"></canvas></div>
                 <div id="mv-prefill-legend"></div>
               </section>
@@ -1045,14 +1123,15 @@ function init() {
                 <div class="card-head">
                   <div class="min-w-0">
                     <h3 class="card-title">Cost per solve</h3>
-                    <div class="card-sub" data-cost-sub>${costView === 'tok' ? 'Output tokens per solved task — mean over solved tasks, cheapest first' : costView === 'gb' ? 'Strength per GB of weights, and per second per GB — most quality first; local only (a cloud model has no disk footprint here)' : 'Wall clock per solve, fastest config of each model'}</div>
+                    <div class="card-sub" data-cost-sub>${COST_SUB[costView]}</div>
                   </div>
-                  <div class="card-tools"><span class="chip-group">
+                  <div class="card-tools">${rowsSwitch()}<span class="chip-group">
                     <button type="button" data-cost-view="tok" class="${toggle('cost-view', 'tok', costView)}">tokens</button>
                     <button type="button" data-cost-view="wall" class="${toggle('cost-view', 'wall', costView)}">wall clock</button>
                     <button type="button" data-cost-view="gb" class="${toggle('cost-view', 'gb', costView)}">strength / GB</button></span></div>
                 </div>
                 <div data-cost-panel="tok" class="${costView === 'tok' ? '' : 'hidden'}">
+                  <div data-shown="tok" class="text-[11px] text-gray-500 mb-2"></div>
                   <div class="w-full max-h-[520px] overflow-auto"><div id="mv-cost-tok-box" style="height:380px;min-width:520px"><canvas id="mv-cost-tok"></canvas></div></div>
                 </div>
                 <div data-cost-panel="wall" class="${costView === 'wall' ? '' : 'hidden'}">
@@ -1065,10 +1144,12 @@ function init() {
                       <button type="button" data-wall-metric="raw" class="${toggle('wall-metric', 'raw', wallMetric)}">raw mean</button></span></span>
                     <details class="how ml-auto"><summary>About the measures</summary><div class="how-body"><b>task-weighted</b> (default): a joint fit of wall clock over every config and task, with the length of each task factored out — 0.5× is twice as fast as a typical config on the same work. <b>raw mean</b>: plain mean wall clock over solved tasks, which rewards having solved easy tasks.</div></details>
                   </div>
+                  <div data-shown="wall" class="text-[11px] text-gray-500 mb-2"></div>
                   <div class="w-full max-h-[520px] overflow-auto"><div id="mv-cost-wall-box" style="height:380px;min-width:520px"><canvas id="mv-cost-wall"></canvas></div></div>
                 </div>
                 <div data-cost-panel="gb" class="${costView === 'gb' ? '' : 'hidden'}">
                   <div class="text-[11px] text-gray-500 mb-2">Strength /100 ÷ weights on disk in GB (shards summed) — how much quality each GB of VRAM buys. Higher is better.</div>
+                  <div data-shown="gb" class="text-[11px] text-gray-500 mb-2"></div>
                   <div class="w-full max-h-[520px] overflow-auto"><div id="mv-cost-gb-box" style="height:380px;min-width:520px"><canvas id="mv-cost-gb"></canvas></div></div>
                   <div class="mt-5 pt-4 border-t border-gray-800">
                     <div class="flex flex-wrap items-start gap-x-4 gap-y-2 mb-2">
@@ -1080,6 +1161,7 @@ function init() {
                         <button type="button" data-gbt-metric="relative" class="${toggle('gbt-metric', 'relative', gbtMetric)}" title="relative solve time of the model's fastest config: a joint fit of wall clock over every config and task, task length factored out (1× = a typical config on the same work)">task-weighted</button>
                         <button type="button" data-gbt-metric="raw" class="${toggle('gbt-metric', 'raw', gbtMetric)}" title="plain mean wall-clock seconds per solved task (fastest config) -- rewards having solved easy tasks">raw seconds</button></span></span>
                     </div>
+                    <div data-shown="gbt" class="text-[11px] text-gray-500 mb-2"></div>
                     <div class="w-full max-h-[520px] overflow-auto"><div id="mv-cost-gbt-box" style="height:380px;min-width:520px"><canvas id="mv-cost-gbt"></canvas></div></div>
                   </div>
                 </div>
@@ -1090,9 +1172,9 @@ function init() {
               <div class="card-head !mb-0">
                 <div class="min-w-0">
                   <h3 class="card-title">Leaderboards</h3>
-                  <div class="card-sub">Summary boards — click any row for that model</div>
+                  <div class="card-sub" data-board-sub>${BOARD_SUB()}</div>
                 </div>
-                <div class="card-tools"><span class="chip-group">
+                <div class="card-tools">${rowsSwitch()}<span class="chip-group">
                   ${Object.entries(BOARDS).map(([k, b]) => `<button type="button" data-board="${k}" class="chip">${esc(b.label)}</button>`).join('')}</span></div>
               </div>
               <div id="mv-facets"></div>
@@ -1149,8 +1231,11 @@ function init() {
         // (ui/models/prefill.js loadFocus; an id no longer on the chart is dropped). Nothing is ever hidden: the rest fade.
         const lineStore = () => { try { return window.localStorage; } catch { return null; } };
         const paintPrefill = () => {
-        const prefillLines = prefillSeries(fileSpeedModels(models, fileRows.speedSplit && fileRows.quality === 'merge'), prefillMode);
-        const mode = prefillMode;
+        const sub = overviewEl.querySelector('[data-prefill-sub]'); if (sub) sub.textContent = PREFILL_SUB();
+        const mode = prefillModeNow();
+        const speedModels = fileSpeedModels(models, fileRows.speedSplit && fileRows.quality === 'merge');
+        const every = mode === 'config' ? prefillSeries(speedModels, mode, { minConfigRequests: 1 }) : null;   // the launch configs with few requests too
+        const prefillLines = every && showAll.prefill ? every : prefillSeries(speedModels, mode);
         const ids = lineIds(prefillLines, mode);
         let focused = resolveFocus(loadFocus(lineStore(), 'prefill', mode), ids);
         saveFocus(lineStore(), 'prefill', mode, focused);   // stale ids out of storage too
@@ -1162,24 +1247,39 @@ function init() {
             setLineFocus(chart, focused);
             if (legend) legend.set(focused);
         };
+        const looks = lineStyles(prefillLines);
         legend = focusLegend(overviewEl.querySelector('#mv-prefill-legend'), {
-            items: prefillLines.map((s, i) => ({ id: ids[i], label: s.label, config: s.config, n: s.n, row: s, ...lineStyle(i) })),
+            items: prefillLines.map((s, i) => ({ id: ids[i], label: s.label, config: s.config, n: s.n, row: s, ...looks[i] })),
             focused, status: focusLabel,
             onToggle: (id) => setFocused(toggleFocus(focused, id)),
             onClear: () => setFocused(new Set()),
             onHover: (id) => setLineHover(chart, id),
         });
         if (chart) chart.$onHl = legend.paintHl;
+        const nModels = new Set(prefillLines.map((x) => x.key)).size, few = every ? every.length - prefillLines.length : 0;
+        const line = overviewEl.querySelector('[data-shown="prefill"]');
+        if (line) line.innerHTML = mode !== 'config' ? ''
+            : `<b class="text-gray-300">${fmtN(prefillLines.length)} lines over ${fmtN(nModels)} models</b>, one hue per model${manyLines(prefillLines.length) ? ': its most-used launch config strong, the others faint' : ''}`
+              + (few > 0 ? ` · ${fmtN(few)} launch configs with under 20 requests not drawn · <button type="button" class="underline hover:text-gray-200" data-show-all="prefill">show all ${fmtN(every.length)}</button>` : showAll.prefill ? ' · <button type="button" class="underline hover:text-gray-200" data-show-all="prefill">only those with 20 requests or more</button>' : '');
         const pNote = overviewEl.querySelector('#mv-prefill-note');
         if (pNote) {
-            const nModels = new Set(prefillLines.map((x) => x.key)).size;
-            pNote.textContent = (prefillMode === 'config'
-                ? `${prefillLines.length} lines over ${nModels} models: every launch config with at least 20 depth-bearing requests (a model with none that large keeps its one line).`
-                : `${nModels} models, each at its most-used launch config (most depth-bearing requests; the tooltip names it), or switch to "every config".`)
+            pNote.textContent = (mode === 'config'
+                ? `${prefillLines.length} lines over ${nModels} models: every launch config with at least ${showAll.prefill ? 'one depth-bearing request' : '20 depth-bearing requests (a model with none that large keeps its one line)'}. A launch config is a speed setting (flags, cards, build), so these are not the Solve map's configs, which fold speed-only settings together.`
+                : `${nModels} models, each at its most-used launch config (most depth-bearing requests; the tooltip names it); the Rows switch on "all configs" draws every launch config. A prefill rate is always of one exact launch config, so "combined" and "best per model" draw the same lines.`)
                 + ' The focused lines are remembered on this device, per mode.';
         }
         };
-        paintPrefill();
+        // A chart out of view is drawn a moment later, one at a time, so the ones in view (the Solve map is thousands of pixels of rows) are there first.
+        const inView = (sel) => { const el = overviewEl.querySelector(sel), card = el && el.closest('section'); if (!card) return true; const r = card.getBoundingClientRect(); return r.bottom > -200 && r.top < (window.innerHeight || 0) + 200; };
+        const pending = new Map();
+        let ticking = false;
+        const tick = () => {
+            if (ticking || !pending.size) return;
+            ticking = true;
+            setTimeout(() => { ticking = false; if (gen !== renderGen || !pending.size) return; const [sel, fn] = pending.entries().next().value; pending.delete(sel); fn(); tick(); }, 0);
+        };
+        const paintSoon = (sel, fn) => { if (inView(sel)) { pending.delete(sel); fn(); } else { pending.set(sel, fn); tick(); } };
+        paintSoon('#mv-chart-prefill', paintPrefill);
 
         // ------------------------------------------------------------ chart groups
         // The charts plot CONFIG GROUPS, not whole models: every model's finest-grain configs grouped
@@ -1216,13 +1316,13 @@ function init() {
         // frontier: one point per TIME group, at the solve rate of the QUALITY group it belongs to
         // A row's key and name under the Rows switch, for every chart that follows it (the frontier, the ladder, the cost
         // charts; 2026-10-21, Kyle: "the speedxquality chart should follow whatever is selected at the top").
-        const rowName = (qg) => ({ key: chartRows === 'combined' ? qg.m.key : qg.key,
-            label: chartRows === 'all' ? qg.label : chartRows === 'top' ? `${qg.m.display} · ${qg.cfgDiff || qg.cfgNorm || 'best config'}` : qg.m.display });
+        const rowName = (qg) => ({ key: pageRows === 'combined' ? qg.m.key : qg.key,
+            label: pageRows === 'all' ? qg.label : pageRows === 'top' ? `${qg.m.display} · ${qg.cfgDiff || qg.cfgNorm || 'best config'}` : qg.m.display });
         // frontier: one point per row of the Rows switch (combined: the model; best config per model; all configs),
         // placed at the fastest speed config of that row (time axis) or its tokens per solve
         const paintFrontier = () => {
             const picks = rowsPerModel(frontierY === 'raw' ? 'raw' : gridRank === 'robust' ? 'robust' : 'adjusted');
-            const pts = picks.map(({ g: qg, others }) => {
+            const all = picks.map(({ g: qg, others }) => {
                 const a = CG.adj.get(qg.key);
                 const rawCi = wilson(qg.passed, qg.passed + qg.failed);
                 const y = frontierY === 'raw' ? qg.q.solveRate : (a ? a.rate : null);
@@ -1233,8 +1333,8 @@ function init() {
                 // speed config -- how far a quant or a setting moves the model on both axes. Best-per-model only
                 // ("all configs" already plots every config as its own point).
                 // Always computed; drawn for every model with "show trails", else only for the hovered one.
-                const trail = chartRows === 'combined' && others && others.length > 1
-                    ? others.map((cg) => {
+                const trail = pageRows !== 'all' && others && others.length > 1
+                    ? others.filter((cg) => cg !== qg).map((cg) => {
                         const ca = CG.adj.get(cg.key), ctg = fastestFor(cg), crt = ctg ? CG.rel.get(ctg.key) : null;
                         const cx = frontierX === 'tokens' ? (cg.q.tokensPerSolve || null) : (crt && crt.index != null ? crt.index : null);
                         return ca && cx != null ? { x: cx, y: ca.rate, label: cg.cfgDiff || cg.label || '' } : null;
@@ -1244,9 +1344,13 @@ function init() {
                     solveRate: y, lo: ci ? ci.lo : null, hi: ci ? ci.hi : null,
                     x: frontierX === 'tokens' ? (qg.q.tokensPerSolve || null) : (rt && rt.index != null ? rt.index : null),
                     xNote: frontierX === 'tokens' ? null : estNote(tg),
-                    trail: trail && trail.length > 1 ? trail : null,
+                    trail: trail && trail.length ? trail : null, family: weightsOf(qg.m),
                     provider: qg.m.provider, n: qg.q.scored, attempted: qg.q.counted ?? qg.q.attempted, total: catalog.taskTotal, _g: qg, _others: others };
-            }).filter((p) => p.solveRate != null);
+            });
+            const pts = all.filter((p) => p.solveRate != null && p.x != null && p.x > 0);
+            // every row that has both is drawn, however many; what has not is named
+            sayShown('frontier', { shown: pts.length, placed: pts.length, total: all.length, missing: all.filter((p) => !pts.includes(p)).map((p) => p.label),
+                why: frontierX === 'tokens' ? 'nothing solved, or no token counts' : 'no measured solve time', note: crowded(pts.length) ? 'names: the frontier, the point under the pointer and the highlighted; hover or tap a point for its range and its model\'s other configs' : '' });
             return solveRateVsCost('mv-chart-frontier', pts, (key, ev) => {
                 const p = pts.find((x) => x.key === key);
                 if (!p) return;
@@ -1257,7 +1361,7 @@ function init() {
                 ...(frontierX === 'tokens' ? {} : { xLabel: 'relative solve time of its fastest config (joint fit, 1× = typical config; left is faster)', log: true,
                     fmtX: (v) => `${fmtRel(v)} time`, tick: (v) => fmtRel(Number(v)) }),
                 yLabel: frontierY === 'raw' ? 'raw solve rate (95% Wilson interval)' : 'strength /100 (95% range)',
-                pareto: true, trails: frontierCfgs === 'trail',
+                pareto: true, trails: frontierCfgs === 'trail', crowd: crowded(pts.length),
                 ...(frontierX === 'tokens' ? { xLabel: 'output tokens per solved task (log) — left is cheaper' } : {}),
             });
         };
@@ -1277,12 +1381,7 @@ function init() {
                 const rep = list.slice().sort((a, b) => (b.q.attempted - a.q.attempted) || (rankValue(b) - rankValue(a)))[0];
                 let mg = modelRowCache.get(w);
                 if (!mg || mg._cg !== CG) {
-                    const tasks = mergeTasks(list.map((g) => g.tasks));
-                    const scored = Object.values(tasks).filter((t) => !t.excluded && t.credit != null);
-                    mg = { key: 'model:' + w, m: rep.m, c: rep.c, tasks, unfinished: mergeUnfinished(list.map((g) => g.unfinished)), members: list.flatMap((g) => g.members || []),
-                        dirs: list.flatMap((g) => g.dirs || []), varies: [], q: qualityMetricsFor(tasks, null),
-                        passed: scored.reduce((a, t) => a + t.credit, 0), label: rep.m.display, isModel: true, rep, _cg: CG };
-                    mg.failed = scored.length - mg.passed;
+                    mg = { ...pooledGroup(w, list, rep), _cg: CG };
                     const ms = CG.fit.adj.models && CG.fit.adj.models.get(w);
                     if (ms) CG.adj.set(mg.key, { ...ms, strength: ms.strength });
                     modelRowCache.set(w, mg);
@@ -1298,7 +1397,15 @@ function init() {
         // evidence (>= 10 scored tasks and >= a quarter of its most-tested config), else its most-tested config.
         // The rule itself is leaderboard.js bestConfigOf, the one place it lives (2026-10-21).
         const topConfigOf = (list, how) => bestConfigOf(list, (g) => rankValue(g, how));
-        const rowsPerModel = (how = gridRank, shown = chartRows) => {
+        // Every chart asks for the same rows: made once per fit and Rows choice.
+        let rowsMemo = { of: null, by: new Map() };
+        const rowsPerModel = (how = gridRank, shown = pageRows) => {
+            if (rowsMemo.of !== CG) rowsMemo = { of: CG, by: new Map() };
+            const k = `${how}|${shown}`;
+            if (!rowsMemo.by.has(k)) rowsMemo.by.set(k, makeRows(how, shown));
+            return rowsMemo.by.get(k).slice();
+        };
+        const makeRows = (how, shown) => {
             if (shown === 'top') {
                 return bestPerModel(how).map(({ others }) => ({ g: topConfigOf(others, how), others }))
                     .sort((a, b) => (rankValue(b.g, how) - rankValue(a.g, how)) || (b.g.q.attempted - a.g.q.attempted));
@@ -1353,8 +1460,8 @@ function init() {
         const paintGrid = () => {
             const desc = overviewEl.querySelector('#mv-grid-desc');
             const sub = overviewEl.querySelector('#mv-map-sub');
-            if (sub) sub.textContent = `What each ${mapRows === 'all' ? 'config' : 'model'} solved — one box per task, ${mapRows === 'all' ? 'every config a row of its own' : mapRows === 'top' ? 'one row per model (its best config)' : 'one row per model (its configs pooled)'}, ${mapOrder === 'recent' ? 'the most recently attempted on top' : 'ranked by strength (the low end of its 95% range)'}`;
-            if (desc) desc.innerHTML = `${mapOrder === 'recent' ? GRID_DESC.recent : GRID_DESC[gridRank] || ''} Tasks run in the same order on every row: <b class="text-gray-300">easiest on the left, hardest on the right</b>, by task difficulty from the same fit (recomputed as results arrive; tasks nobody has run sit at the far right). Green is a pass, a green-over-red cell a task passed on only some of its runs, amber a timeout, red a miss, dark grey excluded, faint grey never attempted. <b class="text-gray-300">Dark green</b> (with a light edge): passed under special conditions — it counts exactly as a pass, and the hover says which condition: the code passed the tests although the run hit the time limit (pass*), or the run stopped to ask a question, the original prompt was re-supplied (re-sent at the end of the run, or a continuation of its saved session), and then it passed, or it passed after the conversation outgrew the context window (the agent compacted and carried on). <b class="text-gray-300">Hatched mid gray</b>: unfinished — the run stopped to ask a question not yet answered with the original prompt; it is in no count, pass rate or strength until it is. A <b class="text-gray-300">glowing blue outline</b> is the task a battery is running now; a <b class="text-gray-300">blue dot</b> is a task that battery still has queued (the rest of its list). Tap a model's name for its details, or a box for that task: its page lists every model that ran it.${gridCells === 'subtests' ? ' <b class="text-gray-300">Sub-tests view</b>: each box shows <b class="text-gray-300">progress beyond base</b>: of the hidden-test cases the untouched base code fails, the share the runs turned green (hover: "+1 of 6 new"), summed over its runs; an amber corner marks regressions (cases the base passes that the run broke). Tasks without a recorded baseline show the raw share of assertions passed; results recorded before assertions were logged keep their pass/fail colour; ≈ marks figures derived from totals or an older oracle version. <b class="text-gray-300">Strength in this view is fitted from these partial points</b> (each task counted once, whatever its number of sub-tests), not from pass / fail; the task order follows that fit too.' : ''}${mapRows === 'all' ? ' <b class="text-gray-300">All configs</b>: every config a model ran is a row of its own.' : ''}`;
+            if (sub) sub.textContent = `What each ${pageRows === 'all' ? 'config' : 'model'} solved — one box per task, ${pageRows === 'all' ? 'every config a row of its own' : pageRows === 'top' ? 'one row per model (its best config)' : 'one row per model (its configs pooled)'}, ${mapOrder === 'recent' ? 'the most recently attempted on top' : 'ranked by strength (the low end of its 95% range)'}`;
+            if (desc) desc.innerHTML = `${mapOrder === 'recent' ? GRID_DESC.recent : GRID_DESC[gridRank] || ''} Tasks run in the same order on every row: <b class="text-gray-300">easiest on the left, hardest on the right</b>, by task difficulty from the same fit (recomputed as results arrive; tasks nobody has run sit at the far right). Green is a pass, a green-over-red cell a task passed on only some of its runs, amber a timeout, red a miss, dark grey excluded, faint grey never attempted. <b class="text-gray-300">Dark green</b> (with a light edge): passed under special conditions — it counts exactly as a pass, and the hover says which condition: the code passed the tests although the run hit the time limit (pass*), or the run stopped to ask a question, the original prompt was re-supplied (re-sent at the end of the run, or a continuation of its saved session), and then it passed, or it passed after the conversation outgrew the context window (the agent compacted and carried on). <b class="text-gray-300">Hatched mid gray</b>: unfinished — the run stopped to ask a question not yet answered with the original prompt; it is in no count, pass rate or strength until it is. A <b class="text-gray-300">glowing blue outline</b> is the task a battery is running now; a <b class="text-gray-300">blue dot</b> is a task that battery still has queued (the rest of its list). Tap a model's name for its details, or a box for that task: its page lists every model that ran it.${gridCells === 'subtests' ? ' <b class="text-gray-300">Sub-tests view</b>: each box shows <b class="text-gray-300">progress beyond base</b>: of the hidden-test cases the untouched base code fails, the share the runs turned green (hover: "+1 of 6 new"), summed over its runs; an amber corner marks regressions (cases the base passes that the run broke). Tasks without a recorded baseline show the raw share of assertions passed; results recorded before assertions were logged keep their pass/fail colour; ≈ marks figures derived from totals or an older oracle version. <b class="text-gray-300">Strength in this view is fitted from these partial points</b> (each task counted once, whatever its number of sub-tests), not from pass / fail; the task order follows that fit too.' : ''}${pageRows === 'all' ? ' <b class="text-gray-300">All configs</b>: every config a model ran is a row of its own.' : ''}`;
             const rateTag = (g) => { const a = CG.adj.get(g.key); return a ? `  ${Math.round(a.rate * 100)} [${Math.round(a.lo * 100)}–${Math.round(a.hi * 100)}] · ${Math.round((a.coverage || 0) * 100)}% tested` : ''; };   // strength /100, 95% range, coverage
             // sub-tests: colour each box by the hidden-test assertions passed over all its runs, so a
             // near miss (8 of 9) reads differently from a flat fail; boxes with no assertion record
@@ -1381,16 +1488,16 @@ function init() {
             // Structured label fields for the grid's label table (charts.js taskGrid): name | strength [range] | tested.
             // `label` stays the full one-line text -- it is the tooltip title.
             const tagOf = (g) => { const a = g && CG.adj.get(g.key); return a ? { strength: Math.round(a.rate * 100), lo: Math.round(a.lo * 100), hi: Math.round(a.hi * 100), coverage: a.coverage || 0 } : {}; };
-            const rowsOf = rowsPerModel(gridRank, mapRows).map(({ g, others }) => ({
-                key: mapRows === 'combined' ? g.m.key : g.key,
-                label: mapRows === 'all'
+            const rowsOf = rowsPerModel(gridRank, pageRows).map(({ g, others }) => ({
+                key: pageRows === 'combined' ? g.m.key : g.key,
+                label: pageRows === 'all'
                     ? g.label + rateTag(g)
-                    : mapRows === 'top'
+                    : pageRows === 'top'
                         ? g.m.display + rateTag(g) + ` · best of ${others.length} cfg${others.length > 1 ? 's' : ''}: ${g.cfgDiff || g.cfgNorm || g.label}`
                         : g.m.display + rateTag(g) + (others.length > 1 ? ` · ${others.length} cfgs` : ''),
                 // a config's row is not under its model's: its model's name, then (muted, as far as it fits) what its config is
                 name: g.m.display,
-                note: mapRows !== 'combined' ? (g.cfgDiff || g.cfgNorm || '') : others.length > 1 ? `${others.length} configs` : '', ...tagOf(g),
+                note: pageRows !== 'combined' ? (g.cfgDiff || g.cfgNorm || '') : others.length > 1 ? `${others.length} configs` : '', ...tagOf(g),
                 tasks: cellsOf(g), ...(g.unfinished ? { unfinished: g.unfinished } : {}), rank: rankValue(g, gridRank), attempted: g.q.attempted, lastAt: rowLastAt(g), _g: g, _others: others }));
             let rows = rowsOf;
             // Running now: outline the cell of every task a battery is on. A battery's config not shown as a row (best per
@@ -1425,7 +1532,7 @@ function init() {
                 // best per model: each row POOLS every config of its weights, so a running config of a shown model is
                 // that row (only a model with no row at all gets a "testing now" row); all configs: its own row
                 let row = rows.find((x) => x._g === g)
-                    || (mapRows !== 'all' && g.m && rows.find((x) => x._g && x._g.m && weightsOf(x._g.m) === weightsOf(g.m)));
+                    || (pageRows !== 'all' && g.m && rows.find((x) => x._g && x._g.m && weightsOf(x._g.m) === weightsOf(g.m)));
                 if (!row) {
                     row = g.pseudo
                         ? { key: 'run:' + run.dir, label: '⟳ testing now: ' + g.label, name: '⟳ testing now: ' + g.label, pending: true, tasks: {}, rank: -1, attempted: 0, _g: null, _m: g.m, _others: [] }
@@ -1448,7 +1555,7 @@ function init() {
             rows = orderMapRows(rows, mapOrder);
             // Compare mode: only the ticks that still have a row here survive a redraw (see comparePicks, top of init).
             if (compareOn && comparePicks.length) {
-                const had = comparePicks.length, moved = comparePicksRows !== mapRows;
+                const had = comparePicks.length, moved = comparePicksRows !== pageRows;
                 comparePicks = moved ? [] : comparePicks.map((p) => { const r = rows.find((x) => rowPickId(x) === p.id); return r ? { id: p.id, cid: rowCompareId(r), name: rowCompareName(r) } : null; }).filter(Boolean);
                 if (comparePicks.length < had) compareHint = moved ? 'The Rows view changed, so the ticks were cleared.' : 'A ticked row is no longer on the map, so its tick was dropped.';
             }
@@ -1461,7 +1568,7 @@ function init() {
                 hidePopover(true);
                 if (!id) compareHint = 'That row is still being tested: it has no finished record to compare yet.';
                 else if (at >= 0) { comparePicks.splice(at, 1); compareHint = ''; }
-                else { if (!comparePicks.length) comparePicksRows = mapRows; comparePicks.push({ id, cid: rowCompareId(r), name: rowCompareName(r) }); compareHint = ''; }
+                else { if (!comparePicks.length) comparePicksRows = pageRows; comparePicks.push({ id, cid: rowCompareId(r), name: rowCompareName(r) }); compareHint = ''; }
                 if (gridChart) { try { gridChart.draw(); } catch { /* destroyed under us */ } }
                 paintCompareBar();
             };
@@ -1472,7 +1579,7 @@ function init() {
             const td = CG.adj.taskDifficulty || new Map();
             const attempted = [...td.keys()].sort((a, b) => td.get(a) - td.get(b));
             const order = attempted.concat((catalog.allTaskIds || []).filter((t) => !td.has(t)).sort());
-            gridChart = taskGrid('mv-chart-grid', rows, catalog.allTaskIds || [], compareOn ? togglePick : chartRowPick(rows), { order, publicSite: PUBLIC, unit: gridCells === 'subtests' ? 'sub-tests' : 'runs', labelWidth: mapLabelWidth(box ? box.clientWidth : 0, mapRows), noteShare: mapRows === 'all', onCell: cellPick,
+            gridChart = taskGrid('mv-chart-grid', rows, catalog.allTaskIds || [], compareOn ? togglePick : chartRowPick(rows), { order, publicSite: PUBLIC, unit: gridCells === 'subtests' ? 'sub-tests' : 'runs', labelWidth: mapLabelWidth(box ? box.clientWidth : 0, pageRows), noteShare: pageRows === 'all', onCell: cellPick,
                 ...(compareOn ? { tick: pickState } : {}),   // the row checkboxes (charts.js taskGrid); absent = the grid as it always was
                 onRunningCell: (task, r) => { const dir = r.runDirs && r.runDirs.get(task); if (dir) openLiveFor(dir); },
                 // hover a row label ~1 s: that row's config detail (same card as a frontier point); unpinned, so it goes when the pointer does
@@ -1487,58 +1594,52 @@ function init() {
             paintGrid();
         };
 
-        const paintStatus = () => { const srows = bestPerModel().map(({ g, others }) => {
-            const counts = { 'pass': 0, 'pass*': 0, TIMEOUT: 0, fail: 0, excluded: 0 };
-            for (const t of Object.values(g.tasks)) {
-                if (t.excluded || t.credit == null) { counts.excluded += 1; continue; }
-                counts[t.status === 'pass*' ? 'pass*' : 'pass'] += t.credit;
-                counts[t.status === 'TIMEOUT' ? 'TIMEOUT' : 'fail'] += 1 - t.credit;
-            }
-            const a = CG.adj.get(g.key);
-            const half = a ? Math.round(((a.hi - a.lo) / 2) * 100) : null;
-            return { key: g.m.key, label: g.m.display + (half != null ? `  (±${half})` : ''),
-                rate: g.q.solveRate, ci: half, attempted: g.q.attempted, scored: g.q.scored,
-                repeated: 0, attemptsTotal: g.q.attempted, counts, rank: rankValue(g, gridRank), _g: g, _others: others };
-        }).sort((a, b) => (b.rank - a.rank) || (b.attempted - a.attempted));
-            // The status-mix chart was retired 2026-09-24: the task grid shows the same thing per task
-            // and each grid row now carries its weighted rate. Kept as a no-op so callers stay simple.
-            void srows; };
-
         // Every row keeps its label: the box grows ~20 px per row and the card scrolls.
         const sizeBox = (id, n) => { const b = overviewEl.querySelector(`#${id}-box`); if (b) b.style.height = `${Math.max(200, n * 20 + 60)}px`; };
-        // The cost charts show the Rows switch's rows too (rowsPerModel, 2026-10-21); "combined" is the old one row per model.
-        const paintTok = () => { const tr = rowsPerModel().filter(({ g }) => g.q.solved > 0 && g.q.tokensPerSolve); sizeBox('mv-cost-tok', tr.length); return costPerSolve('mv-cost-tok', tr.map(({ g, others }) => ({
-            ...rowName(g), provider: g.m.provider, solved: Math.round(g.q.solved * 100) / 100,
-            attempted: g.q.attempted, rate: g.q.solveRate, value: g.q.tokensPerSolve, _g: g, _others: others,
-        })), 'output tokens per solve', (v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : Math.round(v)), 'value', chartRowPickRows); };
+        // The cost charts show the Rows switch's rows too (rowsPerModel, 2026-10-21); "combined" is the old one row per model. A row with no value is
+        // named as not drawn; past ROWS_FULL the first ones are drawn, the rest a click away (drawBars).
+        const drawBars = (id, rows, { unit, fmt, order, how, why, per }) => {
+            const sorted = barRows(rows, order), n = firstRows(sorted.length, showAll[id]), has = new Set(sorted);
+            sizeBox(`mv-cost-${id}`, n);
+            sayShown(id, { shown: n, placed: sorted.length, total: rows.length, how, all: !!showAll[id], missing: rows.filter((r) => !has.has(r)).map((r) => r.label), why, below: sorted.slice(n) });
+            return costPerSolve(`mv-cost-${id}`, sorted.slice(0, n), unit, fmt, order, chartRowPickRows, per ? { per } : {});
+        };
+        const paintTok = () => {
+            return drawBars('tok', rowsPerModel().map(({ g, others }) => ({
+                ...rowName(g), provider: g.m.provider, solved: Math.round(g.q.solved * 100) / 100,
+                attempted: g.q.attempted, rate: g.q.solveRate, value: g.q.solved > 0 ? g.q.tokensPerSolve : null, _g: g, _others: others,
+            })), { unit: 'output tokens per solve', fmt: (v) => (v >= 1000 ? `${Math.round(v / 1000)}k` : Math.round(v)), order: 'value', how: 'cheapest first', why: 'nothing solved, or no token counts' });
+        };
 
         const paintWall = () => {
             const raw = wallMetric === 'raw';
-            const wr = rowsPerModel(wallSort === 'robust' ? 'robust' : 'adjusted').map(({ g: qg, others }) => ({ qg, others, tg: fastestFor(qg, raw) }))
-                .filter((x) => x.tg && x.tg.q.solved > 0);
-            sizeBox('mv-cost-wall', wr.length);
-            return costPerSolve('mv-cost-wall', wr.map(({ qg, tg, others }) => {
-                const rt = CG.rel.get(tg.key), a = CG.adj.get(qg.key);
+            return drawBars('wall', rowsPerModel(wallSort === 'robust' ? 'robust' : 'adjusted').map(({ g: qg, others }) => {
+                const tg = fastestFor(qg, raw), ok = tg && tg.q.solved > 0;
+                const rt = ok ? CG.rel.get(tg.key) : null, a = CG.adj.get(qg.key);
                 // quality sort: difficulty-weighted rate; robust sort: the lower end of its interval
-                return { ...rowName(qg), provider: qg.m.provider, solved: Math.round(tg.q.solved * 100) / 100,
+                return { ...rowName(qg), provider: qg.m.provider, solved: ok ? Math.round(tg.q.solved * 100) / 100 : 0,
                     // quality sort ranks by the LOW END of the strength range, as the Solve map does (Kyle, 09-29 / 10-03:
                     // the point estimate floated Ternary-Bonsai's 9 easy solves above far better-tested models)
-                    attempted: tg.q.attempted, rate: a ? strengthRank(a) : qg.q.solveRate,
-                    value: raw ? tg.q.wallPerSolve : (rt && rt.index != null ? rt.index : null), detail: estNote(tg), _g: qg, _others: others };
-            }), raw ? 'seconds per solve (fastest config)' : 'relative solve time of the fastest config (joint fit, 1× = typical)',
-                raw ? (v) => (v >= 3600 ? `${(v / 3600).toFixed(1)}h` : v >= 60 ? `${Math.round(v / 60)}m` : `${Math.round(v)}s`) : fmtRel, wallSort === 'value' ? 'value' : 'quality', chartRowPickRows);
+                    attempted: ok ? tg.q.attempted : 0, rate: a ? strengthRank(a) : qg.q.solveRate,
+                    value: !ok ? null : raw ? tg.q.wallPerSolve : (rt && rt.index != null ? rt.index : null), detail: estNote(tg), _g: qg, _others: others };
+            }), { unit: raw ? 'seconds per solve (fastest config)' : 'relative solve time of the fastest config (joint fit, 1× = typical)',
+                fmt: raw ? (v) => (v >= 3600 ? `${(v / 3600).toFixed(1)}h` : v >= 60 ? `${Math.round(v / 60)}m` : `${Math.round(v)}s`) : fmtRel,
+                order: wallSort === 'value' ? 'value' : 'quality', how: wallSort === 'value' ? 'fastest first' : 'strongest first', why: 'nothing solved, or no measured solve time' });
         };
 
-        const paintGb = () => { const gr = rowsPerModel(gbRank === 'raw' ? 'raw' : gbRank).filter(({ g }) => g.m.diskBytes); sizeBox('mv-cost-gb', gr.length); return costPerSolve('mv-cost-gb', gr.map(({ g, others }) => {
-            const a = CG.adj.get(g.key);
-            const rate = gbRank === 'robust' ? (a ? a.lo : null) : gbRank === 'raw' ? g.q.solveRate : (a ? a.rate : null);
-            // Strength per GB (2026-10-01, Kyle): points of strength /100 bought by each GB of weights -- a yield,
-            // so higher is better and the best sits on top. (Was the inverse, GB per point, cheapest first.)
-            const gb = g.m.diskBytes / 1e9;
-            return { ...rowName(g), provider: g.m.provider, solved: Math.round(g.q.solved * 100) / 100,
-                attempted: g.q.attempted, rate, value: rate > 0 && gb > 0 ? (rate * 100) / gb : null,
-                detail: rate > 0 ? `strength ${Math.round(rate * 100)} ÷ ${gb.toFixed(1)} GB of weights` : null, _g: g, _others: others };
-        }), 'strength /100 per GB of weights', (v) => `${v.toFixed(v >= 10 ? 1 : 2)}`, 'desc', chartRowPickRows, { per: 'strength points per GB' }); };
+        const NO_SIZE = 'no size on disk (cloud, or weights not here), or no strength';
+        const paintGb = () => {
+            return drawBars('gb', rowsPerModel(gbRank === 'raw' ? 'raw' : gbRank).map(({ g, others }) => {
+                const a = CG.adj.get(g.key);
+                const rate = gbRank === 'robust' ? (a ? a.lo : null) : gbRank === 'raw' ? g.q.solveRate : (a ? a.rate : null);
+                // Strength per GB (2026-10-01, Kyle): points of strength /100 bought by each GB of weights -- a yield,
+                // so higher is better and the best sits on top. (Was the inverse, GB per point, cheapest first.)
+                const gb = (g.m.diskBytes || 0) / 1e9;
+                return { ...rowName(g), provider: g.m.provider, solved: Math.round(g.q.solved * 100) / 100,
+                    attempted: g.q.attempted, rate, value: rate > 0 && gb > 0 ? (rate * 100) / gb : null,
+                    detail: rate > 0 ? `strength ${Math.round(rate * 100)} ÷ ${gb.toFixed(1)} GB of weights` : null, _g: g, _others: others };
+            }), { unit: 'strength /100 per GB of weights', fmt: (v) => `${v.toFixed(v >= 10 ? 1 : 2)}`, order: 'desc', how: 'most first', why: NO_SIZE, per: 'strength points per GB' });
+        };
 
         // Strength per second per GB (2026-10-02, Kyle): strength /100 ÷ (time per solve × GB of weights), so a model
         // has to be strong, fast AND small to rank. Time is the model's fastest config, like the wall-clock chart:
@@ -1547,21 +1648,19 @@ function init() {
         const sig3 = (v) => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v >= 1 ? v.toFixed(2) : v.toPrecision(3));
         const paintGbt = () => {
             const raw = gbtMetric === 'raw';
-            const rows = rowsPerModel('adjusted').filter(({ g }) => g.m.diskBytes).map(({ g: qg, others }) => ({ qg, others, tg: fastestFor(qg, raw) }))
-                .filter((x) => x.tg && x.tg.q.solved > 0);
-            sizeBox('mv-cost-gbt', rows.length);
-            return costPerSolve('mv-cost-gbt', rows.map(({ qg, tg, others }) => {
-                const a = CG.adj.get(qg.key), rt = CG.rel.get(tg.key);
+            return drawBars('gbt', rowsPerModel('adjusted').map(({ g: qg, others }) => {
+                const tg = qg.m.diskBytes ? fastestFor(qg, raw) : null, ok = tg && tg.q.solved > 0;
+                const a = CG.adj.get(qg.key), rt = ok ? CG.rel.get(tg.key) : null;
                 const strength = a ? a.rate * 100 : null;
-                const t = raw ? tg.q.wallPerSolve : (rt && rt.index != null ? rt.index : null);
-                const gb = qg.m.diskBytes / 1e9;
+                const t = !ok ? null : raw ? tg.q.wallPerSolve : (rt && rt.index != null ? rt.index : null);
+                const gb = (qg.m.diskBytes || 0) / 1e9;
                 const tText = raw ? `${Math.round(t)} s per solve` : `${fmtRel(t || 0)} time`;
-                return { ...rowName(qg), provider: qg.m.provider, solved: Math.round(tg.q.solved * 100) / 100,
-                    attempted: tg.q.attempted, rate: a ? a.rate : null,
+                return { ...rowName(qg), provider: qg.m.provider, solved: ok ? Math.round(tg.q.solved * 100) / 100 : 0,
+                    attempted: ok ? tg.q.attempted : 0, rate: a ? a.rate : null,
                     value: strength > 0 && t > 0 && gb > 0 ? strength / (t * gb) : null,
                     detail: strength > 0 && t > 0 ? `strength ${Math.round(strength)} ÷ (${tText} × ${gb.toFixed(1)} GB)${tg.estimated ? ' · time estimated at its fastest speed config' : ''}` : null, _g: qg, _others: others };
-            }), raw ? 'strength /100 per second per GB' : 'strength /100 per 1× solve time per GB', sig3, 'desc', chartRowPickRows,
-            { per: raw ? 'strength points per second per GB' : 'strength points per (1× time × GB)' });
+            }), { unit: raw ? 'strength /100 per second per GB' : 'strength /100 per 1× solve time per GB', fmt: sig3, order: 'desc', how: 'most first', why: `${NO_SIZE}, or no measured solve time`,
+                per: raw ? 'strength points per second per GB' : 'strength points per (1× time × GB)' });
         };
 
         // Quality ladder: the frontier's points (the Rows switch's rows, each placed at its fastest config), every one
@@ -1570,6 +1669,7 @@ function init() {
         // config per model, by its own rule, so it disagreed with the Solve map); a row's speed configs stay one rung,
         // its fastest.
         const fmtTok = (v) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k tok` : `${Math.round(v)} tok`);
+        const ladderTableOpen = () => { const d = overviewEl.querySelector('details[data-key="mv-ladder-table"]'); return !!d && (d.open === true || d.hasAttribute('open')); };
         const paintLadder = () => {
             const tokens = ladderX === 'tokens', robust = ladderY === 'robust', byCost = ladderOrder === 'cost';
             const costWord = tokens ? 'tokens' : 'time', faster = tokens ? 'cheaper' : 'faster';
@@ -1578,7 +1678,12 @@ function init() {
             const how = robust ? 'robust' : 'adjusted';
             const pts = rowsPerModel(how).map(({ g: qg, others }) => { const tg = fastestFor(qg); return { ...ladderPointOf(qg, CG.adj.get(qg.key), tg, CG.rel,
                 { how, cost: tokens ? 'tokens' : 'time', ...rowName(qg), others }), xNote: tokens ? null : estNote(tg) }; });
-            const { rungs, unplaced } = ladderSteps(pts, byCost ? 'cost' : 'quality');
+            // every step is priced on the whole ladder; past ROWS_FULL rungs its top ones are drawn, numbered as in the whole
+            const { rungs: ladderAll, unplaced } = ladderSteps(pts, byCost ? 'cost' : 'quality');
+            const nAll = ladderAll.length, nTop = firstRows(nAll, showAll.ladder), rungs = ladderAll.slice(nAll - nTop);
+            sayShown('ladder', { shown: nTop, placed: nAll, total: pts.length, how: byCost ? `${faster === 'cheaper' ? 'cheapest' : 'fastest'} first` : 'strongest first', all: !!showAll.ladder,
+                missing: unplaced.map((u) => u.label), why: tokens ? 'nothing solved, or no token counts' : 'no strength, or no measured solve time', below: ladderAll.slice(0, nAll - nTop) });
+            ladderRows = new Map(rungs.map((r) => [r.key, r]));
             const pick = (key, ev) => {
                 const p = pts.find((x) => x.key === key);
                 if (!p) return;
@@ -1597,11 +1702,11 @@ function init() {
                 + ` Solve-rate changes (+1.4% solve, −3.0% solve) are <b class="text-gray-300">percentage points of solve rate</b>, not relative change.
                 The ${costWord} ratio of a step is <b class="text-gray-300">head to head</b>: the geometric mean of ${tokens ? 'output tokens' : 'wall time'}, upper ÷ lower rung, over the tasks <i>both</i> solved. When the rung just below shares under ${LADDER_MIN_N} solved tasks, the step is priced against the nearest lower rung that shares ${LADDER_MIN_N} (<i>vs #k</i>); when none does it is <b class="text-gray-300">≈ indirect</b>, the ratio of the two ${tokens ? 'tokens-per-solve figures' : 'relative times'}, each measured on its own tasks: a rough estimate that can even point the wrong way${steps.length ? ` (${nIndirect} of ${steps.length} steps here)` : ''}. A point's position is its own index, so a rail can lean against its label; the label is the head-to-head number.
                 <span class="text-amber-300">Amber</span>: a step that is paid for. <span class="text-green-300">Green, free</span>: ${faster} <i>and</i> better, head to head. <b class="text-gray-300">Dashed</b>: the two rungs' 95% intervals overlap, so the step may be noise${steps.length ? ` (${nNoise} of ${steps.length} steps here; ${nFree} free)` : ''}.
-                Step labels sit beside their rails where they fit without covering a name; the rest (and all of them on a phone) are in the tooltip — hover or tap a point — and in the table below. Names and step labels are faint by default; they light up for whichever rung you hover or tap — tap it again (a mouse: one click) to open its row. The rows are the Solve map's <b class="text-gray-300">Rows</b> switch (${chartRows === 'combined' ? 'combined: one per model, every config pooled' : chartRows === 'top' ? 'best config per model' : 'all configs'}), each at its fastest ${tokens ? 'config' : `speed config (by measured throughput, with at least ${SPEED_MIN_REQ} requests; a row whose runs were not all there is placed at its tasks re-priced at that config's rates, an estimate)`}. Tap a point or a name for that row.${unplaced.length ? ` Not placed (no ${tokens ? 'token count' : 'relative time'}): ${unplaced.map((u) => esc(u.label)).join(', ')}.` : ''}`;
+                Step labels sit beside their rails where they fit without covering a name; the rest (and all of them on a phone) are in the tooltip — hover or tap a point — and in the table below. Names and step labels are faint by default; they light up for whichever rung you hover or tap — tap it again (a mouse: one click) to open its row. The rows are the <b class="text-gray-300">Rows</b> switch's (${pageRows === 'combined' ? 'combined: one per model, every config pooled' : pageRows === 'top' ? 'best config per model' : 'all configs'}), each at its fastest ${tokens ? 'config' : `speed config (by measured throughput, with at least ${SPEED_MIN_REQ} requests; a row whose runs were not all there is placed at its tasks re-priced at that config's rates, an estimate)`}. Tap a point or a name for that row.`;
             const box = overviewEl.querySelector('#mv-ladder-box');
             if (box) box.style.height = `${Math.max(320, rungs.length * 30 + 90)}px`;
             const tbl = overviewEl.querySelector('#mv-ladder-table');
-            if (tbl) {
+            if (tbl && ladderTableOpen()) {
                 const pc = (v) => (v == null ? '—' : `${Math.round(v * 100)}%`);
                 const th = (t, right, title) => `<th class="px-1 py-0.5 ${right ? 'text-right' : 'text-left'} font-semibold text-gray-400"${title ? ` title="${esc(title)}"` : ''}>${t}</th>`;
                 const td = (t, cls = '') => `<td class="px-1 py-0.5 ${cls}">${t}</td>`;
@@ -1610,7 +1715,7 @@ function init() {
                 // top rung first, as the chart reads; each row carries the step up INTO it. Numbered by RANK from the top
                 // (2026-10-02, Kyle: the bottom-first rung index read as "reverse order" in a top-first table); a re-anchored
                 // step's "vs #k" uses the same rank, so it names a row you can see.
-                const N = rungs.length;
+                const N = nAll, n0 = nAll - nTop;   // rung i here is rung n0 + i of the whole ladder
                 const rankOf = (st) => `#${N - st.vsIndex}`;
                 tbl.innerHTML = rungs.length ? `<table class="text-[10px] whitespace-nowrap w-full">
                   <thead><tr class="border-b border-gray-800">${th('#', false, 'rank from the top of the ladder')}${th('model')}
@@ -1627,7 +1732,7 @@ function init() {
                       // yet lower" -- the only case that was ever grayed (2026-10-29). A cost-order step that gives
                       // up quality already says so in its own cell.
                       return `<tr class="border-b border-gray-800 cursor-pointer" data-ladder-key="${esc(r.key)}"${rowHit(r) ? ' data-hl="1"' : ''}>
-                        ${td(N - i, 'text-gray-500')}${td(esc(r.label), 'text-gray-200')}
+                        ${td(N - n0 - i, 'text-gray-500')}${td(esc(r.label), 'text-gray-200')}
                         ${td(`${pc(r.y)} <span class="text-gray-500">${pc(r.lo)}–${pc(r.hi)}</span>`, 'text-right font-mono text-gray-200')}
                         ${td(fmtX(r.x), 'text-right font-mono text-gray-300')}
                         ${td(w ? w.move : 'bottom rung', `font-mono ${tone}`)}
@@ -1638,7 +1743,8 @@ function init() {
                     : '<div class="text-[10px] text-gray-500">No model here has both a rate and a cost to place.</div>';
                 tbl.querySelectorAll('[data-ladder-key]').forEach((tr) => tr.addEventListener('click', (ev) => pick(tr.dataset.ladderKey, ev)));
             }
-            return qualityLadder('mv-chart-ladder', rungs, pick, {
+            if (frontierView !== 'ladder') return null;   // a chart drawn while hidden has no size
+            return qualityLadder('mv-chart-ladder', rungs, pick, { total: nAll,
                 order: byCost ? 'cost' : 'quality', costWord, fmtX: tokens ? (v) => `${fmtTok(v)}/solve` : (v) => `${fmtRel(v)} time`,
                 xLabel: tokens ? 'output tokens per solve (log) — left is cheaper' : 'relative solve time of its fastest config (joint fit over every config and task, log) — left is faster',
                 tick: tokens ? (v) => fmtTok(Number(v)).replace(' tok', '') : (v) => fmtRel(Number(v)),
@@ -1646,7 +1752,12 @@ function init() {
             });
         };
 
-        const paintCharts = () => { rebuildChartGroups(); paintFrontier(); paintLadder(); paintGrid(); paintStatus(); paintTok(); paintWall(); paintGb(); paintGbt(); };
+        // Every chart that shows the page's rows, the ones on show: a hidden panel is drawn when it is shown (applyFrontierView, applyCostView, the step
+        // table's toggle). paintRows: after a Rows click. paintCharts: after anything that regroups the configs.
+        const paintSpeedQuality = () => { if (frontierView === 'ladder' || ladderTableOpen()) paintLadder(); if (frontierView !== 'ladder') paintFrontier(); };
+        const paintCost = () => { if (costView === 'tok') paintTok(); else if (costView === 'wall') paintWall(); else { paintGb(); paintGbt(); } };
+        const paintRows = () => { paintGrid(); paintSoon('[data-fv-sub]', paintSpeedQuality); paintSoon('[data-cost-sub]', paintCost); };
+        const paintCharts = () => { rebuildChartGroups(); paintRows(); };
         // poll the running batteries while this overview is on screen; repaint the grid only when they change
         repaintGrid = () => { if (CG && !overviewEl.classList.contains('hidden')) paintGrid(); };
         // a changed running list means a test just ended or began: look for its result shortly after (the server needs
@@ -1686,13 +1797,28 @@ function init() {
         // the cells choose the fit too (buildChartGroups: partial points under sub-tests), so every chart is redrawn
         wireToggle('grid-cells', 'models_grid_cells', () => gridCells, (v) => { gridCells = v; }, paintCharts);
         wireToggle('map-order', 'models_map_order', () => mapOrder, (v) => { mapOrder = v; }, () => paintGrid());
-        // the switch sets the map's rows and the other charts'
-        const saveMapRows = () => { try { localStorage.setItem('models_map_rows', mapRows); } catch { /* private mode */ } };
-        wireToggle('chart-rows', 'models_chart_rows', () => chartRows, (v) => { chartRows = v; mapRows = v; saveMapRows(); }, () => {
-            // every chart that shows the switch's rows (2026-10-21: the ladder and the cost charts too)
-            paintGrid(); paintFrontier(); paintLadder(); paintTok(); paintWall(); paintGb(); paintGbt();
-            overviewEl.querySelectorAll('[data-fv-cfgs]').forEach((el) => el.classList.toggle('hidden', frontierView !== 'frontier' || chartRows === 'all'));
+        // THE ROWS SWITCH: one setting, whichever card's switch is clicked; every chart and board follows, and the clicked card stays where it was on
+        // screen (the map above it changes by thousands of pixels).
+        const stay = (el, fn) => {
+            const y = el.getBoundingClientRect().top; fn();
+            const d = el.getBoundingClientRect().top - y;
+            if (Math.abs(d) >= 1) { if (PUBLIC) window.scrollBy(0, d); else view.scrollTop += d; }
+        };
+        const setPageRows = (v, at) => stay(at, () => {
+            pageRows = v; saveRows(viewerStore(), v);
+            overviewEl.querySelectorAll('[data-chart-rows]').forEach((x) => { x.className = toggle('chart-rows', x.dataset.chartRows, pageRows); x.setAttribute('aria-pressed', String(x.dataset.chartRows === pageRows)); });
+            overviewEl.querySelectorAll('[data-fv-cfgs]').forEach((el) => el.classList.toggle('hidden', frontierView !== 'frontier' || pageRows === 'all'));
+            paintRows(); paintSoon('#mv-chart-prefill', paintPrefill);
+            paintSoon('#mv-board', () => { const el = overviewEl.querySelector('[data-board-sub]'); if (el) el.textContent = BOARD_SUB(); if (boardNow) boardNow.render(); });   // rowsForSort reads the setting; its sort stays
         });
+        overviewEl.querySelectorAll('[data-chart-rows]').forEach((b) => b.addEventListener('click', () => { if (b.dataset.chartRows !== pageRows) setPageRows(b.dataset.chartRows, b); }));
+        // "show all" / "show the first 40" of one chart
+        const REDRAW = { ladder: () => paintLadder(), tok: () => paintTok(), wall: () => paintWall(), gb: () => paintGb(), gbt: () => paintGbt(), prefill: () => paintPrefill() };
+        overviewEl.querySelectorAll('[data-shown]').forEach((el) => el.addEventListener('click', (e) => {
+            const b = e.target && e.target.closest ? e.target.closest('[data-show-all]') : null;
+            if (!b || !REDRAW[b.dataset.showAll]) return;
+            showAll[b.dataset.showAll] = !showAll[b.dataset.showAll]; REDRAW[b.dataset.showAll]();
+        }));
         // compare mode: its switch, and the bar's buttons (delegated: the bar is filled again on every tick)
         overviewEl.querySelectorAll('[data-compare-mode]').forEach((b) => b.addEventListener('click', () => setCompare(b.dataset.compareMode === 'on')));
         // Detailed (2026-11-30, Kyle: "the best way to look at the leaderboard and solve map in a 'detailed' view"): the rows on screen, in the map's
@@ -1708,26 +1834,20 @@ function init() {
             }); }
         wireToggle('wall-metric', 'models_wall_metric', () => wallMetric, (v) => { wallMetric = v; }, paintWall);
         wireToggle('wall-sort', 'models_wall_sort', () => wallSort, (v) => { wallSort = v; }, paintWall);
-        wireToggle('prefill-mode', 'models_prefill_mode', () => prefillMode, (v) => { prefillMode = v === 'config' ? 'config' : 'model'; }, paintPrefill);
         // The view and cost switches swap panels IN PLACE (2026-10-02, Kyle: "there's a hang, and then the page shoves
         // me down"): they used to re-render the whole overview -- every chart and the strength fit recomputed, and the
         // page briefly collapsed while it was rebuilt, losing the scroll position. Now: show/hide, new caption, and
         // repaint only the charts in the panel that just became visible (a chart drawn while hidden has no size).
-        const COST_SUB = {
-            tok: 'Output tokens per solved task — mean over solved tasks, cheapest first',
-            wall: 'Wall clock per solve, fastest config of each model',
-            gb: 'Strength per GB of weights, and per second per GB — most quality first; local only (a cloud model has no disk footprint here)',
-        };
         const applyFrontierView = () => {
-            overviewEl.querySelectorAll('[data-fv]').forEach((el) => el.classList.toggle('hidden', el.dataset.fv !== frontierView || (el.hasAttribute('data-fv-cfgs') && chartRows === 'all')));
+            overviewEl.querySelectorAll('[data-fv]').forEach((el) => el.classList.toggle('hidden', el.dataset.fv !== frontierView || (el.hasAttribute('data-fv-cfgs') && pageRows === 'all')));
             const sub = overviewEl.querySelector('[data-fv-sub]'); if (sub) sub.textContent = FV_SUB[frontierView];
             const tbl = overviewEl.querySelector('details[data-key="mv-ladder-table"]'); if (tbl && frontierView === 'ladder') tbl.open = true;
-            if (frontierView === 'ladder') paintLadder(); else paintFrontier();
+            paintSpeedQuality();
         };
         const applyCostView = () => {
             overviewEl.querySelectorAll('[data-cost-panel]').forEach((el) => el.classList.toggle('hidden', el.dataset.costPanel !== costView));
             const sub = overviewEl.querySelector('[data-cost-sub]'); if (sub) sub.textContent = COST_SUB[costView];
-            if (costView === 'tok') paintTok(); else if (costView === 'wall') paintWall(); else { paintGb(); paintGbt(); }
+            paintCost();
         };
         wireToggle('frontier-view', 'models_frontier_view', () => frontierView, (v) => { frontierView = v === 'ladder' ? 'ladder' : 'frontier'; }, applyFrontierView);
         wireToggle('cost-view', 'models_cost_view', () => costView, (v) => { costView = ['tok', 'wall', 'gb'].includes(v) ? v : 'tok'; }, applyCostView);
@@ -1737,7 +1857,7 @@ function init() {
         overviewEl.querySelectorAll('details[data-key]').forEach((d) => {
             const k = 'models_details_' + d.dataset.key;
             try { const v = localStorage.getItem(k); if (v === '1') d.open = true; else if (v === '0') d.open = false; } catch { /* private mode */ }
-            d.addEventListener('toggle', () => { try { localStorage.setItem(k, d.open ? '1' : '0'); } catch { /* private mode */ } });
+            d.addEventListener('toggle', () => { try { localStorage.setItem(k, d.open ? '1' : '0'); } catch { /* private mode */ } if (d.open && d.dataset.key === 'mv-ladder-table') paintLadder(); });
         });
 
         // board
@@ -1748,11 +1868,11 @@ function init() {
             const spec = BOARDS[boardId];
             const lb = createLeaderboard(overviewEl.querySelector('#mv-board'), {
                 id: 'models-' + boardId, columns: spec.columns, defaultSort: spec.defaultSort,
-                note: '<b>One row per set of weights</b> (each quant is its own), shown under its best config for the column you rank by — named beneath it, full config on hover. Only configs with at least ' + BEST_CONFIG_MIN_N + ' scored tasks and ' + Math.round(BEST_CONFIG_MIN_FRAC * 100) + '% of the model\'s most-tested config compete (else its most-tested config), as everywhere strength picks a config. Click a row for every config it has run. ' + spec.note,
+                note: '<b>What a row is follows the Rows switch.</b> All configs: every config a row. Best per model: one row per set of weights (each quant is its own), under its best config for the column you rank by — named beneath it, full config on hover; only configs with at least ' + BEST_CONFIG_MIN_N + ' scored tasks and ' + Math.round(BEST_CONFIG_MIN_FRAC * 100) + '% of the model\'s most-tested config compete (else its most-tested config), as everywhere strength picks a config. Combined: every config of a model pooled (Quality, Efficiency); a time or a speed is never pooled, so there it is the best config. Click a row for every config it has run. ' + spec.note,
                 commonTasks: spec.commonTasks,
                 // Land on the tab that matches the board, where every config is listed.
-                onRow: (r) => { detailCtx.view = boardId === 'speed' ? 'speed' : 'quality'; openModel(r.key); },
-                limit: SUMMARY_LIMIT, more: spec.more,
+                onRow: (r) => { detailCtx.view = boardId === 'speed' ? 'speed' : 'quality'; openModel(r.modelKey || r.key); },
+                limit: SUMMARY_LIMIT, showAll: true, more: spec.more,
                 emptyText: spec.source === 'speed' ? 'No model has a speed measurement near 32k context yet.' : 'No model has data for this board yet.',
                 rowsForSort: (colId, dir) => rowsForSort(boardId, colId, dir),
                 method: spec.method || null,
@@ -2157,9 +2277,9 @@ function init() {
         dropPageCharts();
         shownTask = id; shownModel = null; shownCurated = false; shownCompare = null;
         renderTask(detailEl, {
-            id, catalog, groups: CG.qG, adj: CG.adj, rows: chartRows, highlight: rowHit,
-            // the overview's Rows toggle follows this one: it is drawn again when next shown
-            setRows: (v) => { chartRows = v; mapRows = v; drawn = null; try { localStorage.setItem('models_chart_rows', v); localStorage.setItem('models_map_rows', v); } catch { /* private mode */ } },
+            id, catalog, groups: CG.qG, adj: CG.adj, rows: pageRows === 'all' ? 'all' : 'best', highlight: rowHit,
+            // the page's one Rows setting, as two choices here: the overview is drawn again when next shown
+            setRows: (v) => { pageRows = v === 'all' ? 'all' : 'top'; saveRows(viewerStore(), pageRows); drawn = null; },
             detailHtml: (g, others) => groupDetailHtml(g, { adj: CG.adj, keep: chartKeep.q || storedKeep('models-charts-q', FACET_DEFAULTS.quality), others }),
             openModel: (k) => openModel(k),
             openTask: (t) => { if (t !== id) openTask(t); },

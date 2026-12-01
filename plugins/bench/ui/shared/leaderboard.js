@@ -253,6 +253,7 @@ export function attachPopover(el, render, actions) {
  *   opts.note         the board's standing caveat (rendered above the table, always visible)
  *   opts.commonTasks  true -> show the "common tasks only" toggle and recompute quality metrics
  *   opts.onRow(row)   click-through
+ *   opts.showAll      with opts.limit: a button that shows every row, and back;
  *   opts.limit        show only the top N rows (the Models overview's SHORT summary boards);
  *                     the footer then says how many were left out and where the full board is
  *   opts.more         {label, onClick} rendered in that footer
@@ -271,6 +272,7 @@ export function createLeaderboard(el, opts) {
     let sortId = o.defaultSort || (o.columns[0] && o.columns[0].id);
     let sortDir = null;
     let commonOnly = false;
+    let wide = false;   // opts.showAll: every row
     try { commonOnly = localStorage.getItem(`lb_common_${o.id || 'x'}`) === '1'; } catch { /* private mode */ }
 
     el.innerHTML = '';
@@ -389,15 +391,17 @@ export function createLeaderboard(el, opts) {
             if (a2 && b2 && (sep == null ? overlaps(a2, b2) : !sep)) { tiedAny = true; ranks.push({ text: '=', tied: true, n: i + 1, with: sorted[i - 1].label }); }
             else ranks.push({ text: String(i + 1), tied: false, n: i + 1 });
         });
-        const shown = o.limit ? sorted.slice(0, o.limit) : sorted;
+        const limit = wide ? null : o.limit;
+        const shown = limit ? sorted.slice(0, limit) : sorted;
         const tieNote = tiedAny
             ? `<div class="text-[10px] text-amber-200/90 pt-1">Rows marked <span class="font-mono">=</span> are <b>tied</b>: the data cannot order them (their 95% intervals overlap, or, for strength where the board has the bootstrap, the 95% range of the gap between the two includes 0), so the order between them is not a result. At n≈12 the interval on a solve rate is roughly ±25 points — 11/12 and 10/11 are the same measurement.</div>`
             : '';
         // a summary board shows only its top rows: say how many highlighted ones sit below the cut
-        const hidden = o.limit && o.highlight ? sorted.slice(o.limit).filter(hl).length : 0;
+        const hidden = limit && o.highlight ? sorted.slice(limit).filter(hl).length : 0;
         const hiddenNote = hidden ? ` · <span style="color:var(--hl-gold, ${HIGHLIGHT})">${hidden} highlighted model${hidden === 1 ? '' : 's'} below the top ${o.limit}</span>` : '';
+        const allBtn = o.showAll && o.limit && sorted.length > o.limit ? ` · <button type="button" class="lb-all underline hover:text-gray-300">${wide ? `show the top ${o.limit}` : `show all ${sorted.length}`}</button>` : '';
         foot.innerHTML = tieNote + ((o.limit && sorted.length > o.limit)
-            ? `<div class="text-[10px] text-gray-500 pt-1">top ${o.limit} of ${sorted.length}${hiddenNote}${o.more ? ` — <button type="button" class="lb-more underline hover:text-gray-300">${esc(o.more.label)}</button>` : ''}</div>`
+            ? `<div class="text-[10px] text-gray-500 pt-1">${wide ? `all ${sorted.length}` : `top ${o.limit} of ${sorted.length}`}${hiddenNote}${allBtn}${o.more ? ` — <button type="button" class="lb-more underline hover:text-gray-300">${esc(o.more.label)}</button>` : ''}</div>`
             : (o.more ? `<div class="text-[10px] text-gray-500 pt-1"><button type="button" class="lb-more underline hover:text-gray-300">${esc(o.more.label)}</button></div>` : ''));
 
         const th = (c) => `<th class="lb-th text-right cursor-pointer select-none whitespace-nowrap hover:text-gray-200 ${c.id === col.id ? '!text-indigo-300' : ''}"
@@ -455,6 +459,7 @@ export function createLeaderboard(el, opts) {
             const r = shown.find((x) => String(x.key) === tr.dataset.key);
             if (r) o.onRow(r);
         }));
+        foot.querySelector('.lb-all')?.addEventListener('click', () => { wide = !wide; render(); });
         foot.querySelector('.lb-more')?.addEventListener('click', () => o.more.onClick());
     }
 

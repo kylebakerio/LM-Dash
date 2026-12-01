@@ -97,20 +97,10 @@ test('the page: an Order switch (recent by default, remembered), every config it
     const has = (re, why) => assert.ok(re.test(page), `${why || ''} ${re}`), not = (re, why) => { const m = re.exec(page); assert.ok(!m, `${why || ''} ${m && m[0]}`); };
     has(/data-map-order="recent"/); has(/data-map-order="leaderboard"/); has(/let mapOrder = 'recent';/);
     has(/localStorage\.getItem\('models_map_order'\) === 'leaderboard'/); has(/wireToggle\('map-order', 'models_map_order', \(\) => mapOrder/);
-    has(/let mapRows = 'all';/, 'every config a row');
-    // a choice saved under the old default ('combined') is not carried to the map; one made since is; the other charts keep theirs
-    has(/storedMapRows\(\(k\) => localStorage\.getItem\(k\)\)/);
-    has(/rowsPerModel\(gridRank, mapRows\)/); has(/orderMapRows\(/); not(/groupOf: chartRows === 'all'/, 'no clumping');
+    has(/let pageRows = loadRows\(/, 'every config a row: the page\'s one Rows setting (onerows.test.js)');
+    has(/rowsPerModel\(gridRank, pageRows\)/); has(/orderMapRows\(/); not(/groupOf: pageRows === 'all'/, 'no clumping');
     not(/rows ranked by strength \(low end of its 95% range\)<\/div>/, 'the line under the title follows the order'); has(/id="mv-map-sub"/);
     not(/indented under its best one/); not(/grouped under its model\./);
-});
-
-test('what a viewer\'s saved Rows choice does: none or the old "combined" -> every config; "best config per model" or "all configs" stay; a choice made since wins', async () => {
-    const { storedMapRows } = await ui('models/charts.js');
-    const at = (o) => storedMapRows((k) => o[k] ?? null);
-    assert.equal(at({}), 'all'); assert.equal(at({ models_chart_rows: 'combined' }), 'all'); assert.equal(at({ models_chart_rows: 'top' }), 'top'); assert.equal(at({ models_chart_rows: 'all' }), 'all');
-    assert.equal(at({ models_chart_rows: 'all', models_map_rows: 'combined' }), 'combined'); assert.equal(at({ models_map_rows: 'top' }), 'top'); assert.equal(at({ models_map_rows: 'nonsense' }), 'all');
-    assert.equal(storedMapRows(() => { throw new Error('private mode'); }), 'all');
 });
 
 test('373 rows fit a canvas: the pixel ratio gives way to what a browser can draw (iOS: 16.7M pixels in all), and stays the screen\'s where it fits', async () => {

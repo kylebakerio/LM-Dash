@@ -245,15 +245,16 @@ const baseOpts = (xTitle, yTitle, extra = {}) => ({
  * Change the focus later with setLineFocus(chart, focused) -- no rebuild.
  */
 export function prefillVsContext(canvasId, series, o = {}) {
+    const looks = lineStyles(series);
     const datasets = series.map((s, i) => ({
         label: s.label, $config: s.config || null,   // which launch config the line is drawn at (ui/models/prefill.js)
         $row: s,                                     // for the search highlight
         data: s.points.map((p) => ({ x: p.ctx, y: p.tps, n: p.n, src: p.src, min: p.min, max: p.max })),
         // Dash pattern as a second channel: eight hues plus three dash styles stay tellable apart
         // where hue alone does not, and it survives a colour-vision difference or a grey print.
-        // Colour and dash are by the line's index in the full series, so the focus never recolours a line.
-        borderColor: lineStyle(i).color, backgroundColor: lineStyle(i).color + 'cc',
-        borderDash: lineStyle(i).dash,
+        // Colour and dash are by the line's place in the full series (lineStyles), so the focus never recolours a line.
+        borderColor: looks[i].color, backgroundColor: looks[i].color + 'cc',
+        borderDash: looks[i].dash,
         borderWidth: 1.75, pointRadius: 2.25, pointBorderWidth: 0, pointHoverRadius: 6, tension: 0.25, spanGaps: true,
     }));
     const opts = baseOpts('prompt tokens in context (log)', 'prefill t/s', {
@@ -307,11 +308,14 @@ export function prefillVsContext(canvasId, series, o = {}) {
             ctx.restore();
         },
     };
+    if (manyLines(series.length)) opts.animation = false;
+    // past manyLines lines, every line but each model's first (the series come most-used first)
+    const seen = new Set(), second = new Set();
+    if (manyLines(series.length)) series.forEach((s, i) => { if (seen.has(s.key)) second.add(i); else seen.add(s.key); });
+    const focus = { ids, focused: new Set(o.focused || []), hover: null, second };
+    applyLineFocus({ $lineFocus: focus, data: { datasets } }, false);   // before the first draw: with no animation there is no second one
     const c = mount(canvasId, { type: 'line', data: { datasets }, options: opts, plugins: [halo] });
-    if (c) {
-        c.$lineFocus = { ids, focused: new Set(o.focused || []), hover: null };
-        applyLineFocus(c, false);
-    }
+    if (c) c.$lineFocus = focus;
     return c;
 }
 
@@ -321,7 +325,11 @@ const LINE_LOOKS = {
     normal: { width: 1.75, point: 2.25, order: 0, alpha: null },
     focus: { width: 3, point: 3, order: -1, alpha: null },    // lower order draws on top
     back: { width: 1, point: 1.25, order: 1, alpha: '38' },   // ~22% opacity: faded, never gone
+    many: { width: 1, point: 1, order: 1, alpha: '4d' },   // nothing focused, past manyLines lines: a model's other launch configs, faint but all drawn
+    manyLight: { width: 0.75, point: 0.75, order: 1, alpha: 'd9' },   // ... on white paper (and an e-ink panel) thin instead: a pale line is no line
 };
+const lightNow = () => { try { return !!(globalThis.LLTheme && globalThis.LLTheme.isLight()); } catch { return false; } };
+export const manyLines = (n) => n > 80;
 /** Dataset style for a look: {borderColor, backgroundColor, borderWidth, pointRadius, order}. Pure. Alpha is never 0. */
 export function lineLookStyle(look, base) {
     const L = LINE_LOOKS[look] || LINE_LOOKS.normal;
@@ -334,7 +342,8 @@ function applyLineFocus(chart, update = true) {
     try {
         chart.data.datasets.forEach((ds, i) => {
             if (!ds.$lfBase) ds.$lfBase = { border: ds.borderColor, bg: ds.backgroundColor };
-            Object.assign(ds, lineLookStyle(lineLook(st.ids[i], st.focused, st.hover), ds.$lfBase));
+            const look = lineLook(st.ids[i], st.focused, st.hover);
+            Object.assign(ds, lineLookStyle(look === 'normal' && st.second && st.second.has(i) ? (lightNow() ? 'manyLight' : 'many') : look, ds.$lfBase));
             ds.hidden = false;
         });
         if (update) chart.update('none');
@@ -476,10 +485,25 @@ export function lineStyle(i) {
     return { color: hueFor(i), dash: [[], [6, 3], [2, 3]][Math.floor(i / POINT_HUES.length) % 3] };
 }
 
+/** Every line's identity: by its index; where a model has several lines (its configs), one hue per model and a dash per config. */
+export function lineStyles(series) {
+    const hue = new Map(), nth = new Map();
+    for (const s of series) if (!hue.has(s.key)) hue.set(s.key, hue.size);
+    if (hue.size === series.length) return series.map((_s, i) => lineStyle(i));
+    return series.map((s) => { const k = nth.get(s.key) || 0; nth.set(s.key, k + 1); return lineStyle((hue.get(s.key) % POINT_HUES.length) + POINT_HUES.length * (k % 3)); });
+}
+
 // points: {x, solveRate, ...}; opts.xLabel names the axis, opts.fmtX formats a value, opts.log
 // picks a log axis (tokens span decades; a relative-time ratio is plotted on log too, 1x in the middle).
+// opts.crowd (2026-12-01, hundreds of points: every config): every point is still drawn, but only the frontier, the
+// hovered point and the gold ones are named and carry their range; the rest are small dots. A model's configs share one
+// hue (point.family), and hovering one joins it to them. Hover only repaints: recolouring 300 datasets took ~60 ms a move.
 export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
     const o = { xLabel: 'tokens per solve', fmtX: (v) => `${Math.round(v).toLocaleString()} tok/solve`, log: true, ...opts };
+    const NAME_MAX = 44;   // a crowded chart's names: a config's is its model and what it changes, up to ~110 characters
+    const quiet = (chart, di) => !!o.crowd && chart.data.datasets[di].$dominated && chart.$focus !== di && !isHl(chart.data.datasets[di].$row);
+    const fade = (chart, di, base = 1) => (o.crowd ? base : focusAlpha(chart, di, base));
+    const focus = (chart, di) => { if (!o.crowd) return setFocus(chart, di); if (chart.$focus !== di) { chart.$focus = di; chart.draw(); } };
     // 95% interval as a vertical whisker through each point: a 3-task point must not look as
     // settled as a 101-task one.
     const whiskers = {
@@ -488,12 +512,13 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
             const { ctx, scales: { y } } = chart;
             ctx.save(); ctx.lineWidth = 1.2;
             chart.data.datasets.forEach((ds, di) => {
+                if (quiet(chart, di)) return;
                 const meta = chart.getDatasetMeta(di);
                 meta.data.forEach((pt, i) => {
                     const p = ds.data[i];
                     if (!p || p.lo == null || p.hi == null || p.x == null) return;
                     const y1 = y.getPixelForValue(p.lo), y2 = y.getPixelForValue(p.hi);
-                    ctx.strokeStyle = ds.$hue || (ds.$base && ds.$base.border) || ds.borderColor || '#94a3b8'; ctx.globalAlpha = focusAlpha(chart, di, ds.$dominated ? 0.3 : 0.55);
+                    ctx.strokeStyle = ds.$hue || (ds.$base && ds.$base.border) || ds.borderColor || '#94a3b8'; ctx.globalAlpha = fade(chart, di, ds.$dominated && chart.$focus !== di ? 0.3 : 0.55);
                     ctx.beginPath(); ctx.moveTo(pt.x, y1); ctx.lineTo(pt.x, y2);
                     ctx.moveTo(pt.x - 3, y1); ctx.lineTo(pt.x + 3, y1); ctx.moveTo(pt.x - 3, y2); ctx.lineTo(pt.x + 3, y2);
                     ctx.stroke();
@@ -515,20 +540,22 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
             chart.$labelRects = [];
             const clear = (x, y, w, h) => !taken.some((r) => x < r.x + r.w && x + w > r.x && y < r.y + r.h && y + h > r.y);
             // the focused point is labelled first, so it always gets a slot; then the frontier, then the rest
-            const order = chart.data.datasets.map((_, di) => di);
+            let order = chart.data.datasets.map((_, di) => di);
             // (a highlighted model is named before the rest too: a skipped label would hide the very model searched for)
             const hit = chart.data.datasets.map((ds) => isHl(ds.$row));
             // ... and no name may sit on a gold ring (its own name starts clear of it, below)
             hit.forEach((on, di) => { const pt = on && chart.getDatasetMeta(di).data[0]; if (pt) taken.push({ x: pt.x - 13, y: pt.y - 13, w: 26, h: 26 }); });
             order.sort((a, b) => ((b === chart.$focus) - (a === chart.$focus)) || (hit[b] - hit[a])
                 || (!chart.data.datasets[a].$dominated - !chart.data.datasets[b].$dominated) * -1);
+            if (o.crowd) order = order.filter((di) => !quiet(chart, di));
+            const A = chart.chartArea;
             order.forEach((di) => {
                 const ds = chart.data.datasets[di];
                 const meta = chart.getDatasetMeta(di);
                 meta.data.forEach((pt, i) => {
                     const p = ds.data[i];
                     if (!p || p.x == null) return;
-                    const text = ` ${ds.label}`;
+                    const text = o.crowd ? cutMiddle(ds.label, NAME_MAX) : ` ${ds.label}`;
                     ctx.font = `${ds.$dominated && !hit[di] ? 400 : 600} ${ds.$dominated && !hit[di] ? 10.5 : 11.5}px ${SANS}`;
                     const w = ctx.measureText(text).width, h = 13;
                     // right of the point first, then left, then give up and let the tooltip carry it
@@ -536,16 +563,18 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
                     // or two above and below, joined to the ring by a thin gold leader)
                     const dx = hit[di] ? 14 : 6;
                     const slots = [[pt.x + dx, pt.y - 6], [pt.x - dx - w, pt.y - 6], [pt.x + dx, pt.y + 6], [pt.x - dx - w, pt.y + 6]];
-                    if (hit[di]) for (const dy of [-22, 16, -36, 30, -50, 44]) slots.push([pt.x + dx, pt.y + dy, true], [pt.x - dx - w, pt.y + dy, true]);
+                    if (hit[di] || o.crowd) for (const dy of [-22, 16, -36, 30, -50, 44]) slots.push([pt.x + dx, pt.y + dy, true], [pt.x - dx - w, pt.y + dy, true]);
                     for (const [x, y, far] of slots) {
                         if (!clear(x, y, w, h) || (hit[di] && (x < 2 || x + w > chart.width - 2))) continue;   // a highlighted name is never cut off by the canvas edge
+                        if (o.crowd && (x < A.left + 2 || x + w > A.right)) continue;   // nor any name of a crowded chart by the plot's
                         taken.push({ x, y, w, h }); chart.$labelRects.push({ x, y, w, h, di });
                         if (far) {
-                            ctx.save(); ctx.strokeStyle = GOLD; ctx.lineWidth = 1; ctx.globalAlpha = 0.7;
+                            ctx.save(); ctx.strokeStyle = hit[di] ? GOLD : (ds.$hue || '#94a3b8'); ctx.lineWidth = 1; ctx.globalAlpha = 0.7;
                             ctx.beginPath(); ctx.moveTo(pt.x, pt.y + (y < pt.y ? -12 : 12)); ctx.lineTo(x > pt.x ? x + 2 : x + w, y + h / 2); ctx.stroke(); ctx.restore();
                         }
                         ctx.fillStyle = hit[di] ? GOLD : ds.$dominated && chart.$focus !== di ? '#808080' : (ds.$hue || (ds.$base && ds.$base.border) || ds.borderColor || '#cbd5e1');
-                        ctx.globalAlpha = hit[di] ? 1 : focusAlpha(chart, di);
+                        ctx.globalAlpha = hit[di] ? 1 : fade(chart, di);
+                        if (o.crowd) { ctx.save(); ctx.fillStyle = 'rgba(19,19,19,0.82)'; ctx.fillRect(x - 2, y - 1, w + 4, h + 2); ctx.restore(); }   // it reads over the dots
                         ctx.fillText(text, x, y + h / 2);
                         ctx.globalAlpha = 1;
                         return;
@@ -564,9 +593,15 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
         && (q.x < p.x || q.solveRate > p.solveRate))).map((p) => p.key) : []);
     const frontier = o.pareto ? valid.filter((p) => !dominated.has(p.key)).sort((a, b) => a.x - b.x) : [];
     const SURFACE = '#131313';
+    const families = new Map();   // a crowded chart: one hue per model
+    if (o.crowd) for (const p of points) if (!families.has(p.family ?? p.key)) families.set(p.family ?? p.key, families.size);
     const datasets = points.map((p, i) => {
         const dom = dominated.has(p.key);
-        const hue = hueFor(i);
+        const hue = hueFor(o.crowd ? families.get(p.family ?? p.key) : i);
+        if (o.crowd && dom) return { label: p.label, $hue: hue, $dominated: true, $trail: p.trail || null, $row: p,
+            data: [{ x: p.x, y: p.solveRate, lo: p.lo, hi: p.hi, key: p.key, n: p.n, attempted: p.attempted, total: p.total }],
+            backgroundColor: hue + 'd9', borderColor: SURFACE, borderWidth: 1, pointStyle: p.provider === 'cloud' ? 'rectRot' : 'circle',
+            pointRadius: 3.5, pointHoverRadius: 7, pointHitRadius: 2, order: 1 };
         return {
             label: p.label, $hue: hue, $dominated: dom, $trail: p.trail || null, $row: p,
             data: [{ x: p.x, y: p.solveRate, lo: p.lo, hi: p.hi, key: p.key, n: p.n, attempted: p.attempted, total: p.total }],
@@ -596,7 +631,7 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
             const grad = ctx.createLinearGradient(0, a.top, 0, a.bottom);
             grad.addColorStop(0, ACC(0.09)); grad.addColorStop(1, ACC(0));
             ctx.fillStyle = grad; ctx.fill(region);
-            ctx.strokeStyle = ACC(0.75, 300); ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+            ctx.strokeStyle = ACC(0.85, 300); ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);   // (under 0.8 the light theme draws it as a pale tint)
             ctx.globalAlpha = chart.$focus == null ? 1 : 0.4;
             ctx.stroke(path);
             ctx.restore();
@@ -611,15 +646,17 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
             ctx.save();
             ctx.beginPath(); ctx.rect(a.left, a.top, a.right - a.left, a.bottom - a.top); ctx.clip();
             chart.data.datasets.forEach((ds, di) => {
-                if (!ds.$trail || chart.getDatasetMeta(di).hidden) return;
+                const focused = chart.$focus === di;
+                // a crowded chart: the hovered point joined to its model's other points, already on the chart
+                const trail = ds.$trail || (o.crowd && focused ? chart.data.datasets.filter((d) => d !== ds && d.data[0].x != null && (d.$row.family ?? d.$row.key) === (ds.$row.family ?? ds.$row.key)).map((d) => ({ x: d.data[0].x, y: d.data[0].y })) : null);
+                if (!trail || chart.getDatasetMeta(di).hidden) return;
                 const p = ds.data[0];
                 if (!p || p.x == null) return;
-                const focused = chart.$focus === di;
                 if (!o.trails && !focused) return;            // trails off: only the hovered model's
                 const cx = x.getPixelForValue(p.x), cy = y.getPixelForValue(p.y);
                 ctx.globalAlpha = chart.$focus == null ? (ds.$dominated ? 0.28 : 0.5) : focused ? 0.95 : 0.06;
                 ctx.strokeStyle = ds.$hue; ctx.fillStyle = SURFACE; ctx.lineWidth = focused ? 1.4 : 1;
-                for (const t of ds.$trail) {
+                for (const t of trail) {
                     const tx = x.getPixelForValue(t.x), ty = y.getPixelForValue(t.y);
                     ctx.setLineDash([2, 2]);
                     ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(tx, ty); ctx.stroke();
@@ -646,9 +683,20 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
                 const pt = chart.getDatasetMeta(di).data[0];
                 if (!pt || !isHl(ds.$row) || !ds.data[0] || ds.data[0].x == null) return;
                 if (pt.x < a.left || pt.x > a.right || pt.y < a.top || pt.y > a.bottom) return;   // panned out of view
-                hlRing(ctx, pt.x, pt.y, ds.$dominated ? 5.5 : 8);
+                hlRing(ctx, pt.x, pt.y, ds.$dominated ? (o.crowd ? 3.5 : 5.5) : 8);
             });
             ctx.restore();
+        },
+    };
+    // a crowded chart's hovered point, over the dots around it
+    const focusPlugin = {
+        id: 'crowdFocus',
+        afterDatasetsDraw(chart) {
+            const ds = o.crowd && chart.$focus != null ? chart.data.datasets[chart.$focus] : null, pt = ds && chart.getDatasetMeta(chart.$focus).data[0];
+            if (!pt || ds.data[0].x == null) return;
+            const { ctx } = chart;
+            ctx.save(); ctx.fillStyle = ds.$hue; ctx.strokeStyle = '#f2f2f2'; ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(pt.x, pt.y, ds.$dominated ? 6 : 9, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore();
         },
     };
     // Fit the y range to the data (whiskers and trails included) instead of 0-100%: every model sits
@@ -666,6 +714,7 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
                 y: { min: o.pareto ? yMin : undefined, max: o.pareto ? yMax : 1, beginAtZero: !o.pareto, title: { display: !!o.yLabel, text: o.yLabel || '', color: TICK, font: { size: 11 } }, ticks: { color: TICK, font: { size: 10.5 }, callback: (v) => (o.pareto ? `${Math.round(v * 100)}` : `${Math.round(v * 100)}%`) }, border: { display: false } },
                 tooltip: { callbacks: { label: (x) => `${x.dataset.label}: ${(x.parsed.y * 100).toFixed(0)}% over ${x.raw.n} scored, ${Math.round(x.parsed.x).toLocaleString()} tok/solve (attempted ${x.raw.attempted}/${x.raw.total ?? '?'})` } },
             }),
+            ...(o.crowd ? { animation: false } : {}),
             interaction: { mode: 'nearest', intersect: true },   // tooltip only ON a point (2026-10-01, Kyle)
             // xNote (2026-10-22): how the point's cost was had, e.g. a time estimated at the row's fastest speed config
             plugins: { legend: { display: false }, tooltip: { ...TIP, displayColors: false, callbacks: { label: (x) => {
@@ -680,13 +729,13 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
             },
             // Hovering a dot (on it, not merely nearest) or its name label focuses that model.
             onHover: (evt, _els, chart) => {
-                if (evt.type === 'mouseout') return setFocus(chart, null);
+                if (evt.type === 'mouseout') return focus(chart, null);
                 const on = chart.getElementsAtEventForMode(evt, 'nearest', { intersect: true }, false);
                 const lab = (chart.$labelRects || []).find((r) => evt.x >= r.x && evt.x <= r.x + r.w && evt.y >= r.y && evt.y <= r.y + r.h);
-                setFocus(chart, on.length ? on[0].datasetIndex : lab ? lab.di : null);
+                focus(chart, on.length ? on[0].datasetIndex : lab ? lab.di : null);
             },
         },
-        plugins: [paretoPlugin, trailPlugin, whiskers, ringPlugin, labelPlugin],
+        plugins: [paretoPlugin, trailPlugin, whiskers, ringPlugin, focusPlugin, labelPlugin],
     });
     if (c) { panZoom(c); oneReadout(c); }
     return c;
@@ -717,7 +766,7 @@ export function solveRateVsCost(canvasId, points, onPick, opts = {}) {
  * label is right.
  *
  * rungs: ladderSteps() output, bottom first, points {key, label, x (cost), y (rate), lo, hi, step}.
- * opts: order ('quality' | 'cost'), costWord ('time' | 'tokens'), fmtX (a cost), tick (a cost
+ * opts: total (the whole ladder's rungs, when these are its top ones), order ('quality' | 'cost'), costWord ('time' | 'tokens'), fmtX (a cost), tick (a cost
  * axis tick), xLabel (the cost axis), rateLabel (the rate axis).
  */
 export function qualityLadder(canvasId, rungs, onPick, opts = {}) {
@@ -727,7 +776,9 @@ export function qualityLadder(canvasId, rungs, onPick, opts = {}) {
     const HALO = 'rgba(19,19,19,0.82)';   // the card's own background, so a label reads over rails and bars
     const pct = (v) => `${Math.round(v * 100)}%`;
     // "vs #k" by rank from the top, matching the step table under the chart (ui/models/index.js paintLadder)
-    const words = (s, short) => ladderStepText(s, { order: o.order, costWord: o.costWord, short, rank: (st) => `#${rungs.length - st.vsIndex}` });
+    // (opts.total: the rungs of the whole ladder, when only its top ones are drawn)
+    const total = o.total || rungs.length;
+    const words = (s, short) => ladderStepText(s, { order: o.order, costWord: o.costWord, short, rank: (st) => `#${total - st.vsIndex}` });
     const tone = (s) => (s.free ? FREE : PAID);
     const NAME_FONT = '10px ui-sans-serif, system-ui, sans-serif', STEP_FONT = '9px ui-sans-serif, system-ui, sans-serif';
     const LINE = 12;
@@ -883,7 +934,7 @@ export function qualityLadder(canvasId, rungs, onPick, opts = {}) {
         type: 'scatter',
         data: { datasets: [{ label: 'rung', data, backgroundColor: RUNG, borderColor: RUNG, pointRadius: 5, pointHoverRadius: 8, pointHitRadius: 8 }] },
         options: {
-            responsive: true, maintainAspectRatio: false, animation: false,
+            responsive: true, maintainAspectRatio: false, animation: false, devicePixelRatio: boxDpr(canvasId),
             layout: { padding: { top: 6, right: 6 } },
             interaction: { mode: 'nearest', intersect: true },   // a tooltip only when ON a point (2026-10-01, Kyle: they covered the chart)
             scales: byCost ? { x: rateAxis, y: costAxis } : { x: costAxis, y: rateAxis },
@@ -891,7 +942,7 @@ export function qualityLadder(canvasId, rungs, onPick, opts = {}) {
                 legend: { display: false },
                 tooltip: { ...TIP, displayColors: false,
                     callbacks: {
-                        title: (items) => `${items[0].raw.i + 1}. ${items[0].raw.label}`,
+                        title: (items) => `${total - rungs.length + items[0].raw.i + 1}. ${items[0].raw.label}`,
                         label: (t) => {
                             const r = t.raw;
                             const out = [`${pct(r.rate)}${r.lo != null ? ` [${pct(r.lo)}–${pct(r.hi)}]` : ''} · ${o.fmtX(r.cost)}`];
@@ -1086,14 +1137,55 @@ export function orderMapRows(rows, how) {
     const rank = (r) => num(r.rank), last = (r) => num(r.lastAt), seen = (r) => num(r.attempted);
     return rows.slice().sort(how === 'leaderboard' ? down(rank, seen, last) : down(on, last, rank, seen));
 }
-/** The Solve map's Rows choice a viewer comes with: the one made since 2026-12-01 (models_map_rows); else every config, unless the switch was left on
- *  "best config per model" -- a "combined" saved before was the default then. get(key) -> the stored text | null */
-export function storedMapRows(get) {
+// ONE ROWS SETTING FOR THE WHOLE PAGE (2026-12-01, Kyle: "all charts on the page should always follow the same setting"). What a row (point, bar,
+// line) is on every chart of the Results overview, and on a task page: 'all' every config (the default) | 'top' a model's best config | 'combined' a
+// model, its configs pooled. Saved under ONE key, models_rows, and only when a viewer chooses. What the older keys become, once, on the next load:
+//   models_map_rows   (the map's own rows, 2026-12-01) -- written by a click, so it wins
+//   models_chart_rows (the other charts') -- "top" and "all" were choices; "combined" was the default then, and is not carried
+//   'best' in either  (a task page's button was saved as it stood) -- 'top'
+//   models_prefill_mode (the prefill chart's own switch, gone) -- decides nothing
+// All three are removed. The order of the Solve map (models_map_order) is the map's alone: every other chart is ordered by what it measures.
+export const ROWS_KEY = 'models_rows';
+const OLD_ROWS_KEYS = ['models_map_rows', 'models_chart_rows', 'models_prefill_mode'];
+const isRows = (v) => v === 'combined' || v === 'top' || v === 'all';
+export function loadRows(storage) {
     try {
-        const v = get('models_map_rows');
-        if (v === 'combined' || v === 'top' || v === 'all') return v;
-        return get('models_chart_rows') === 'top' ? 'top' : 'all';
+        const get = (k) => storage.getItem(k), was = (k) => { const v = get(k); return v === 'best' ? 'top' : isRows(v) ? v : null; };
+        const now = get(ROWS_KEY), old = was('models_map_rows') || (was('models_chart_rows') === 'combined' ? null : was('models_chart_rows'));
+        const v = isRows(now) ? now : old;
+        if (v) storage.setItem(ROWS_KEY, v); else storage.removeItem(ROWS_KEY);
+        for (const k of OLD_ROWS_KEYS) storage.removeItem(k);
+        return v || 'all';
     } catch { return 'all'; }   // private mode
+}
+export function saveRows(storage, v) { try { if (isRows(v)) storage.setItem(ROWS_KEY, v); } catch { /* private mode */ } }
+
+// install window only: what the index.js before this change imports from here. Delete once the new index.js is live.
+export const storedMapRows = (get) => loadRows({ getItem: get, setItem() {}, removeItem() {} });
+
+// A LONG LIST (2026-12-01): with every config a row, the ladder was 9,100 px of rungs and the bars 6,000. Up to ROWS_FULL rows (one row per model
+// always fits) a chart is drawn whole; past it, its first ROWS_FIRST in the chart's own order, and shownText says so, with "show all".
+export const ROWS_FULL = 150, ROWS_FIRST = 40;
+export const crowded = (n) => n > ROWS_FULL;
+export const firstRows = (n, all = false) => (all || !crowded(n) ? n : ROWS_FIRST);
+/** What a chart draws of its rows, as html; '' when it draws them all. { shown, placed (that can be drawn), total, noun ('configs'), how (the order),
+ *  all (the viewer asked for all), id (data-show-all), missing: [names that cannot be drawn], why, gold: highlighted rows below the cut, note } */
+export function shownText({ id = '', shown, placed, total, noun = 'rows', how = '', all = false, missing = [], why = '', gold = 0, note = '' }) {
+    const n = (x) => Number(x).toLocaleString('en-US'), btn = (t) => `<button type="button" class="underline hover:text-gray-200" data-show-all="${esc(id)}">${t}</button>`;
+    const out = [];
+    if (placed > shown) out.push(`<b class="text-gray-300">${n(shown)} of ${n(placed)} ${noun}</b>${how ? `, ${esc(how)}` : ''} · ${btn(`show all ${n(placed)}`)}${gold ? ` · <span data-shown-gold style="color:var(--hl-gold, ${HIGHLIGHT})">${n(gold)} highlighted below the first ${n(shown)}</span>` : ''}`);
+    else if (all && crowded(placed)) out.push(`all ${n(placed)} ${noun} · ${btn(`show the first ${ROWS_FIRST}`)}`);
+    else if (total > placed) out.push(`${n(placed)} of ${n(total)} ${noun} drawn`);
+    if (note) out.push(note);
+    if (missing.length) out.push(`<details class="how" style="display:inline-block;vertical-align:top"><summary>${n(missing.length)} not drawn: ${esc(why)}</summary><div class="how-body" style="max-height:12rem;overflow:auto">${missing.map(esc).join('<br>')}</div></details>`);
+    return out.join(' · ');
+}
+/** A long name in `max` characters, its start and its end kept: configs of one model differ at either. */
+export function cutMiddle(text, max) {
+    const t = String(text ?? '');
+    if (t.length <= max) return t;
+    const tail = Math.floor((max - 1) * 0.45);
+    return `${t.slice(0, max - 1 - tail)}…${t.slice(-tail)}`;
 }
 /** The width of the map's label column: a config's row is not under its model's, so it says the model and the config and needs more of it. */
 export const mapLabelWidth = (width, rows) => (rows !== 'all' ? 420 : width >= 1200 ? 620 : 480);
@@ -1103,6 +1195,9 @@ export function canvasDpr(w, h, dpr, ios = false) {
     if (!(w > 0) || !(h > 0)) return dpr;
     return Math.min(dpr, 16384 / h, Math.sqrt((ios ? 16777216 : 48e6) / (w * h)));
 }
+/** Chart.js `devicePixelRatio` for a chart of w x h CSS pixels: undefined (the screen's own) where that fits (a bar chart of 300 rows at 3x does not). */
+export function chartDpr(w, h, dpr, ios = false) { const d = canvasDpr(w, h, dpr, ios); return d < dpr ? d : undefined; }
+const boxDpr = (canvasId) => { try { const b = document.getElementById(canvasId).parentElement; return chartDpr(b.clientWidth, b.clientHeight, window.devicePixelRatio || 1, onIos()); } catch { return undefined; } };
 const onIos = () => { try { const n = navigator; return /iP(hone|ad|od)/.test(n.userAgent) || (/Macintosh/.test(n.userAgent) && n.maxTouchPoints > 1); } catch { return false; } };
 
 export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
@@ -1766,19 +1861,23 @@ const barValuePlugin = (fmt) => ({
 // ties broken by the value), so the cost can be read against what it bought.
 // order: 'value' (smallest first -- a cost), 'desc' (largest first -- a yield, e.g. strength per GB),
 // 'quality' (strength first). opts.per names what the value is per, for the tooltip (default "solved task").
-export function costPerSolve(canvasId, rows, unit, fmt, order = 'value', onPick = null, opts = {}) {
-    const per = opts.per || 'per solved task';
-    const sorted = rows.filter((r) => r.value != null && isFinite(r.value) && r.value > 0)
+// barRows: the rows that have a value, in that order (the caller counts and cuts them; costPerSolve draws what it is given).
+export function barRows(rows, order = 'value') {
+    return rows.filter((r) => r.value != null && isFinite(r.value) && r.value > 0)
         .sort(order === 'quality'
             ? (a, b) => ((b.rate ?? -1) - (a.rate ?? -1)) || (a.value - b.value)
             : order === 'desc' ? (a, b) => b.value - a.value
             : (a, b) => a.value - b.value);
+}
+export function costPerSolve(canvasId, rows, unit, fmt, order = 'value', onPick = null, opts = {}) {
+    const per = opts.per || 'per solved task';
+    const sorted = barRows(rows, order);
     // onPick(key, event, row): bars and their labels both open the row's details
     const pick = onPick ? (key, ev) => { const r = sorted.find((x) => x.key === key); if (r) onPick(key, ev, r); } : null;
     const chart = mount(canvasId, {
         type: 'bar',
         data: {
-            labels: sorted.map((r) => r.label),
+            labels: sorted.map((r) => cutMiddle(r.label, 52)),   // the tooltip has all of it; past ~52 characters its start (the model) was cut off
             datasets: [{
                 label: unit, data: sorted.map((r) => r.value),
                 backgroundColor: sorted.map((r) => (r.provider === 'cloud' ? SERIES[3] : SERIES[0])),
@@ -1787,7 +1886,7 @@ export function costPerSolve(canvasId, rows, unit, fmt, order = 'value', onPick 
         },
         options: {
             indexAxis: 'y',
-            responsive: true, maintainAspectRatio: false,
+            responsive: true, maintainAspectRatio: false, devicePixelRatio: boxDpr(canvasId),
             interaction: { mode: 'nearest', intersect: true },
             onClick: pick ? (evt, els) => { if (els.length) pick(sorted[els[0].index].key, evt.native); } : undefined,
             plugins: {
