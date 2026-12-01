@@ -3307,6 +3307,13 @@ function unfinishedMap(entries) {
     }
     return out;
 }
+/** When a run ended: its recorded start + its wall clock (a transcript's time is the end already), else its battery's end. ms | 0 */
+function attemptEnd(e) {
+    const at = Number(e && e.row && e.row.ran_at);
+    if (!(at > 0)) return Number(e && e.ended) || 0;
+    return e.row.ran_at_source === 'transcript_mtime' ? at : at + (Number(e.row.wall_s) || 0) * 1000;
+}
+const lastEnd = (entries, from = 0) => (entries || []).reduce((x, e) => Math.max(x, attemptEnd(e)), from);
 function configsFor(m, policy = 'full') {
     const groups = groupEntriesByConfig(m, policy);
     const out = [];
@@ -3365,14 +3372,15 @@ function configsFor(m, policy = 'full') {
         // the exact serving configs (speedConfigs ids, on the catalog model their requests are filed under) that served this
         // config's runs: the Leaderboard's speed cell of a row whose runs sit on a variant model (ui/shared/curated.js)
         const speedServed = servedOf(g.entries);
-        out.push({ ...g, entries: undefined, mixed: undefined, foldedVariants: g.mixed.size, agg, tasks, ...(Object.keys(diagnostics).length ? { diagnostics } : {}), ...(speedServed ? { speedServed } : {}) });
+        out.push({ ...g, entries: undefined, mixed: undefined, foldedVariants: g.mixed.size, agg, tasks, lastAt: Math.round(lastEnd(g.entries)) || null,   // its latest attempt, whatever came of it (the Solve map's order, 2026-12-01)
+             ...(Object.keys(diagnostics).length ? { diagnostics } : {}), ...(speedServed ? { speedServed } : {}) });
     }
     // UNFINISHED rows of each config (2026-10-19): `unfinished` beside `tasks`, never inside it -- so no tally that reads
     // `tasks` can see them. { task: { n, compacted, saved, pruned, unknown, unfinishedNotes } }; the notes (the question,
     // a reviewer's note) are lab only. A config with only unfinished rows has no row of its own (nothing scored).
     if (m._unfinishedEntries && m._unfinishedEntries.length) {
         const hg = groupEntriesByConfig(m, policy, m._unfinishedEntries);
-        for (const o of out) { const h = hg.get(o.key); if (h) o.unfinished = unfinishedMap(h.entries); }
+        for (const o of out) { const h = hg.get(o.key); if (h) { o.unfinished = unfinishedMap(h.entries); o.lastAt = Math.round(lastEnd(h.entries, o.lastAt || 0)) || null; } }
     }
     // best first, and a config with more evidence ahead of an equal one with less
     return out.sort((a, b) => (b.agg.solveRate ?? -1) - (a.agg.solveRate ?? -1) || b.agg.attempted - a.agg.attempted);

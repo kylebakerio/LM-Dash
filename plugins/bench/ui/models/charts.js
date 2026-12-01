@@ -1066,6 +1066,45 @@ export function askTooltip(c) {
     return lines.flatMap((l) => wrapText(l, 90).map((x, i) => (i ? '     ' : '   ') + x));
 }
 
+// THE SOLVE MAP'S ROW ORDER (2026-12-01, Kyle: "I think the solve map should be ordered by most recently attempted on top, with an optional toggle to
+// reorder by leaderboard rank (though unlike leaderboard, it wouldn't hide different model config runs)").
+/** When a row was last attempted: the newest `lastAt` of its member configs (lib/models.js), or of its cells' runs (a catalog without
+ *  `lastAt`, a variant folded into it on the page). ms | null */
+export function rowLastAt(g) {
+    if (!g) return null;
+    let at = 0;
+    const cells = (tasks) => { for (const t of Object.values(tasks || {})) if (t && t.ran_at > at) at = t.ran_at; };
+    for (const e of g.members || []) { const c = e && e.c; if (!c) continue; if (c.lastAt > at) at = c.lastAt; cells(c.tasks); }
+    cells(g.tasks);
+    return at || null;
+}
+/** rows ({ lastAt, rank (leaderboard.js strengthRank), attempted, running }) in order: 'recent' a row being tested now, then the latest attempt first;
+ *  'leaderboard' by rank. Every row stays, none is clumped under another. A new list. */
+export function orderMapRows(rows, how) {
+    const num = (x) => (Number.isFinite(x) ? x : -Infinity), on = (r) => (r.running && r.running.size ? 1 : 0);
+    const down = (...fs) => (a, b) => { for (const f of fs) { const x = f(a), y = f(b); if (x !== y) return y > x ? 1 : -1; } return 0; };
+    const rank = (r) => num(r.rank), last = (r) => num(r.lastAt), seen = (r) => num(r.attempted);
+    return rows.slice().sort(how === 'leaderboard' ? down(rank, seen, last) : down(on, last, rank, seen));
+}
+/** The Solve map's Rows choice a viewer comes with: the one made since 2026-12-01 (models_map_rows); else every config, unless the switch was left on
+ *  "best config per model" -- a "combined" saved before was the default then. get(key) -> the stored text | null */
+export function storedMapRows(get) {
+    try {
+        const v = get('models_map_rows');
+        if (v === 'combined' || v === 'top' || v === 'all') return v;
+        return get('models_chart_rows') === 'top' ? 'top' : 'all';
+    } catch { return 'all'; }   // private mode
+}
+/** The width of the map's label column: a config's row is not under its model's, so it says the model and the config and needs more of it. */
+export const mapLabelWidth = (width, rows) => (rows !== 'all' ? 420 : width >= 1200 ? 620 : 480);
+/** The pixel ratio a canvas of w x h CSS pixels can be drawn at: the screen's, or what the browser's limits leave of it (a map of
+ *  hundreds of rows; iOS draws nothing past 16.7M pixels). */
+export function canvasDpr(w, h, dpr, ios = false) {
+    if (!(w > 0) || !(h > 0)) return dpr;
+    return Math.min(dpr, 16384 / h, Math.sqrt((ios ? 16777216 : 48e6) / (w * h)));
+}
+const onIos = () => { try { const n = navigator; return /iP(hone|ad|od)/.test(n.userAgent) || (/Macintosh/.test(n.userAgent) && n.maxTouchPoints > 1); } catch { return false; } };
+
 export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
     const OUTCOME = {
         pass: { c: STATUS_COLOR.pass || '#34d399', t: 'pass' },
@@ -1386,6 +1425,14 @@ export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
         while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ctx.measureText(text.slice(0, mid) + '…').width <= max) lo = mid; else hi = mid - 1; }
         return text.slice(0, lo) + '…';
     };
+    // cut in the middle, the start and the end kept (configs of one model differ at either): opts.noteShare rows
+    const ellipsizeMid = (ctx, text, max) => {
+        if (ctx.measureText(text).width <= max) return text;
+        const at = (n) => { const tail = Math.floor(n / 2); return `${text.slice(0, n - tail)}…${tail ? text.slice(-tail) : ''}`; };
+        let lo = 0, hi = text.length;
+        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ctx.measureText(at(mid)).width <= max) lo = mid; else hi = mid - 1; }
+        return at(lo);
+    };
     const labelPainter = {
         afterDraw(chart) {
             const { ctx, scales: { x, y }, chartArea: a } = chart;
@@ -1446,13 +1493,16 @@ export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
                     if (tk) drawTick(ctx, tk, yy);
                     const gold = isHl(r);   // search highlight: a gold name inside the row's gold frame (rowFramePlugin)
                     ctx.font = `${gold ? 650 : muted ? 400 : 500} 12px ${SANS}`; ctx.fillStyle = gold ? GOLD : muted ? '#a1a1a1' : '#d6d6d6';
-                    const name = ellipsize(ctx, r.name || r.label || '', nameMax - indent);
+                    // opts.noteShare (the map's config rows): the note has up to half of the room, so two configs of one model read apart
+                    let nameRoom = nameMax - indent;
+                    if (opts.noteShare && r.note) { const f = ctx.font; ctx.font = `11px ${SANS}`; const w = ctx.measureText(r.note).width; ctx.font = f; nameRoom -= Math.min(w, nameRoom / 2) + 8; }
+                    const name = (opts.noteShare ? ellipsizeMid : ellipsize)(ctx, r.name || r.label || '', nameRoom);
                     ctx.fillText(name, indent, yy + 0.5);
                     if (r.note) {
                         const used = ctx.measureText(name).width;
-                        ctx.font = `11px ${SANS}`; ctx.fillStyle = '#575757';
+                        ctx.font = `11px ${SANS}`; ctx.fillStyle = opts.noteShare ? '#a1a1a1' : '#575757';
                         const room = nameMax - indent - used - 8;
-                        if (room > 30) ctx.fillText(ellipsize(ctx, r.note, room), indent + used + 8, yy + 0.5);
+                        if (room > 30) ctx.fillText((opts.noteShare ? ellipsizeMid : ellipsize)(ctx, r.note, room), indent + used + 8, yy + 0.5);
                     }
                 });
             } else {
@@ -1549,7 +1599,7 @@ function gridCanvas(canvasId, { nRows, nCols, labelWidth, padTop, padRight, pain
     const layout = () => {
         const host = cv.parentElement;
         const w = host ? host.clientWidth : cv.clientWidth, h = host ? host.clientHeight : cv.clientHeight;
-        dpr = window.devicePixelRatio || 1;
+        dpr = canvasDpr(w, h, window.devicePixelRatio || 1, onIos());
         G.width = w; G.height = h; G.dpr = dpr;
         const geo = gridGeometry(w, h, { nRows, nCols, labelW: labelWidth(ctx), padTop, padRight });
         G.chartArea = geo.chartArea; G.scales = { x: geo.x, y: geo.y };

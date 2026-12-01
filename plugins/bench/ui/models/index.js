@@ -34,7 +34,7 @@ function openLiveFor(dir) {
     routeTo({ tab: 'lab', view: 'live', dir });   // Lab › Live, on that battery's running task
 }
 import { prefillSeries, lineIds, loadFocus, saveFocus, resolveFocus, toggleFocus, focusLabel } from './prefill.js';
-import { prefillVsContext, setLineFocus, setLineHover, focusLegend, lineStyle, solveRateVsCost, qualityLadder, statusMix, taskGrid, capWallLine, costPerSolve, destroyAll, colorFor, setHighlight, repaintHighlight } from './charts.js';
+import { prefillVsContext, setLineFocus, setLineHover, focusLegend, lineStyle, solveRateVsCost, qualityLadder, statusMix, taskGrid, capWallLine, costPerSolve, destroyAll, colorFor, setHighlight, repaintHighlight, orderMapRows, rowLastAt, storedMapRows, mapLabelWidth } from './charts.js';
 import { renderDetail } from './detail.js';
 import { renderTask, difficultyRank } from './task.js';
 
@@ -268,6 +268,12 @@ function init() {
     // 'combined' (one row per model: every config pooled, ranked by MODEL strength -- the default since 09-29)
     // | 'top' (one row per model: its single best config, with an evidence floor; Kyle 10-03) | 'all' (every config)
     let chartRows = 'combined';
+    // THE SOLVE MAP'S OWN ROWS AND ORDER (2026-12-01, Kyle: "ordered by most recently attempted on top, with an optional toggle to reorder by
+    // leaderboard rank (though unlike leaderboard, it wouldn't hide different model config runs)"): every config a row of its own unless the switch
+    // says otherwise. The other charts keep the Rows choice they had (chartRows) until the switch is used; a click sets both.
+    let mapRows = 'all';
+    let mapOrder = 'recent';   // 'recent' | 'leaderboard' (strengthRank)
+    try { mapRows = storedMapRows((k) => localStorage.getItem(k)); mapOrder = localStorage.getItem('models_map_order') === 'leaderboard' ? 'leaderboard' : 'recent'; } catch { /* private mode */ }
     const frontierY = 'adjusted';
     // A facet chip bar's stored choice (facetBar keeps it in localStorage), for code that runs before the bar is mounted.
     const storedKeep = (store, dflt) => {
@@ -332,9 +338,9 @@ function init() {
     let mapRowsShown = [];         // the Solve map's rows as drawn, for its "Detailed" link (2026-11-30)
     let compareHint = '';          // one line in the bar: a refused third tick, ticks dropped by a view change
     // row i's identity colour and letter: leaderboard.js compareColor / compareTag (never a status colour)
-    const rowPickId = (r) => (!r || !r._g || r.pending ? null : chartRows === 'all' ? r._g.key : weightsOf(r._g.m));
+    const rowPickId = (r) => (!r || !r._g || r.pending ? null : mapRows === 'all' ? r._g.key : weightsOf(r._g.m));
     // what the compare page is asked for: the model (its pooled row) or that one config group
-    const rowCompareId = (r) => (chartRows === 'combined' ? r._g.m.key : r._g.key);
+    const rowCompareId = (r) => (mapRows === 'combined' ? r._g.m.key : r._g.key);
     const rowCompareName = (r) => r._g.label || r._g.m.display;
     function paintCompareBar() {
         overviewEl.querySelectorAll('[data-compare-mode]').forEach((b) => {
@@ -918,7 +924,7 @@ function init() {
                 <span class="text-gray-500">— which settings split a model into separate rows and points</span>
               </summary>
               <div class="px-4 pb-3 pt-1 space-y-2 border-t border-gray-800">
-                <div class="text-[11px] text-gray-500 pt-2">Quality charts (task grid, status mix, frontier height, tokens, GB) collapse speed-only settings by default; time charts (wall clock, frontier position) keep every setting apart. Each chart shows one row / point per model (its best quality config); the task grid's "all configs" toggle lists every config instead, grouped under its model.${PUBLIC ? '' : ' <b class="text-gray-400">tensor split</b>: on, a run spread across two cards with llama.cpp\'s tensor split is a row of its own; off, it is pooled with the same model\'s other runs. <b class="text-gray-400">f32ssm copies</b> (Qwen3.8-27B-GSQ-RCO IQ2_XS / IQ2_S / IQ3_XXS run from local f32-SSM re-saves): off on both bars, their runs are pooled with the original -mtp file\'s; on the quality bar, each copy is a row of its own; on the time bar, the copies keep their own time rows, Speed board row and prefill line.'}</div>
+                <div class="text-[11px] text-gray-500 pt-2">Quality charts (task grid, status mix, frontier height, tokens, GB) collapse speed-only settings by default; time charts (wall clock, frontier position) keep every setting apart. Each chart shows one row / point per model (its best quality config); the Solve map lists every config as a row of its own unless its Rows switch says otherwise.${PUBLIC ? '' : ' <b class="text-gray-400">tensor split</b>: on, a run spread across two cards with llama.cpp\'s tensor split is a row of its own; off, it is pooled with the same model\'s other runs. <b class="text-gray-400">f32ssm copies</b> (Qwen3.8-27B-GSQ-RCO IQ2_XS / IQ2_S / IQ3_XXS run from local f32-SSM re-saves): off on both bars, their runs are pooled with the original -mtp file\'s; on the quality bar, each copy is a row of its own; on the time bar, the copies keep their own time rows, Speed board row and prefill line.'}</div>
                 <div class="flex flex-wrap items-center gap-2"><span class="ctl-label w-24">quality charts</span><div id="mv-cf-q"></div></div>
                 <div class="flex flex-wrap items-center gap-2"><span class="ctl-label w-24">time charts</span><div id="mv-cf-t"></div></div>
               </div>
@@ -928,13 +934,16 @@ function init() {
               <div class="card-head">
                 <div class="min-w-0">
                   <h3 class="card-title">Solve map</h3>
-                  <div class="card-sub">What each model solved — one box per task, rows ranked by strength (low end of its 95% range)</div>
+                  <div class="card-sub" id="mv-map-sub"></div>
                 </div>
                 <div class="card-tools">
                   <span class="ctl"><span class="ctl-label">Rows</span><span class="chip-group">
-                    <button type="button" data-chart-rows="combined" class="${toggle('chart-rows', 'combined', chartRows)}" title="One row per model: every config's results pooled, ranked by the model's strength">combined</button>
-                    <button type="button" data-chart-rows="top" class="${toggle('chart-rows', 'top', chartRows)}" title="One row per model: its single best config (only configs with at least ${BEST_CONFIG_MIN_N} scored tasks and ${Math.round(BEST_CONFIG_MIN_FRAC * 100)}% of the model's most-tested config compete, so a thin lucky config can't win)">best config per model</button>
-                    <button type="button" data-chart-rows="all" class="${toggle('chart-rows', 'all', chartRows)}">all configs</button></span></span>
+                    <button type="button" data-chart-rows="combined" class="${toggle('chart-rows', 'combined', mapRows)}" title="One row per model: every config's results pooled">combined</button>
+                    <button type="button" data-chart-rows="top" class="${toggle('chart-rows', 'top', mapRows)}" title="One row per model: its single best config (only configs with at least ${BEST_CONFIG_MIN_N} scored tasks and ${Math.round(BEST_CONFIG_MIN_FRAC * 100)}% of the model's most-tested config compete, so a thin lucky config can't win)">best config per model</button>
+                    <button type="button" data-chart-rows="all" class="${toggle('chart-rows', 'all', mapRows)}" title="Every config a row of its own">all configs</button></span></span>
+                  <span class="ctl" title="The order of the rows. Recent: the most recently attempted on top, one being tested now above them. Leaderboard: by the low end of the strength range, ties by how much was tested."><span class="ctl-label">Order</span><span class="chip-group">
+                    <button type="button" data-map-order="recent" class="${toggle('map-order', 'recent', mapOrder)}">recent</button>
+                    <button type="button" data-map-order="leaderboard" class="${toggle('map-order', 'leaderboard', mapOrder)}">leaderboard</button></span></span>
                   <span class="ctl" title="Cloud models change behind the same name. Split keeps each day's runs of a cloud model as its own config, so you can follow it over time; combine pools them."><span class="ctl-label">Cloud over time</span><span class="chip-group">
                     <button type="button" data-cloud-time="combine" class="${toggle('cloud-time', 'combine', cloudTime())}">combine</button>
                     <button type="button" data-cloud-time="split" class="${toggle('cloud-time', 'split', cloudTime())}">split by date</button></span></span>
@@ -1282,25 +1291,27 @@ function init() {
             }
             return out;
         };
-        // "all configs": every quality group, clumped by model (models in the order of their best
-        // group, configs within a model best first). Each entry still carries the model's full list.
+        // "all configs": every quality group, by model (models in the order of their best
+        // group, configs within a model best first; the Solve map puts them in its own order, orderMapRows). Each entry still
+        // carries the model's full list.
         // "best config per model" (Kyle, 2026-10-03): the model's single best config, but only among configs with real
         // evidence (>= 10 scored tasks and >= a quarter of its most-tested config), else its most-tested config.
         // The rule itself is leaderboard.js bestConfigOf, the one place it lives (2026-10-21).
         const topConfigOf = (list, how) => bestConfigOf(list, (g) => rankValue(g, how));
-        const rowsPerModel = (how = gridRank) => {
-            if (chartRows === 'top') {
+        const rowsPerModel = (how = gridRank, shown = chartRows) => {
+            if (shown === 'top') {
                 return bestPerModel(how).map(({ others }) => ({ g: topConfigOf(others, how), others }))
                     .sort((a, b) => (rankValue(b.g, how) - rankValue(a.g, how)) || (b.g.q.attempted - a.g.q.attempted));
             }
             const best = bestPerModel(how).sort((a, b) => (rankValue(b.g, how) - rankValue(a.g, how)) || (b.g.q.attempted - a.g.q.attempted));
-            if (chartRows !== 'all') return best;
+            if (shown !== 'all') return best;
             return best.flatMap(({ g, others }) => others.slice()
                 .sort((a, b) => (a === g ? -1 : b === g ? 1 : 0) || (rankValue(b, how) - rankValue(a, how)) || (b.q.attempted - a.q.attempted))
                 .map((x, i) => ({ g: x, others, secondary: i > 0 })));
         };
         const rankLabel = () => ({ adjusted: 'strength /100', robust: 'robust (lower bound of the difficulty-weighted rate)', ratio: 'pass ratio' }[gridRank]);
         const GRID_DESC = {
+            recent: '<b class="text-gray-300">Most recently attempted on top</b>: each row by the end of its latest run, whatever came of it; one a battery is testing now is above the rest. The Order switch ranks the rows by strength instead, as the Leaderboard does (without hiding any of a model\'s configs).',
             adjusted: '<b class="text-gray-300">Ranked by strength /100</b>: difficulty-weighted points over the whole corpus — the expected score on every task at the ability a model\'s results give it, from a Rasch fit over every model and task. Ranked by the LOW end of each range, so a thin record cannot outrank a proven one; the tag after each name is the strength [range] and how much of it was actually tested.',
             robust: '<b class="text-gray-300">Ranked robust</b>: the lower end of each model\'s 95% difficulty-weighted interval — what its solve rate is <i>at least</i>, given both how hard its tasks were and how many it ran. A 3/3 record ranks below a 90/100 one here.',
             ratio: '<b class="text-gray-300">Ranked by pass ratio</b>: passes ÷ failures, with no allowance for task difficulty or amount of evidence — 1 pass and 0 failures ranks first.',
@@ -1341,7 +1352,9 @@ function init() {
         let gridChart = null;   // the Solve map's chart, so a tick only repaints it
         const paintGrid = () => {
             const desc = overviewEl.querySelector('#mv-grid-desc');
-            if (desc) desc.innerHTML = `${GRID_DESC[gridRank] || ''} Tasks run in the same order on every row: <b class="text-gray-300">easiest on the left, hardest on the right</b>, by task difficulty from the same fit (recomputed as results arrive; tasks nobody has run sit at the far right). Green is a pass, a green-over-red cell a task passed on only some of its runs, amber a timeout, red a miss, dark grey excluded, faint grey never attempted. <b class="text-gray-300">Dark green</b> (with a light edge): passed under special conditions — it counts exactly as a pass, and the hover says which condition: the code passed the tests although the run hit the time limit (pass*), or the run stopped to ask a question, the original prompt was re-supplied (re-sent at the end of the run, or a continuation of its saved session), and then it passed, or it passed after the conversation outgrew the context window (the agent compacted and carried on). <b class="text-gray-300">Hatched mid gray</b>: unfinished — the run stopped to ask a question not yet answered with the original prompt; it is in no count, pass rate or strength until it is. A <b class="text-gray-300">glowing blue outline</b> is the task a battery is running now; a <b class="text-gray-300">blue dot</b> is a task that battery still has queued (the rest of its list). Tap a model's name for its details, or a box for that task: its page lists every model that ran it.${gridCells === 'subtests' ? ' <b class="text-gray-300">Sub-tests view</b>: each box shows <b class="text-gray-300">progress beyond base</b>: of the hidden-test cases the untouched base code fails, the share the runs turned green (hover: "+1 of 6 new"), summed over its runs; an amber corner marks regressions (cases the base passes that the run broke). Tasks without a recorded baseline show the raw share of assertions passed; results recorded before assertions were logged keep their pass/fail colour; ≈ marks figures derived from totals or an older oracle version. <b class="text-gray-300">Strength in this view is fitted from these partial points</b> (each task counted once, whatever its number of sub-tests), not from pass / fail; the task order follows that fit too.' : ''}${chartRows === 'all' ? ' <b class="text-gray-300">All configs</b>: every config a model ran, indented under its best one.' : ''}`;
+            const sub = overviewEl.querySelector('#mv-map-sub');
+            if (sub) sub.textContent = `What each ${mapRows === 'all' ? 'config' : 'model'} solved — one box per task, ${mapRows === 'all' ? 'every config a row of its own' : mapRows === 'top' ? 'one row per model (its best config)' : 'one row per model (its configs pooled)'}, ${mapOrder === 'recent' ? 'the most recently attempted on top' : 'ranked by strength (the low end of its 95% range)'}`;
+            if (desc) desc.innerHTML = `${mapOrder === 'recent' ? GRID_DESC.recent : GRID_DESC[gridRank] || ''} Tasks run in the same order on every row: <b class="text-gray-300">easiest on the left, hardest on the right</b>, by task difficulty from the same fit (recomputed as results arrive; tasks nobody has run sit at the far right). Green is a pass, a green-over-red cell a task passed on only some of its runs, amber a timeout, red a miss, dark grey excluded, faint grey never attempted. <b class="text-gray-300">Dark green</b> (with a light edge): passed under special conditions — it counts exactly as a pass, and the hover says which condition: the code passed the tests although the run hit the time limit (pass*), or the run stopped to ask a question, the original prompt was re-supplied (re-sent at the end of the run, or a continuation of its saved session), and then it passed, or it passed after the conversation outgrew the context window (the agent compacted and carried on). <b class="text-gray-300">Hatched mid gray</b>: unfinished — the run stopped to ask a question not yet answered with the original prompt; it is in no count, pass rate or strength until it is. A <b class="text-gray-300">glowing blue outline</b> is the task a battery is running now; a <b class="text-gray-300">blue dot</b> is a task that battery still has queued (the rest of its list). Tap a model's name for its details, or a box for that task: its page lists every model that ran it.${gridCells === 'subtests' ? ' <b class="text-gray-300">Sub-tests view</b>: each box shows <b class="text-gray-300">progress beyond base</b>: of the hidden-test cases the untouched base code fails, the share the runs turned green (hover: "+1 of 6 new"), summed over its runs; an amber corner marks regressions (cases the base passes that the run broke). Tasks without a recorded baseline show the raw share of assertions passed; results recorded before assertions were logged keep their pass/fail colour; ≈ marks figures derived from totals or an older oracle version. <b class="text-gray-300">Strength in this view is fitted from these partial points</b> (each task counted once, whatever its number of sub-tests), not from pass / fail; the task order follows that fit too.' : ''}${mapRows === 'all' ? ' <b class="text-gray-300">All configs</b>: every config a model ran is a row of its own.' : ''}`;
             const rateTag = (g) => { const a = CG.adj.get(g.key); return a ? `  ${Math.round(a.rate * 100)} [${Math.round(a.lo * 100)}–${Math.round(a.hi * 100)}] · ${Math.round((a.coverage || 0) * 100)}% tested` : ''; };   // strength /100, 95% range, coverage
             // sub-tests: colour each box by the hidden-test assertions passed over all its runs, so a
             // near miss (8 of 9) reads differently from a flat fail; boxes with no assertion record
@@ -1368,17 +1381,18 @@ function init() {
             // Structured label fields for the grid's label table (charts.js taskGrid): name | strength [range] | tested.
             // `label` stays the full one-line text -- it is the tooltip title.
             const tagOf = (g) => { const a = g && CG.adj.get(g.key); return a ? { strength: Math.round(a.rate * 100), lo: Math.round(a.lo * 100), hi: Math.round(a.hi * 100), coverage: a.coverage || 0 } : {}; };
-            const rows = rowsPerModel().map(({ g, others, secondary }) => ({
-                key: chartRows === 'combined' ? g.m.key : g.key,
-                label: chartRows === 'all'
-                    ? (secondary ? '   ↳ ' + (g.cfgDiff || 'config') : g.label) + rateTag(g)
-                    : chartRows === 'top'
+            const rowsOf = rowsPerModel(gridRank, mapRows).map(({ g, others }) => ({
+                key: mapRows === 'combined' ? g.m.key : g.key,
+                label: mapRows === 'all'
+                    ? g.label + rateTag(g)
+                    : mapRows === 'top'
                         ? g.m.display + rateTag(g) + ` · best of ${others.length} cfg${others.length > 1 ? 's' : ''}: ${g.cfgDiff || g.cfgNorm || g.label}`
                         : g.m.display + rateTag(g) + (others.length > 1 ? ` · ${others.length} cfgs` : ''),
-                name: chartRows === 'all' ? (secondary ? '↳ ' + (g.cfgDiff || 'config') : g.label) : g.m.display,
-                note: chartRows === 'top' ? (g.cfgDiff || g.cfgNorm || '') : chartRows !== 'all' && others.length > 1 ? `${others.length} configs` : '',
-                secondary: chartRows === 'all' && !!secondary, ...tagOf(g),
-                tasks: cellsOf(g), ...(g.unfinished ? { unfinished: g.unfinished } : {}), rank: rankValue(g, gridRank), attempted: g.q.attempted, _g: g, _others: others }));
+                // a config's row is not under its model's: its model's name, then (muted, as far as it fits) what its config is
+                name: g.m.display,
+                note: mapRows !== 'combined' ? (g.cfgDiff || g.cfgNorm || '') : others.length > 1 ? `${others.length} configs` : '', ...tagOf(g),
+                tasks: cellsOf(g), ...(g.unfinished ? { unfinished: g.unfinished } : {}), rank: rankValue(g, gridRank), attempted: g.q.attempted, lastAt: rowLastAt(g), _g: g, _others: others }));
+            let rows = rowsOf;
             // Running now: outline the cell of every task a battery is on. A battery's config not shown as a row (best per
             // model, and not the best config) gets its own "testing now" row under its model, so it is always visible.
             const keepQ = chartKeep.q || FACET_DEFAULTS.quality;
@@ -1411,17 +1425,17 @@ function init() {
                 // best per model: each row POOLS every config of its weights, so a running config of a shown model is
                 // that row (only a model with no row at all gets a "testing now" row); all configs: its own row
                 let row = rows.find((x) => x._g === g)
-                    || (chartRows !== 'all' && g.m && rows.find((x) => x._g && x._g.m && weightsOf(x._g.m) === weightsOf(g.m)));
+                    || (mapRows !== 'all' && g.m && rows.find((x) => x._g && x._g.m && weightsOf(x._g.m) === weightsOf(g.m)));
                 if (!row) {
                     row = g.pseudo
                         ? { key: 'run:' + run.dir, label: '⟳ testing now: ' + g.label, name: '⟳ testing now: ' + g.label, pending: true, tasks: {}, rank: -1, attempted: 0, _g: null, _m: g.m, _others: [] }
-                        : { key: 'run:' + g.key, label: '   ⟳ testing now: ' + (chartRows === 'all' ? g.label : (g.cfgDiff || g.cfgNorm || g.label)) + rateTag(g),
-                            name: '⟳ testing now: ' + (chartRows === 'all' ? g.label : (g.cfgDiff || g.cfgNorm || g.label)), pending: true, secondary: true, ...tagOf(g),
-                            tasks: cellsOf(g), ...(g.unfinished ? { unfinished: g.unfinished } : {}), rank: rankValue(g, gridRank), attempted: g.q.attempted, _g: g, _others: [g] };
-                    let at = -1;   // under its model's rows; else under the rows of the same weights (another effort of a cloud model)
-                    rows.forEach((x, i) => { if (x._g && g.m && x._g.m.key === g.m.key) at = i; });
-                    if (at < 0) rows.forEach((x, i) => { if (x._g && g.m && x._g.m && weightsOf(x._g.m) === weightsOf(g.m)) at = i; });
-                    if (at >= 0) rows.splice(at + 1, 0, row); else rows.push(row);
+                        : { key: 'run:' + g.key, label: '⟳ testing now: ' + g.label + rateTag(g),
+                            name: '⟳ testing now: ' + g.m.display, note: g.cfgDiff || g.cfgNorm || '', pending: true, ...tagOf(g),
+                            tasks: cellsOf(g), ...(g.unfinished ? { unfinished: g.unfinished } : {}), rank: rankValue(g, gridRank), attempted: g.q.attempted, lastAt: rowLastAt(g), _g: g, _others: [g] };
+                    // by rank, a row with no record of its own sits just under its model's best one (2026-10-07: not at the bottom, as if untested)
+                    const kin = row._g ? [] : rows.filter((x) => x._g && g.m && x._g.m && (x._g.m.key === g.m.key || weightsOf(x._g.m) === weightsOf(g.m)));
+                    if (kin.length) row.rank = Math.max(...kin.map((x) => x.rank)) - 1e-9;
+                    rows.push(row);
                 }
                 // the cell is its PROBLEM's: a battery at prompt L3 is on `T@L3` (the server's `level`, describeRunning)
                 const cell = problemId(run.task, run.level);
@@ -1431,9 +1445,10 @@ function init() {
                 // running queued set"), as problems at its level, on the same row
                 for (const t of run.planned || []) (row.planned = row.planned || new Set()).add(problemId(t, run.level));
             }
+            rows = orderMapRows(rows, mapOrder);
             // Compare mode: only the ticks that still have a row here survive a redraw (see comparePicks, top of init).
             if (compareOn && comparePicks.length) {
-                const had = comparePicks.length, moved = comparePicksRows !== chartRows;
+                const had = comparePicks.length, moved = comparePicksRows !== mapRows;
                 comparePicks = moved ? [] : comparePicks.map((p) => { const r = rows.find((x) => rowPickId(x) === p.id); return r ? { id: p.id, cid: rowCompareId(r), name: rowCompareName(r) } : null; }).filter(Boolean);
                 if (comparePicks.length < had) compareHint = moved ? 'The Rows view changed, so the ticks were cleared.' : 'A ticked row is no longer on the map, so its tick was dropped.';
             }
@@ -1446,7 +1461,7 @@ function init() {
                 hidePopover(true);
                 if (!id) compareHint = 'That row is still being tested: it has no finished record to compare yet.';
                 else if (at >= 0) { comparePicks.splice(at, 1); compareHint = ''; }
-                else { if (!comparePicks.length) comparePicksRows = chartRows; comparePicks.push({ id, cid: rowCompareId(r), name: rowCompareName(r) }); compareHint = ''; }
+                else { if (!comparePicks.length) comparePicksRows = mapRows; comparePicks.push({ id, cid: rowCompareId(r), name: rowCompareName(r) }); compareHint = ''; }
                 if (gridChart) { try { gridChart.draw(); } catch { /* destroyed under us */ } }
                 paintCompareBar();
             };
@@ -1457,7 +1472,7 @@ function init() {
             const td = CG.adj.taskDifficulty || new Map();
             const attempted = [...td.keys()].sort((a, b) => td.get(a) - td.get(b));
             const order = attempted.concat((catalog.allTaskIds || []).filter((t) => !td.has(t)).sort());
-            gridChart = taskGrid('mv-chart-grid', rows, catalog.allTaskIds || [], compareOn ? togglePick : chartRowPick(rows), { order, publicSite: PUBLIC, unit: gridCells === 'subtests' ? 'sub-tests' : 'runs', groupOf: chartRows === 'all' ? (r) => (r._g ? weightsOf(r._g.m) : r.key) : null, onCell: cellPick,
+            gridChart = taskGrid('mv-chart-grid', rows, catalog.allTaskIds || [], compareOn ? togglePick : chartRowPick(rows), { order, publicSite: PUBLIC, unit: gridCells === 'subtests' ? 'sub-tests' : 'runs', labelWidth: mapLabelWidth(box ? box.clientWidth : 0, mapRows), noteShare: mapRows === 'all', onCell: cellPick,
                 ...(compareOn ? { tick: pickState } : {}),   // the row checkboxes (charts.js taskGrid); absent = the grid as it always was
                 onRunningCell: (task, r) => { const dir = r.runDirs && r.runDirs.get(task); if (dir) openLiveFor(dir); },
                 // hover a row label ~1 s: that row's config detail (same card as a frontier point); unpinned, so it goes when the pointer does
@@ -1670,7 +1685,10 @@ function init() {
         wireToggle('ladder-x', 'models_ladder_x', () => ladderX, (v) => { ladderX = v; }, paintLadder);
         // the cells choose the fit too (buildChartGroups: partial points under sub-tests), so every chart is redrawn
         wireToggle('grid-cells', 'models_grid_cells', () => gridCells, (v) => { gridCells = v; }, paintCharts);
-        wireToggle('chart-rows', 'models_chart_rows', () => chartRows, (v) => { chartRows = v; }, () => {
+        wireToggle('map-order', 'models_map_order', () => mapOrder, (v) => { mapOrder = v; }, () => paintGrid());
+        // the switch sets the map's rows and the other charts'
+        const saveMapRows = () => { try { localStorage.setItem('models_map_rows', mapRows); } catch { /* private mode */ } };
+        wireToggle('chart-rows', 'models_chart_rows', () => chartRows, (v) => { chartRows = v; mapRows = v; saveMapRows(); }, () => {
             // every chart that shows the switch's rows (2026-10-21: the ladder and the cost charts too)
             paintGrid(); paintFrontier(); paintLadder(); paintTok(); paintWall(); paintGb(); paintGbt();
             overviewEl.querySelectorAll('[data-fv-cfgs]').forEach((el) => el.classList.toggle('hidden', frontierView !== 'frontier' || chartRows === 'all'));
@@ -2141,7 +2159,7 @@ function init() {
         renderTask(detailEl, {
             id, catalog, groups: CG.qG, adj: CG.adj, rows: chartRows, highlight: rowHit,
             // the overview's Rows toggle follows this one: it is drawn again when next shown
-            setRows: (v) => { chartRows = v; drawn = null; try { localStorage.setItem('models_chart_rows', v); } catch { /* private mode */ } },
+            setRows: (v) => { chartRows = v; mapRows = v; drawn = null; try { localStorage.setItem('models_chart_rows', v); localStorage.setItem('models_map_rows', v); } catch { /* private mode */ } },
             detailHtml: (g, others) => groupDetailHtml(g, { adj: CG.adj, keep: chartKeep.q || storedKeep('models-charts-q', FACET_DEFAULTS.quality), others }),
             openModel: (k) => openModel(k),
             openTask: (t) => { if (t !== id) openTask(t); },
