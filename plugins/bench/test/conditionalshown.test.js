@@ -84,6 +84,9 @@ test('the run in Live: its counts, its goals and the battery\'s table agree', (t
     assert.deepEqual(nums(s.current), SHOWN); assert.deepEqual(s.current.tests.f2p, { passed: 10, failed: 0, total: 10 }); assert.equal(s.current.partial, 1);
     assert.deepEqual(s.result.cases.map((c) => c.status), Array(10).fill('passed'));
     assert.deepEqual(nums(s.tasks.find((x) => x.task === 'tk-cond')), SHOWN); assert.deepEqual(nums(s.tasks.find((x) => x.task === 'tk-gone')), SOURCE);
+    // what happened stays in its details: the follow-up's battery, its reply and its result; the follow-up's own page names its source
+    assert.deepEqual([s.current.conditional.map((x) => [x.dir, x.status, x.reply]), s.current.conditional_verdict], [[[FU, 'pass', 'Yes, please do so.']], true]);
+    assert.deepEqual([C.taskSnapshot(FU, 'tk-cond', root).current.conditional_of.src_dir, C.taskSnapshot(SRC, 'tk-plain', root).current.conditional], [SRC, undefined]);
     const g = C.taskSnapshot(SRC, 'tk-gone', root);
     assert.deepEqual(nums(g.current), SOURCE); assert.equal(g.result.cases.filter((c) => c.status === 'passed').length, 9);
 });

@@ -853,6 +853,14 @@ function getRun(dir, root) {
 /** getRun as the battery page shows it: a conditional pass with its follow-up's numbers (shownRow). */
 function getRunShown(dir, root) { const g = getRun(dir, root); return { ...g, rows: g.rows.map(shownRow) }; }
 
+/** A result's follow-ups, for the run's own details: { conditional, conditional_verdict } of a source, { conditional_of } of a follow-up, or {}. */
+function followupsOf(dir, file, d, root) {
+    const r = root || getConfig().root, cs = (continuationIndex(r).conditionalBySrc || new Map()).get(`${dir}/${file}`) || [], own = conditionalOf(dir, d), mv = d && d.manual_verdict;
+    const list = cs.filter((c) => c.task === d.task && c.dir !== dir).map((c) => ({ dir: c.dir, status: c.status, solved: c.solved, excluded: c.excluded, reply: c.reply }));
+    return { ...(list.length ? { conditional: list } : {}), ...(mv && typeof mv === 'object' && mv.kind === 'conditional' && mv.status === 'pass' ? { conditional_verdict: true } : {}),
+        ...(own ? { conditional_of: { src_dir: own.src_dir, src_file: own.src_file, reply: own.reply } } : {}) };
+}
+
 function tailLines(file, n, maxLine) {
     // Last n lines without reading a multi-MB transcript twice: read once, split once.
     let text; try { text = fs.readFileSync(file, 'utf-8'); } catch { return null; }
@@ -983,7 +991,9 @@ function taskSnapshot(dir, task, root) {
         finished: true, status: row.status, status_derived: row.status_derived, solved: row.solved, partial: row.partial,
         assertions: row.assertions, p2p: row.p2p, p2p_broken: row.p2p_broken,
         progress: tested === d ? r.progress : progressOf(tested, readBaselines().get(base), true),
-        hit_timeout: row.hit_timeout, solved_at_cap: row.solved_at_cap, exit_code: num(run.exit_code),
+        hit_timeout: row.hit_timeout, solved_at_cap: row.solved_at_cap, exit_code: num(run.exit_code), excluded: row.excluded,
+        // what became of the offer it ended on, for its details (ui followupNotes): its follow-ups, or the source it answers
+        ...followupsOf(dir, task, d, root),
     };
     let runInfo = null;
     try { runInfo = require('./runlabel').describeRun(config, server, { detected: deviceResolver }); } catch { runInfo = null; }

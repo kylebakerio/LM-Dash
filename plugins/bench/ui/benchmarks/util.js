@@ -54,11 +54,13 @@ const STATUS_CLASS = {
     'running': 'bg-indigo-900/60 text-indigo-300 animate-pulse', 'pending': 'bg-gray-800 text-gray-500', 'error': 'bg-red-900/60 text-red-200',
 };
 export const STATUS_ORDER = ['pass', 'pass*', 'TIMEOUT', 'OVERFLOW', 'KILLED', 'PROVIDER_ERROR', 'ABORTED', 'fail'];
-export function statusChip(status, derived) {
+/** A status's chip. `note`: lines for its hover (a run's followupNotes), never a look. */
+export function statusChip(status, derived, note = '') {
+    const more = note ? `\n${esc(note)}` : '';
     // pass* wears the special-pass dark green (below); vendor/tailwind.css has no green-800, hence inline
-    if (status === 'pass*') return `<span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold" style="background:${SPECIAL_PASS_FILL};color:${SPECIAL_PASS_INK};box-shadow:inset 0 0 0 1px ${SPECIAL_PASS_EDGE}" title="${esc(derived ? 'status derived from solved/hit_timeout (older result without a status field)' : `pass* — ${PASS_AT_CAP_NOTE}`)}">${esc(status)}${derived ? '?' : ''}</span>`;
+    if (status === 'pass*') return `<span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold" style="background:${SPECIAL_PASS_FILL};color:${SPECIAL_PASS_INK};box-shadow:inset 0 0 0 1px ${SPECIAL_PASS_EDGE}" title="${esc(derived ? 'status derived from solved/hit_timeout (older result without a status field)' : `pass* — ${PASS_AT_CAP_NOTE}`)}${more}">${esc(status)}${derived ? '?' : ''}</span>`;
     const cls = STATUS_CLASS[status] || 'bg-gray-800 text-gray-400';
-    return `<span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${cls}" title="${derived ? 'status derived from solved/hit_timeout (older result without a status field)' : esc(status)}">${esc(status)}${derived ? '?' : ''}</span>`;
+    return `<span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${cls}" title="${derived ? 'status derived from solved/hit_timeout (older result without a status field)' : esc(status)}${more}">${esc(status)}${derived ? '?' : ''}</span>`;
 }
 // RUNS THAT ASKED, AND PASSES UNDER SPECIAL CONDITIONS (2026-10-19, Kyle: "Unfinished should be gray, not blue"; "Dark
 // greens should be for 'passed but with special conditions'"). One look per meaning, the same on the lab and the public
@@ -108,9 +110,6 @@ export function specialPassNotes(t) {
     const an = t.answered;
     if (an && an.passed > 0) out.push(`${answeredCategory(an)}${an.passed < t.passes ? ` (on ${an.passed} of its ${t.passes} passing runs)` : ''}`);
     if (t.overflowed && t.overflowed.passed > 0) out.push(overflowedCategory(t.overflowed, t.passes));
-    // a CONDITIONAL pass, stamped (counted): the follow-up's pass is one of this cell's passes (2026-11-22); a pending one is not
-    const cc = t.conditional ? Math.max(0, (t.conditional.passed || 0) - (t.conditional.pending || 0)) : 0;
-    if (cc > 0) out.push(`${CONDITIONAL_PASS_NOTE}${cc < t.passes ? ` (on ${cc} of its ${t.passes} passing runs)` : ''}`);
     if (t.status === 'pass*') out.push(PASS_AT_CAP_NOTE);
     return out;
 }
@@ -155,15 +154,12 @@ export function overflowChip(o, passes) {
     if (!o || !(o.passed > 0)) return '';
     return chip(SPECIAL_PASS_FILL, SPECIAL_PASS_INK, SPECIAL_PASS_EDGE, 'data-overflowed', overflowedCategory(o, passes), 'overflow → pass');
 }
-// CONDITIONAL SUCCESS (2026-11-21, Kyle: "the 'conditional success' is just worth indicating with a dark green instead of
-// regular green field"). A scored run that FAILED and ended by offering to fix something it found was answered "Yes, please
-// do so." in a follow-up of its own (battery INVALID-conditional-<source>-followup-yes; lib/models.js conditionalOfRuns ->
-// `conditional: { passed, failed, pending? }` on the cell). When that follow-up passed, the source's cell wears the
-// special-pass dark green; a failed follow-up is a neutral note. COUNTED since 2026-11-22 (Kyle: "It isn't some lesser pass.
-// It's a perfectly legit 3/5. That should be [counted], including in our calcs."), like every other special pass: codebench
-// tools/conditional-verdict.py stamps the source a pass, so the cell IS a pass (specialPassNotes lists the condition). Until
-// that stamp a passed follow-up is `pending`: the cell is still a fail, dark green, and the note says it is not counted yet.
-// Public: the category note (no task text).
+// A CONDITIONAL PASS IS A NORMAL PASS (2026-12-01, Kyle: "agreed on the conditional look question, just treat it as a normal pass"). A scored run
+// that failed and ended by offering to fix something it found was answered "Yes, please do so." in a follow-up of its own (battery
+// INVALID-conditional-<source>-followup-yes; lib/models.js conditionalOfRuns -> `conditional` on the cell, data only). A passed one COUNTS
+// (2026-11-22: "It isn't some lesser pass. It's a perfectly legit 3/5."): codebench tools/conditional-verdict.py stamps the source a pass, and it
+// looks like every other pass -- no dark green, chip, category, legend entry or hover of its own (it had them 2026-11-21..12-01). One that is not stamped
+// yet, or failed, is the fail it counts as. What happened stays in the run's own details (followupNotes): the battery page and the run in Live.
 export const CONDITIONAL_REPLY = 'Yes, please do so.';
 /** A cell of a row (its `members`' cells of the problem, the row's own cell `t`) with what passed follow-ups added to its sub-test sums
  *  (lib/models.js followupAdd; 2026-12-01): shown as the pass it is. The fit reads the cell as it is. */
@@ -177,58 +173,24 @@ export function withFollowups(t, g, id) {
 export const CONDITIONAL_PASS_NOTE = `conditional pass: answered an offer with "${CONDITIONAL_REPLY}" and the continuation passed; counted as a pass`;
 export const CONDITIONAL_PENDING_NOTE = `conditional pass: answered an offer with "${CONDITIONAL_REPLY}" and the continuation passed; not counted until stamped (tools/conditional-verdict.py)`;
 export const CONDITIONAL_FAIL_NOTE = `conditional follow-up failed: answered an offer with "${CONDITIONAL_REPLY}"; still a fail`;
-/** The category note of a cell's `conditional` mark, '' without one. `failing`: the cell's failing scored runs. A mark with
- *  `pending` passes (follow-up passed, source not stamped yet) reads the pending note; a stamped one is counted. */
-export function conditionalCategory(c, failing) {
-    if (!c) return '';
-    if (c.passed > 0) {
-        const p = c.pending > 0 ? c.pending : 0;
-        if (p) return `${CONDITIONAL_PENDING_NOTE}${failing > 1 && p < failing ? ` (on ${p} of its ${failing} failing runs)` : ''}`;
-        return CONDITIONAL_PASS_NOTE;
-    }
-    return c.failed > 0 ? CONDITIONAL_FAIL_NOTE : '';
-}
-/** The share of a cell's scored runs that are PENDING conditional passes (0..1): failing runs whose follow-up passed, the
- *  source not stamped yet (a stamped one is a pass of the cell: specialPassNotes). 0 for a cell with no such run, an
- *  excluded cell, or one with nothing scored. */
-export function conditionalShare(t) {
-    if (!t || t.excluded || t.credit == null || !(t.credit < 1) || !(t.attempts > 0) || !t.conditional || !(t.conditional.pending > 0)) return 0;
-    const failing = Math.max(0, (t.attempts || 0) - (t.passes || 0));
-    return Math.min(t.conditional.pending, failing) / t.attempts;
-}
-/** The note of a cell that passed CONDITIONALLY on some failing run, not stamped yet ('' otherwise; conditionalShare). */
-export function conditionalPassNote(t) {
-    return conditionalShare(t) > 0 ? conditionalCategory(t.conditional, Math.max(0, (t.attempts || 0) - (t.passes || 0))) : '';
-}
-/** The tables' chip for a cell's `conditional` mark: dark green when a follow-up passed, a plain note when it failed. */
-export function conditionalChip(c, failing) {
-    if (!c) return '';
-    if (c.passed > 0) return chip(SPECIAL_PASS_FILL, SPECIAL_PASS_INK, SPECIAL_PASS_EDGE, 'data-conditional', conditionalCategory(c, failing), 'conditional → pass');
-    if (!(c.failed > 0)) return '';
-    return `<span class="inline-block ml-1 text-[10px] font-mono text-gray-400" data-conditional title="${esc(CONDITIONAL_FAIL_NOTE)}">conditional → fail</span>`;
-}
-/** Battery view (lab only), one row: a source's follow-ups (`x.conditional`, lib/codebench.js getRun) or a follow-up's own
- *  source (`x.conditional_of`). The source's chip follows its latest follow-up with a scored status; '' when none applies. */
-export function conditionalRowChip(x) {
-    if (!x) return '';
+/** What became of the offer a run ended on, for that run's own details (lab only): its follow-ups (`x.conditional`, lib/codebench.js getRun; the
+ *  latest scored one says how it ended), or for a follow-up's own row the source it answers (`x.conditional_of`). [] when there is none. */
+export function followupNotes(x) {
+    if (!x) return [];
     const passedSrc = x.status === 'pass' || x.status === 'pass*';
-    const failedSrc = !passedSrc && !x.excluded;
     const stamped = passedSrc && !!x.conditional_verdict;   // tools/conditional-verdict.py stamped it a pass (2026-11-22)
-    if (Array.isArray(x.conditional) && x.conditional.length && (failedSrc || stamped)) {
+    if (Array.isArray(x.conditional) && x.conditional.length && (stamped || (!passedSrc && !x.excluded))) {
         const lines = x.conditional.map((c) => `answered "${c.reply || CONDITIONAL_REPLY}" -> ${c.status || '?'}${c.excluded ? ' (excluded: no answer)' : ''} · ${c.dir}`);
-        const scored = x.conditional.filter((c) => c.status && !c.excluded);
-        if (!scored.length) return stamped ? '' : `<span class="inline-block ml-1 text-[10px] font-mono text-gray-500" data-conditional title="${esc(lines.join('\n'))}">conditional · no answer</span>`;
-        const last = scored[scored.length - 1];
-        if (last.solved) return chip(SPECIAL_PASS_FILL, SPECIAL_PASS_INK, SPECIAL_PASS_EDGE, 'data-conditional', [stamped ? CONDITIONAL_PASS_NOTE : CONDITIONAL_PENDING_NOTE, ...lines].join('\n'), 'conditional → pass');
-        if (stamped) return '';   // stamped, but a later follow-up failed: the tool's next run takes the stamp back
-        return `<span class="inline-block ml-1 text-[10px] font-mono text-gray-400" data-conditional title="${esc([CONDITIONAL_FAIL_NOTE, ...lines].join('\n'))}">conditional → fail</span>`;
+        const last = x.conditional.filter((c) => c.status && !c.excluded).pop();
+        if (!last) return stamped ? [] : lines;
+        if (last.solved) return [stamped ? CONDITIONAL_PASS_NOTE : CONDITIONAL_PENDING_NOTE, ...lines];
+        return stamped ? [] : [CONDITIONAL_FAIL_NOTE, ...lines];   // stamped, but a later follow-up failed: the tool's next run takes the stamp back
     }
     if (x.conditional_of) {
         const src = [x.conditional_of.src_dir, x.conditional_of.src_file].filter(Boolean).join('/');
-        const title = `conditional follow-up: answers the offer ${src} ended on with "${x.conditional_of.reply || CONDITIONAL_REPLY}". This INVALID- battery counts in no row; its pass is counted on the source (tools/conditional-verdict.py stamps it)`;
-        return `<span class="inline-block ml-1 px-1 py-0.5 rounded text-[10px] font-mono bg-gray-800 text-gray-400" data-conditional-of title="${esc(title)}">conditional follow-up</span>`;
+        return [`conditional follow-up: answers the offer ${src} ended on with "${x.conditional_of.reply || CONDITIONAL_REPLY}". This INVALID- battery counts in no row; its pass is counted on the source (tools/conditional-verdict.py stamps it)`];
     }
-    return '';
+    return [];
 }
 /** The tables' chip for an `unfinished` mark (a cell's, or one row's own `unfinished` record). '' without one. */
 export function unfinishedChip(u) {

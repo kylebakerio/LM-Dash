@@ -7,7 +7,7 @@
 // Where results recorded per-case hidden-test outcomes (score.fail_to_pass.cases, since
 // 2026-09-25; GET /api/codebench/cases?task=), a goals x runs matrix says which goals each model
 // passed. The reference fix is never fetched or shown: it is the answer itself.
-import { withFollowups, esc, fmtDur, fmtN, fmtDate, statusChip, answeredChip, overflowChip, unfinishedChip, conditionalChip, api, harnessLabel, scaffoldBit } from '../benchmarks/util.js';
+import { withFollowups, esc, fmtDur, fmtN, fmtDate, statusChip, answeredChip, overflowChip, unfinishedChip, api, harnessLabel, scaffoldBit } from '../benchmarks/util.js';
 import { renderTaskPanel, matchCase } from '../benchmarks/transcript.js';
 import { createLeaderboard, weightsOf, configText, ctxText, showPopover, problemOf, LEVEL_MIN_CONFIGS, DIFFICULTY_BANDS, difficultyBand, pSolve, bugsText } from '../shared/leaderboard.js';
 import { costPerSolve } from './charts.js';
@@ -44,9 +44,7 @@ function outcome(t) {
 const resultChip = (o, t) => (o.unfinished ? unfinishedChip(t.unfinished) : o.partial
     ? `<span class="inline-block px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-yellow-900/40 text-amber-300" title="passed ${t.passes} of ${t.attempts} scored runs">pass ${t.passes}/${t.attempts}</span>`
     : statusChip(o.chip)) + (o.unfinished ? '' : answeredChip(t && t.answered) + overflowChip(t && t.overflowed, t && t.passes)
-        // a run that failed answered "Yes, please do so." in a follow-up (2026-11-21): dark green when it passed; counted as a
-        // pass once tools/conditional-verdict.py stamps the source (2026-11-22)
-        + conditionalChip(t && t.conditional, t ? Math.max(0, (t.attempts || 0) - (t.passes || 0)) : 0) + unfinishedChip(t && t.unfinished))
+        + unfinishedChip(t && t.unfinished))
         // a composite's bugs fixed over its scored runs (2026-11-25): "23/27 bugs" -- the Leaderboard's credit for it; the runs in the hover
         + (!o.unfinished && t && t.bugs && t.bugs.of > 0 ? ` <span class="text-[10px] font-mono text-gray-400" title="${esc(`bugs fixed: ${bugsText(t.bugs)}; the Leaderboard counts a composite by its share of bugs fixed`)}">${t.bugs.fixed}/${t.bugs.of} bugs</span>` : '');
 const card = (label, value, sub, title) => `

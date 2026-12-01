@@ -10,7 +10,7 @@
 //   - a legend is always present for >= 2 series; identity is never colour-alone.
 
 import { SERIES, STATUS_COLOR, HIGHLIGHT, ladderStepText, bugsText } from '../shared/leaderboard.js';
-import { esc, answeredLines, answeredCategory, unfinishedLines, unfinishedCategory, specialPassNotes, conditionalCategory, conditionalPassNote, SPECIAL_PASS_FILL, SPECIAL_PASS_EDGE, UNFINISHED_FILL, UNFINISHED_HATCH, PASS_AT_CAP_NOTE } from '../benchmarks/util.js';
+import { esc, answeredLines, answeredCategory, unfinishedLines, unfinishedCategory, specialPassNotes, SPECIAL_PASS_FILL, SPECIAL_PASS_EDGE, UNFINISHED_FILL, UNFINISHED_HATCH, PASS_AT_CAP_NOTE } from '../benchmarks/util.js';
 import { filterLines, lineLook } from './prefill.js';
 
 // Read once: the label painters run every frame under pan/zoom.
@@ -1110,35 +1110,24 @@ export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
             if (t.credit >= 1) {
                 // DARK GREEN (2026-10-19, Kyle): passed under special conditions -- the run hit the time limit (pass*), or
                 // its question was answered with the original prompt (a re-send at the end of the run, or a continuation)
-                // and then it passed, or (2026-11-22) a stamped CONDITIONAL pass: it failed, ended offering more, was answered
-                // "Yes, please do so." and the follow-up passed -- counted like the rest. One look; the hover names the
-                // condition(s). The lab adds the wall clock of a pass*.
+                // and then it passed, or it outgrew its context window and passed. One look; the hover names the condition(s). The lab
+                // adds the wall clock of a pass*. (A pass through a "Yes, please do so." follow-up is a plain pass: Kyle 2026-12-01.)
                 const notes = specialPassNotes(t);
                 if (notes.length) return { c: SPECIAL_PASS_FILL, specialPass: true, t: `${t.status === 'pass*' ? 'pass*' : 'pass'} — ${notes.join('; ')}`,
                     ...(t.status === 'pass*' ? { atCap: true } : {}),
-                    ...(t.conditional && t.conditional.passed > 0 ? { conditional: t.conditional, conditionalFailing: 0 } : {}),
                     ...(t.status === 'pass*' && !opts.publicSite && Number(t.wall_s) > 0 ? { capWall: Number(t.wall_s) } : {}) };
                 return OUTCOME.pass;
             }
-            // CONDITIONAL (2026-11-21, Kyle): a failing run answered "Yes, please do so." to the offer it ended on, in a follow-up
-            // of its own (lib/models.js conditionalOfRuns). Its note joins the hover. Stamped (2026-11-22) it is one of the
-            // cell's passes (counted); a pending one is still a fail here until tools/conditional-verdict.py stamps it.
-            const failing = Math.max(0, (t.attempts || 0) - (t.passes || 0));
-            const cnote = t.conditional ? conditionalCategory(t.conditional, failing) : '';
-            const cmark = cnote ? { conditional: t.conditional, conditionalFailing: failing } : {};
             if (t.credit > 0) {
                 const txt = t.cellText || `passed ${t.passes} of ${t.attempts} ${opts.unit || 'runs'}`;
                 const tt = an ? `${txt} — ${answeredCategory(an, an.passed > 0 ? 'passed' : 'failed')}` : txt;
-                return { c: OUTCOME.pass.c, t: cnote ? `${tt} — ${cnote}` : tt, ...cmark };
+                return { c: OUTCOME.pass.c, t: tt };
             }
             const oc = t.status === 'TIMEOUT' ? OUTCOME.TIMEOUT : OUTCOME.fail;
             // answered and then failed: an ordinary fail; the hover says it was answered
             const base = t.cellText ? `${oc.t} — ${t.cellText}` : oc.t;
             const tt = an ? `${base} — ${answeredCategory(an, 'failed')}` : base;
-            // a PENDING conditional pass on a failing cell (not stamped yet): the special-pass dark green (and its light edge,
-            // askPainter); a fail until stamped
-            if (conditionalPassNote(t)) return { c: SPECIAL_PASS_FILL, conditionalPass: true, t: `${tt} — ${cnote}`, ...cmark };
-            return { c: oc.c, t: cnote ? `${tt} — ${cnote}` : tt, ...cmark };
+            return { c: oc.c, t: tt };
         }
         return OUTCOME[t.status] || { c: STATUS_COLOR.fail || '#f87171', t: t.status || 'fail' };
     };
@@ -1256,12 +1245,10 @@ export function taskGrid(canvasId, rows, allTasks, onPick, opts = {}) {
             const t = r.tasks && r.tasks[task];
             const u = !t && r.unfinished && r.unfinished[task];
             const ans = specialPassNotes(t).length > 0;
-            // a failing cell that passed conditionally, not stamped yet (cellOf: the dark-green fill) gets the same light edge
-            const cond = !!(t && !(t.credit > 0) && conditionalPassNote(t));
-            if (!u && !ans && !cond) return;
+            if (!u && !ans) return;
             const { left, top, w, height } = box(chart, ri, col);
             if (w < 6 || height <= 0) return;
-            if (ans || cond) { ctx.lineWidth = 1; ctx.strokeStyle = SPECIAL_PASS_EDGE; ctx.strokeRect(left + 1.5, top + 1.5, w - 3, height - 3); return; }
+            if (ans) { ctx.lineWidth = 1; ctx.strokeStyle = SPECIAL_PASS_EDGE; ctx.strokeRect(left + 1.5, top + 1.5, w - 3, height - 3); return; }
             ctx.save();
             ctx.beginPath(); ctx.rect(left, top, w, height); ctx.clip();
             ctx.strokeStyle = UNFINISHED_HATCH; ctx.lineWidth = 1;

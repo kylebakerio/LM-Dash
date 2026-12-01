@@ -6,7 +6,7 @@
 // 2026-10-06 (Kyle's Back requirement, quoted in ui/shared/route.js): the battery list and a battery's task rows
 // are routes (#bench/codebench/runs[/<battery>]). A row or "← runs" click asks index.js for the route
 // (opts.onOpenRun / opts.onBack); its route handler calls show(), as it does for Back/Forward.
-import { esc, loadingHtml, fmtS, fmtDate, fmtN, fmtPct, xy, xyClass, p2pCell, statusChip, unfinishedChip, supersededChip, continuationChip, answeredChip, overflowChip, conditionalRowChip, anomalyChips, countChips, configLine, api, btn, th, td, setHtml } from './util.js';
+import { esc, loadingHtml, fmtS, fmtDate, fmtN, fmtPct, xy, xyClass, p2pCell, statusChip, unfinishedChip, supersededChip, continuationChip, answeredChip, overflowChip, followupNotes, anomalyChips, countChips, configLine, api, btn, th, td, setHtml } from './util.js';
 
 export function createRunsView(root, opts) {
     const onOpenTask = (opts && opts.onOpenTask) || null;
@@ -80,15 +80,14 @@ export function createRunsView(root, opts) {
         if (!cacheRun) { setHtml(root, crumbs() + loadingHtml('Reading the run…')); wireCrumbs(); return; }
         if (cacheRun.error) { setHtml(root, crumbs() + `<div class="text-xs text-red-300 mt-2">${esc(cacheRun.error)}</div>`); wireCrumbs(); return; }
         const r = cacheRun;
-        // failing rows whose "Yes, please do so." follow-up passed (2026-11-21): display only, they stay fails in solved / scored
-        const condRows = r.rows.filter((x) => !x.bonus && /conditional → pass/.test(conditionalRowChip(x)));
-        const condN = condRows.length;
-        // not stamped yet (tools/conditional-verdict.py): still a fail in this battery's tally
-        const condPending = condRows.filter((x) => !(x.conditional_verdict && (x.status === 'pass' || x.status === 'pass*'))).length;
-        const rows = r.rows.map((x) => `
+        // what became of the offers its runs ended on ("Yes, please do so." follow-ups): in a run's hover and under the table, no look of their own
+        // (Kyle 2026-12-01: "just treat it as a normal pass")
+        const notesOf = (x) => (x.bonus ? [] : followupNotes(x));
+        const followed = r.rows.filter((x) => notesOf(x).length);
+        const rows = r.rows.map((x) => { const notes = notesOf(x); return `
             <tr class="hover:bg-gray-800/40 cursor-pointer" data-task="${esc(x.file.replace(/\.json$/, ''))}">
                 <td class="${td} font-mono text-gray-200">${x.bonus ? `<span class="text-gray-500" title="the bonus test of the row above: its own result from the same run (the run's time and tokens are on that row)">↳ ${esc(x.task)}</span>` : esc(x.file.replace(/\.json$/, ''))}</td>
-                <td class="${td}">${statusChip(x.status, x.status_derived)}${x.solved_at_cap ? '<span class="text-green-400 ml-1" title="passed under a special condition: code passed the tests although the run hit the time limit (censored time; counts as a pass)">⏱</span>' : ''}${x.unfinished ? unfinishedChip({ ...x.unfinished, wall_s: x.wall_s, ai: x.askedAnswerable || null }) : ''}${supersededChip(x.superseded)}${x.bonus ? '' : continuationChip(x.continuation, x.status === 'pass' || x.status === 'pass*')}${x.answered && !x.continuation ? answeredChip({ passed: x.solved ? 1 : 0, failed: x.solved ? 0 : 1, compacted: Number(x.answered.compactions) > 0 ? 1 : 0, answeredNotes: [{ ...x.answered, status: x.status }] }) : ''}${(x.status === 'pass' || x.status === 'pass*') && (x.anomalies || []).includes('context_overflow') ? overflowChip({ passed: 1 }) : ''}${x.bonus ? '' : conditionalRowChip(x)}</td>
+                <td class="${td}">${statusChip(x.status, x.status_derived, notes.join('\n'))}${x.solved_at_cap ? '<span class="text-green-400 ml-1" title="passed under a special condition: code passed the tests although the run hit the time limit (censored time; counts as a pass)">⏱</span>' : ''}${x.unfinished ? unfinishedChip({ ...x.unfinished, wall_s: x.wall_s, ai: x.askedAnswerable || null }) : ''}${supersededChip(x.superseded)}${x.bonus ? '' : continuationChip(x.continuation, x.status === 'pass' || x.status === 'pass*')}${x.answered && !x.continuation ? answeredChip({ passed: x.solved ? 1 : 0, failed: x.solved ? 0 : 1, compacted: Number(x.answered.compactions) > 0 ? 1 : 0, answeredNotes: [{ ...x.answered, status: x.status }] }) : ''}${(x.status === 'pass' || x.status === 'pass*') && (x.anomalies || []).includes('context_overflow') ? overflowChip({ passed: 1 }) : ''}</td>
                 <td class="${td} text-right font-mono ${xyClass(x.assertions)}" title="hidden-test (fail_to_pass) assertions passed / total${x.assertions ? ` (${x.assertions.failed} failed)` : ' — not recorded for this result'}">${xy(x.assertions)}</td>
                 <td class="${td} text-right font-mono" title="pass_to_pass assertions passed / total, plus files the patch broke">${p2pCell(x)}</td>
                 <td class="${td} text-right font-mono ${x.partial != null && x.partial < 1 ? 'text-yellow-300' : 'text-gray-300'}" title="score.partial: fraction of hidden assertions passing">${fmtPct(x.partial)}</td>
@@ -99,15 +98,16 @@ export function createRunsView(root, opts) {
                 <td class="${td} text-right font-mono text-gray-400">${fmtS(x.first_edit_s)} → ${fmtS(x.last_edit_s)}</td>
                 <td class="${td} text-right font-mono ${x.tests_run === 0 ? 'text-yellow-400' : ''}" title="tests_run: a pass the model never verified is a different result">${x.tests_run ?? '—'}</td>
                 <td class="${td}">${anomalyChips(x.anomalies)}</td>
-            </tr>`).join('');
+            </tr>`; }).join('');
         setHtml(root, crumbs() + `
             <div class="text-xs text-gray-300 mt-2">${configLine(r.config, r.server)}</div>
             ${r.server && r.server.flags ? `<div class="text-[10px] font-mono text-gray-500 break-all">${esc(r.server.flags)}</div>` : ''}
             ${r.server && r.server.launch_command ? `<div class="text-[10px] font-mono text-gray-500 break-all" title="launch command">${esc(r.server.launch_command)}</div>` : ''}
-            <div class="text-xs text-gray-400 mt-1">solved <b class="text-gray-100 font-mono">${r.solved}/${r.scored}</b> scored${r.excluded ? ` + ${r.excluded} excluded` : ''}${r.diagnostic ? ` + ${r.diagnostic.results} diagnostic (${r.diagnostic.passed} passed: ${esc(r.diagnostic.tasks.join(', '))}; not scored)` : ''}${r.unfinished ? ` + ${r.unfinished} unfinished (awaiting the answer; not counted)` : ''}${r.superseded ? ` + ${r.superseded} superseded by a continuation (not counted)` : ''}${condN ? ` <span data-conditional-count title="runs that failed and ended offering to fix something more, answered &quot;Yes, please do so.&quot; in a follow-up (INVALID-conditional-…-followup-yes) that passed: shown dark green and counted as passes once tools/conditional-verdict.py has stamped them">· ${condN} conditional pass${condN === 1 ? '' : 'es'} (counted as passes${condPending ? `; ${condPending} not stamped yet` : ''})</span>` : ''} · assertions <b class="font-mono ${xyClass(r.assertions)}" title="${r.assertions ? `hidden-test assertions, only over tasks whose tests report per-assertion counts` : 'not recorded in this battery'}">${xy(r.assertions)}</b>${r.assertions ? ` <span class="text-gray-500">over ${r.assertions.tasks} of ${r.scored} scored</span>` : ''} · ${countChips(r.counts)} · ${fmtDate(r.started)} → ${fmtDate(r.ended)}</div>
+            <div class="text-xs text-gray-400 mt-1">solved <b class="text-gray-100 font-mono">${r.solved}/${r.scored}</b> scored${r.excluded ? ` + ${r.excluded} excluded` : ''}${r.diagnostic ? ` + ${r.diagnostic.results} diagnostic (${r.diagnostic.passed} passed: ${esc(r.diagnostic.tasks.join(', '))}; not scored)` : ''}${r.unfinished ? ` + ${r.unfinished} unfinished (awaiting the answer; not counted)` : ''}${r.superseded ? ` + ${r.superseded} superseded by a continuation (not counted)` : ''} · assertions <b class="font-mono ${xyClass(r.assertions)}" title="${r.assertions ? `hidden-test assertions, only over tasks whose tests report per-assertion counts` : 'not recorded in this battery'}">${xy(r.assertions)}</b>${r.assertions ? ` <span class="text-gray-500">over ${r.assertions.tasks} of ${r.scored} scored</span>` : ''} · ${countChips(r.counts)} · ${fmtDate(r.started)} → ${fmtDate(r.ended)}</div>
             <div class="overflow-x-auto mt-2"><table class="w-full text-xs">
                 <thead><tr><th class="${th}">task</th><th class="${th}">status</th><th class="${th} text-right" title="hidden-test assertions passed/total">hidden</th><th class="${th} text-right" title="pass_to_pass assertions passed/total (+ broken files)">p2p</th><th class="${th} text-right">partial</th><th class="${th} text-right">wall</th><th class="${th} text-right">tok out</th><th class="${th} text-right">tools</th><th class="${th} text-right">edits</th><th class="${th} text-right">first → last edit</th><th class="${th} text-right">tests</th><th class="${th}">anomalies</th></tr></thead>
-                <tbody>${rows}</tbody></table></div>`);
+                <tbody>${rows}</tbody></table></div>
+            ${followed.length ? `<details data-followups class="mt-2 text-[11px] text-gray-400"><summary class="cursor-pointer">follow-ups: the offer a run ended on was answered &quot;Yes, please do so.&quot; (${followed.length})</summary>${followed.map((x) => `<div class="mt-1"><span class="font-mono text-gray-300">${esc(x.file.replace(/\.json$/, ''))}</span>${notesOf(x).map((l) => `<div class="pl-3">${esc(l)}</div>`).join('')}</div>`).join('')}</details>` : ''}`);
         wireCrumbs();
         root.querySelectorAll('tr[data-task]').forEach((tr) => tr.addEventListener('click', () => openTask(sel.dir, tr.dataset.task)));   // -> Live, viewing it
     }

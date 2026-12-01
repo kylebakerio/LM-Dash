@@ -2,7 +2,7 @@
 // Every duration goes through fmtDur(); a t/s figure always carries the context it was
 // measured at; cloud rows say plainly that their only speed number is tokens / wall.
 
-import { esc, fmtDur, fmtN, statusChip, answeredChip, overflowChip, unfinishedChip, conditionalChip, xy, xyClass, th, harnessLabel, scaffoldBit, ctxLabel } from '../benchmarks/util.js';
+import { esc, fmtDur, fmtN, statusChip, answeredChip, overflowChip, unfinishedChip, xy, xyClass, th, harnessLabel, scaffoldBit, ctxLabel } from '../benchmarks/util.js';
 import { modelPrefillCurve, genByConfig, ratesOverTime } from './charts.js';
 import { createLeaderboard, SPEED_COLUMNS, QUALITY_COLUMNS, ADJ_COLUMN, configText, ctxText, FACETS, FACET_DEFAULTS, groupConfigs, relSolveTimes, groupMetrics, facetBar, strengthByDir, strengthForDirs, strengthMetric, SPEED_BANDS, SPEED_MIN_REQ } from '../shared/leaderboard.js';
 
@@ -290,7 +290,7 @@ export function renderDetail(root, m, ctx) {
                   <tr class="border-b border-gray-800/50 hover:bg-gray-800/40 cursor-pointer" data-bat="${esc(s.dir)}" data-task="${esc(s.base_task || s.task)}">
                     <td class="px-2 py-1 font-mono">${ctx.openTask ? `<button type="button" data-open-task="${esc(s.task)}" class="text-left font-mono text-indigo-300 underline" title="this task's page: every model that ran it">${esc(s.task)}</button>` : esc(s.task)}${s.folded && s.folded.length ? `<span class="ml-1 px-1 rounded bg-indigo-900/50 text-indigo-200 text-[9px]" title="folded with ${esc(s.folded.join(', '))} — same bug, counted once (sample_group ${esc(s.sample_group)})">+${s.folded.length} folded</span>` : ''}</td>
                     <td class="px-2 py-1 font-mono text-gray-500">${esc(s.tier || '—')}</td>
-                    <td class="px-2 py-1">${statusChip(s.status, s.status_derived)}${answeredChip(s.answered)}${overflowChip(s.overflowed)}${conditionalChip(s.conditional)}</td>
+                    <td class="px-2 py-1">${statusChip(s.status, s.status_derived)}${answeredChip(s.answered)}${overflowChip(s.overflowed)}</td>
                     <td class="px-2 py-1 text-right font-mono ${xyClass(s.assertions)}">${xy(s.assertions)}</td>
                     <td class="px-2 py-1 text-right font-mono">${s.tokens_out == null ? '—' : fmtN(s.tokens_out)}</td>
                     <td class="px-2 py-1 text-right font-mono">${s.tool_calls ?? '—'}</td>

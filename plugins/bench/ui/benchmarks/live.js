@@ -27,7 +27,7 @@
 // is a persistent element loaded only when first opened and moved back in after every redraw (like the
 // live chat), so a long transcript is never rebuilt by the 1 s tick; open/closed is remembered per
 // accordion in localStorage.
-import { esc, loadingHtml, drawLoading, fmtS, fmtDur, fmtN, fmtDate, xy, xyClass, p2pCell, statusChip, anomalyChips, configLine, runInfoHtml, mergeTailEvents, isAtBottom, followScroll, btn, btnPrimary, post, api, setHtml, livePhase, pollEvery } from './util.js';
+import { esc, loadingHtml, drawLoading, fmtS, fmtDur, fmtN, fmtDate, xy, xyClass, p2pCell, statusChip, followupNotes, anomalyChips, configLine, runInfoHtml, mergeTailEvents, isAtBottom, followScroll, btn, btnPrimary, post, api, setHtml, livePhase, pollEvery } from './util.js';
 import { toolSummary, createTranscriptView, renderTaskPanel, renderResultDetails, subHue } from './transcript.js';   // the renderer library behind the accordions
 import { verifyNoteText } from './experiments.js';
 import { mountLiveChat } from '../livechat/index.js';
@@ -826,7 +826,7 @@ export function createLiveView(root, opts) {
                     ${c.progress && c.progress.of > 0 ? `<span title="hidden-test cases that fail on the untouched base and pass in this run">progress beyond base <b class="font-mono ${c.progress.count > 0 ? 'text-green-300' : 'text-gray-300'}">${c.progress.exact === false ? '≈' : ''}+${c.progress.count} of ${c.progress.of}</b>${c.progress.regressions ? ` · <b class="font-mono text-amber-300">${c.progress.regressions} regressed</b>` : ''}</span>` : ''}
                     <span>tests run by the model <b class="font-mono ${c.tests_run === 0 ? 'text-yellow-400' : 'text-gray-200'}">${c.tests_run ?? '—'}</b></span>
                     ${c.exit_code != null ? `<span>runner exit <b class="font-mono text-gray-200">${c.exit_code}</b></span>` : ''}
-                </div>` : ''}
+                </div>${followupNotes(c).length ? `<details data-followups class="text-[11px] text-gray-400"><summary class="cursor-pointer">follow-up of this run</summary>${followupNotes(c).map((l) => `<div class="pl-3">${esc(l)}</div>`).join('')}</details>` : ''}` : ''}
                 ${s.tps == null ? '' : `<div class="flex flex-wrap items-baseline gap-x-2 text-xs text-gray-400">
                     <span title="${esc(tpsTitle(curTps))}"><span class="font-mono text-gray-200">${curTps ? tpsCell(curTps) : '—'}</span> t/s <span class="text-gray-500">(avg${curTps ? `, ${curTps.n} req` : ''})</span></span>
                     ${s.running && liveTpsText(b.name) ? `<span class="font-mono text-green-300" title="what this battery's lane is doing right now: generation or prompt processing, at its live rate (lanes poll, 1 Hz)">· ${esc(liveTpsText(b.name))}</span>` : ''}

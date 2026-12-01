@@ -9,11 +9,13 @@
 //    ran fresh) marks nothing;
 //  - lib/models.js conditionalOfRuns -> `conditional: { passed, failed }` on the task map, the config cells and the report
 //    card's samples (counts only: public like `overflowed`);
-//  - ui: the source's cell / chips wear the special-pass dark green when the follow-up passed, a neutral note when it failed;
+//  - ui (Kyle 2026-12-01: "agreed on the conditional look question, just treat it as a normal pass"): no look of its own anywhere -- a counted one
+//    is a plain pass, an unstamped or failed one the fail it counts as, no chip, no legend entry, no hover; what happened (the reply, the
+//    follow-up battery, how it ended) is in the run's own details: the battery page and the run in Live;
 //  - COUNTED (2026-11-22, Kyle: "It isn't some lesser pass. It's a perfectly legit 3/5. That should be [counted], including
 //    in our calcs."): codebench tools/conditional-verdict.py STAMPS the source when its latest scored follow-up passed
-//    (status pass, manual_verdict kind "conditional"); every count then reads it as the pass it is, and the dark green
-//    stays as the marker (`conditional_verdict` on the row; the mark's `pending` = passed follow-ups not stamped yet);
+//    (status pass, manual_verdict kind "conditional"); every count then reads it as the pass it is (`conditional_verdict` on the row; the
+//    mark's `pending` = passed follow-ups not stamped yet);
 //  - THE DASHBOARD ALONE FLIPS NOTHING: an unstamped tree's x/y, pass rates, fits, strength, the planner's catalog, the
 //    "already ran" index and the public figures are identical to the same tree whose follow-ups sit under a name that is
 //    no conditional.
@@ -277,7 +279,7 @@ test('THE DASHBOARD ALONE FLIPS NOTHING: on an unstamped tree, x/y, pass rates, 
     assert.deepStrictEqual(strip(pooled(a.cat)), strip(pooled(b.cat)), 'pooled cells: attempts, passes, credit');
 });
 
-test('STAMPED: a conditional pass COUNTS -- x/y, credit, the battery tally and the catalog read it as a pass; the dark-green mark stays; hand verdicts and stale stamps carry no mark', async (t) => {
+test('STAMPED: a conditional pass COUNTS -- x/y, credit, the battery tally and the catalog read it as a pass; the data keeps its mark; hand verdicts and stale stamps carry none', async (t) => {
     const u = catalogOf(t, tree(t));
     const s = catalogOf(t, tree(t, { stamped: true }));   // last: M.getModel below reads the tree configured last
     const T = s.m.tasks;
@@ -323,58 +325,34 @@ test('public: the counts survive the scrub, and nothing the leak gate forbids ap
 });
 
 // ---------------------------------------------------------------- display
-test('util: the conditional note, share and chips; dark green only when the follow-up passed; counted (stamped) vs pending', async () => {
+test('util: a conditional pass is no special pass; no chip, category or share of it is left; the run\'s details say what happened', async () => {
     const U = await ui('benchmarks/util.js');
     assert.strictEqual(U.CONDITIONAL_REPLY, REPLY);
-    assert.strictEqual(U.CONDITIONAL_PASS_NOTE, PASS_NOTE);
-    assert.strictEqual(U.CONDITIONAL_PENDING_NOTE, PENDING_NOTE);
-    assert.strictEqual(U.conditionalCategory({ passed: 1, failed: 0 }, 0), PASS_NOTE, 'stamped: counted');
-    assert.strictEqual(U.conditionalCategory({ passed: 1, failed: 0, pending: 1 }, 1), PENDING_NOTE, 'not stamped yet');
-    assert.strictEqual(U.conditionalCategory({ passed: 1, failed: 1, pending: 1 }, 2), `${PENDING_NOTE} (on 1 of its 2 failing runs)`);
-    assert.strictEqual(U.conditionalCategory({ passed: 0, failed: 1 }, 1), FAIL_NOTE);
-    assert.strictEqual(U.conditionalCategory(null, 1), '');
-    const cell = (x) => ({ status: 'fail', credit: 0, passes: 0, attempts: 1, excluded: false, ...x });
-    // the failing-cell dark green: PENDING passes only (a stamped one is a pass, painted as one)
-    assert.strictEqual(U.conditionalShare(cell({ conditional: { passed: 1, failed: 0, pending: 1 } })), 1);
-    assert.strictEqual(U.conditionalShare(cell({ credit: 0.5, passes: 1, attempts: 2, conditional: { passed: 1, failed: 0, pending: 1 } })), 0.5);
-    assert.strictEqual(U.conditionalShare(cell({ credit: 0.5, passes: 1, attempts: 2, conditional: { passed: 1, failed: 0 } })), 0, 'stamped: its pass is the cell\'s own');
-    assert.strictEqual(U.conditionalShare(cell({ conditional: { passed: 0, failed: 1 } })), 0);
-    assert.strictEqual(U.conditionalShare(cell({ excluded: true, credit: null, conditional: { passed: 1, failed: 0, pending: 1 } })), 0);
-    assert.strictEqual(U.conditionalShare(cell({ status: 'pass', credit: 1, passes: 1, conditional: { passed: 1, failed: 0 } })), 0, 'a passed cell');
-    assert.strictEqual(U.conditionalPassNote(cell({ conditional: { passed: 1, failed: 0, pending: 1 } })), PENDING_NOTE);
-    assert.strictEqual(U.conditionalPassNote(cell({ conditional: { passed: 0, failed: 1 } })), '');
-    // COUNTED: a stamped conditional pass is a special pass like the others (the dark green of a passing cell)
-    const passed = (x) => cell({ status: 'pass', credit: 1, passes: 1, attempts: 1, ...x });
-    assert.deepStrictEqual(U.specialPassNotes(passed({ conditional: { passed: 1, failed: 0 } })), [PASS_NOTE]);
-    assert.deepStrictEqual(U.specialPassNotes(passed({ passes: 2, attempts: 2, conditional: { passed: 1, failed: 0 } })), [`${PASS_NOTE} (on 1 of its 2 passing runs)`]);
-    assert.deepStrictEqual(U.specialPassNotes(cell({ conditional: { passed: 1, failed: 0, pending: 1 } })), [], 'a failing cell is no special pass');
-    assert.deepStrictEqual(U.specialPassNotes(passed({ conditional: { passed: 0, failed: 1 } })), []);
-    const pass = U.conditionalChip({ passed: 1, failed: 0 }, 0);
-    assert.match(pass, new RegExp(`background:${DARK}`));
-    assert.match(pass, /data-conditional/);
-    assert.match(pass, /conditional → pass/);
-    assert.ok(pass.includes(`title="${PASS_NOTE.replace(/"/g, '&quot;')}"`));
-    assert.ok(U.conditionalChip({ passed: 1, failed: 0, pending: 1 }, 1).includes(`title="${PENDING_NOTE.replace(/"/g, '&quot;')}"`));
-    const fail = U.conditionalChip({ passed: 0, failed: 1 }, 1);
-    assert.doesNotMatch(fail, new RegExp(DARK), 'a failed follow-up: no green');
-    assert.match(fail, /conditional → fail/);
-    assert.strictEqual(U.conditionalChip(null), '');
-    // the battery view's row chips (lab): the source's latest scored follow-up, the follow-up's source
-    const srcRow = (st) => ({ status: 'fail', excluded: false, conditional: [{ dir: 'INVALID-conditional-s-followup-yes', status: st, solved: st === 'pass', excluded: st === 'PROVIDER_ERROR', reply: REPLY }] });
-    assert.match(U.conditionalRowChip(srcRow('pass')), new RegExp(`background:${DARK}[\\s\\S]*conditional → pass`));
-    assert.match(U.conditionalRowChip(srcRow('pass')), /INVALID-conditional-s-followup-yes/, 'the lab names the follow-up battery');
-    assert.ok(U.conditionalRowChip(srcRow('pass')).includes(PENDING_NOTE.replace(/"/g, '&quot;')), 'unstamped: pending');
-    assert.match(U.conditionalRowChip(srcRow('fail')), /conditional → fail/);
-    assert.match(U.conditionalRowChip(srcRow('PROVIDER_ERROR')), /conditional · no answer/);
-    assert.strictEqual(U.conditionalRowChip({ ...srcRow('pass'), status: 'pass' }), '', 'a source that passed on its own');
-    const stamped = { ...srcRow('pass'), status: 'pass', conditional_verdict: true };
-    assert.match(U.conditionalRowChip(stamped), new RegExp(`background:${DARK}[\\s\\S]*conditional → pass`), 'stamped: still the dark-green chip');
-    assert.ok(U.conditionalRowChip(stamped).includes(PASS_NOTE.replace(/"/g, '&quot;')), 'stamped: counted as a pass');
-    assert.strictEqual(U.conditionalRowChip({ ...srcRow('fail'), status: 'pass', conditional_verdict: true }), '', 'stamped but its latest follow-up failed: no chip');
-    const fuChip = U.conditionalRowChip({ status: 'pass', conditional_of: { src_dir: 's', src_file: 't.json', reply: REPLY } });
-    assert.match(fuChip, /conditional follow-up/);
-    assert.match(fuChip, /its pass is counted on the source/);
-    assert.strictEqual(U.conditionalRowChip({ status: 'fail' }), '');
+    for (const gone of ['conditionalChip', 'conditionalCategory', 'conditionalShare', 'conditionalPassNote', 'conditionalRowChip']) assert.strictEqual(U[gone], undefined, gone);
+    const passed = (x) => ({ status: 'pass', credit: 1, passes: 1, attempts: 1, excluded: false, ...x });
+    assert.deepStrictEqual(U.specialPassNotes(passed({ conditional: { passed: 1, failed: 0 } })), []);
+    assert.deepStrictEqual(U.specialPassNotes(passed({ passes: 2, attempts: 2, conditional: { passed: 1, failed: 0 } })), []);
+    // the other special conditions are as they were, beside it or alone
+    assert.deepStrictEqual(U.specialPassNotes(passed({ status: 'pass*' })), [U.PASS_AT_CAP_NOTE]);
+    assert.deepStrictEqual(U.specialPassNotes(passed({ status: 'pass*', conditional: { passed: 1, failed: 0 } })), [U.PASS_AT_CAP_NOTE]);
+    assert.strictEqual(U.specialPassNotes(passed({ answered: { passed: 1, compacted: 0 } })).length, 1);
+    assert.strictEqual(U.specialPassNotes(passed({ overflowed: { passed: 1 } })).length, 1);
+    // the run's details (lab): a source's follow-ups, oldest first, with their batteries; the latest scored one says how it ended
+    const srcRow = (st, x = {}) => ({ status: 'fail', excluded: false, conditional: [{ dir: 'INVALID-conditional-s-followup-yes', status: st, solved: st === 'pass', excluded: st === 'PROVIDER_ERROR', reply: REPLY }], ...x });
+    const line = (st) => `answered "${REPLY}" -> ${st} · INVALID-conditional-s-followup-yes`;
+    assert.deepStrictEqual(U.followupNotes(srcRow('pass', { status: 'pass', conditional_verdict: true })), [PASS_NOTE, line('pass')], 'stamped: counted');
+    assert.deepStrictEqual(U.followupNotes(srcRow('pass')), [PENDING_NOTE, line('pass')], 'not stamped yet');
+    assert.deepStrictEqual(U.followupNotes(srcRow('fail')), [FAIL_NOTE, line('fail')]);
+    assert.deepStrictEqual(U.followupNotes(srcRow('PROVIDER_ERROR')), [`answered "${REPLY}" -> PROVIDER_ERROR (excluded: no answer) · INVALID-conditional-s-followup-yes`]);
+    assert.deepStrictEqual(U.followupNotes(srcRow('pass', { status: 'pass' })), [], 'a source that passed on its own');
+    assert.deepStrictEqual(U.followupNotes(srcRow('fail', { status: 'pass', conditional_verdict: true })), [], 'stamped but its latest follow-up failed: the tool takes it back');
+    assert.deepStrictEqual(U.followupNotes({ status: 'fail' }), []); assert.deepStrictEqual(U.followupNotes(null), []);
+    // a follow-up's own row (an INVALID- battery: in no count) names its source
+    assert.match(U.followupNotes({ status: 'pass', conditional_of: { src_dir: 's', src_file: 't.json', reply: REPLY } }).join(' '), /answers the offer s\/t\.json ended on .* counted on the source/);
+    // the status chip carries them in its hover and looks the same
+    const plain = U.statusChip('pass'), noted = U.statusChip('pass', false, 'a "note"');
+    assert.strictEqual(noted.replace(/title="[^"]*"/, ''), plain.replace(/title="[^"]*"/, ''));
+    assert.match(noted, /title="pass\na &quot;note&quot;"/); assert.match(U.statusChip('pass*', false, 'n'), /\nn"/); assert.strictEqual(U.statusChip('pass', false, ''), plain);
 });
 
 // the Solve map, painted on a recording canvas (as test/taskgrid.test.js does)
@@ -410,59 +388,61 @@ async function grid(t, rows, order) {
     return { colorAt, edged, cellAt, L, Ch };
 }
 
-test('Solve map: a stamped conditional pass is a dark-green PASS cell (counted); an unstamped one is a dark-green failing cell (pending); a failed follow-up stays red with a note', async (t) => {
+test('Solve map: a stamped conditional pass is a plain pass cell; an unstamped or failed one the plain fail it counts as; pass*, answered and overflowed passes keep the dark green', async (t) => {
     const F0 = (x = {}) => ({ status: 'fail', credit: 0, solved: false, passes: 0, attempts: 1, excluded: false, ...x });
-    const P = { passed: 1, failed: 0, pending: 1 };
-    const rows = [{ key: 'a', label: 'A row', name: 'A', tasks: {
-        t1: F0({ conditional: P }),
-        t2: F0({ conditional: { passed: 0, failed: 1 } }),
-        t3: F0(),
-        t4: F0({ status: 'TIMEOUT', conditional: P }),
-        t5: F0({ status: 'pass', credit: 0.5, solved: true, passes: 1, attempts: 2, conditional: P }),
-        t6: { status: 'pass', credit: 1, solved: true, passes: 1, attempts: 1, excluded: false },
-        t7: { status: 'pass', credit: 1, solved: true, passes: 1, attempts: 1, excluded: false, conditional: { passed: 1, failed: 0 } },
-        t8: F0({ status: 'pass', credit: 0.5, solved: true, passes: 1, attempts: 2, conditional: { passed: 1, failed: 0 } }) } }];
-    const order = ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8'];
-    const { colorAt, edged, cellAt, L } = await grid(t, rows, order);
-    const RED = L.STATUS_COLOR.fail, GREEN = L.STATUS_COLOR.pass;
-    assert.strictEqual(colorAt(0, 0), DARK, 't1: conditional pass -> dark green');
-    assert.ok(edged(0, 0), 't1: the special-pass light edge');
-    assert.strictEqual(colorAt(0, 1), RED, 't2: the follow-up failed -> red');
-    assert.ok(!edged(0, 1));
-    assert.strictEqual(colorAt(0, 2), RED, 't3: a plain fail');
-    assert.strictEqual(colorAt(0, 3), DARK, 't4: a timed-out source whose follow-up passed');
-    assert.strictEqual(colorAt(0, 5), GREEN, 't6: a plain pass');
-    assert.strictEqual(colorAt(0, 6), DARK, 't7: a stamped conditional pass -> the special-pass dark green');
-    assert.ok(edged(0, 6), 't7: the special-pass light edge');
-    const c1 = cellAt(0, 0);
-    assert.strictEqual(c1.t, `fail — ${PENDING_NOTE}`, 'unstamped: the hover leads with the result as counted now');
-    assert.ok(c1.conditionalPass);
-    assert.deepStrictEqual(c1.conditional, P);
-    assert.strictEqual(cellAt(0, 1).t, `fail — ${FAIL_NOTE}`);
-    assert.strictEqual(cellAt(0, 2).t, 'fail');
-    assert.strictEqual(cellAt(0, 3).t, `TIMEOUT — ${PENDING_NOTE}`);
-    // a mixed cell keeps its green-over-red split; the hover carries the note
-    assert.strictEqual(colorAt(0, 4) === DARK, false);
-    assert.strictEqual(cellAt(0, 4).t, `passed 1 of 2 runs — ${PENDING_NOTE}`);
-    const c7 = cellAt(0, 6);
-    assert.strictEqual(c7.t, `pass — ${PASS_NOTE}`, 'stamped: a pass, counted');
-    assert.deepStrictEqual(c7.conditional, { passed: 1, failed: 0 }, 'the tap card gets the mark');
-    assert.strictEqual(colorAt(0, 7) === DARK, false, 't8: a stamped pass on 1 of 2 runs keeps the split');
-    assert.strictEqual(cellAt(0, 7).t, `passed 1 of 2 runs — ${PASS_NOTE}`);
+    const OK = (x = {}) => ({ status: 'pass', credit: 1, solved: true, passes: 1, attempts: 1, excluded: false, ...x });
+    const P = { passed: 1, failed: 0, pending: 1 }, C1 = { passed: 1, failed: 0 };
+    const tasks = { t1: F0({ conditional: P }), t2: F0({ conditional: { passed: 0, failed: 1 } }), t3: F0(), t4: F0({ status: 'TIMEOUT', conditional: P }),
+        t5: F0({ status: 'pass', credit: 0.5, solved: true, passes: 1, attempts: 2, conditional: P }), t6: OK(), t7: OK({ conditional: C1 }),
+        t8: F0({ status: 'pass', credit: 0.5, solved: true, passes: 1, attempts: 2, conditional: C1 }), t9: OK({ status: 'pass*', conditional: C1 }), t10: OK({ answered: { passed: 1, failed: 0, compacted: 0 } }), t11: OK({ overflowed: { passed: 1 }, conditional: C1 }) };
+    const order = Object.keys(tasks), col = (id) => order.indexOf(id);
+    const { colorAt, edged, cellAt, L } = await grid(t, [{ key: 'a', label: 'A row', name: 'A', tasks }], order);
+    const RED = L.STATUS_COLOR.fail, GREEN = L.STATUS_COLOR.pass, AMBER = L.STATUS_COLOR.TIMEOUT;
+    for (const [id, color, says] of [['t1', RED, 'fail'], ['t2', RED, 'fail'], ['t3', RED, 'fail'], ['t4', AMBER, 'TIMEOUT'], ['t6', GREEN, 'pass'], ['t7', GREEN, 'pass']]) {
+        assert.strictEqual(colorAt(0, col(id)), color, id); assert.ok(!edged(0, col(id)), `${id}: no edge`);
+        assert.strictEqual(cellAt(0, col(id)).t, says, `${id}: its hover`);
+        assert.strictEqual(cellAt(0, col(id)).conditional, undefined, `${id}: nothing for the tap card`);
+    }
+    assert.deepStrictEqual(cellAt(0, col('t7')), cellAt(0, col('t6')), 'the same cell in every way');
+    for (const id of ['t5', 't8']) { assert.notStrictEqual(colorAt(0, col(id)), DARK); assert.strictEqual(cellAt(0, col(id)).t, 'passed 1 of 2 runs'); }
+    for (const id of ['t9', 't10', 't11']) { assert.strictEqual(colorAt(0, col(id)), DARK, `${id}: another special condition`); assert.ok(edged(0, col(id)), id); assert.doesNotMatch(cellAt(0, col(id)).t, /conditional/); }
 });
 
-test('pages: the legend and "How to read this" say a conditional pass counts as a pass; every chip site shows the mark; the sub-tests view drops it', () => {
+test('pages: no legend, text, chip or card of it; the battery page and the run in Live keep what happened', () => {
     const rd = (rel) => fs.readFileSync(path.join(__dirname, '..', 'ui', rel), 'utf-8');
-    const idx = rd('models/index.js');
-    assert.match(idx, /title="counts exactly as a pass, a conditional pass included \(the run failed and ended offering to fix something more, was answered &quot;Yes, please do so\.&quot; in a follow-up, and that follow-up passed\); the condition is on hover:/);
-    assert.match(idx, /it counts exactly as a pass \(a <b class="text-gray-300">conditional pass<\/b> included: [^)]*\)/);
-    assert.doesNotMatch(idx, /stays a fail in every count/);
-    assert.strictEqual((idx.match(/\$\{condChip\(/g) || []).length, 5, 'the compare pages: their 2 task lists and 2 popovers (A and B: 2, the many-row one: 1)');
-    assert.match(idx, /cell\.conditional \? `<div class="mt-1 pl-2"/, 'the tap card');
-    assert.strictEqual((idx.match(/conditional: undefined \}\]/g) || []).length, 2, 'the sub-tests view: no run mark on sub-test counts');
-    assert.match(rd('models/task.js'), /\+ conditionalChip\(t && t\.conditional/);
-    assert.match(rd('models/detail.js'), /\$\{overflowChip\(s\.overflowed\)\}\$\{conditionalChip\(s\.conditional\)\}/);
-    assert.match(rd('benchmarks/runs.js'), /\$\{x\.bonus \? '' : conditionalRowChip\(x\)\}/);
-    assert.match(rd('benchmarks/runs.js'), /conditional pass\$\{condN === 1 \? '' : 'es'\} \(counted as passes\$\{condPending/);
-    assert.doesNotMatch(rd('benchmarks/runs.js'), /still fails here/);
+    const no = (f, re, why = '') => { const m = re.exec(rd(f)); assert.ok(!m, `${f} ${why}: ${m && m[0]}`); };   // (a whole page in an assertion's message takes minutes to print)
+    const yes = (f, re) => assert.ok(re.test(rd(f)), `${f}: ${re}`);
+    for (const f of ['models/index.js', 'models/task.js', 'models/detail.js', 'models/charts.js']) no(f, /conditional(Chip|Category|PassNote|Pass\b|Failing|Share)|condChip|(cell|t|s)\.conditional\b|CONDITIONAL_/);
+    no('models/index.js', /conditional pass|Yes, please do so/i, 'the legend and "How to read this"');
+    yes('models/index.js', /passed under special conditions<\/span>/);
+    yes('models/index.js', /title="counts exactly as a pass; the condition is on hover: the code passed the tests although the run hit the time limit \(pass\*\)/);
+    yes('benchmarks/runs.js', /statusChip\(x\.status, x\.status_derived, notes\.join/); yes('benchmarks/runs.js', /data-followups/);
+    no('benchmarks/runs.js', /conditional → |conditional pass|data-conditional-count/);
+    yes('benchmarks/live.js', /followupNotes\(c\)/);
+});
+
+test('the battery page, drawn: a stamped conditional pass has the row of a plain pass but for its hover; the details under the table name its follow-up battery', async (t) => {
+    const { parseHTML } = require('linkedom');
+    const root = tree(t, { stamped: true });
+    catalogOf(t, root);
+    const { createRunsView } = await ui('benchmarks/runs.js');
+    const { document } = parseHTML('<!doctype html><html><head></head><body><div id="r"></div></body></html>');
+    const had = { document: globalThis.document, fetch: globalThis.fetch };
+    t.after(() => { for (const [k, v] of Object.entries(had)) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; } });
+    globalThis.document = document;
+    const draw = async (dir) => {
+        globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(C.getRunShown(dir, root))) });
+        const el = document.createElement('div'); document.body.append(el);
+        await createRunsView(el, {}).openRun(dir);
+        return el;
+    };
+    const el = await draw(SRC), cell = (task) => el.querySelector(`tr[data-task="${task}"]`).querySelectorAll('td')[1];
+    const look = (x) => x.innerHTML.replace(/title="[^"]*"/g, '');
+    assert.strictEqual(look(cell('tk-cond')), look(cell('tk-srcpass')), 'a plain pass');
+    assert.ok(cell('tk-cond').innerHTML.includes(fuName(SRC)), 'its hover names the follow-up');
+    const fails = look(cell('tk-condfail')); assert.ok(/>fail</.test(fails) && !/→/.test(fails), fails);
+    const d = el.querySelector('[data-followups]');
+    assert.match(d.textContent, /follow-ups: .*\(4\)/); assert.match(d.textContent, /tk-cond/); assert.ok(d.textContent.includes(PASS_NOTE)); assert.ok(d.textContent.includes(FAIL_NOTE)); assert.ok(d.textContent.includes(fuName(SRC)));
+    assert.ok(!/conditional → /.test(el.textContent)); assert.ok(!el.innerHTML.includes(DARK));
+    assert.ok(!(await draw(SRC3)).textContent.includes('conditional →'));
 });
