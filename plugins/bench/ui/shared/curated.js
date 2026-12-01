@@ -491,7 +491,8 @@ const officialKey = (e) => `official|${e.id}`;
  *          | 'most problems'), otherConfigs (how many other configs of the model have results: they live on the Solve map
  *          and the model page), engine, strength, lo, hi, coverage, problems, attempts, rawRate, mix, deploy, left,
  *          modelKeys (the config's catalog models, most problems first), modelKey (the one to open), speed, speedNote,
- *          official (the entry, complete or filling), setScore / setProblems (an official row), superseded,
+ *          official (the entry, complete or filling), setScore / setProblems (an official row), superseded (an official row: the
+ *          preliminary row of its strongest config no entry stands for, else null),
  *          fitKey (its group in the fit: what the bootstrap's draws are keyed by), rec (curatedRec: [problems, credit]),
  *          lo / hi (the SHOWN 95% range: per end the wider of the fit's posterior and the refits' spread, see
  *          curatedApplyBootRanges), postLo / postHi (the posterior alone), rangeFrom ({ lo, hi }: 'refits' | 'fit') }
@@ -568,8 +569,9 @@ export function curatedBoard(catalog) {
         const rates = cells.map(([, x]) => officialCredit(x));
         // the config that holds its runs (the one with the most problems), for its config line, what it mixes and its model
         const g = r.chosen, s0 = g ? prelimRow(r, g, adjA) : null;
-        // what this row would show without the official runs: the row's strongest config
-        const sup = bestConfigOf([...r.configs.values()].filter((x) => x.cells.length), (x) => strengthRank(adjA.get(x.fitKey)), (x) => x.cells.length);
+        // what an official entry superseded: the row's strongest config that is NOT one an entry stands for (2026-12-01, Kyle: Avalon's
+        // official 69.0 was listed again as "superseded" -- the config holding the official runs, so the same runs). None without another
+        const sup = bestConfigOf([...r.configs.values()].filter((x) => x.cells.length && !P.replaced.has(x.fitKey)), (x) => strengthRank(adjA.get(x.fitKey)), (x) => x.cells.length);
         const credit = cells.reduce((n, [, x]) => n + officialCredit(x) * x.attempts, 0);
         return {
             ...base(r), kind: 'official', setId: e.set, label: r.id.label || e.label, tentative: !e.complete, passesDone: entryPasses(e),

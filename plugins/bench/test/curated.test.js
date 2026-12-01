@@ -38,6 +38,9 @@ const cat = (models, extra = {}) => ({ models, allTaskIds: ALL, diagnosticTaskId
 const strongTasks = { t1: cell(1, 1), t2: cell(1, 1), t3: cell(1, 1), t4: cell(1, 1), t5: cell(1, 1), t6: cell(0, 1) };
 const weakTasks = { t1: cell(1, 1), t2: cell(0, 1), t3: cell(0, 1), t4: cell(1, 1), t5: cell(0, 1), t6: cell(0, 1) };
 
+/** A catalog's board, strongest first, with what it was prepared from. */
+const curatedRows = (C, catalog) => ({ rows: C.curatedBoard(catalog).rows, P: C.curatedPrepare(catalog) });
+
 test('curatedKeyOf: deployment parts pool into the model + quant row; protocol parts are left out, named; unknown parts are flagged', async () => {
     const { curatedKeyOf } = await ui('shared/curated.js');
     const k = (key, f = 'Qwen3.8-27B', q = 'Q4_K_XL', extra = {}) => curatedKeyOf({ key, family: f, quant: q, provider: 'local', ...extra });
@@ -180,7 +183,8 @@ test('curatedBoard: speed is never pooled -- the fastest single serving config, 
 test('curatedBoard: a COMPLETE official entry supersedes the preliminary row; one still filling shows as in progress', async () => {
     const { curatedBoard } = await ui('shared/curated.js');
     const sc = (id, gen) => ({ id, configKey: id, at32k: { genTps: gen, prefillTps: 500, n: 50 } });
-    const A = model('local:qwen3.8-27b:q4-k-xl', 'Qwen3.8-27B', 'Q4_K_XL', [cfg(weakTasks)], { speedConfigs: [sc('some 27B config', 40)] });
+    const A = model('local:qwen3.8-27b:q4-k-xl', 'Qwen3.8-27B', 'Q4_K_XL', [cfg(weakTasks), cfg({ t1: cell(1, 1), t2: cell(0, 1) }, { bi: 'b11815-b11815-tarball', dir: 'llama.cpp-b11815/build-hip' })],   // the entry's own engine (it stands for that config), and another
+        { speedConfigs: [sc('some 27B config', 40)] });
     const B = model('local:other:q8', 'Other', 'Q8', [cfg(strongTasks)], { speedConfigs: [sc('other config', 30)] });
     A.configs[0].speedServed = [{ model: A.key, id: 'some 27B config', n: 50 }];   // the serving configs its runs used (11-24)
     B.configs[0].speedServed = [{ model: B.key, id: 'other config', n: 50 }];
@@ -201,6 +205,7 @@ test('curatedBoard: a COMPLETE official entry supersedes the preliminary row; on
     assert.equal(r.speed, null, 'no fresh-run speed yet: no speed (never the pooled or fastest-config figure)');
     assert.match(r.speedNote, /no fresh official-v1 runs/);
     assert.ok(r.superseded && r.superseded.kind === 'preliminary' && r.superseded.speed.config === 'some 27B config');
+    assert.deepEqual([r.superseded.problems, r.superseded.engine], [2, 'llama.cpp b11815'], 'the config the entry does not stand for');
     const o = b.rows.find((x) => x.key === 'local|Other|Q8');
     assert.equal(o.kind, 'preliminary', 'an entry still filling never supersedes');
     assert.equal(o.official.counted, 5);
@@ -212,6 +217,48 @@ test('curatedBoard: a COMPLETE official entry supersedes the preliminary row; on
     const withSpeed = entry('local|Qwen3.8-27B|Q4_K_XL|llama.cpp:b10499-6d0549831', complete.problems, { speed: { band: '32k', genTps: 33.3, prefillTps: 400, n: 12, config: 'X -- its official-v1 runs' } });
     const b2 = curatedBoard(cat([A, B], { officialBoard: { current: 'official-v1', sets: { 'official-v1': set }, entries: [withSpeed] } }));
     assert.equal(b2.rows.find((x) => x.kind === 'official').speed.genTps, 33.3);
+});
+
+test('curatedBoard: what an official row superseded is the strongest config it does NOT stand for, never the official runs again; none when there is no other (Kyle 12-01: Avalon\'s 69.0 listed twice)', async () => {
+    const C = await ui('shared/curated.js');
+    const set = { status: 'current', problems: ['t1', 't2', 't3', 't4', 't5', 't6'], attempts: 1, cap_s: 7200, note: null };
+    const probs = Object.fromEntries(Object.entries(strongTasks).map(([t, c]) => [t, { passes: c.passes, attempts: 1, fresh: 1 }]));
+    const e = (id, dir, o = {}) => ({ set: 'official-v1', id, label: `${id} official`, row: 'local|M|Q4|nowhere', needed: 6, counted: 6, complete: true, problems: probs, score: 5 / 6, leveraged: 0, fresh: 6, atCap: 0, from: null, to: null, predates: null, freshBatteries: [dir], speed: null, ...o });
+    // X holds the official runs (and one more problem, as Avalon's did); Y and Z are other configs, Z the weaker; X is the strongest of all
+    const X = cfg({ ...strongTasks, t7: cell(1, 1) }, { pl: 'L2+docs', dirs: ['official-x'] });
+    const Y = cfg({ t1: cell(1, 1), t2: cell(1, 1), t3: cell(0, 1), t4: cell(0, 1), t5: cell(0, 1), t6: cell(0, 1) }, { pl: 'L2+docs+sysprompt-v1-2+taskdriver-v4.2', dirs: ['y-run'] });
+    const Z = cfg(Object.fromEntries(Object.keys(weakTasks).map((t) => [t, cell(0, 1)])), { pl: 'L2+docs+sysprompt-v1-1+taskdriver-v4.1', dirs: ['z-run'] });
+    const B = model('local:other:q8', 'Other', 'Q8', [cfg(weakTasks)]);   // another row, untouched
+    const brd = (entries) => ({ current: 'official-v1', sets: { 'official-v1': set }, entries });
+    const at = (configs, entries) => curatedRows(C, cat([model('local:m:q4', 'M', 'Q4', configs), B], { officialBoard: brd(entries) }));
+    const curated = at([X, Y, Z], [e('x', 'official-x')]), r = curated.rows[0];
+    assert.equal(r.kind, 'official');
+    assert.ok(r.superseded, 'the other configs');
+    assert.match(r.superseded.config.label, /v1\.2 \+ driver v4\.2/, 'the stronger of the two others');
+    assert.equal(r.superseded.problems, 6); assert.equal(r.superseded.kind, 'preliminary');
+    assert.ok(r.superseded.strength < r.strength - 1, `${r.superseded.strength} is not the official ${r.strength} again`);
+    assert.ok(!curated.P.replaced.has(r.superseded.fitKey));
+    // only the config the entry stands for: nothing was superseded
+    const alone = at([X], [e('x', 'official-x')]).rows[0];
+    assert.equal(alone.kind, 'official'); assert.equal(alone.superseded, null);
+    // another config with no scored cells (a run that counted nothing) is none either
+    const empty = { ...Y, tasks: { t1: { ...cell(0, 1), excluded: true, credit: null } } };
+    assert.equal(at([X, empty], [e('x', 'official-x')]).rows[0].superseded, null);
+    // two ready entries on one row: neither's config is what was superseded, whichever of them the row shows
+    const two = at([X, Y, Z], [e('x', 'official-x'), e('y', 'y-run', { problems: Object.fromEntries(Object.keys(weakTasks).map((t) => [t, { passes: 0, attempts: 1 }])) })]).rows[0];
+    assert.equal(two.official.id, 'x'); assert.match(two.superseded.config.label, /v1\.1 \+ driver v4\.1/);
+    assert.equal(at([X, Y], [e('x', 'official-x'), e('y', 'y-run')]).rows[0].superseded, null);
+    // a row with no official entry has none, as before
+    assert.equal(at([X, Y, Z], []).rows.find((x) => x.key === 'local|M|Q4').superseded, undefined);
+});
+
+test('the superseded row is where the page says it: the detail line names its config, and the switch is offered only where there is one', () => {
+    const page = fs.readFileSync(path.join(__dirname, '..', 'ui', 'models', 'index.js'), 'utf8');
+    const draw = page.slice(page.indexOf('function drawCurated('), page.indexOf('function openTask('));
+    assert.ok(!/without the official runs/.test(draw), 'it is another config\'s own runs, not the same runs less the official ones');
+    assert.match(draw, /\$\{r\.superseded \? li\('preliminary \(superseded\)', `strength \$\{n1\(r\.superseded\.strength\)\} on \$\{r\.superseded\.problems\} problems: \$\{esc\(r\.superseded\.config\.label\)\}/);
+    assert.match(draw, /const anySuperseded = B\.rows\.some\(\(r\) => r\.superseded\)/); assert.match(draw, /\$\{anySuperseded \? `<label[^`]*cu-superseded/);
+    assert.ok(!/preliminary composite an official entry superseded/.test(draw));
 });
 
 test('curatedBoard: a model with an official entry shows THAT config, even when another has more problems', async () => {

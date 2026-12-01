@@ -1878,7 +1878,7 @@ function init() {
         const B = curatedBoard(rawCatalog || catalog);
         const day = (ms) => (ms ? new Date(ms).toISOString().slice(0, 10) : '?');
         const n1 = (v) => (v == null ? '—' : v.toFixed(1));
-        const anyOfficial = B.rows.some((r) => r.kind === 'official');
+        const anySuperseded = B.rows.some((r) => r.superseded);
         const list = [];
         for (const r of B.rows) { list.push(r); if (curatedSuperseded && r.superseded) list.push({ ...r.superseded, historyOf: r.label }); }
         // how sure each row's place is (2026-11-24, Kyle: "The leaderboard needs a confidence percent"; curated.js curatedConfidence):
@@ -1891,7 +1891,7 @@ function init() {
         const badge = (r) => (r.kind === 'official'
             ? `<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-green-900/60 text-green-200"${r.tentative ? ' data-tentative=""' : ''} title="${r.tentative ? `official, tentative: ${r.passesDone} of ${r.official ? Math.round(r.official.needed / Math.max(1, r.setProblems)) : 3} passes over the set are in (${r.official.counted} of ${r.official.needed} attempts); it counts from the first full pass and moves as the rest comes in` : 'official: one exact quality config on official set ' + esc(r.setId) + ', every problem at its attempts'}">OFFICIAL${r.tentative ? ' (tentative)' : ''} · ${esc(r.setId)}${r.tentative ? ` · ${r.official.counted}/${r.official.needed}` : ''}</span>`
             // preliminary is the default (2026-11-29, the redesign): its range bar is dashed, and only a superseded row says so
-            : (r.historyOf ? '<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-amber-900/60 text-amber-200" title="the preliminary composite an official entry superseded">SUPERSEDED</span>' : '')
+            : (r.historyOf ? '<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-amber-900/60 text-amber-200" title="its strongest config the official runs were not made on: preliminary, superseded by the official row">SUPERSEDED</span>' : '')
               + (r.official && !r.historyOf ? `<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-green-900/60 text-green-200" title="${esc(r.official.label)}: ${r.official.leveraged} attempts leveraged from earlier runs, ${r.official.fresh} run fresh">official ${r.official.counted}/${r.official.needed}</span>` : ''));
         // a Strata config's cards lead its (truncated, 15rem) line: a two-card number is visibly two cards (2026-11-24)
         const cardsLead = (sp) => (sp && 'cards' in sp ? `<span class="text-gray-400">${sp.cards == null ? 'cards not known' : `${sp.cards} card${sp.cards === 1 ? '' : 's'}`}</span> · ` : '');
@@ -1934,7 +1934,7 @@ function init() {
               ${r.official && !r.historyOf ? li(r.kind === 'official' ? 'official attempts' : 'official in progress', officialLine(r.official)) : ''}
               ${r.official && !r.historyOf ? li(r.kind === 'official' ? 'official composite tasks (bugs fixed)' : 'official composite tasks so far (bugs fixed)', compositesLine(entryComposites(r.official))) : ''}
               ${r.kind !== 'official' ? li('composite tasks (bugs fixed: each counts its share)', compositesLine(r.composites)) : ''}
-              ${r.superseded ? li('preliminary (superseded)', `strength ${n1(r.superseded.strength)} on ${r.superseded.problems} problems, without the official runs`) : ''}
+              ${r.superseded ? li('preliminary (superseded)', `strength ${n1(r.superseded.strength)} on ${r.superseded.problems} problems: ${esc(r.superseded.config.label)}, the strongest config the official runs were not made on`) : ''}
               ${r.bonus ? li('bonus tests', `${fmtN(Math.round(r.bonus.solved * 10) / 10)}/${fmtN(r.bonus.of)} solved (each counts as a problem of its own in the strength)`) : ''}
               ${li('config', esc(((r.config && r.config.label) || '') + (r.chosenBy === 'official' ? ' (the strongest official entry)' : r.chosenBy === 'strongest' ? ' (the strongest)' : '')))}
               ${li('catalog models in it', esc(m.models.join(', ')))}
@@ -1952,7 +1952,7 @@ function init() {
         // phone width (2026-11-24, ui/shared/curated.js curatedNarrowItemHtml): short badges, one line of facts, the rest on tap
         const badgeShort = (r) => (r.kind === 'official'
             ? `<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-green-900/60 text-green-200"${r.tentative ? ' data-tentative=""' : ''} title="official: one exact quality config on official set ${esc(r.setId)}">OFFICIAL${r.tentative ? ` ${r.official.counted}/${r.official.needed}` : ''}</span>`
-            : (r.historyOf ? '<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-amber-900/60 text-amber-200" title="the preliminary composite an official entry superseded">SUPERSEDED</span>' : '')
+            : (r.historyOf ? '<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-amber-900/60 text-amber-200" title="its strongest config the official runs were not made on: preliminary, superseded by the official row">SUPERSEDED</span>' : '')
               + (r.official && !r.historyOf ? `<span class="ml-1 px-1 py-0.5 rounded text-[9px] font-semibold bg-green-900/60 text-green-200" title="${esc(r.official.label)}">official ${r.official.counted}/${r.official.needed}</span>` : ''));
         const facts = (r) => [`${r.problems}/${r.kind === 'official' ? r.setProblems : B.total} problems`,
             r.coverage != null ? `${Math.round(r.coverage * 100)}% tested` : null,
@@ -2002,7 +2002,7 @@ function init() {
             </div>
             <details class="cu-how text-xs text-gray-400 max-w-3xl"><summary>How to read this</summary><div class="mt-1">${esc(B.method)} An official row (one exact config on an official set, from its first full pass) supersedes its model's preliminary row. Tap a row for its details.</div></details>
             <div class="text-[11px] text-gray-500 max-w-3xl" data-cu-bootnote>${esc(curatedBootStatus(lbBoot, conf))}</div>
-            ${anyOfficial ? `<label class="text-xs text-gray-400 flex items-center gap-1.5"><input id="cu-superseded" type="checkbox" ${curatedSuperseded ? 'checked' : ''}> also list the preliminary rows official runs superseded</label>` : ''}
+            ${anySuperseded ? `<label class="text-xs text-gray-400 flex items-center gap-1.5"><input id="cu-superseded" type="checkbox" ${curatedSuperseded ? 'checked' : ''}> also list the preliminary rows official runs superseded</label>` : ''}
             <div class="cu-narrow card" style="padding:4px 10px">${list.map((r, i) => curatedNarrowItemHtml(r, i, {
                 rank: r.historyOf ? '' : B.rows.indexOf(r) + 1, esc, n1, badge: badgeShort, configLine, facts, detail: narrowDetail, conf: narrowConf })).join('')}</div>
             <div class="cu-wide card overflow-x-auto">
