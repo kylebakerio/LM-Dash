@@ -381,6 +381,41 @@ function conditionalOf(dir, d) {
     return { src_dir: srcDir, src_file: srcFile, named_src: m[1], reply: typeof cf.prompt === 'string' ? cf.prompt.replace(/\s+/g, ' ').trim().slice(0, 200) : null };
 }
 
+// WHAT A CONDITIONAL PASS SHOWS (2026-12-01, Kyle: the official grid's check mark with "9/10"). The source's result keeps its own score
+// (9/10), time and tokens; the follow-up named in its stamp is the result that made it a pass, and a passed follow-up is a plain pass, never
+// marked as a lesser one. So the pages show the follow-up's hidden tests and wall time (on a continued run the chain's already) and the tokens
+// and tool calls of both legs, with no mark of it. Display only: no status, tally of passes, fit or request matching reads these, and the
+// row itself keeps the run's own (lib/models.js runSpeed, runServed and the engine starts find its requests by its time).
+/** The follow-up that made this result a pass -> its result data; null without one that stands as a pass (a hand verdict, a file that is
+ *  missing, a follow-up that is no pass any more): the source's own numbers then. read(result path) -> result data | null. */
+function followupData(d, read) {
+    const mv = d && d.manual_verdict;
+    if (!mv || typeof mv !== 'object' || mv.kind !== 'conditional' || mv.status !== 'pass' || typeof mv.followup !== 'string') return null;
+    let f = null;
+    try { f = read(mv.followup); } catch { f = null; }
+    return f && f !== d && f.score && typeof f.score === 'object' && solvedRun(d) && solvedRun(f) ? f : null;
+}
+/** Its leg's own numbers: { assertions, p2p, p2p_broken, partial, progress, wall_s, tokens_in, tokens_out, tool_calls } | null. */
+function followupLeg(d, read, file = null) {
+    const f = followupData(d, read);
+    if (!f) return null;
+    const r = taskRow({ file: file || `${f.task || d.task || ''}.json`, data: f });
+    return { assertions: r.assertions, p2p: r.p2p, p2p_broken: r.p2p_broken, partial: r.partial, progress: r.progress,
+        wall_s: r.wall_s, tokens_in: r.tokens_in, tokens_out: r.tokens_out, tool_calls: r.tool_calls };
+}
+const addNum = (a, b) => (a == null ? b ?? null : b == null ? a : a + b);
+/** What a row shows instead of its own numbers: the follow-up's result where it recorded one, both legs' tokens and tool calls. */
+function followupShown(row, d, read) {
+    const f = followupLeg(d, read, row.file);
+    if (!f) return null;
+    return { ...(f.assertions ? { assertions: f.assertions, p2p: f.p2p ?? row.p2p, p2p_broken: f.p2p_broken ?? row.p2p_broken, partial: f.partial ?? row.partial, progress: f.progress ?? row.progress } : {}),
+        wall_s: f.wall_s ?? row.wall_s, tokens_in: addNum(row.tokens_in, f.tokens_in), tokens_out: addNum(row.tokens_out, f.tokens_out), tool_calls: addNum(row.tool_calls, f.tool_calls) };
+}
+const reader = (root) => (rp) => storedResult(rp, { root });
+/** A result's row as the pages show it (a plain taskRow without a passed follow-up). */
+function rowShown(entry, root) { const r = taskRow(entry), f = followupShown(r, entry.data, reader(root)); return f ? { ...r, ...f } : r; }
+const { shownRow } = require('./shownrow');
+
 const clipText = (v, n) => { if (typeof v !== 'string' || !v.trim()) return null; const t = v.replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 const resentFired = (d) => !!(d && d.run && d.run.resent_prompt && d.run.resent_prompt.fired === true);
 /** The question was answered with the original prompt -> { via, at_s, compactions, asked } or null. `asked` is the run's
@@ -708,7 +743,19 @@ function skipOf(root, dir, entries) {
     return out;
 }
 /** The battery summary with its unfinished / superseded results left out (memoised per dir and skip set). */
-function summaryOf(root, dir, v) {
+function summaryOf(root, dir, v) { return summaryShown(root, v, summaryPlain(root, dir, v)); }
+/** The battery's hidden-test sum as its rows show it (a conditional pass: its follow-up's, followupShown). */
+function summaryShown(root, v, s) {
+    if (!v.stamped) v.stamped = v.entries.filter((e) => e.data && e.data.manual_verdict && e.data.manual_verdict.kind === 'conditional');
+    if (!v.stamped.length || !s || !s.assertions) return s;
+    let passed = 0, total = 0;
+    for (const e of v.stamped) {
+        const own = assertionsOf(e.data.score).assertions, f = own && followupLeg(e.data, reader(root), e.file);
+        if (f && f.assertions) { passed += f.assertions.passed - own.passed; total += f.assertions.total - own.total; }
+    }
+    return passed || total ? { ...s, assertions: { ...s.assertions, passed: s.assertions.passed + passed, total: s.assertions.total + total } } : s;
+}
+function summaryPlain(root, dir, v) {
     const skip = skipOf(root, dir, v.entries);
     if (!skip.size) return v.summary;
     const key = [...skip].map(([f, w]) => f + ':' + w).sort().join('|');
@@ -794,11 +841,17 @@ function getRun(dir, root) {
             if (co) o = { ...o, conditional_of: { src_dir: co.src_dir, src_file: co.src_file, reply: co.reply } };
             const mv = d && d.manual_verdict;
             if (mv && typeof mv === 'object' && mv.kind === 'conditional' && mv.status === 'pass') o = { ...o, conditional_verdict: true };
+            //  - `followup` (2026-12-01): what a stamped source SHOWS (followupShown); the row's own numbers stay the run's (shownRow)
+            const fu = followupShown(r, d, reader(annRoot));
+            if (fu) o = { ...o, followup: fu };
         }
         return o;
     });
     return { ...summaryOf(annRoot, dir, v), rows };
 }
+
+/** getRun as the battery page shows it: a conditional pass with its follow-up's numbers (shownRow). */
+function getRunShown(dir, root) { const g = getRun(dir, root); return { ...g, rows: g.rows.map(shownRow) }; }
 
 function tailLines(file, n, maxLine) {
     // Last n lines without reading a multi-MB transcript twice: read once, split once.
@@ -868,7 +921,10 @@ function taskSnapshot(dir, task, root) {
     if (isBonusTask(task)) return { ...taskSnapshot(dir, bonusParent(task), root), bonus_of: bonusParent(task) };   // one run: the parent's view
     const dirPath = path.join(resultsRoot(root), dir);
     const r = getResult(dir, task, root);   // throws "no result <dir>/<task>.json" for a task still running
-    const d = r.result || {}; const row = r.row; const run = d.run || {}; const tl = d.timeline || {}; const sc = d.score || {};
+    // a conditional pass: its follow-up's hidden tests, goals and time, both legs' tokens (followupShown); the transcript is this run's
+    const d = r.result || {}; const fuData = followupData(d, reader(root)); const row = rowShown({ file: r.row.file, data: d }, root);
+    const run = d.run || {}; const tl = d.timeline || {}; const sc = d.score || {};
+    const tested = fuData && assertionsOf(fuData.score).assertions ? fuData : d;
     const m = /__r(\d+)$/.exec(task); const base = task.replace(/__r\d+$/, ''); const runN = m ? parseInt(m[1], 10) : 1;
     const b = readBatteryFile(dirPath) || {};
     const bc = b.config && typeof b.config === 'object' ? b.config : {};
@@ -884,7 +940,7 @@ function taskSnapshot(dir, task, root) {
     const entries = runningState ? staleFilter(v ? v.entries : [], startedMs, !!(bc.resume ?? b.resume)).entries : (v ? v.entries : []);
     const tasks = []; let solved = 0, scored = 0, excluded = 0;
     for (const e of entries) {
-        const tr = taskRow(e);
+        const tr = rowShown(e, root);
         const mm = /__r(\d+)\.json$/.exec(tr.file || ''); const rn = mm ? parseInt(mm[1], 10) : 1;
         tasks.push({ key: `${tr.task.replace(/__r\d+$/, '')}#${rn}`, task: tr.task.replace(/__r\d+$/, ''), run: rn, of: runs, status: tr.status, solved: tr.solved, partial: tr.partial,
             wall_s: tr.wall_s, tokens_in: tr.tokens_in, tokens_out: tr.tokens_out, tool_calls: tr.tool_calls, first_edit_s: tr.first_edit_s, last_edit_s: tr.last_edit_s,
@@ -925,7 +981,8 @@ function taskSnapshot(dir, task, root) {
         anomalies: row.anomalies || [], repeated_reads: [],
         // the outcome: what the running card cannot know yet
         finished: true, status: row.status, status_derived: row.status_derived, solved: row.solved, partial: row.partial,
-        assertions: row.assertions, p2p: row.p2p, p2p_broken: row.p2p_broken, progress: r.progress,
+        assertions: row.assertions, p2p: row.p2p, p2p_broken: row.p2p_broken,
+        progress: tested === d ? r.progress : progressOf(tested, readBaselines().get(base), true),
         hit_timeout: row.hit_timeout, solved_at_cap: row.solved_at_cap, exit_code: num(run.exit_code),
     };
     let runInfo = null;
@@ -950,7 +1007,7 @@ function taskSnapshot(dir, task, root) {
         // the goals panel and the accordions: everything the old Transcript page knew about the run
         result: {
             prompt_level: config.prompt_level || (d.manifest || {}).prompt_level || null,
-            cases: sc.fail_to_pass && Array.isArray(sc.fail_to_pass.cases) ? sc.fail_to_pass.cases : null,
+            cases: tested.score && tested.score.fail_to_pass && Array.isArray(tested.score.fail_to_pass.cases) ? tested.score.fail_to_pass.cases : null,
             verify: r.verify, has_patch: !!sc.patch, models_used: row.models_used, scaffold: row.scaffold,
         },
     };
@@ -1001,7 +1058,8 @@ function listTaskCases(task, root) {
         if (held) return;   // unfinished / superseded: not a run of the task that counts
         const ex = bonus ? extraOf(e.data) : null;   // the bonus test's cases: score.extra.cases
         if (bonus && !ex) return;
-        const f2p = bonus ? ex : (e.data.score && e.data.score.fail_to_pass);
+        const fu = bonus ? null : followupData(e.data, reader(root)), by = fu && fu.score.fail_to_pass && Array.isArray(fu.score.fail_to_pass.cases) ? fu : e.data;   // a conditional pass: its follow-up's
+        const f2p = bonus ? ex : (by.score && by.score.fail_to_pass);
         const cases = f2p && Array.isArray(f2p.cases) ? f2p.cases.filter((c) => c && typeof c.name === 'string')
             .map((c) => ({ name: c.name, status: c.status })) : [];
         if (!cases.length) return;
@@ -1022,7 +1080,7 @@ function listTaskRuns(task, root) {
     const out = [];
     eachProblemResult(task, root, ({ dir, e, run, bonus, held }) => {
         if (/^INVALID-/i.test(dir)) return;
-        const main = taskRow(e);
+        const main = rowShown(e, root);
         const r = bonus ? bonusRow(e, main) : main;
         if (!r) return;   // the bonus test did not run in this run: no result of the bonus problem
         out.push({ dir, task: e.file.slice(0, -5), run, status: r.status, status_derived: r.status_derived, excluded: r.excluded, solved: r.solved,
@@ -2985,7 +3043,7 @@ module.exports = { listModels,
     queueServer,              // the queue item's own launch (model file, context, expanded command): lib/models.js describeRunning
     TRANSCRIPT_KINDS,
     // pure pieces, exported for tests
-    parseEvent, applyEvent, freshLive, deriveStatus, configOf, taskRow, isContinuation, continuationOf, conditionalOf, CONDITIONAL_DIR_RE, answeredOf, unfinishedOf, solvedRun, continuationIndex, skipOf, sessionState, bonusRow, keepsBonus, resultRows, isBonusTask, bonusParent, assertionsOf, progressOf, readBaselines, retiredTasks, compositeMembers, compositeBugsOf, storedResult, diagnosticTasks, isDiagnosticYaml, parseTaskListJson, parseTaskListText, buildArgs, pgrepBattery, filterPgrepLines, sweepRunning, hasFlock,
+    parseEvent, applyEvent, freshLive, deriveStatus, configOf, taskRow, rowShown, followupData, followupLeg, getRunShown, isContinuation, continuationOf, conditionalOf, CONDITIONAL_DIR_RE, answeredOf, unfinishedOf, solvedRun, continuationIndex, skipOf, sessionState, bonusRow, keepsBonus, resultRows, isBonusTask, bonusParent, assertionsOf, progressOf, readBaselines, retiredTasks, compositeMembers, compositeBugsOf, storedResult, diagnosticTasks, isDiagnosticYaml, parseTaskListJson, parseTaskListText, buildArgs, pgrepBattery, filterPgrepLines, sweepRunning, hasFlock,
     transcriptStats, transcriptTail, filesChanged,
     broadcast: null,          // set by server4.js: (jsonString) => void, sent as SSE `event: codebench`
     STATUS_ORDER, EXCLUDED, SOLVED, RUNNERS, PROMPT_LEVELS, EFFORTS, SCAFFOLDS, PI_SCAFFOLDS, SCAFFOLD_ADVISORS, _resetForTests,

@@ -26,6 +26,24 @@ const strataLog = require('./core').lib('stratalog'); // the same sums from a St
 const composites = require('./composites'); // a composite's runs by bugs fixed (2026-11-25): the Leaderboard's credit for it
 // a context size in words, and a merged row's agent-window note: the one rule each, shared with every page (2026-10-25)
 const { ctxLabel, commonWindow } = require('./core').lib('ctxlabel');
+const { shownRow } = require('./shownrow');
+/** What the passed follow-ups of these runs added to their own counts: { passed, total (hidden tests), count, of, regressions (cases beyond base) } or null. */
+function followupAddOf(runs) {
+    const out = { passed: 0, total: 0, count: 0, of: 0, regressions: 0 };
+    let any = false;
+    for (const { row } of runs || []) {
+        const f = row && row.followup;
+        if (!f) continue;
+        if (f.assertions && row.assertions) { any = true; out.passed += f.assertions.passed - row.assertions.passed; out.total += f.assertions.total - row.assertions.total; }
+        if (f.progress && row.progress) { any = true; for (const k of ['count', 'of', 'regressions']) out[k] += Number(f.progress[k] || 0) - Number(row.progress[k] || 0); }
+    }
+    return any ? out : null;
+}
+/** A fold's cases beyond base as a page shows them (progressAll + followupAdd). */
+function progressShown(s) {
+    const p = s.progressAll || null, a = s.followupAdd;
+    return p && a ? { ...p, count: p.count + a.count, of: p.of + a.of, regressions: p.regressions + a.regressions } : p;
+}
 
 const ROOT_DIR = path.join(require('./core').ROOT_DIR);
 const DASH_DIR = path.join(require('./core').DASH_DIR);
@@ -2271,7 +2289,13 @@ function foldRows(entries, taskMeta) {
         if ((e.ended || 0) >= (g.ended || 0)) { const runs = g.runs; Object.assign(g, e, { runs }); }
     }
     for (const g of byTask.values()) {
+        // a conditional pass shows its follow-up's numbers (2026-12-01, lib/codebench.js followupShown): the cell's hidden tests, time and
+        // tokens. After everything that finds a run's requests by its own time (runSpeed, runServed, the engine starts). The SUMS over the runs
+        // (assertionsAll, progressAll) stay the runs' own -- the sub-tests strength reads them, and no strength moves by this -- with what the
+        // follow-ups added beside them (followupAdd) for the two views that show the sums (ui/benchmarks/util.js withFollowups)
+        g.row = shownRow(g.row);
         const scored = g.runs.filter((r) => !EXCLUDED_STATUS.has(r.row.status));
+        g.followupAdd = followupAddOf(scored);
         const passed = scored.filter((r) => SOLVED_STATUS.has(r.row.status));
         g.attempts = scored.length;
         g.passes = passed.length;
@@ -2313,7 +2337,7 @@ function foldRows(entries, taskMeta) {
         // Cost fields come from the runs that PASSED (or, with no pass, the scored ones), never
         // just the latest row: that row can be a 1-second provider error sitting on top of a real
         // solve, and it was feeding wall/solve, tok/solve and relative solve time with 0s.
-        const pool = passed.length ? passed : scored;
+        const pool = (passed.length ? passed : scored).map((r) => ({ row: shownRow(r.row) }));
         if (pool.length) {
             const avgOf = (k, pos) => { const v = pool.map((r) => r.row[k]).filter((x) => x != null && (!pos || x > 0)); return v.length ? v.reduce((a2, b2) => a2 + b2, 0) / v.length : null; };
             g.row = { ...g.row, wall_s: avgOf('wall_s', true), tokens_out: avgOf('tokens_out', true), tool_calls: avgOf('tool_calls', false) };
@@ -3201,7 +3225,7 @@ function taskMap(m) {
             excluded: noAttempts,
             tier: s.tier, sample_group: s.sample_group, folded: s.folded,
             tokens_out: s.row.tokens_out, wall_s: s.row.wall_s, tool_calls: s.row.tool_calls,
-            assertions: s.row.assertions, progress: s.progressAll || null, dir: s.dir,
+            assertions: s.row.assertions, progress: progressShown(s), dir: s.dir,
             ...(s.bugs ? { bugs: s.bugs } : {}), ...(s.bugItems ? { bugItems: s.bugItems } : {}),   // a composite's runs by bugs fixed (foldRows bugsOfRuns; display + the Leaderboard)
             ...(s.resentPass ? { resent: s.resentPass } : {}),   // passed after a re-sent prompt (display only)
             ...(s.answered ? { answered: s.answered } : {}),   // answered with the original prompt (display only; answeredOfRuns)
@@ -3301,7 +3325,7 @@ function configsFor(m, policy = 'full') {
                 excluded: noAttempts,
                 credit: s.credit, attempts: s.attempts, passes: s.passes,
                 wall_s: s.row.wall_s, tokens_out: s.row.tokens_out, tool_calls: s.row.tool_calls,
-                assertions: s.row.assertions, assertionsAll: s.assertionsAll || null, progressAll: s.progressAll || null, tier: s.tier,
+                assertions: s.row.assertions, assertionsAll: s.assertionsAll || null, progressAll: s.progressAll || null, ...(s.followupAdd ? { followupAdd: s.followupAdd } : {}), tier: s.tier,
                 // a composite's runs by bugs fixed (foldRows bugsOfRuns): counts only; the Leaderboard's credit for it
                 ...(s.bugs ? { bugs: s.bugs } : {}), ...(s.bugItems ? { bugItems: s.bugItems } : {}),
                 // when the latest run of it ran (the task page's date column)
@@ -3327,7 +3351,7 @@ function configsFor(m, policy = 'full') {
                     folded_into: s.row.task, sample_group: s.sample_group, own_credit: f.credit,
                     attempts: f.attempts, passes: f.passes, wall_s: f.row.wall_s, tokens_out: f.row.tokens_out,
                     tool_calls: f.row.tool_calls, assertions: f.row.assertions, assertionsAll: f.assertionsAll || null,
-                    progressAll: f.progressAll || null, tier: f.tier, ran_at: f.row.ran_at || f.ended || null,
+                    progressAll: f.progressAll || null, ...(f.followupAdd ? { followupAdd: f.followupAdd } : {}), tier: f.tier, ran_at: f.row.ran_at || f.ended || null,
                     ...(f.speedAll ? { speed: f.speedAll } : {}),
                     ...(f.answered ? { answered: f.answered } : {}),
                     ...(f.overflowed ? { overflowed: f.overflowed } : {}),
@@ -3560,7 +3584,7 @@ function getModel(key, opts) {
                 assertions: s.row.assertions, p2p: s.row.p2p, p2p_broken: s.row.p2p_broken,
                 tokens_in: s.row.tokens_in, tokens_out: s.row.tokens_out, tool_calls: s.row.tool_calls,
                 wall_s: s.row.wall_s, anomalies: s.row.anomalies,
-                progress: s.progressAll || null,
+                progress: progressShown(s),
                 ...(s.answered ? { answered: s.answered } : {}),   // display only (answeredOfRuns)
                 ...(s.overflowed ? { overflowed: s.overflowed } : {}),   // display only (overflowedOfRuns)
                 ...(s.conditional ? { conditional: s.conditional } : {}),   // the mark (conditionalOfRuns)
@@ -3743,7 +3767,7 @@ function taskHistory() {
             if (!byTask.has(t)) byTask.set(t, new Map());
             const per = byTask.get(t);
             const prev = per.get(meta.config);
-            if (!prev || meta.ended >= prev.ended) per.set(meta.config, { ...meta, row: e.row, dir: e.dir });
+            if (!prev || meta.ended >= prev.ended) per.set(meta.config, { ...meta, row: shownRow(e.row), dir: e.dir });
         }
     }
     const out = {};

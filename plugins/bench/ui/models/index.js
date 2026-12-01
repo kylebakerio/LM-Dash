@@ -7,7 +7,7 @@
 // Wires itself into index.html's #tab-models / #models-view without script.js needing to know
 // anything but "hide this view when another tab is clicked".
 
-import { esc, fmtDur, fmtN, harnessLabel, pollEvery, ctxLabel, catalogStore, statusChip, answeredChip, overflowChip, unfinishedChip, answeredLines, answeredCategory, unfinishedLines, unfinishedCategory, PASS_AT_CAP_NOTE, SPECIAL_PASS_FILL, SPECIAL_PASS_EDGE, UNFINISHED_FILL, UNFINISHED_HATCH, conditionalChip, conditionalCategory } from '../benchmarks/util.js';
+import { withFollowups, esc, fmtDur, fmtN, harnessLabel, pollEvery, ctxLabel, catalogStore, statusChip, answeredChip, overflowChip, unfinishedChip, answeredLines, answeredCategory, unfinishedLines, unfinishedCategory, PASS_AT_CAP_NOTE, SPECIAL_PASS_FILL, SPECIAL_PASS_EDGE, UNFINISHED_FILL, UNFINISHED_HATCH, conditionalChip, conditionalCategory } from '../benchmarks/util.js';
 // a cell's conditional-pass chip (2026-11-21; util.js conditionalChip): '' without the mark
 const condChip = (t) => conditionalChip(t && t.conditional, t ? Math.max(0, (t.attempts || 0) - (t.passes || 0)) : 0);
 import { promptVariant, problemId, LEVEL_MIN_CONFIGS, STATUS_COLOR, createLeaderboard, QUALITY_COLUMNS, commonTaskSet, weightsOf, weightsLabel, configText, ctxText, FACETS, shownFacets, FACET_DEFAULTS, groupConfigs, relSolveTimes, groupMetrics, facetBar, mergeTasks, mergeUnfinished, foldTensorRun, foldFileRun, fileVariantRows, timeKeepWith, fileSpeedModels, FILE_FACET, FILE_FACET_LABEL, overviewCatalog, inQualityFit, difficultyAdjusted, ADJ_COLUMN, strengthByDir, qualityMetricsFor, wilson, showPopover, hidePopover, ladderSteps, ladderStepText, LADDER_MIN_PTS, LADDER_MIN_SPEEDUP, LADDER_MIN_N, fitFor, ladderPointOf, bestConfigOf, BEST_CONFIG_MIN_N, BEST_CONFIG_MIN_FRAC, strengthRank, HIGHLIGHT, modelMatcher, ensureHighlightStyle, SERIES, compareRows, compareMany, compareTag, compareColor, likeSegments, manySegments, taskOutcome, taskFamily, overlaps, reportCard, REPORT_CARD_THIN, speedOf, partialCreditOf, fastSpeedOf, speedConfigShare, relIndexOf, SPEED_BANDS, SPEED_MIN_REQ, strengthGap, rangeNote , bugsText } from '../shared/leaderboard.js';
@@ -1354,7 +1354,8 @@ function init() {
             // cases that fail on the untouched base which the runs turned green ("+1 of 6 new"), since
             // most raw sub-test credit is cases the base already passes. Regressions (base passes the
             // run broke) are marked on the box. Without a baseline: raw assertions, as before.
-            const cellsOf = (tasks) => gridCells !== 'subtests' ? tasks : Object.fromEntries(Object.entries(tasks).map(([id, t]) => {
+            const cellsOf = (g) => gridCells !== 'subtests' ? g.tasks : Object.fromEntries(Object.entries(g.tasks).map(([id, t0]) => {
+                const t = withFollowups(t0, g, id);   // a conditional pass: its follow-up's sub-tests
                 if (t.excluded) return [id, t];
                 const p = t.progressAll, a = t.assertionsAll;
                 const tail = (t.status === 'TIMEOUT' ? 'TIMEOUT' : 'fail');
@@ -1382,7 +1383,7 @@ function init() {
                 name: chartRows === 'all' ? (secondary ? '↳ ' + (g.cfgDiff || 'config') : g.label) : g.m.display,
                 note: chartRows === 'top' ? (g.cfgDiff || g.cfgNorm || '') : chartRows !== 'all' && others.length > 1 ? `${others.length} configs` : '',
                 secondary: chartRows === 'all' && !!secondary, ...tagOf(g),
-                tasks: cellsOf(g.tasks), ...(g.unfinished ? { unfinished: g.unfinished } : {}), rank: rankValue(g, gridRank), attempted: g.q.attempted, _g: g, _others: others }));
+                tasks: cellsOf(g), ...(g.unfinished ? { unfinished: g.unfinished } : {}), rank: rankValue(g, gridRank), attempted: g.q.attempted, _g: g, _others: others }));
             // Running now: outline the cell of every task a battery is on. A battery's config not shown as a row (best per
             // model, and not the best config) gets its own "testing now" row under its model, so it is always visible.
             const keepQ = chartKeep.q || FACET_DEFAULTS.quality;
@@ -1421,7 +1422,7 @@ function init() {
                         ? { key: 'run:' + run.dir, label: '⟳ testing now: ' + g.label, name: '⟳ testing now: ' + g.label, pending: true, tasks: {}, rank: -1, attempted: 0, _g: null, _m: g.m, _others: [] }
                         : { key: 'run:' + g.key, label: '   ⟳ testing now: ' + (chartRows === 'all' ? g.label : (g.cfgDiff || g.cfgNorm || g.label)) + rateTag(g),
                             name: '⟳ testing now: ' + (chartRows === 'all' ? g.label : (g.cfgDiff || g.cfgNorm || g.label)), pending: true, secondary: true, ...tagOf(g),
-                            tasks: cellsOf(g.tasks), ...(g.unfinished ? { unfinished: g.unfinished } : {}), rank: rankValue(g, gridRank), attempted: g.q.attempted, _g: g, _others: [g] };
+                            tasks: cellsOf(g), ...(g.unfinished ? { unfinished: g.unfinished } : {}), rank: rankValue(g, gridRank), attempted: g.q.attempted, _g: g, _others: [g] };
                     let at = -1;   // under its model's rows; else under the rows of the same weights (another effort of a cloud model)
                     rows.forEach((x, i) => { if (x._g && g.m && x._g.m.key === g.m.key) at = i; });
                     if (at < 0) rows.forEach((x, i) => { if (x._g && g.m && x._g.m && weightsOf(x._g.m) === weightsOf(g.m)) at = i; });

@@ -17,7 +17,7 @@ module.exports = function codebenchRoutes(ctx, state, lanes) {
         const body = async () => JSON.parse(await ctx.parseBody(req));
         try {
             if (cbPath === '/api/codebench/runs' && req.method === 'GET') return cbJson(200, { runs: codebenchModel.listRuns() });
-            if (cbPath === '/api/codebench/run' && req.method === 'GET') return cbJson(200, codebenchModel.getRun(cbQ.get('dir') || ''));
+            if (cbPath === '/api/codebench/run' && req.method === 'GET') return cbJson(200, codebenchModel.getRunShown(cbQ.get('dir') || ''));
             if (cbPath === '/api/codebench/result' && req.method === 'GET') return cbJson(200, codebenchModel.getResult(cbQ.get('dir') || '', cbQ.get('task') || ''));
             if (cbPath === '/api/codebench/tasks' && req.method === 'GET') return cbJson(200, await codebenchModel.listTasks());
             if (cbPath === '/api/codebench/models' && req.method === 'GET') return cbJson(200, { runner: cbQ.get('runner') || '', models: await codebenchModel.listModels(cbQ.get('runner') || '') });

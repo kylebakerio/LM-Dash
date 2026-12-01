@@ -263,11 +263,14 @@ const round = (x, d = 1) => (x == null || !Number.isFinite(Number(x)) ? null : M
 /** One counted attempt (countEntry `detail`) -> the grid's record of it. n: its place among the problem's attempts (1-based). */
 function attemptRecord(a, n, modelOf, totals = null) {
     const t = totals || { legs: 1, tokens_in: a.tokens_in ?? null, tokens_out: a.tokens_out ?? null, tool_calls: a.tool_calls ?? null };
+    // a conditional pass (2026-12-01): the follow-up's hidden tests and time (the chain's already), its tokens and tool calls added; drawn as any pass
+    const f = a.followup || {}, plus = (x, y) => (x == null ? y ?? null : y == null ? x : x + y);
+    const tests = f.assertions && Number.isFinite(Number(f.assertions.total)) ? f.assertions : a.assertions;
     return {
         n, status: a.status, solved: !!a.solved, credit: round(a.credit, 4),
         bugs: a.bugs && a.bugs.of ? { fixed: a.bugs.fixed ?? null, of: a.bugs.of } : null,
-        wall_s: round(a.wall_s), tokens_in: t.tokens_in, tokens_out: t.tokens_out, tool_calls: t.tool_calls, legs: t.legs,
-        assertions: a.assertions && Number.isFinite(Number(a.assertions.total)) ? { passed: Number(a.assertions.passed) || 0, total: Number(a.assertions.total) } : null,
+        wall_s: round(f.wall_s ?? a.wall_s), tokens_in: plus(t.tokens_in, f.tokens_in), tokens_out: plus(t.tokens_out, f.tokens_out), tool_calls: plus(t.tool_calls, f.tool_calls), legs: t.legs,
+        assertions: tests && Number.isFinite(Number(tests.total)) ? { passed: Number(tests.passed) || 0, total: Number(tests.total) } : null,
         started_at: a.started_at || null, fresh: !!a.fresh, at_cap: !!a.at_cap, choice: a.choice || null,
         dir: a.battery, file: a.result_path ? path.basename(a.result_path, '.json') : null, modelKey: modelOf.get(a.battery) || null,
     };

@@ -165,6 +165,15 @@ export function overflowChip(o, passes) {
 // that stamp a passed follow-up is `pending`: the cell is still a fail, dark green, and the note says it is not counted yet.
 // Public: the category note (no task text).
 export const CONDITIONAL_REPLY = 'Yes, please do so.';
+/** A cell of a row (its `members`' cells of the problem, the row's own cell `t`) with what passed follow-ups added to its sub-test sums
+ *  (lib/models.js followupAdd; 2026-12-01): shown as the pass it is. The fit reads the cell as it is. */
+export function withFollowups(t, g, id) {
+    const adds = t ? ((g && g.members) || []).map((e) => e && e.c && e.c.tasks && e.c.tasks[id] && e.c.tasks[id].followupAdd).filter(Boolean) : [];
+    if (!adds.length) return t;
+    const sum = (k) => adds.reduce((n, a) => n + (Number(a[k]) || 0), 0), a = t.assertionsAll, p = t.progressAll;
+    return { ...t, ...(a ? { assertionsAll: { ...a, passed: a.passed + sum('passed'), total: a.total + sum('total') } } : {}),
+        ...(p ? { progressAll: { ...p, count: p.count + sum('count'), of: p.of + sum('of'), regressions: (p.regressions || 0) + sum('regressions') } } : {}) };
+}
 export const CONDITIONAL_PASS_NOTE = `conditional pass: answered an offer with "${CONDITIONAL_REPLY}" and the continuation passed; counted as a pass`;
 export const CONDITIONAL_PENDING_NOTE = `conditional pass: answered an offer with "${CONDITIONAL_REPLY}" and the continuation passed; not counted until stamped (tools/conditional-verdict.py)`;
 export const CONDITIONAL_FAIL_NOTE = `conditional follow-up failed: answered an offer with "${CONDITIONAL_REPLY}"; still a fail`;

@@ -7,7 +7,7 @@
 // Where results recorded per-case hidden-test outcomes (score.fail_to_pass.cases, since
 // 2026-09-25; GET /api/codebench/cases?task=), a goals x runs matrix says which goals each model
 // passed. The reference fix is never fetched or shown: it is the answer itself.
-import { esc, fmtDur, fmtN, fmtDate, statusChip, answeredChip, overflowChip, unfinishedChip, conditionalChip, api, harnessLabel, scaffoldBit } from '../benchmarks/util.js';
+import { withFollowups, esc, fmtDur, fmtN, fmtDate, statusChip, answeredChip, overflowChip, unfinishedChip, conditionalChip, api, harnessLabel, scaffoldBit } from '../benchmarks/util.js';
 import { renderTaskPanel, matchCase } from '../benchmarks/transcript.js';
 import { createLeaderboard, weightsOf, configText, ctxText, showPopover, problemOf, LEVEL_MIN_CONFIGS, DIFFICULTY_BANDS, difficultyBand, pSolve, bugsText } from '../shared/leaderboard.js';
 import { costPerSolve } from './charts.js';
@@ -425,7 +425,7 @@ export function renderTask(root, ctx) {
     };
     const rows = picked.map((e) => {
         const { g, t, o, via } = e;
-        const a = t.assertionsAll || t.assertions;
+        const a = withFollowups(t, g, via || id).assertionsAll || t.assertions;   // a conditional pass: its follow-up's
         const ch = chanceOf(e);
         return {
             key: g.key,

@@ -188,6 +188,12 @@ function defaultReaders() {
     return { readResult: (rp) => { try { return cb.storedResult(rp, { memo }); } catch { return null; } },
         members: (t) => { try { return cb.compositeMembers().get(t) || null; } catch { return null; } } };
 }
+/** { followup } of a result a follow-up made a pass, else {}. */
+function followupField(data, rd) {
+    if (!data || !data.manual_verdict || data.manual_verdict.kind !== 'conditional') return {};
+    const f = require('./codebench').followupLeg(data, rd.readResult);
+    return f ? { followup: f } : {};
+}
 /** Does the runs table record the harness (runner)? A table without the column is judged by the queue env alone. */
 function hasRunnerColumn(db) {
     try { return db.prepare("SELECT name FROM pragma_table_info('runs')").all().some((c) => c.name === 'runner'); } catch { return false; }
@@ -338,7 +344,10 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
             fresh: (e.fresh_prefixes || [e.fresh_prefix]).some((p) => r.battery.startsWith(p)), solved, bugs, items, credit: bugs ? bugs.fixed / bugs.of : (solved ? 1 : 0),
             ...(detail ? { task: r.task, tokens_in: r.tokens_in ?? null, tokens_out: r.tokens_out ?? null, tool_calls: r.tool_calls ?? null,
                 assertions: r.assertions_total != null ? { passed: r.assertions_passed ?? 0, total: r.assertions_total } : null,
-                choice: driverChoiceOf(data) } : {}) });
+                choice: driverChoiceOf(data),
+                // a conditional pass: its follow-up's leg (lib/codebench.js followupLeg), what its box shows; this attempt's own time and tokens
+                // stay (the speed finds its requests by them)
+                ...(solved ? followupField(data, rd) : {}) } : {}) });
         per.set(pid, list);
     }
     const all = [...per.values()].flat();
