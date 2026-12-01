@@ -327,6 +327,7 @@ export function timesHtml(r, set) {
 
 const ARM_WORD = { upgraded: 'upgraded', plain: 'plain' };
 
+const E = 'html[data-theme="light"][data-motion="off"]';   // E-ink
 const CSS = `
 .og { --og-bg: #0c0d11; --og-s1: #15171d; --og-s2: #1c1f27; --og-b: #2a2e39; --og-t1: #e6e8ee; --og-t2: #a3a9b7; --og-t3: #6f7686;
   --og-pass: #10b981; --og-fail: #ef4444; --og-time: #f59e0b; --og-part: #a3a635; --og-up: #818cf8; color: var(--og-t1); font-size: 12px; }
@@ -446,6 +447,26 @@ html[data-theme="light"] .og-pop a { color: #4338ca; }
 html[data-theme="light"] .og-panel, html[data-theme="light"] .og-pop { box-shadow: 0 12px 40px rgba(0,0,0,.18); }
 html[data-theme="light"] .og-runnow { color: #075985; border-left-color: #0284c7; background: repeating-linear-gradient(135deg, rgba(2,132,199,.22) 0 6px, rgba(2,132,199,.06) 6px 12px); background-size: 17px 17px; }
 html[data-theme="light"] .og-legend .og-runswatch { border-left-color: #0284c7; }
+/* E-INK (2026-11-30, Kyle: "e-ink color should have vibrant colors where it uses it so that green or red are clear and don't look like a bunch of
+   gray/black on white for the 'official grid', et al."): solid saturated boxes with a black edge, black or white ink, dark greys for text; the palette
+   (--eink-*) and the rule are the dashboard's ui/shared/themecss.js; the public site has no theme switch */
+${E} .og { --og-s1: #ffffff; --og-s2: #e6e6e6; --og-b: #8a8a8a; --og-t1: #000000; --og-t2: #1f1f1f; --og-t3: #333333; --og-up: var(--eink-purple); }
+${E} .og-t tbody th, ${E} .og-model { color: #000; }
+${E} .og-a { border: 1px solid #000; border-left-width: 3px; font-weight: 600; }
+${E} .og-a.k-pass { background: var(--eink-pass); color: var(--eink-pass-ink); } ${E} .og-a.k-fail { background: var(--eink-fail); color: var(--eink-fail-ink); }
+${E} .og-a.k-timeout { background: var(--eink-timeout); color: var(--eink-timeout-ink); } ${E} .og-a.k-partial { background: var(--eink-partial); color: var(--eink-partial-ink); }
+${E} .og-a .r, ${E} .og-a .m, ${E} .og-a.k-pass .r, ${E} .og-a.k-fail .r, ${E} .og-a.k-timeout .r, ${E} .og-a.k-partial .r, ${E} .og-runnow .og-runtok { color: inherit; }
+${E} .og-runnow { color: var(--eink-running-ink); background: var(--eink-running); border: 1px solid #000; border-left-width: 3px; }
+${E} .og-legend .og-runswatch { background: var(--eink-running); border: 1px solid #000; }
+${E} .og-q { color: var(--eink-queued-ink); background: var(--eink-queued); border: 1.5px solid #000; } ${E} .og-qmore { opacity: 1; }
+${E} .og-legend .og-qswatch { background: var(--eink-queued); border: 1px solid #000; } ${E} .og-legend i { outline: 1px solid #000; }
+${E} .og-arm { color: #000; background: #fff; box-shadow: inset 0 0 0 1px #000; } ${E} .og-arm.is-up { color: var(--eink-purple-ink); background: var(--eink-purple); }
+${E} .og-arm.is-cloud { color: var(--eink-running-ink); background: var(--eink-running); } ${E} .og-t tbody tr.og-cmp th { box-shadow: inset 3px 0 0 var(--eink-running); }
+${E} .og-str b.og-hue { color: #000; background: hsl(var(--og-h) 100% 50%); outline: 1px solid #000; }
+${E} .og-legend i.og-ramp { background: linear-gradient(90deg, hsl(18 100% 50%), hsl(51 100% 50%), hsl(84 100% 50%)); }
+${E} .og-c.is-empty, ${E} .og-c.is-empty:hover { background: var(--og-bg); } ${E} .og-err { color: var(--eink-fail); }
+${E} .og-panel, ${E} .og-pop { box-shadow: none; border: 2px solid #000; }
+${E} .og-toggle[aria-checked="true"] i { background: var(--eink-running); }
 @media (max-width: 640px) { .og-t thead th.og-corner, .og-t tbody th { min-width: 11rem; max-width: 12rem; } .og-wrap { max-height: none; }
   .og-times { font-size: 9.5px; column-gap: .4rem; } }
 `;

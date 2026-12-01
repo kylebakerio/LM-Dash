@@ -7,7 +7,9 @@
 //           -> Light, else Dark. E-ink readers do not all say what they are, hence the explicit choices.
 //   Dark    the theme the app always had
 //   Light   paper-white, near-black ink, for daylight and e-ink
-//   E-ink   Light with nothing moving and firmer borders
+//   E-ink   Light with nothing moving and firmer borders, and its own vivid colours (2026-11-30, Kyle: "e-ink color should have vibrant
+//           colors where it uses it so that green or red are clear and don't look like a bunch of gray/black on white"): the rule and
+//           the palette are in ui/shared/themecss.js (EINK), under data-theme="light" + data-motion="off", which only E-ink sets together
 //
 // The choice is this device's (localStorage `lldash.theme`; a private window or blocked storage falls back to Auto
 // every load). `?theme=light` (or dark / eink / auto) in the address picks it and keeps it -- for a reader's bookmark or

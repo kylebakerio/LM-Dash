@@ -158,6 +158,48 @@
     }
     const withLight = (css) => { const l = lightRules(css); return l ? `${css}\n/* light theme (ui/shared/themecss.js) */\n${l}` : css; };
     const isLight = () => !!(root.LLTheme && typeof root.LLTheme.isLight === 'function' && root.LLTheme.isLight());
+    const isEink = () => !!(root.LLTheme && typeof root.LLTheme.effective === 'function' && root.LLTheme.effective() === 'eink');
+
+    // ---- E-INK'S OWN COLOURS (2026-11-30, Kyle: "my e-ink screen does show basic colors, and e-ink color should have vibrant colors
+    // where it uses it so that green or red are clear and don't look like a bunch of gray/black on white for the 'official grid', et al.").
+    // THE RULE for everything drawn on E-ink: a colour that means something is a SATURATED SOLID FILL, never a pale tint or a thin
+    // coloured edge (a colour panel is weak: those print as grey) and not so dark it prints black; its ink is black or white, the better of
+    // the two; outcomes also differ in lightness; and a mark, number or pattern says the same without the colour. Light and Dark are
+    // not touched. plugins/bench/test/eink.test.js measures it. One palette, as variables for the stylesheets (--eink-<name>,
+    // --eink-<name>-ink) and by value for the canvases and inline styles (einkFill): the translation to light above would darken
+    // every one of these to the same luminance (the Solve map's pass and fail came out 1.02:1).
+    const EINK = {
+        pass: ['#00a84a', '#000000'], fail: ['#e00000', '#ffffff'], timeout: ['#ff9a00', '#000000'], partial: ['#ffe600', '#000000'],
+        running: ['#0050e6', '#ffffff'], special: ['#006428', '#ffffff'], purple: ['#6a1fd0', '#ffffff'], pink: ['#c2007a', '#ffffff'],
+        queued: ['#cfcfcf', '#000000'], excluded: ['#757575', '#000000'], unfinished: ['#c8c8c8', '#000000'], missing: ['#e6e6e6', '#000000'],
+    };
+    const key = (c) => { const p = parse(c); return p && p.join(','); };
+    // the dark theme's value -> the name above: the status palette (ui/shared/leaderboard.js STATUS_COLOR, the bench plugin's), the special
+    // pass and unfinished looks (ui/benchmarks/util.js), the grid's legend, the Solve map's excluded / not attempted / queued and running marks
+    const EINK_OF = new Map(Object.entries({
+        '#34c98a': 'pass', '#10b981': 'pass', '#d9434b': 'fail', '#ef4444': 'fail', '#f2a03d': 'timeout', '#f59e0b': 'timeout', '#a3a635': 'partial',
+        '#166534': 'special', '#8a909b': 'unfinished', '#4a4f5c': 'excluded', 'rgba(148,163,184,0.14)': 'missing', '#60a5fa': 'running', '#93c5fd': 'running',
+    }).map(([c, n]) => [key(c), EINK[n][0]]).concat([[key('rgba(17,24,39,0.5)'), '#000000']]));   // the unfinished look's hatching
+    /** A colour written for dark that means something -> its E-ink fill, or null (the light theme's counterpart then). */
+    const einkFill = (c) => (typeof c === 'string' && EINK_OF.get(key(c))) || null;
+    const EINK_PREFIX = ':root[data-theme="light"][data-motion="off"]';   // E-ink, as ui/shared/themepref.js sets it
+    const CHIPS = { green: 'pass', emerald: 'pass', lime: 'pass', teal: 'pass', red: 'fail', rose: 'fail', amber: 'timeout', orange: 'timeout', yellow: 'partial',
+        sky: 'running', blue: 'running', cyan: 'running', indigo: 'running', purple: 'purple', violet: 'purple', fuchsia: 'purple', pink: 'pink' };
+    /** E-ink's rules for the app's pages: the palette's variables; the badges (a <span> on a -900 tint: status chips, OFFICIAL, SUPERSEDED;
+     *  a panel's tint stays quiet), a tentative one with a dashed edge; the Leaderboard's bars. */
+    const einkCss = [
+        `${EINK_PREFIX}{${Object.entries(EINK).map(([n, [fill, ink]]) => `--eink-${n}:${fill};--eink-${n}-ink:${ink}`).join(';')}}`,
+        ...Object.entries(CHIPS).map(([fam, n]) => `${[40, 50, 60, 70].map((a) => `${EINK_PREFIX} span[class~="bg-${fam}-900/${a}"]`).join(',')}{background-color:var(--eink-${n});color:var(--eink-${n}-ink)}`),
+        `${EINK_PREFIX} span[data-tentative]{outline:2px dashed #000;outline-offset:-1px}`,
+        `${EINK_PREFIX} #cu-board .cu-bar-off{fill:var(--eink-pass)}`,
+        `${EINK_PREFIX} #cu-board .cu-bar-pre{fill:var(--eink-partial);stroke:#000}`,
+    ].join('\n');
+    if (root.document && root.document.head && !root.document.getElementById('eink-style')) {
+        const st = root.document.createElement('style');
+        st.id = 'eink-style';
+        st.textContent = einkCss;
+        root.document.head.appendChild(st);
+    }
     /** For colours set from JS at draw time: the colour for the theme on screen now. */
     const now = { ink: (c) => (isLight() ? ink(c) : c), surface: (c) => (isLight() ? surface(c) : c), series: (c) => (isLight() ? series(c) : c) };
 
@@ -168,6 +210,9 @@
     // (ORIG), so going back to dark puts them back. Idempotent, so its own writes end there.
     const STYLE_PROPS = [['color', ink], ['backgroundColor', surface], ['borderTopColor', ink], ['borderRightColor', ink],
         ['borderBottomColor', ink], ['borderLeftColor', ink], ['outlineColor', ink], ['fill', series], ['stroke', series]];
+    // E-ink only: the colours that mean something go to its palette first; a gradient or ring of them too (a legend's swatch)
+    const eink1 = (fn) => (c) => (isEink() && einkFill(c)) || fn(c);
+    const EINK_PROPS = [['backgroundImage', (v) => (isEink() ? mapValue(v, (c) => einkFill(c) || c) : v)], ['boxShadow', (v) => (isEink() ? mapValue(v, (c) => einkFill(c) || c) : v)]];
     const ORIG = new WeakMap();   // element -> { prop: [its own (dark) value, the value put there] }
     function themeElement(el, light) {
         const st = el && el.style;
@@ -188,14 +233,19 @@
             for (const [k, fn] of STYLE_PROPS) {
                 const cur = st[k];
                 if (!cur || !/#|rgb/i.test(cur)) continue;
-                put(k, cur, k === 'color' && solid ? (c) => c : fn, (v) => { st[k] = v; }, () => st[k]);
+                put(k, cur, k === 'color' && solid ? (c) => c : k === 'backgroundColor' || fn === series ? eink1(fn) : fn, (v) => { st[k] = v; }, () => st[k]);
+            }
+            for (const [k, fn] of EINK_PROPS) {
+                const cur = st[k];
+                if (!cur || !/#|rgb/i.test(cur) || (!isEink() && !(rec && rec[k]))) continue;   // Light and Dark never had these
+                put(k, cur, fn, (v) => { st[k] = v; }, () => st[k]);
             }
         }
         if (el.namespaceURI === 'http://www.w3.org/2000/svg') {
             for (const a of ['fill', 'stroke']) {
                 const cur = el.getAttribute(a);
                 if (!cur || !/#|rgb/i.test(cur)) continue;
-                put(`@${a}`, cur, series, (v) => el.setAttribute(a, v), () => el.getAttribute(a));
+                put(`@${a}`, cur, eink1(series), (v) => el.setAttribute(a, v), () => el.getAttribute(a));
             }
         }
     }
@@ -231,7 +281,7 @@
         if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', syncDom); else syncDom();
     }
 
-    const api = { parse, lum, ink, surface, series, canvas, solidBg, themeElement, themeTree, syncDom, lightRules, withLight, isLight, now, PREFIX };
+    const api = { parse, lum, ink, surface, series, canvas, solidBg, themeElement, themeTree, syncDom, lightRules, withLight, isLight, isEink, now, PREFIX, EINK, einkFill, einkCss, EINK_PREFIX };
     root.ThemeCss = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

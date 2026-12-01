@@ -16,6 +16,7 @@
     const d = Chart.defaults;
     const isLight = () => !!(globalThis.LLTheme && globalThis.LLTheme.isLight());
     const TC = globalThis.ThemeCss || null;
+    const isEink = () => !!(globalThis.LLTheme && typeof globalThis.LLTheme.effective === 'function' && globalThis.LLTheme.effective() === 'eink');
 
     // the dark theme's tokens (tailwind.src.css :root), as constants: on light the canvas translates them
     d.font.family = '"Inter Variable", Inter, ui-sans-serif, system-ui, sans-serif';   // tailwind.src.css --font-sans
@@ -58,8 +59,9 @@
     const CACHE = new Map();
     function canvasColor(v) {
         if (typeof v !== 'string' || !TC || !isLight()) return v;
-        let out = CACHE.get(v);
-        if (out === undefined) { out = TC.canvas(v); if (CACHE.size > 4000) CACHE.clear(); CACHE.set(v, out); }
+        const eink = isEink(), k = eink ? `e|${v}` : v;   // E-ink has its own colours (2026-11-30): a theme's answer is not the other's
+        let out = CACHE.get(k);
+        if (out === undefined) { out = (eink && TC.einkFill(v)) || TC.canvas(v); if (CACHE.size > 4000) CACHE.clear(); CACHE.set(k, out); }
         return out;
     }
     const PROTO = typeof CanvasRenderingContext2D !== 'undefined' ? CanvasRenderingContext2D.prototype : null;
