@@ -119,3 +119,12 @@ test('strength: a short or low-variety phrase gets a warning (never a refusal); 
     assert.throws(() => G.setPassphrase(f, '   '), /empty/);
     assert.strictEqual(G.defaultFile('/home/u'), '/home/u/.config/ai-dashboard/opencode-gate.json');
 });
+
+test('a configured gate file "~/..." is read from the home folder (dashboard.config.json opencode.gateFile)', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-home-'));
+    fs.mkdirSync(path.join(home, 'g'));
+    G.setPassphrase(path.join(home, 'g', 'gate.json'), FAKE);
+    const g = G.createGate({ file: '~/g/gate.json', home, now: () => 0, log: () => {} });
+    assert.strictEqual(g.configured(), true);
+    fs.rmSync(home, { recursive: true, force: true });
+});
