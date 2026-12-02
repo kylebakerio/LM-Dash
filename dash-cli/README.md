@@ -36,6 +36,8 @@ node cli.js profile save <name> -m <model.gguf> [-a "--ctx 8192 --ngl 99"]
 node cli.js profile delete <name>
 node cli.js tunnel status          # is the remote tunnel up? what's the URL?
 node cli.js tunnel stop            # tear it down (with remoteAccess.passwordFile the password stays required)
+node cli.js setup                  # set up this machine's dashboard: password, remote access, agent chats
+node cli.js agent-passphrase       # the passphrase that opens an agent chat (typed twice, not shown)
 node cli.js watch-run              # stream the running benchmark's agent/model
                                    # conversation (codebench record-proxy tap):
                                    # the bench plugin's command, so only where it is installed
@@ -477,7 +479,7 @@ mode works unchanged when the dashboard is reached through a tunnel.
 conversation to an **opencode session in that directory** instead of the raw
 model endpoint: a local `opencode serve` (random password, 127.0.0.1) on the
 dashboard's running model, configured like `llama-cli opencode` below (driver
-B2 + its prompt, window = the server's context, compaction at window − 22,528).
+driver / prompt you configured, window = the server's context, compaction at window − 22,528).
 The agent's text, thinking and every tool call (`⚙ bash: ls -> done`) stream
 into the transcript; the task driver's own follow-up turns show as `Driver:`.
 The session lasts across messages; `Esc` aborts the running turn (`POST
@@ -515,9 +517,10 @@ opencode step, for any engine LL-Dash launches):
   dashboard must be this machine's.
 - **the config**: window = the server's context, output = window (and
   `OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX`: no per-response cap),
-  `compaction.reserved` 22,528 (compacts at window − 22,528), task driver **B2**
-  (`opencode-task-driver 0.4.4-cb2`, focus mode, subagent tool off) + its prompt
-  `cand-1201b2`, the driver's task list in opencode's sidebar, each thinking
+  `compaction.reserved` 22,528 (compacts at window − 22,528), the task driver,
+  system prompt and sidebar named in `~/.llama-cli/config.json` `"opencode"`
+  (each only if named; a task driver runs in focus mode with opencode's subagent
+  tool off), each thinking
   level an opencode variant (`--think` picks the starting one), `model` and
   `small_model` on its own provider (`lldash`). Written to a per-launch dir
   (`~/.llama-cli/opencode/launches/<time>-lldash-<ctx>/`: `opencode.json`,
@@ -528,7 +531,7 @@ opencode step, for any engine LL-Dash launches):
   number; remembered in `~/.llama-cli/opencode/state.json`).
 
 ```bash
-llama-cli opencode ~/code/myproject              # driver B2 + prompt, permissions as your opencode config says
+llama-cli opencode ~/code/myproject              # your configured driver / prompt, permissions as your opencode config says
 llama-cli opencode --think medium --permissions allow
 llama-cli opencode --no-driver --no-prompt       # plain opencode on the same server
 llama-cli opencode . --print                     # write the config, print the command, start nothing
@@ -539,10 +542,11 @@ window), `--think default|xhigh|high|medium|low|off`, `--no-driver`,
 `--no-prompt`, `--no-sidebar`, `--docs` (webfetch answers with the benchmark's
 offline-docs note; off by default since this opencode has the network),
 `--permissions config|ask|allow`, `--reserved`, `--agent build|plan`,
-`--continue`. The plugin and prompt files are the lab's (`~/code/...`); each
-can be moved with `~/.llama-cli/config.json` `"opencode": {"driver": ...,
+`--continue`. The plugin and prompt files are yours to name in
+`~/.llama-cli/config.json` `"opencode": {"driver": ..., "driverVersion": ...,
 "systemPromptPlugin": ..., "prompt": ..., "sidebar": ..., "docsPlugin": ...,
-"bin": ...}`. A missing or non-B2 driver stops before anything starts.
+"bin": ...}`; what is not named is not used (plain opencode). A named driver
+that is missing, or not the `driverVersion` given, stops before anything starts.
 
 ## Configuration
 

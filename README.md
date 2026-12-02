@@ -269,14 +269,20 @@ before it is ready shows its last error lines as "Launch failed".
 
 ## Security and remote access
 
+**Start here:** run the setup wizard on the dashboard's machine, `lldash-cli setup` (from a checkout:
+`node dash-cli/cli.js setup`), or open `http://127.0.0.1:3000/setup` there. It sets the dashboard password, remote
+access (this machine only, Tailscale, or Cloudflare with an email lock) and agent chats. The step-by-step guide, by
+hand: **[docs/REMOTE-ACCESS-AND-AGENTS.md](docs/REMOTE-ACCESS-AND-AGENTS.md)**.
+
 ### Default exposure
 
-**With no tunnel running, LL-Dash has no authentication.** It assumes a trusted
-machine and network.
+**With a password file set (`remoteAccess.passwordFile`, what the wizard sets), the password is required on every
+interface, tunnel or not.** Without one, LL-Dash has no authentication and assumes a trusted machine and network:
+set `"listenHost": "127.0.0.1"`.
 
 | Component | Exposure |
 |---|---|
-| Dashboard (port 3000) | All interfaces, CORS `*`. The launch command is run as given, so anyone who can reach the port can **run any program as the user the dashboard runs as**. They can also start and stop processes on configured workers over SSH, and read the request history. |
+| Dashboard (port 3000) | All interfaces unless `listenHost` says otherwise. It starts only the engines it knows (configured builds, Strata / Maya installs, hipfire, `launchBinaries`), answers only to its own host names (`allowedHosts` adds more), and refuses state changes from other websites. Anyone who has the password can still start engines, run queue items and (if on) agent chats: **treat it like a shell password**. |
 | `monitor.py` (port 8081) | Loopback only (`MONITOR_BIND` overrides). It answers only the dashboard's telemetry POST, and GET returns 404. |
 | `llama-server` | `127.0.0.1` by default. Setting `llamaHost` (for example `"0.0.0.0"`) exposes it, also without authentication. |
 | `ggml-rpc-server` | No authentication. With `link: "ssh"` (the default), it listens on the worker's loopback only, behind the SSH forward. With `link: "direct"`, it listens on all of the worker's interfaces. |
@@ -378,6 +384,7 @@ vendor/                  Chart.js, marked, prebuilt Tailwind CSS, inlined fonts
 | [docs/launching-models.md](docs/launching-models.md) | Device lists, the raw command box, launch guards, profiles, device probes, builds, RPC workers, Strata |
 | [docs/benchmarking.md](docs/benchmarking.md) | `llama-bench`, launch sweeps, public suites, and the optional benchmark integration |
 | [docs/building-benchmark-tasks.md](docs/building-benchmark-tasks.md) | Building and maintaining tasks for a private coding benchmark: prompts, hidden tests, validation, reading early passes and fails, keeping it private |
+| [docs/REMOTE-ACCESS-AND-AGENTS.md](docs/REMOTE-ACCESS-AND-AGENTS.md) | The setup wizard, the dashboard password, remote access with Tailscale or Cloudflare (+ Access), agent chats |
 | [docs/terminal-client.md](docs/terminal-client.md) | `dash-cli` overview ([dash-cli/README.md](dash-cli/README.md) is the full manual) |
 | [docs/development.md](docs/development.md) | Tests, how this public repo is kept apart from private benchmark material, CSS and fonts, offline use, tools, HTTP API overview, project layout |
 | [API.md](API.md) | The HTTP and SSE contract |
