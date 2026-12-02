@@ -159,6 +159,9 @@ test('every chart shows the same rows from the first draw, whatever was saved, a
         assert.equal(p.st.m.get('models_rows'), v);
     }
     for (const c of CARDS) assert.equal(p.card(c).querySelectorAll('[data-chart-rows]').length, 3, c);
+    // the public site loads the same page
+    const pub = await openPage(t, cat, { models_chart_rows: 'top' }, { publicSite: true });
+    assert.deepEqual([pub.shown(), pub.on()], [want.top, ['top']], 'public'); pub.click('[data-chart-rows="all"]'); assert.deepEqual(pub.shown(), want.all, 'public, all');
     assert.equal(p.document.querySelectorAll('[data-prefill-mode]').length, 0, 'no switch of its own');
 });
 
