@@ -96,9 +96,9 @@ test('open + prompt: yolo by default, the lab setup, a minimal env; the stream l
 test('several chats at once: same dir + setup share one opencode serve, each its own session and state; another dir gets its own', async () => {
     FakeServe.all = [];
     const { m, a, b } = setup();
-    const c1 = await m.open({ dir: a, settings: {} });
+    const c1 = await m.open({ dir: a, settings: {}, owner: 'k'.repeat(64) });
     const c2 = await m.open({ dir: a, settings: {} });
-    const c3 = await m.open({ dir: b, settings: {} });
+    const c3 = await m.open({ dir: b, settings: {}, owner: 'k'.repeat(64) });
     const c4 = await m.open({ dir: a, settings: { driver: false } });
     assert.strictEqual(FakeServe.all.length, 3);
     assert.notStrictEqual(m.get(c1.id).sessionID, m.get(c2.id).sessionID);
@@ -108,7 +108,7 @@ test('several chats at once: same dir + setup share one opencode serve, each its
     assert.strictEqual(M.view(m.get(c1.id).state)[0].text, 'one');
     assert.strictEqual(M.view(m.get(c2.id).state)[0].text, 'two');
     assert.deepStrictEqual(M.view(m.get(c3.id).state), []);
-    assert.deepStrictEqual(m.statuses([c1.id, c3.id, 'f'.repeat(32)]).map((s) => s.id), [c1.id, c3.id], 'unknown ids are left out');
+    assert.deepStrictEqual(m.statuses([c1.id, c3.id, 'f'.repeat(32)], 'k'.repeat(64)).map((s) => s.id), [c1.id, c3.id], 'unknown ids are left out');
     await m.abort(c4.id);
     assert.ok(FakeServe.all[2].calls.some((c) => c[0] === 'abort'));
 });
@@ -231,4 +231,42 @@ test('backends: opencode is built; another agent is refused by name, before anyt
     const list = S.detectBackends({ PATH: path.join(home, 'bin') }, home, (f, args) => require('child_process').execFileSync(f, args, { encoding: 'utf8' }));
     assert.deepStrictEqual(list.map((b) => [b.id, b.installed, b.available]), [['opencode', false, false], ['claude', true, false], ['gemini', false, false]]);
     assert.strictEqual(list[1].version, '9.9.9 (Claude Code)');
+});
+
+test('each chat keeps its owner (a hash, persisted); status answers only the owner\'s chats; no owner in what a page sees', async () => {
+    FakeServe.all = [];
+    const { m, a, home, p } = setup();
+    const c1 = await m.open({ dir: a, settings: {}, owner: 'o'.repeat(64) });
+    const c2 = await m.open({ dir: a, settings: {}, owner: 'x'.repeat(64) });
+    assert.deepStrictEqual(m.statuses([c1.id, c2.id], 'o'.repeat(64)).map((c) => c.id), [c1.id]);
+    assert.deepStrictEqual(m.statuses([c1.id, c2.id], null), []);
+    assert.ok(!('owner' in c1) && !JSON.stringify(m.statuses([c1.id], 'o'.repeat(64))).includes('ooo'));
+    let snap = null; m.subscribe(c1.id, (e) => { snap = snap || e; });
+    assert.ok(!JSON.stringify(snap).includes('ooo'));
+    const m2 = S.createManager({ home, paths: p, allowRoots: [path.join(home, 'code')], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0 });
+    assert.strictEqual((await m2.load(c1.id)).owner, 'o'.repeat(64), 'after a restart too');
+});
+
+test('a chat idle for 12 hours is forgotten (memory and registry)', async () => {
+    FakeServe.all = [];
+    let now = 0;
+    const { m, a, home, p } = setup({ now: () => now });
+    const c = await m.open({ dir: a, settings: {}, owner: 'o'.repeat(64) });
+    now = 11 * 3600 * 1000; assert.ok(m.get(c.id));
+    now = 13 * 3600 * 1000;
+    assert.strictEqual(m.get(c.id), null);
+    assert.strictEqual(await m.load(c.id), null);
+    const m2 = S.createManager({ home, paths: p, allowRoots: [path.join(home, 'code')], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0, now: () => now });
+    assert.strictEqual(await m2.load(c.id), null);
+});
+
+test('a chat reloaded from the registry must still be in an allowed directory (the allowlist may have shrunk)', async () => {
+    FakeServe.all = [];
+    const { m, a, home, p } = setup();
+    const c = await m.open({ dir: a, settings: {}, owner: 'o'.repeat(64) });
+    await m.stopAll();
+    const narrow = S.createManager({ home, paths: p, allowRoots: [path.join(home, 'code', 'proj-b')], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0 });
+    const before = FakeServe.all.length;
+    assert.strictEqual(await narrow.load(c.id), null);
+    assert.strictEqual(FakeServe.all.length, before, 'nothing started for it');
 });

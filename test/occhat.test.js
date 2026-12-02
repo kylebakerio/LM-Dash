@@ -108,13 +108,16 @@ async function bootPage(fetchImpl) {
     });
     window.ChatHost = { isNewChat: () => true, adoptOc: (o) => adopted.push(o), updateOc() {}, forgetOc() {}, newChat() {} };
     await import(`../ui/occhat/index.js?page=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 20));   // its /api/oc/config answer
     return { window, document, adopted, opened };
 }
 const jsonRes = (o) => ({ ok: true, status: 200, json: async () => o });
+// the config answers (agent mode offered) unless a test says otherwise; `first` answers /api/oc/first
+const routes = (first, config = async () => jsonRes({ defaults: {}, roots: ['/home/u/code'] })) => async (u, o) => (String(u) === '/api/oc/config' ? config(u, o) : first(u, o));
 
 test('first message: {plain:true} -> script.js sends it as a plain chat; nothing adopted', async () => {
     const calls = [];
-    const p = await bootPage(async (u, o) => { calls.push([u, JSON.parse(o.body)]); return jsonRes({ plain: true }); });
+    const p = await bootPage(routes(async (u, o) => { calls.push([u, JSON.parse(o.body)]); return jsonRes({ plain: true }); }));
     assert.strictEqual(await p.window.OcChat.beforeSend('hello'), false);
     assert.deepStrictEqual(calls[0], ['/api/oc/first', { text: 'hello', settings: { dir: '/home/u/code/p' } }]);
     assert.deepStrictEqual(p.adopted, []);
@@ -122,7 +125,7 @@ test('first message: {plain:true} -> script.js sends it as a plain chat; nothing
 
 test('first message: an opencode chat comes back -> adopted into the history and its stream opened', async () => {
     const chat = { id: 'b'.repeat(32), dir: '/home/u/code/p', title: 'p', settings: {} };
-    const p = await bootPage(async () => jsonRes({ opencode: true, chat }));
+    const p = await bootPage(routes(async () => jsonRes({ opencode: true, chat })));
     assert.strictEqual(await p.window.OcChat.beforeSend('the phrase'), true);
     assert.deepStrictEqual(p.adopted, [{ id: chat.id, dir: chat.dir, title: 'p' }]);
     assert.deepStrictEqual(p.opened, [`/api/oc/chats/${chat.id}/events`]);
@@ -130,9 +133,18 @@ test('first message: an opencode chat comes back -> adopted into the history and
 });
 
 test('first message: the route fails -> the message stays in the input, unsent (never on to the model)', async () => {
-    for (const f of [async () => { throw new Error('network'); }, async () => ({ ok: false, status: 404, json: async () => ({ error: 'not found' }) })]) {
-        const p = await bootPage(f);
+    for (const f of [async () => { throw new Error('network'); }, async () => ({ ok: false, status: 404, json: async () => ({ error: 'not found' }) }),
+        async () => ({ ok: false, status: 429, json: async () => ({ error: 'try again later' }) }), async () => ({ ok: false, status: 503, json: async () => ({ error: 'busy' }) })]) {
+        const p = await bootPage(routes(f));
         assert.strictEqual(await p.window.OcChat.beforeSend('maybe the phrase'), true, 'taken: script.js must not send it');
         assert.strictEqual(p.document.getElementById('user-prompt').value, 'maybe the phrase');
     }
+});
+
+test('no passphrase set on the machine (config 404): no agent chip, agent mode off, the first message is a plain chat\'s', async () => {
+    const calls = [];
+    const p = await bootPage(routes(async (u) => { calls.push(u); return jsonRes({ plain: true }); }, async () => ({ ok: false, status: 404, json: async () => ({ error: 'not found' }) })));
+    assert.strictEqual(p.document.getElementById('oc-chip'), null);
+    assert.strictEqual(await p.window.OcChat.beforeSend('anything'), false);
+    assert.deepStrictEqual(calls, [], 'nothing sent to /api/oc/first');
 });

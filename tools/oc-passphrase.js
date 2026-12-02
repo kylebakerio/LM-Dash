@@ -29,6 +29,8 @@ function ask(question) {
     const a = await ask('opencode chat passphrase: ');
     const b = await ask('again: ');
     if (a !== b) { console.error('they differ; nothing changed'); process.exit(1); }
+    // a weak phrase is said, not refused: the owner chooses (the gate's backoff slows guessing either way)
+    for (const w of G.strengthWarnings(a)) console.warn(`warning: ${w}`);
     try { G.setPassphrase(file, a); } catch (e) { console.error(e.message); process.exit(1); }
     console.log(`saved (salted hash only) to ${file}`);
 })();

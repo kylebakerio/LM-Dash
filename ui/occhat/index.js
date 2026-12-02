@@ -206,6 +206,7 @@ function boot() {
     doc.head.appendChild(style);
 
     let cfg = null;
+    let enabled = false; // the dashboard offers agent chats (its /api/oc/config answers)
     let active = null;   // { chat, state, es, tasks, error }
     let pending = false;
     const container = () => doc.getElementById('chat-container');
@@ -367,7 +368,7 @@ function boot() {
                 return true;
             }
             const host = window.ChatHost;
-            if (!lsGet(LS_MODE, false) || !host || !host.isNewChat()) return false;
+            if (!enabled || !lsGet(LS_MODE, false) || !host || !host.isNewChat()) return false;
             const { dir, ...rest } = settings();
             let r;
             try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }); } catch { r = null; }
@@ -399,7 +400,12 @@ function boot() {
         isActive: () => !!active,
     };
     window.OcChat = OcChat;
-    chip();
+    // Agent mode is offered only when the dashboard offers it (2026-12-02: no passphrase set on the machine -> /api/oc/config
+    // is 404, and the page shows no chip and sends nothing to /api/oc/first: fail closed).
+    loadConfig().then((c) => {
+        enabled = !!c;
+        if (enabled) chip(); else lsSet(LS_MODE, false);
+    });
     decorate();
 }
 

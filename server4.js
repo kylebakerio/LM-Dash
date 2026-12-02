@@ -2779,7 +2779,7 @@ function ocRoutes() {
     if (ocRoutesInst) return ocRoutesInst;
     const o = dashboardConfig.opencode || {};
     ocManager = ocSessions.createManager({ paths: ocConfig.labPaths(os.homedir(), o), target: ocTarget, log: (m) => console.log(`[opencode] ${m}`) });
-    ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile() }), parseBody, target: ocTarget });
+    ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget });
     return ocRoutesInst;
 }
 
