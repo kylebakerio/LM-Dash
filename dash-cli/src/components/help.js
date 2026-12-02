@@ -81,7 +81,7 @@ const HELP = {
     ['/hide thinking', 'hide thinking blocks'],
     ['/oc on [dir]', 'run the chat through opencode in dir (default: the last one, else the cwd); /oc off = raw chat'],
     ['/oc new · /oc dir <p>', 'a new opencode session · move opencode to another directory'],
-    ['/oc driver|prompt on|off', 'task driver B2 / its prompt (opencode restarts)'],
+    ['/oc driver|prompt on|off', 'the configured task driver / system prompt (opencode restarts)'],
     ['/oc perms allow|ask', 'permissions (default allow); with ask, y / a / n answer each question'],
     ['/m / /l', 'go to Monitor / Launch mode'],
     ['/1 .. /3', 'jump to that tab (Ctrl+1..3 is unusable: Ctrl+3 = Ctrl+C)'],

@@ -1,11 +1,17 @@
 {
-  "plugins": ["plugins/bench"],
+  "plugins": [
+    "plugins/bench"
+  ],
   "pathRoots": {
     "LLAMA": "~/llama.cpp"
   },
   "modelsRoot": "~/models",
   "llamaServerBuilds": [
-    { "id": "default", "label": "llama.cpp (the build in ~/llama.cpp/build)", "path": "${LLAMA}/build/bin/llama-server" }
+    {
+      "id": "default",
+      "label": "llama.cpp (the build in ~/llama.cpp/build)",
+      "path": "${LLAMA}/build/bin/llama-server"
+    }
   ],
   "modelDirs": [],
   "rpcWorkers": {},
@@ -18,5 +24,25 @@
   "internalRowVariants": [],
   "reliabilityNotes": [],
   "queue": {},
-  "projection": { "vector": "~/models/Qwen3.8-Flash-Next-experimental-speed-projection.gguf", "scale": 1.0, "layers": [4, 44] }
+  "projection": {
+    "vector": "~/models/Qwen3.8-Flash-Next-experimental-speed-projection.gguf",
+    "scale": 1.0,
+    "layers": [
+      4,
+      44
+    ]
+  },
+  "listenHost": "127.0.0.1",
+  "remoteAccess": {
+    "passwordFile": "~/.config/ai-dashboard/tunnel-password"
+  },
+  "agentDirs": [],
+  "opencode": {
+    "driver": "",
+    "driverVersion": "",
+    "systemPromptPlugin": "",
+    "prompt": "",
+    "sidebar": "",
+    "docsPlugin": ""
+  }
 }

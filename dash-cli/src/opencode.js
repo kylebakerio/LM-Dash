@@ -16,7 +16,8 @@ import readline from 'node:readline';
 
 const C = createRequire(import.meta.url)('../../lib/occonfig.js');
 
-export const labPaths = (home, over) => C.labPaths(home, over);
+// the agent's optional files, as ~/.llama-cli/config.json "opencode" names them (nothing assumed: lib/occonfig.js)
+export const agentPaths = (home, over) => C.agentPaths(home, over);
 
 export function launchBase(home = os.homedir()) { return path.join(home, '.llama-cli', 'opencode', 'launches'); }
 export function stateFile(home = os.homedir()) { return path.join(home, '.llama-cli', 'opencode', 'state.json'); }
@@ -127,7 +128,7 @@ export function summaryLines(launch, target, dir, paths) {
   const s = launch.settings;
   const fmt = (n) => Number(n).toLocaleString('en-US');
   const window = s.window || target.ctx;
-  const plug = [s.prompt ? `prompt ${C.PROMPT_KEY}` : null, s.driver ? `task driver B2 (${C.driverVersion(paths.driver)})` : null, s.docs ? 'offline docs' : null].filter(Boolean);
+  const plug = [s.prompt ? `prompt ${C.promptLabel(paths)}` : null, s.driver ? C.driverLabel(paths) : null, s.docs ? 'offline docs' : null].filter(Boolean);
   return [
     `model    ${target.model || '(unknown)'} -- ${target.engine} on ${target.baseURL}`,
     `window   ${fmt(window)} tokens (${target.ctxSource}), output = window, compacts at ${fmt(window - s.reserved)}`,
@@ -140,7 +141,7 @@ export function summaryLines(launch, target, dir, paths) {
 // The whole launcher. deps are injectable for tests.
 export async function runLauncher({ opts = {}, status = null, dashboardUrl = null, home = os.homedir(), paths = null, fetchImpl = globalThis.fetch,
   out = (l) => console.log(l), spawnImpl = spawn, ocVersion, env = process.env, ask = null, cwd = process.cwd() }) {
-  const P = paths || C.labPaths(home, {});
+  const P = paths || C.agentPaths(home, {});
   const target = await resolveTarget({ status, opts, dashboardUrl, fetchImpl });
   const sf = stateFile(home);
   const dir = await chooseDir({ dir: opts.dir, recent: C.recentDirs(sf), ask, cwd });

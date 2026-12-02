@@ -27,7 +27,7 @@ test('the finished turn: request, thinking and the bash call folded (status on t
     renderView(r, stateUpTo(null), { chat: CHAT, model: '/m/Qwen-27B.gguf', window: 131072, onStop: () => {} });
     const text = r.textContent;
     assert.match(text, /📁 \/home\/u\/code\/proj/, 'where it runs');
-    assert.match(text, /driver B2 · allow all/);
+    assert.match(text, /task driver · allow all/);
     assert.match(text, /context 0\.1k \/ 131k/);
     assert.match(text, /please run ls/);
     const folds = [...r.querySelectorAll('details.oc-fold')];
@@ -113,7 +113,8 @@ async function bootPage(fetchImpl) {
 }
 const jsonRes = (o) => ({ ok: true, status: 200, json: async () => o });
 // the config answers (agent mode offered) unless a test says otherwise; `first` answers /api/oc/first
-const routes = (first, config = async () => jsonRes({ defaults: {}, roots: ['/home/u/code'] })) => async (u, o) => (String(u) === '/api/oc/config' ? config(u, o) : first(u, o));
+const routes = (first, config = async () => jsonRes({ defaults: {}, roots: ['/home/u/code'] }), status = async () => jsonRes({ enabled: true, hint: null })) =>
+    async (u, o) => (String(u) === '/api/oc/status' ? status(u, o) : String(u) === '/api/oc/config' ? config(u, o) : first(u, o));
 
 test('first message: {plain:true} -> script.js sends it as a plain chat; nothing adopted', async () => {
     const calls = [];
@@ -147,4 +148,19 @@ test('the page is the same whether or not a passphrase is set: the chip is there
     assert.ok(p.document.getElementById('oc-chip'));
     assert.strictEqual(await p.window.OcChat.beforeSend('anything'), false);
     assert.deepStrictEqual(calls, ['/api/oc/first']);
+});
+
+test('agent chats not set up here: the chip says "set up" and its panel lists the steps; no first-message check is sent', async () => {
+    const calls = [];
+    const hint = ['Agent chats are off on this dashboard. To turn them on, on this machine:', '- add the folders ... "agentDirs": ["~/code"] ...', 'Steps: docs/REMOTE-ACCESS-AND-AGENTS.md'];
+    const p = await bootPage(routes(async (u) => { calls.push(u); return jsonRes({ plain: true }); }, undefined, async () => jsonRes({ enabled: false, hint })));
+    const chip = p.document.getElementById('oc-chip');
+    assert.match(chip.textContent, /set up/);
+    chip.onclick();
+    await new Promise((r) => setTimeout(r, 20));
+    const pop = p.document.getElementById('oc-pop').textContent;
+    assert.match(pop, /agentDirs/);
+    assert.match(pop, /REMOTE-ACCESS-AND-AGENTS\.md/);
+    assert.strictEqual(await p.window.OcChat.beforeSend('anything'), false);
+    assert.deepStrictEqual(calls, [], 'nothing sent: a typed passphrase would only go on as a plain chat');
 });

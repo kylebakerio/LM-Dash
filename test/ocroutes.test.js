@@ -47,8 +47,8 @@ function fakeManager() {
 
 function parseBody(req) { return new Promise((resolve) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => resolve(b)); }); }
 
-async function serverWith(manager, gateFile, gateOpts = {}) {
-    const routes = R.createRoutes({ manager, gate: G.createGate({ file: gateFile, ...gateOpts }), parseBody, backends: () => [{ id: 'opencode', available: true }, { id: 'claude', available: false }], target: async () => ({ ctx: 65536, model: '/m/q.gguf', engine: 'llama', port: 8095 }) });
+async function serverWith(manager, gateFile, gateOpts = {}, backends = [{ id: 'opencode', available: true }, { id: 'claude', available: false }]) {
+    const routes = R.createRoutes({ manager, gate: G.createGate({ file: gateFile, ...gateOpts }), parseBody, backends: () => backends, target: async () => ({ ctx: 65536, model: '/m/q.gguf', engine: 'llama', port: 8095 }) });
     const srv = http.createServer(async (req, res) => {
         res.setHeader('Access-Control-Allow-Origin', '*');      // as server4.js does for every response
         if (await routes.handle(req, res)) return;
@@ -241,4 +241,28 @@ test('the gate file removed: every agent chat route answers 404 at once, cookie 
     assert.strictEqual((await fetch(`${base}/api/oc/chats/${ID}/events`, { headers: { Cookie: cookie } })).status, 404);
     assert.deepStrictEqual(await (await post(`${base}/api/oc/chats/status`, { ids: [ID] }, { Cookie: cookie })).json(), { error: 'not found' });
     assert.deepStrictEqual(await (await post(`${base}/api/oc/first`, { text: FAKE, settings: {} })).json(), { plain: true });
+});
+
+test('status: whether agent chats are set up here (folders + opencode), with the steps when they are not -- the same with or without a passphrase', async (t) => {
+    const ready = await serverWith(fakeManager(), gateFile());
+    t.after(() => ready.srv.close());
+    const a = await (await fetch(`${ready.base}/api/oc/status`)).json();
+    assert.strictEqual(a.enabled, true);
+    assert.strictEqual(a.hint, null);
+    const noGate = await serverWith(fakeManager(), gateFile(false));
+    t.after(() => noGate.srv.close());
+    assert.deepStrictEqual(await (await fetch(`${noGate.base}/api/oc/status`)).json(), a, 'nothing about the passphrase');
+    const noDirs = fakeManager(); noDirs.roots = () => [];
+    const off = await serverWith(noDirs, gateFile());
+    t.after(() => off.srv.close());
+    const b = await (await fetch(`${off.base}/api/oc/status`)).json();
+    assert.strictEqual(b.enabled, false);
+    assert.match(b.hint.join('\n'), /agentDirs/);
+    assert.match(b.hint.join('\n'), /agent-passphrase/);
+    assert.match(b.hint.join('\n'), /REMOTE-ACCESS-AND-AGENTS\.md/);
+    const noOc = await serverWith(fakeManager(), gateFile(), {}, [{ id: 'opencode', available: false, installed: false }]);
+    t.after(() => noOc.srv.close());
+    const c = await (await fetch(`${noOc.base}/api/oc/status`)).json();
+    assert.strictEqual(c.enabled, false);
+    assert.match(c.hint.join('\n'), /opencode/);
 });

@@ -20,7 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function labHome() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ocrunner-'));
-  const p = C.labPaths(home);
+  const p = C.agentPaths(home, { driver: '~/plug/opencode-task-driver.js', systemPromptPlugin: '~/plug/system-prompt.js', prompt: '~/prompts/p.md', sidebar: '~/plug/driver-tui.tsx', driverVersion: '0.4.4-cb2' });
   const put = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
   put(p.driver, '// opencode-task-driver 0.4.4-cb2 -- built\n');
   put(p.systemPromptPlugin, '//\n');
@@ -40,12 +40,12 @@ class FakeServe {
   killNow() {}
 }
 
-test('OcRunner: a serve-mode launch (yolo by default, driver B2 + prompt), a session, a message with its variant, the stream reduced', async () => {
+test('OcRunner: a serve-mode launch (yolo by default, the configured driver + prompt), a session, a message with its variant, the stream reduced', async () => {
   const { home, p } = labHome();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocwork-'));
   const seen = [];
   const r = new OcRunner({ dir, target: { baseURL: 'http://127.0.0.1:9/v1', port: 9, ctx: 32768, model: 'm', engine: 'llama' }, paths: p, home, env: {}, ServeImpl: FakeServe, onState: (s) => seen.push(s.status) });
-  assert.deepEqual({ ...RUNNER_DEFAULTS }, { driver: true, prompt: true, docs: false, permissions: 'allow', agent: 'build' });
+  assert.deepEqual({ ...RUNNER_DEFAULTS }, { docs: false, permissions: 'allow', agent: 'build' }, 'driver / prompt: on where configured');
   assert.equal(await r.start(), true);
   const cfg = JSON.parse(FakeServe.last.o.env.OPENCODE_CONFIG_CONTENT);
   assert.deepEqual(cfg.permission, { '*': 'allow', task: 'deny' });

@@ -14,7 +14,8 @@ import { normalizeTopology } from './src/topology.js';
 import { portFromCommand, modelName, isLaunchableModel } from './src/format.js';
 import { startProfile, stopServer } from './src/startstop.js';
 import { pluginCommands, runCommand, BUILTIN } from './src/plugincli.js';
-import { runLauncher, statusOnce, askLine, labPaths } from './src/opencode.js';
+import { runLauncher, statusOnce, askLine, agentPaths } from './src/opencode.js';
+import { setAgentPassphrase, askHidden, gateFileFor } from './src/agentpass.js';
 import chalk from 'chalk';
 
 // The TUI runs in the terminal's alternate screen buffer (like vim/btop) --
@@ -328,19 +329,22 @@ program
   });
 
 // opencode (2026-12-01): opencode's own window on the running model server, set up as the lab runs it (src/opencode.js,
-// lib/occonfig.js): the server's context as the window, no response cap, compaction at window - 22,528, task driver B2
-// and its prompt. The config goes to a per-launch dir (~/.llama-cli/opencode/launches/); ~/.config/opencode is not edited.
+// lib/occonfig.js): the server's context as the window, no response cap, compaction at window - 22,528, and the task
+// driver / prompt / sidebar named in ~/.llama-cli/config.json "opencode" (none: plain opencode). The config goes to a per-launch dir (~/.llama-cli/opencode/launches/); ~/.config/opencode is not edited.
 program
   .command('opencode [dir]')
-  .description('Open opencode in a directory on the running model server (lab setup: driver B2 + its prompt)')
+  .description('Open opencode in a directory on the running model server (with the task driver / prompt you configured)')
   .option('--port <n>', 'a model server on this machine by port (default: the dashboard\'s running server)')
   .option('--url <url>', 'an OpenAI-compatible server by url instead')
   .option('--ctx <n>', 'the server\'s context, when /props cannot be read')
   .option('--window <n>', 'a smaller agent window than the server\'s context')
   .option('--think <level>', 'thinking: default (the server\'s template decides), xhigh, high, medium, low, off')
-  .option('--no-driver', 'without task driver B2')
-  .option('--no-prompt', 'without the B2 system prompt (opencode\'s own instructions)')
-  .option('--no-sidebar', 'without the driver\'s task list in opencode\'s sidebar')
+  .option('--driver', 'with the task driver (default: on when ~/.llama-cli/config.json "opencode" names one)')
+  .option('--no-driver', 'without the task driver')
+  .option('--prompt', 'with the configured system prompt (default: on when configured)')
+  .option('--no-prompt', 'without it (opencode\'s own instructions)')
+  .option('--sidebar', 'the driver\'s task list in opencode\'s sidebar (default: on when configured)')
+  .option('--no-sidebar', 'without it')
   .option('--docs', 'webfetch answers with the offline-docs note (the benchmark\'s +docs setup)', false)
   .option('--permissions <mode>', 'config (your opencode config decides), ask (edit/bash ask), allow (everything)', 'config')
   .option('--reserved <n>', 'compaction reserve in tokens', '22528')
@@ -356,10 +360,26 @@ program
     const cfg = await loadConfig();
     try {
       const r = await runLauncher({
-        opts: { ...opts, dir }, status, dashboardUrl: client.baseUrl, paths: labPaths(undefined, cfg.opencode || {}),
+        opts: { ...opts, dir }, status, dashboardUrl: client.baseUrl, paths: agentPaths(undefined, cfg.opencode || {}),
         ask: process.stdin.isTTY && !dir ? askLine : null,
       });
       process.exit(r.code == null ? 0 : r.code);
+    } catch (err) {
+      console.error(`Failed: ${err.message}`);
+      process.exit(1);
+    }
+  });
+
+// agent-passphrase (2026-12-02): the passphrase a new agent chat on this machine's dashboard must start with
+// (docs/REMOTE-ACCESS-AND-AGENTS.md). Typed twice, not echoed; a salted hash in the file the dashboard reads.
+program
+  .command('agent-passphrase')
+  .description('Set the passphrase that opens an agent chat on this machine\'s dashboard (typed twice, not echoed)')
+  .option('--file <path>', 'where to keep its hash (default: the dashboard\'s opencode.gateFile, else ~/.config/ai-dashboard/opencode-gate.json)')
+  .action(async (opts) => {
+    try {
+      const ok = await setAgentPassphrase({ file: opts.file || gateFileFor(), ask: askHidden });
+      process.exit(ok ? 0 : 1);
     } catch (err) {
       console.error(`Failed: ${err.message}`);
       process.exit(1);

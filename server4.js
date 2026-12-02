@@ -2832,8 +2832,10 @@ function ocTarget() {
 }
 function ocRoutes() {
     if (ocRoutesInst) return ocRoutesInst;
-    const o = dashboardConfig.opencode || {};
-    ocManager = ocSessions.createManager({ paths: ocConfig.labPaths(os.homedir(), o), target: ocTarget, log: (m) => console.log(`[opencode] ${m}`) });
+    const o = (dashboardFile && dashboardFile.opencode) || {};   // the file's own key: dashboardConfig keeps only the keys it knows
+    // the folders agents may work in (dashboard.config.json agentDirs; none = agent chats off) and the agent's optional
+    // files (dashboard.config.json "opencode": driver, systemPromptPlugin, prompt, sidebar, docsPlugin, driverVersion, bin)
+    ocManager = ocSessions.createManager({ paths: ocConfig.agentPaths(os.homedir(), o), allowRoots: ocSessions.agentDirs(dashboardFile), target: ocTarget, log: (m) => console.log(`[opencode] ${m}`) });
     ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget });
     return ocRoutesInst;
 }
@@ -4643,6 +4645,7 @@ process.on('unhandledRejection', (reason) => {
         console.log(`[codestamp] lib ${rec.stamp}` + (rec.dirs ? `, plugins ${Object.values(rec.dirs).join(' ')}` : ''));
     } catch (e) { console.error('[codestamp] could not write the stamp:', e.message); }
     armAlwaysGate();   // before the first request (2026-12-02): no unguarded minute before the tunnel's autostart
+    try { ocRoutes(); } catch (e) { console.error('[opencode] not set up:', e.message); }   // agent chats' manager + the agent CLIs' detection, at start
     if (alwaysGate) console.log('[gate] the password is required on every interface (remoteAccess.passwordFile)');
     server.listen(PORT, LISTEN.host, () => {
         console.log(`\n🚀 LL-Dash running at: http://localhost:${PORT}` + (LISTEN.host ? ` (listening on ${LISTEN.host} only)` : ''));

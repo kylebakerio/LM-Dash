@@ -40,7 +40,7 @@ FakeServe.all = [];
 
 function setup(over = {}) {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ocsessions-'));
-    const p = C.labPaths(home);
+    const p = C.agentPaths(home, { driver: '~/plug/opencode-task-driver.js', systemPromptPlugin: '~/plug/system-prompt.js', prompt: '~/prompts/p.md' });
     const put = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
     put(p.driver, '// opencode-task-driver 0.4.4-cb2 -- built\n');
     put(p.systemPromptPlugin, '//\n');
@@ -64,7 +64,8 @@ test('directories: only under the allowlist (after resolving links); not a direc
     assert.throws(() => m.allowedDir(path.join(code, 'sneaky')), /not under/);
     assert.throws(() => m.allowedDir(path.join(code, 'nope')), /not a directory/);
     assert.throws(() => m.allowedDir('relative/dir'), /absolute/);
-    assert.deepStrictEqual(S.loadAllowRoots(path.join(home, 'none.json'), home), [path.join(home, 'code')], 'default: ~/code');
+    assert.deepStrictEqual(S.agentDirs({ agentDirs: ['~/code', '/srv/x'] }, home), [path.join(home, 'code'), '/srv/x'], 'from dashboard.config.json agentDirs, ~ expanded');
+    assert.deepStrictEqual(S.agentDirs({}, home), [], 'none configured: none');
 });
 
 test('open + prompt: yolo by default, the lab setup, a minimal env; the stream lands in the chat\'s state', async () => {
@@ -220,7 +221,7 @@ test('two chats opened at once in the same dir share ONE serve, started once (th
     assert.strictEqual(FakeServe.all.length, 1);
 });
 
-test('backends: opencode is built; another agent is refused by name, before anything starts', async () => {
+test('backends: opencode is built; another agent is refused by name, before anything starts; claude and agy are detected', async () => {
     FakeServe.all = [];
     const { m, a } = setup();
     await assert.rejects(m.open({ dir: a, settings: {}, backend: 'claude' }), /claude agent is not in this version/);
@@ -228,15 +229,18 @@ test('backends: opencode is built; another agent is refused by name, before anyt
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ocbk-'));
     fs.mkdirSync(path.join(home, 'bin'));
     fs.writeFileSync(path.join(home, 'bin', 'claude'), '#!/bin/sh\necho "9.9.9 (Claude Code)"\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(home, 'bin', 'agy'), '#!/bin/sh\necho "1.5.0"\n', { mode: 0o755 });
     const run = (f, args, o, cb) => require('child_process').execFile(f, args, o, cb);
     const det = S.createBackendDetector({ env: { PATH: path.join(home, 'bin') }, home, execFile: run });
     const first = det.list();
     assert.ok(first.every((b) => b.version == null) && first.find((b) => b.id === 'opencode'), 'answered at once, before the versions are in (never a sync call in a request)');
     await det.ready();
     const list = det.list();
-    assert.deepStrictEqual(list.map((b) => [b.id, b.installed, b.available]), [['opencode', false, false], ['claude', true, false], ['gemini', false, false]]);
+    assert.deepStrictEqual(list.map((b) => [b.id, b.installed, b.available]), [['opencode', false, false], ['claude', true, false], ['agy', true, false]]);
     assert.strictEqual(list[1].version, '9.9.9 (Claude Code)');
+    assert.strictEqual(list[2].name, 'Antigravity (agy)');
 });
+
 
 test('each chat keeps its owner (a hash, persisted); status answers only the owner\'s chats; no owner in what a page sees', async () => {
     FakeServe.all = [];
@@ -286,4 +290,25 @@ test('rebind: a browser\'s chats move to its fresh key (memory and registry)', a
     assert.strictEqual(m.get(other.id).owner, 'x'.repeat(64));
     const m2 = S.createManager({ home, paths: p, allowRoots: [path.join(home, 'code')], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0 });
     assert.strictEqual((await m2.load(c.id)).owner, 'n'.repeat(64));
+});
+
+test('no agentDirs: agent chats are off -- open says how to turn them on, nothing starts', async () => {
+    FakeServe.all = [];
+    const { a } = setup();
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ocsessions-off-'));
+    const m = S.createManager({ home, paths: C.agentPaths(home, {}), allowRoots: [], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0 });
+    await assert.rejects(m.open({ dir: a, settings: {} }), /agent chats are off.*agentDirs/);
+    assert.strictEqual(FakeServe.all.length, 0);
+});
+
+test('without a task driver or prompt configured, a chat is plain opencode (the defaults follow what is there)', async () => {
+    FakeServe.all = [];
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ocsessions-plain-'));
+    const dir = path.join(home, 'work'); fs.mkdirSync(dir);
+    const m = S.createManager({ home, paths: C.agentPaths(home, {}), allowRoots: [dir], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0 });
+    const c = await m.open({ dir, settings: {} });
+    const cfg = JSON.parse(FakeServe.all[0].o.env.OPENCODE_CONFIG_CONTENT);
+    assert.ok(!cfg.plugin);
+    assert.deepStrictEqual(cfg.permission, { '*': 'allow' }, 'yolo by default');
+    assert.strictEqual(c.settings.driver, false);
 });

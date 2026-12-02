@@ -13,7 +13,7 @@ const C = createRequire(import.meta.url)('../../lib/occonfig.js');
 
 function labHome() {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dashcli-oc-'));
-  const p = C.labPaths(home);
+  const p = C.agentPaths(home, { driver: '~/plug/opencode-task-driver.js', systemPromptPlugin: '~/plug/system-prompt.js', prompt: '~/prompts/p.md', sidebar: '~/plug/driver-tui.tsx', driverVersion: '0.4.4-cb2' });
   const put = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
   put(p.driver, '// opencode-task-driver 0.4.4-cb2 -- built\n');
   put(p.systemPromptPlugin, '//\n');
@@ -94,7 +94,8 @@ test('runLauncher --print writes the per-launch dir and prints the command; noth
   assert.equal(cfg.plugin.length, 2);
   const text = lines.join('\n');
   assert.match(text, /compacts at 43,008/);
-  assert.match(text, /task driver B2 \(0\.4\.4-cb2\)/);
+  assert.match(text, /task driver 0\.4\.4-cb2/);
+  assert.match(text, /prompt p\b/);
   assert.match(text, /OPENCODE_CONFIG_CONTENT=.*opencode\.json/);
   assert.deepEqual(C.recentDirs(path.join(home, '.llama-cli', 'opencode', 'state.json')), [work]);
 });
@@ -117,8 +118,22 @@ test('runLauncher starts opencode in the directory with the launch env and waits
   assert.ok(JSON.parse(spawned[0].o.env.OPENCODE_CONFIG_CONTENT).plugin);
 });
 
-test('runLauncher refuses before anything starts when the driver build is not B2', async () => {
+test('runLauncher refuses before anything starts when the driver build is not the configured version', async () => {
   const { home, p } = labHome();
   fs.writeFileSync(p.driver, '// opencode-task-driver 0.4.3-2 -- built\n');
-  await assert.rejects(runLauncher({ opts: { dir: home, print: true }, status: READY, dashboardUrl: 'http://localhost:3000', home, paths: p, fetchImpl: props(65536), out: () => {}, env: {} }), /not B2/);
+  await assert.rejects(runLauncher({ opts: { dir: home, print: true }, status: READY, dashboardUrl: 'http://localhost:3000', home, paths: p, fetchImpl: props(65536), out: () => {}, env: {} }), /not 0\.4\.4-cb2/);
+});
+
+test('nothing configured: plain opencode (no driver, prompt or sidebar), and nothing refused', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dashcli-oc-plain-'));
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ocwork-'));
+  const lines = [];
+  const r = await runLauncher({ opts: { dir: work, print: true }, status: READY, dashboardUrl: 'http://localhost:3000', home, paths: C.agentPaths(home, {}), fetchImpl: props(65536), out: (l) => lines.push(l), env: {} });
+  assert.ok(!r.launch.config.plugin);
+  assert.match(lines.join('\n'), /plain opencode/);
+});
+
+test('launcherSettings: a flag not given is left to what is configured (commander gives undefined)', () => {
+  assert.deepEqual(launcherSettings({}), {});
+  assert.deepEqual(launcherSettings({ driver: true }), { driver: true });
 });

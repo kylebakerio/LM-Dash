@@ -6,18 +6,18 @@
 // each tool call, a permission it asks for. The session lasts across messages; Esc aborts; /oc off stops opencode.
 //
 // Local only: opencode runs on this machine next to the model. A CLI on the tunnel cannot start one (the dashboard's own
-// gated opencode chats are for that). Defaults: driver B2 + its prompt, permissions "allow" (Kyle 12-01: yolo by default,
+// gated opencode chats are for that). Defaults: the task driver + prompt where configured, permissions "allow" (yolo by default,
 // "ask" is a toggle), the chat's thinking level as each message's variant.
 import { createRequire } from 'node:module';
 import os from 'node:os';
-import { resolveTarget, launchBase, stateFile, labPaths } from './opencode.js';
+import { resolveTarget, launchBase, stateFile, agentPaths } from './opencode.js';
 
 const require = createRequire(import.meta.url);
 const C = require('../../lib/occonfig.js');
 const { OcServe } = require('../../lib/ocserve.js');
 const M = require('../../ui/occhat/model.js');
 
-export const RUNNER_DEFAULTS = Object.freeze({ driver: true, prompt: true, docs: false, permissions: 'allow', agent: 'build' });
+export const RUNNER_DEFAULTS = Object.freeze({ docs: false, permissions: 'allow', agent: 'build' });   // + driver / prompt where configured
 
 // Every live runner, killed when the process exits (a 'exit' handler cannot wait for a graceful stop).
 const LIVE = new Set();
@@ -31,7 +31,8 @@ function hookExit() {
 export class OcRunner {
   constructor({ dir, target, settings = {}, paths, home = os.homedir(), env = process.env, ServeImpl = OcServe, onState = () => {} }) {
     Object.assign(this, { dir, target, paths, home, env, ServeImpl, onState });
-    this.settings = C.normalizeSettings(settings, RUNNER_DEFAULTS);
+    this.defaults = { ...RUNNER_DEFAULTS, ...C.availableDefaults(paths) };
+    this.settings = C.normalizeSettings(settings, this.defaults);
     this.serve = null;
     this.state = null;
     this.status = 'stopped';     // stopped | starting | ready | error
@@ -47,7 +48,7 @@ export class OcRunner {
   async start() {
     this.status = 'starting'; this.error = null; this._emit();
     try {
-      this.launch = C.prepareLaunch({ base: launchBase(this.home), target: this.target, settings: this.settings, paths: this.paths, mode: 'serve', env: this.env, extra: { dir: this.dir, runner: 'dash-cli chat' } });
+      this.launch = C.prepareLaunch({ base: launchBase(this.home), target: this.target, settings: this.settings, paths: this.paths, mode: 'serve', env: this.env, defaults: this.defaults, extra: { dir: this.dir, runner: 'dash-cli chat' } });
       C.rememberDir(stateFile(this.home), this.dir);
       this.serve = new this.ServeImpl({ bin: C.opencodeBin(this.paths, this.env, this.home), cwd: this.dir, env: this.launch.env });
       this.serve.onExit = () => { if (this.status !== 'stopped') { this.status = 'error'; this.error = 'opencode exited'; LIVE.delete(this); this._emit(); } };
@@ -109,7 +110,7 @@ export class OcRunner {
 // The factory Chat uses: the dashboard's running server (or none: an error the chat shows), this machine only.
 export async function createRunner({ status, serverUrl, dir, settings, onState, cfg = {}, home = os.homedir(), env = process.env, fetchImpl = globalThis.fetch, ServeImpl }) {
   const target = await resolveTarget({ status, opts: {}, dashboardUrl: serverUrl, fetchImpl });
-  const paths = labPaths(home, cfg.opencode || {});
+  const paths = agentPaths(home, cfg.opencode || {});
   return new OcRunner({ dir, target, settings, paths, home, env, onState, ...(ServeImpl ? { ServeImpl } : {}) });
 }
 

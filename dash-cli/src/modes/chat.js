@@ -584,8 +584,8 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
       case 'new':
         if (!ocRef.current) { note_('opencode is off -- /oc on [dir]'); return; }
         await ocRef.current.newSession(); note_('new opencode session', 'cyan'); return;
-      case 'driver': ocSettingsRef.current = { ...ocSettingsRef.current, driver: c.arg }; note_(`task driver B2: ${c.arg ? 'on' : 'off'}${ocRef.current ? ' (restarting opencode)' : ''}`); return restart();
-      case 'prompt': ocSettingsRef.current = { ...ocSettingsRef.current, prompt: c.arg }; note_(`B2 prompt: ${c.arg ? 'on' : 'off'}${ocRef.current ? ' (restarting opencode)' : ''}`); return restart();
+      case 'driver': ocSettingsRef.current = { ...ocSettingsRef.current, driver: c.arg }; note_(`task driver: ${c.arg ? 'on' : 'off'}${ocRef.current ? ' (restarting opencode)' : ''}`); return restart();
+      case 'prompt': ocSettingsRef.current = { ...ocSettingsRef.current, prompt: c.arg }; note_(`system prompt: ${c.arg ? 'on' : 'off'}${ocRef.current ? ' (restarting opencode)' : ''}`); return restart();
       case 'perms': ocSettingsRef.current = { ...ocSettingsRef.current, permissions: c.arg }; note_(`permissions: ${c.arg}${ocRef.current ? ' (restarting opencode)' : ''}`); return restart();
       default: return undefined;
     }
@@ -959,7 +959,7 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
     oc.status !== 'ready' ? oc.status : null,
     `thinking: ${thinking}`,
     `perms: ${oc.settings ? oc.settings.permissions : '?'}`,
-    `driver: ${oc.settings && oc.settings.driver ? 'B2' : 'off'}`,
+    `driver: ${oc.settings && oc.settings.driver ? 'on' : 'off'}`,
     ocTokens != null && oc.target && oc.target.ctx ? `ctx ${Math.round(ocTokens / 1000)}k/${Math.round(oc.target.ctx / 1000)}k` : null,
   ].filter(Boolean) : [
     `thinking: ${thinking}`,

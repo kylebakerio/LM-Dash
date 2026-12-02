@@ -2,7 +2,7 @@
 // interface ... specify the directory we want it to launch in ... upgrade the gui there to allow specifying the various
 // opencode settings"). LAB DASHBOARD ONLY: the public site never serves this folder (test/ocpublic.test.js).
 //
-// - The composer gets an "agent" chip: opencode mode on/off and its settings (directory, permissions, task driver B2,
+// - The composer gets an "agent" chip: opencode mode on/off and its settings (directory, permissions, task driver,
 //   its prompt, offline docs, agent mode, compaction reserve, window). The thinking level is the composer's own select,
 //   sent with each message.
 // - In opencode mode a NEW chat's first message goes to POST /api/oc/first; the server decides (lib/ocgate.js). An
@@ -143,7 +143,7 @@ export function renderView(root, state, opts = {}) {
     bar.appendChild(el(doc, 'span', 'oc-chip', `📁 ${chat.dir || ''}`));
     if (opts.model) bar.appendChild(el(doc, 'span', 'oc-chip', String(opts.model).split('/').pop()));
     const s = chat.settings || {};
-    bar.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'driver B2' : 'no driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
+    bar.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'task driver' : 'no task driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
     const ctx = ctxLine(state, opts.window);
     if (ctx) bar.appendChild(el(doc, 'span', 'oc-chip', ctx));
     const busy = !!(state && state.busy);
@@ -206,6 +206,7 @@ function boot() {
     doc.head.appendChild(style);
 
     let cfg = null;
+    let setup = { enabled: true, hint: null };   // GET /api/oc/status
     let active = null;   // { chat, state, es, tasks, error }
     let pending = false;
     const container = () => doc.getElementById('chat-container');
@@ -294,10 +295,19 @@ function boot() {
         pop.id = 'oc-pop';
         wrap.appendChild(b); wrap.appendChild(pop);
         thinkingLabel.parentNode.insertBefore(wrap, thinkingLabel);
-        const label = () => { b.textContent = lsGet(LS_MODE, false) ? `agent · opencode${settings().dir ? ` · ${settings().dir.split('/').pop()}` : ''}` : 'agent · off'; };
+        const label = () => {
+            if (!setup.enabled) { b.textContent = 'agent · set up'; return; }
+            b.textContent = lsGet(LS_MODE, false) ? `agent · opencode${settings().dir ? ` · ${settings().dir.split('/').pop()}` : ''}` : 'agent · off';
+        };
         label();
         b.onclick = async () => {
             if (pop.classList.contains('oc-open')) { pop.classList.remove('oc-open'); return; }
+            if (!setup.enabled) {   // not set up on this machine: the steps, nothing else
+                pop.textContent = '';
+                for (const line of setup.hint || ['Agent chats are not set up on this dashboard.']) pop.appendChild(el(doc, 'div', /^Steps|docs\//.test(line) ? 'oc-note' : null, line));
+                pop.classList.add('oc-open');
+                return;
+            }
             if (!cfg && active) await loadConfig(active.chat.id);
             fillPop(pop, label);
             pop.classList.add('oc-open');
@@ -307,7 +317,7 @@ function boot() {
 
     function fillPop(pop, label) {
         pop.textContent = '';
-        const d = { ...((cfg && cfg.defaults) || {}), ...settings() };
+        const d = { ...(((cfg || setup) && (cfg || setup).defaults) || {}), ...settings() };
         const row = (text, input) => { const l = el(doc, 'label', null); l.appendChild(el(doc, 'span', null, text)); l.appendChild(input); pop.appendChild(l); return input; };
         const sel = (opts, v) => { const s = el(doc, 'select', null); for (const [val, t] of opts) { const o = el(doc, 'option', null, t); o.value = val; if (String(v) === String(val)) o.selected = true; s.appendChild(o); } return s; };
         const chk = (v) => { const i = el(doc, 'input', null); i.type = 'checkbox'; i.checked = !!v; return i; };
@@ -321,8 +331,11 @@ function boot() {
         dir.setAttribute('list', 'oc-dirs');
         row('Directory', dir); pop.appendChild(dl);
         const perms = row('Permissions', sel([['allow', 'allow everything'], ['ask', 'ask before edits / commands']], d.permissions || 'allow'));
-        const driver = row('Task driver B2', chk(d.driver !== false));
-        const prompt = row('B2 system prompt', chk(d.prompt !== false));
+        const info = cfg || setup;   // an open chat's config, else the dashboard's set-up answer (its defaults and labels)
+        const driver = row(info.driver ? `Task driver (${info.driver})` : 'Task driver (none configured)', chk(d.driver === true));
+        const prompt = row(info.prompt ? `System prompt (${info.prompt})` : 'System prompt (none configured)', chk(d.prompt === true));
+        if (!info.driver) driver.disabled = true;
+        if (!info.prompt) prompt.disabled = true;
         const docs = row('Offline docs (webfetch says offline)', chk(!!d.docs));
         const agent = row('opencode agent', sel([['build', 'build'], ['plan', 'plan (read-only)']], d.agent || 'build'));
         const reserved = el(doc, 'input', null); reserved.type = 'number'; reserved.min = '0'; reserved.value = d.reserved || 22528; row('Compaction reserve', reserved);
@@ -370,7 +383,7 @@ function boot() {
                 return true;
             }
             const host = window.ChatHost;
-            if (!lsGet(LS_MODE, false) || !host || !host.isNewChat()) return false;
+            if (!setup.enabled || !lsGet(LS_MODE, false) || !host || !host.isNewChat()) return false;
             const { dir, ...rest } = settings();
             let r;
             try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }); } catch { r = null; }
@@ -403,8 +416,9 @@ function boot() {
     };
     window.OcChat = OcChat;
     // The same page for everyone (2026-12-02): the chip is always there; whether a phrase opens anything is the server's
-    // alone, and its answer to a miss and to "no gate here" is the same.
-    chip();
+    // alone, and its answer to a miss and to "no gate here" is the same. Whether agent chats are SET UP here (folders +
+    // opencode: GET /api/oc/status, nothing about the passphrase) decides between the settings and the set-up steps.
+    api('GET', '/api/oc/status').then((st) => { setup = st && typeof st === 'object' ? st : setup; }).catch(() => {}).finally(() => chip());
     decorate();
 }
 

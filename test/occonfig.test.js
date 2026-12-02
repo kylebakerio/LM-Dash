@@ -13,7 +13,9 @@ const C = require('../lib/occonfig.js');
 
 function labHome() {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'occonfig-home-'));
-    const p = C.labPaths(home);
+    // what an owner names in dashboard.config.json "opencode" (nothing is assumed about where these live)
+    const p = C.agentPaths(home, { driver: '~/plug/opencode-task-driver.js', systemPromptPlugin: '~/plug/system-prompt.js', prompt: '~/prompts/b2-prompt.md',
+        sidebar: '~/plug/driver-tui.tsx', docsPlugin: '~/plug/offline-webfetch.js', driverVersion: '0.4.4-cb2' });
     const put = (f, text) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
     put(p.driver, '// opencode-task-driver 0.4.4-cb2 -- built from src/core.js (source sha256 abc). Do not edit.\nexport default {}\n');
     put(p.systemPromptPlugin, '// system prompt plugin\n');
@@ -216,4 +218,36 @@ test('recent dirs: newest first, unique, capped', () => {
     for (let i = 0; i < 15; i++) C.rememberDir(f, `/d${i}`);
     assert.strictEqual(C.recentDirs(f).length, 10);
     assert.deepStrictEqual(C.recentDirs(path.join(home, 'none.json')), []);
+});
+
+test('agentPaths: nothing assumed -- no plugin, prompt or sidebar unless the config names it; ~ is the home folder', () => {
+    const p = C.agentPaths('/home/u', {});
+    for (const k of ['driver', 'systemPromptPlugin', 'prompt', 'sidebar', 'docsPlugin', 'driverVersion', 'bin']) assert.strictEqual(p[k], null, k);
+    assert.strictEqual(C.agentPaths('/home/u', { driver: '~/x/d.js' }).driver, '/home/u/x/d.js');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'occonfig.js'), 'utf8');
+    assert.ok(!/['"]code['"]|codebench|cand1201|\/home\//.test(src.replace(/^\s*\/\/.*$/gm, '')), 'no lab path in the code');
+});
+
+test('availableDefaults: driver / prompt / sidebar on only where their files are configured; a plain opencode otherwise', () => {
+    const { home, p } = labHome();
+    assert.deepStrictEqual(C.availableDefaults(p), { driver: true, prompt: true, sidebar: true });
+    assert.deepStrictEqual(C.availableDefaults(C.agentPaths(home, {})), { driver: false, prompt: false, sidebar: false });
+    const plain = C.prepareLaunch({ base: path.join(home, 'l'), target: TARGET, paths: C.agentPaths(home, {}), mode: 'tui', env: {} });
+    assert.ok(!plain.config.plugin, 'no plugins configured: plain opencode, and nothing refused');
+});
+
+test('the driver version is checked only when the config names one; labels come from the files, not from lab names', () => {
+    const { p } = labHome();
+    fs.writeFileSync(p.driver, '// opencode-task-driver 0.5.0 -- built\n');
+    assert.match(C.checkPaths({ driver: true }, p).join(''), /0\.5\.0.*0\.4\.4-cb2/);
+    assert.deepStrictEqual(C.checkPaths({ driver: true }, { ...p, driverVersion: null }), []);
+    assert.strictEqual(C.promptLabel(p), 'b2-prompt');
+    assert.strictEqual(C.driverLabel(p), 'task driver 0.5.0');
+});
+
+test('server4.js reads the agent settings from the config file itself (dashboardConfig keeps only the keys it knows)', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
+    const fn = src.slice(src.indexOf('function ocRoutes() {'), src.indexOf('function ocRoutes() {') + 1500);
+    assert.match(fn, /const o = \(dashboardFile && dashboardFile\.opencode\) \|\| \{\};/);
+    assert.match(fn, /allowRoots: ocSessions\.agentDirs\(dashboardFile\)/);
 });
