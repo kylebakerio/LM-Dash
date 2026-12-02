@@ -24,7 +24,9 @@ const PAGE = 400;
 // `key`, so the choices outlive a view being rebuilt (Live empties and recreates its transcript box when it moves to
 // another task or battery, even for one poll) and a re-read of the stream from event 0.
 const OPEN = createOpenChoices();
-const md = (s) => { try { return window.marked ? window.marked.parse(String(s ?? '')) : `<pre class="whitespace-pre-wrap">${esc(s)}</pre>`; } catch { return `<pre class="whitespace-pre-wrap">${esc(s)}</pre>`; } };
+// Agent and model text through the dashboard's sanitizer (ui/shared/safemd.js: a task repo's content can carry HTML); a
+// page without it (the public site does not load it) gets the text escaped, never raw marked output.
+const md = (s) => { try { return window.SafeMarkdown ? window.SafeMarkdown.render(String(s ?? '')) : `<pre class="whitespace-pre-wrap">${esc(s)}</pre>`; } catch { return `<pre class="whitespace-pre-wrap">${esc(s)}</pre>`; } };
 
 // A tool call's one-line summary: the command, the file, or the query -- whichever the runner's
 // input names. Every runner spells them differently (opencode bash/command, claude Bash/command

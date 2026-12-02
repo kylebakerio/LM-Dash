@@ -2570,7 +2570,7 @@ function toggleRaw(btnEl, isMarkdown) {
     const contentDiv = btnEl.closest('.msg-wrapper').querySelector('.msg-content');
     const rawText = btnEl.dataset.raw;
     if (btnEl.dataset.mode === 'raw') {
-        contentDiv.innerHTML = isMarkdown ? marked.parse(rawText) : escapeHtml(rawText);
+        contentDiv.innerHTML = isMarkdown ? SafeMarkdown.render(rawText) : escapeHtml(rawText);   // never raw marked output (ui/shared/safemd.js)
         contentDiv.className = isMarkdown ? 'msg-content prose prose-invert max-w-none text-sm mt-2 overflow-x-auto break-words' : 'msg-content text-gray-100 text-sm mt-2 whitespace-pre-wrap overflow-x-auto break-words';
         btnEl.dataset.mode = 'rendered';
         btnEl.innerText = 'View Raw';
@@ -3725,7 +3725,7 @@ async function submitPrompt() {
                                     fullContent += delta.content;
                                 
                                     if (rawBtn.dataset.mode === 'rendered') {
-                                        contentBody.innerHTML = marked.parse(fullContent);
+                                        contentBody.innerHTML = SafeMarkdown.render(fullContent);
                                     } else {
                                         contentBody.innerHTML = `<pre class="text-xs text-gray-300 overflow-x-auto p-3 bg-gray-950 rounded border border-gray-800">${escapeHtml(fullContent)}</pre>`;
                                     }
@@ -5354,7 +5354,7 @@ function renderChatSession(messages, scrollToIndex = -1) {
                         <div class="reasoning-body text-xs text-gray-500 font-mono p-3 overflow-x-auto overflow-y-hidden relative cursor-pointer fade-bottom" style="max-height: 4.5rem;" onclick="toggleReasoning(this.previousElementSibling)">${escapeHtml(msg.reasoning)}</div>
                     </div>
                     ` : (msg.templateKwargs ? `<div class="reasoning-container border border-gray-800 rounded-lg bg-gray-950/50 mb-3 mt-2"><div class="px-3 py-2">${buildKwargsAnnotation(msg.templateKwargs)}</div></div>` : '')}
-                    <div class="msg-content prose prose-invert max-w-none text-sm overflow-x-auto break-words">${marked.parse(msg.content)}</div>
+                    <div class="msg-content prose prose-invert max-w-none text-sm overflow-x-auto break-words">${SafeMarkdown.render(msg.content)}</div>
                 </div>
             `);
         }

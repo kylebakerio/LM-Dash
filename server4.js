@@ -145,7 +145,17 @@ const mayaModel = require('./lib/maya');
 const ocConfig = require('./lib/occonfig');
 const ocSessions = require('./lib/ocsessions');
 const ocGate = require('./lib/ocgate');
-const ocRoutesModel = require('./lib/ocroutes');     // 2026-11-21: Project Maya configs (dashboard.config.json mayaInstalls), launched on the Strata engine path
+const ocRoutesModel = require('./lib/ocroutes');
+// 2026-12-02: the names this dashboard answers to (DNS rebinding); dashboard.config.json allowedHosts adds names
+const hostAllow = require('./lib/hostallow').createHostAllow({ config: () => dashboardFile, tunnelUrl: () => (typeof tunnelUrl === 'string' && /^https?:/.test(tunnelUrl) ? tunnelUrl : null) });
+// 2026-12-02 (security review): what /api/start may run -- the engines LL-Dash launches, by exact path (lib/launchallow.js)
+const launchAllow = require('./lib/launchallow').createLaunchAllow({ sources: () => ({
+    builds: (dashboardConfig.llamaServerBuilds || []).map((b) => b && b.path),
+    strata: (() => { try { return strataModel.installs().map((i) => i.serveScript); } catch { return []; } })(),
+    maya: (() => { try { return mayaModel.installs().map((i) => path.join(i.dir, 'queue-serve.sh')); } catch { return []; } })(),
+    hipfire: (() => { try { return hipfireModel.installs(dashboardFile, expandPath).map((i) => ({ shim: i.shim, bin: i.bin })); } catch { return []; } })(),
+    extra: Array.isArray(dashboardFile && dashboardFile.launchBinaries) ? dashboardFile.launchBinaries.map((p) => expandPath(String(p))) : [],
+}) });     // 2026-11-21: Project Maya configs (dashboard.config.json mayaInstalls), launched on the Strata engine path
 const DASHBOARD_CONFIG_FILE = path.join(__dirname, 'dashboard.config.json');
 let dashboardConfig = { llamaServerBuilds: DEFAULT_LLAMA_SERVER_BUILDS, rpcWorkers: {} };
 // The file as written (2026-11-26): `plugins` and each plugin's own keys are read from it, not from dashboardConfig,
@@ -2973,6 +2983,18 @@ function closeLoopbackBridge() {
 
 const server = http.createServer(async (req, res) => {
     reqTally.count(req, res);   // every request, before OPTIONS and the gate: the gate's 401s are requests too
+    // Only this machine's own names (2026-12-02, lib/hostallow.js): a DNS-rebinding page arrives with its own name in Host
+    if (!hostAllow.ok(req.headers.host)) {
+        res.writeHead(421, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('This dashboard does not answer to that name. Add it to dashboard.config.json "allowedHosts" on the machine.\n');
+    }
+    // A state-changing request from another site is refused (2026-12-02): every route answers any origin (below), so
+    // a page Kyle opens could otherwise POST here -- launch an engine, stop one, drive a chat. Same-origin pages, the CLI
+    // and scripts (no Origin, no Sec-Fetch-Site) are unaffected (lib/ocroutes.js crossOrigin).
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS' && ocRoutesModel.crossOrigin(req)) {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        return res.end(JSON.stringify({ error: 'cross-site request refused' }));
+    }
     // opencode chats are same-origin only (lib/ocroutes.js): no any-origin header, and no preflight ever passes
     if (req.method === 'OPTIONS' && String(req.url || '').startsWith('/api/oc/')) { res.writeHead(403); return res.end(); }
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -4192,6 +4214,15 @@ const server = http.createServer(async (req, res) => {
                 if (lp) return res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: `Maya launcher: ${lp}` }));
             }
 
+            // Only an engine LL-Dash launches (2026-12-02, lib/launchallow.js): the program by exact path, whichever way the
+            // command was written (the raw box, a profile, a sweep, a take-over). No flag below widens it.
+            {
+                const notAllowed = launchAllow.check(command, args);
+                if (notAllowed) {
+                    console.warn(`[start] refused: ${notAllowed}`);
+                    return res.writeHead(403, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: `Not started: ${notAllowed}`, code: 'LAUNCH_NOT_ALLOWED' }));
+                }
+            }
             // This machine cannot run it (2026-10-13): a card it does not have, a device id its build does not list,
             // less memory than the profile says it needs (lib/topology.js launchGate). Until now only the clients
             // asked; a launch sent straight here started and failed in llama-server, or ran somewhere unintended.
@@ -4439,6 +4470,8 @@ async function initServer() {
             // a configured build's llama-server binary (dashboard.config.json llamaServerBuilds; the first when `build`
             // is unknown; throws with none configured)
             serverBinary: (build) => getLlamaServerBinary(build),
+            // a binary a queue lane was running (read from /proc when its card was taken over) may be started by /api/start
+            allowLaunchBinary: (binary) => launchAllow.allowRuntime(binary),
             // the telemetry sampler held on until stop(): {samples() (the series so far), stop() (the series, once)}
             recordSamples: () => recordSamples(),
         },

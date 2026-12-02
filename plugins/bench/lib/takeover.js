@@ -53,6 +53,7 @@
 //   deps.runTool      async (args) -> codebench tools/pause_for_continuance.py's JSON
 //   deps.stateFile    where the take-overs are kept
 //   deps.procRead     (pid) -> {argv, env} | null (readProc below; tests stub it)
+//   deps.allowLaunch  (binary) lets /api/start run the binary a lane was running (the core's ctx.allowLaunchBinary)
 //   deps.freePort     async () -> a free port for the relaunch
 //   deps.launchState  () -> the core's {ownServer, lastChatAt, startedAt, command, attached}; deps.stopEngine () stops
 //                     our engine; deps.attachEngine (info) / deps.detachEngine (owner): Chat on an engine we did not start
@@ -475,7 +476,11 @@ function createTakeover(deps) {
         const snap = t.snapshot || null;
         if (!snap) return { ok: false, why: 'the lane\'s command line was not captured when it was stopped' };
         // loopback: false -- the dashboard's 8080 bridge must not take 8080 from local-gpu's record-proxy between its items
-        return { ...relaunchCommand(snap.argv, snap.env, { port }), loopback: false, devices: t.devices, model: (t.describe || {}).model || null };
+        const r = relaunchCommand(snap.argv, snap.env, { port });
+        // /api/start runs only the engines LL-Dash launches (lib/launchallow.js): the binary this lane was running, read
+        // from /proc when it was stopped, is one -- whether or not it is a configured build
+        if (r.ok && deps.allowLaunch) deps.allowLaunch(String(snap.argv[0]));
+        return { ...r, loopback: false, devices: t.devices, model: (t.describe || {}).model || null };
     }
 
     /** Chat uses the engine the lane's item left running: no reload. */

@@ -419,3 +419,15 @@ test('the launcher sees a kept engine: its held card is busy until "Stop its eng
     // a queue that cannot be read reports nothing (the guard never throws on it)
     assert.deepStrictEqual(T.keptEngines({ lanes: () => { throw new Error('locked'); } }), []);
 });
+
+test('takeover: "load" lets /api/start run the binary the lane was running (its /proc snapshot), and nothing else', async () => {
+    const allowed = [];
+    const { q, tk, item } = world({ extra: { allowLaunch: (b) => allowed.push(b) } });
+    await tk.plan('local-rocm1');
+    await tk.start('local-rocm1');
+    q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(item.id);
+    assert.ok(await until(() => tk.state().lanes['local-rocm1'].phase === 'free'));
+    const l = await tk.launch('local-rocm1');
+    assert.strictEqual(l.ok, true);
+    assert.deepStrictEqual(allowed, [AVALON[0]]);
+});
