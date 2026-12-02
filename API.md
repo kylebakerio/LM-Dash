@@ -586,6 +586,37 @@ missing model file.
 `200 { "ok": true, "name" }` · `404 { "error": "Profile ... not found" }`.
 Name is URL-encoded (it may contain spaces or `/`).
 
+### GET /api/launch/simple — the Simple launcher's list (2026-12-02, `lib/simplelaunch.js`)
+What the GUI's Simple launcher and dash-cli's `launch` / Simple screen show. It starts nothing: a Simple start is a saved
+profile started through `POST /api/start` (its allowlist and guards), as Advanced does.
+
+```json
+{ "models": [ { "key", "label", "source": "kit|tested|recent", "engine", "defaultProfile", "lastUsed",
+                "thinking": null | { "levels": ["default","low","medium","high","xhigh"], "default": "default" },
+                "variants": [ { "profile", "ctx", "mtp", "kv", "label", "short", "tested", "isDefault",
+                                "runnable", "status", "reason", "placement", "lastLoadedAt" } ] } ],
+  "saved":  [ { "name", "engine", "model", "ctx", "label", "lastLoadedAt", "tag": "kit|tested|null", "runnable", "reason" } ],
+  "defaultMode": "simple" | "advanced" | null,
+  "kit":   null | { "setup", "setupVersion", "opencode", "sidebar", "problems": [] },
+  "agent": { "source": "kit|config|none", "fixed", "setup", "modes", "modeDefault", "sidebar", "driverLabel", "promptLabel", "defaults", "problems" } }
+```
+
+- **models**: the 8 GB kit's presets (profiles whose `config.note` is `"llm-launch preset"`, written by the kit's
+  `make-profiles.py`), then profiles marked `config.tested: true`, then the 6 most recently used; grouped by model (a
+  kit preset by its name less `-mtp` / `-<N>k`, any other llama-server profile by its model file; a Strata or hipfire
+  profile is its own). A model's **variants** are its profiles -- the context choice; a profile's `ctx` is never changed.
+  `defaultProfile`: the one used last, else the largest context with MTP off. `thinking`: only where the model's chat
+  template (the profile's `chatTemplateFile`, else the GGUF's) takes `reasoning_effort`.
+- **saved**: every profile, most recently used first (the dropdown's order).
+- **kit / agent**: the kit found by `dashboard.config.json` `launcher.kit` (a folder; `false`: never look), else
+  `LLDASH_KIT_DIR`, else the `~/.local/bin/llm-launch` wrapper its `install-lldash.sh` writes. Its `kit.json` is read
+  for the agent only, every file checked against its sha256 (a changed or missing one is left out and named in
+  `problems`). The agent is the configured `"opencode"` paths when they name any part, else the kit's (driver and
+  prompt fixed, `modes` = its interaction modes, `sidebar`), else none. Labels only: no path is sent.
+- **defaultMode**: `dashboard.config.json` `launcher.default` (`"simple"` / `"advanced"`), the mode a browser (or a
+  dash-cli user) without a choice of its own opens in; null = Simple for a new user, Advanced for one who has
+  launched from that browser (or set up dash-cli) before.
+
 ## Telemetry
 
 ### GET /api/telemetry/latest

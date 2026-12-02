@@ -36,6 +36,7 @@ node cli.js profile save <name> -m <model.gguf> [-a "--ctx 8192 --ngl 99"]
 node cli.js profile delete <name>
 node cli.js tunnel status          # is the remote tunnel up? what's the URL?
 node cli.js tunnel stop            # tear it down (with remoteAccess.passwordFile the password stays required)
+node cli.js launch [dir]           # Simple launch: a tested setup (or any saved config), start it, opencode on it, stop after
 node cli.js setup                  # set up this machine's dashboard: password, remote access, agent chats
 node cli.js setup --check          # after a restart: does the dashboard answer on the tailnet and ask for its password?
 node cli.js agent-passphrase       # the passphrase that opens an agent chat (typed twice, not shown)
@@ -502,6 +503,31 @@ never used.
 | `/oc new` · `/oc dir <path>` | a new session · opencode in another directory |
 | `/oc driver on\|off` · `/oc prompt on\|off` · `/oc perms allow\|ask` | the setup (opencode restarts with it) |
 | `y` / `a` / `n` | answer opencode's permission question (empty input line) |
+
+## Simple launch (Simple / Advanced)
+
+2026-12-02, Kyle: "the engine launching interface should be updated to have the simple equivalent of the current launch
+script she has been using, and an 'advanced' mode that switches to the full launch gui" -- "likewise the cli tool". The
+8 GB kit's `llm-launch.py`, over LL-Dash's saved profiles (`GET /api/launch/simple`, the core's `lib/simplelaunch.js`):
+
+- **`llama-cli launch [dir]`** asks, in llm-launch's order and words: the model (the kit's tested setups -- the profiles
+  its `make-profiles.py` wrote -- then profiles marked tested and the recently used ones; `s` lists every saved config),
+  its context (the model's tested setups: MTP off at the full context, MTP on at less, your own profiles of it), its
+  thinking level (only for a model whose template takes `reasoning_effort`), how the agent works (the kit: `a`
+  autonomous, the tested default; `p` plan first / `i` interactive, untested). Then it starts the profile as
+  `llama-cli start` does (`/api/start`; a card held by the queue or a profile this machine cannot run is asked about),
+  opens opencode on it as `llama-cli opencode` does (`[dir]`, else asked), and when opencode closes asks "Stop the model
+  server? [Y/n]". `--no-opencode` stops after ready; `--mode`, `--think`, `--no-sidebar` answer ahead.
+- **The TUI's Launch tab** is Simple or Advanced. Simple is one screen: Model / Context / Thinking / Agent / Sidebar
+  (↑/↓ to move, ←/→ to change), Start (Enter), the launch's progress and then `ready` with its URL or `did not start`
+  with the reason, `o` to open it in opencode (the TUI closes, opencode runs in this terminal, "Stop the model server?"
+  after), `x` to stop, and every saved config one Enter from starting as saved. Advanced is the Launch screens as they
+  were. `a` switches (in Advanced: on the profile list); the choice is kept in `~/.llama-cli/config.json`
+  `"launchMode"`. With none kept: the dashboard's `launcher.default`, else Simple for a new user (no config file) and
+  Advanced for one who has one. The browser keeps its own choice (its localStorage `launch.mode`): the two are separate.
+- **The agent**: what `~/.llama-cli/config.json` `"opencode"` names; where it names nothing, the kit's tested setup
+  (its `kit.json`: system prompt, task driver, interaction modes, sidebar -- each file checked against its sha256; the
+  kit is found by the dashboard's `launcher.kit`, `LLDASH_KIT_DIR`, or the `~/.local/bin/llm-launch` wrapper).
 
 ## opencode launcher
 

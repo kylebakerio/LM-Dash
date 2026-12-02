@@ -36,6 +36,10 @@
   "remoteAccess": {
     "passwordFile": "~/.config/ai-dashboard/tunnel-password"
   },
+  "launcher": {
+    "default": "",
+    "kit": ""
+  },
   "agentDirs": [],
   "opencode": {
     "driver": "",
