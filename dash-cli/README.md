@@ -4,7 +4,8 @@ A terminal UI for the llama.cpp dashboard (`../server4.js`, port 3000). The
 dashboard is the control plane (it spawns `llama-server`, parses its logs,
 writes the benchmark CSV, runs `monitor.py`); this tool is a client of it —
 the same relationship the browser UI has. Nothing here spawns processes or
-keeps its own state: one source of truth, two front ends.
+keeps its own state: one source of truth, two front ends -- except opencode,
+which `llama-cli opencode` and Chat's `/oc` start on this machine, next to the model.
 
 Three modes: **Monitor** (live btop-style telemetry), **Launch** (pick a
 saved profile, review the resolved command, launch; stop/restart; a config
@@ -467,6 +468,77 @@ mode works unchanged when the dashboard is reached through a tunnel.
 | `/searches <n>` | web searches per answer: `0` = off, `n` = up to n, `-1` = unlimited |
 | `/m` · `/l` · `/1`../`/3` · `/exit` | jump to Monitor / Launch / that tab / quit the TUI |
 | `/help` | the mode's keymap · `/exit` also exits the TUI from here |
+
+**opencode runner** (2026-12-01, `src/ocrunner.js`) — `/oc on [dir]` sends the
+conversation to an **opencode session in that directory** instead of the raw
+model endpoint: a local `opencode serve` (random password, 127.0.0.1) on the
+dashboard's running model, configured like `llama-cli opencode` below (driver
+B2 + its prompt, window = the server's context, compaction at window − 22,528).
+The agent's text, thinking and every tool call (`⚙ bash: ls -> done`) stream
+into the transcript; the task driver's own follow-up turns show as `Driver:`.
+The session lasts across messages; `Esc` aborts the running turn (`POST
+/session/:id/abort`); `^t`'s level goes with each message (an opencode variant)
+and is the session's base level, which the driver's follow-ups use. Permissions
+default to **allow** (as the GUI's); `/oc perms ask` makes edits and commands
+ask, answered with `y` (once) / `a` (always) / `n` (deny) on an empty input
+line. The header says where it runs (`runner: opencode in <dir>`) and how much
+context the session uses. `/oc off` stops opencode and goes back to the raw
+chat, which stays the default. Local only: opencode runs next to the model, so
+a CLI on the tunnel cannot start one. The model server is the dashboard's own
+running one; a server the dashboard did not start (often a benchmark lane's) is
+never used.
+
+| Command | Action |
+|---|---|
+| `/oc on [dir]` · `/oc off` | opencode in `dir` (default: the last one, else the cwd) · back to the raw chat |
+| `/oc` | where it runs, its state, the per-launch config dir |
+| `/oc new` · `/oc dir <path>` | a new session · opencode in another directory |
+| `/oc driver on\|off` · `/oc prompt on\|off` · `/oc perms allow\|ask` | the setup (opencode restarts with it) |
+| `y` / `a` / `n` | answer opencode's permission question (empty input line) |
+
+## opencode launcher
+
+`llama-cli opencode [dir]` (2026-12-01, `src/opencode.js`, config from the
+core's `lib/occonfig.js`) opens **opencode's own window on the running model
+server**, set up the way the lab runs it (the 8 GB kit's `llm-launch.py`
+opencode step, for any engine LL-Dash launches):
+
+- **the server**: the dashboard's running model — its port by server4.js's rule
+  (`launchConfig.port`, `--port`, 8095 for Strata, else 8080), its context from
+  the server's `/props` (per-slot `n_ctx`), else the launch config. `--port N` /
+  `--url U` name another server; one the dashboard did not start (`external`,
+  often a benchmark lane) is never picked on its own. opencode runs here, so the
+  dashboard must be this machine's.
+- **the config**: window = the server's context, output = window (and
+  `OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX`: no per-response cap),
+  `compaction.reserved` 22,528 (compacts at window − 22,528), task driver **B2**
+  (`opencode-task-driver 0.4.4-cb2`, focus mode, subagent tool off) + its prompt
+  `cand-1201b2`, the driver's task list in opencode's sidebar, each thinking
+  level an opencode variant (`--think` picks the starting one), `model` and
+  `small_model` on its own provider (`lldash`). Written to a per-launch dir
+  (`~/.llama-cli/opencode/launches/<time>-lldash-<ctx>/`: `opencode.json`,
+  `system-prompt.md`, `tui.json`, `launch.json`; the last 20 are kept) and given
+  to opencode as `OPENCODE_CONFIG_CONTENT`, so a project's own `opencode.json`
+  cannot override it. `~/.config/opencode/opencode.json` is never edited.
+- **the directory**: the argument, else asked (Enter = the cwd; recent ones by
+  number; remembered in `~/.llama-cli/opencode/state.json`).
+
+```bash
+llama-cli opencode ~/code/myproject              # driver B2 + prompt, permissions as your opencode config says
+llama-cli opencode --think medium --permissions allow
+llama-cli opencode --no-driver --no-prompt       # plain opencode on the same server
+llama-cli opencode . --print                     # write the config, print the command, start nothing
+```
+
+Flags: `--port` / `--url` / `--ctx` (the server), `--window` (a smaller agent
+window), `--think default|xhigh|high|medium|low|off`, `--no-driver`,
+`--no-prompt`, `--no-sidebar`, `--docs` (webfetch answers with the benchmark's
+offline-docs note; off by default since this opencode has the network),
+`--permissions config|ask|allow`, `--reserved`, `--agent build|plan`,
+`--continue`. The plugin and prompt files are the lab's (`~/code/...`); each
+can be moved with `~/.llama-cli/config.json` `"opencode": {"driver": ...,
+"systemPromptPlugin": ..., "prompt": ..., "sidebar": ..., "docsPlugin": ...,
+"bin": ...}`. A missing or non-B2 driver stops before anything starts.
 
 ## Configuration
 
