@@ -186,11 +186,12 @@ function boot() {
                 panel.appendChild(el('div', { class: 'sl-note', text: `${src} · ${m.variants.length} setup${m.variants.length === 1 ? '' : 's'}` }));
                 // context: the model's variants
                 const vs = el('select', { class: 'field', id: 'sl-variant', 'aria-label': 'Context' });
-                for (const v of m.variants) vs.appendChild(option(v.profile, `${v.label}${v.isDefault ? ' (suggested)' : ''}`, v.profile === choice.profile));
+                for (const v of m.variants) vs.appendChild(option(v.profile, v.short || v.label, v.profile === choice.profile));
                 vs.onchange = () => { choice.profile = vs.value; save(); draw(); };
-                panel.appendChild(el('label', {}, el('span', { class: 'field-label', text: 'Context (how many tokens the model keeps in view)' }), vs));
+                panel.appendChild(el('label', {}, el('span', { class: 'field-label', text: 'Context (how many tokens it keeps in view)' }), vs));
                 const v = m.variants.find((x) => x.profile === choice.profile) || m.variants[0];
-                panel.appendChild(el('div', { class: 'sl-note' + (v && !v.runnable ? ' sl-bad' : ''), text: v && !v.runnable ? `Can't run here: ${v.reason || 'unavailable'}` : `profile: ${v ? v.profile : ''}` }));
+                const facts = v ? [v.kv ? `KV ${v.kv}` : null, v.isDefault ? 'suggested' : null, v.tested && m.source === 'kit' ? 'tested' : null, `profile ${v.profile}`].filter(Boolean).join(' · ') : '';
+                panel.appendChild(el('div', { class: 'sl-note' + (v && !v.runnable ? ' sl-bad' : ''), text: v && !v.runnable ? `Can't run here: ${v.reason || 'unavailable'}` : facts }));
                 // thinking, where the template takes a level
                 if (m.thinking) {
                     const ts = el('select', { class: 'field', id: 'sl-thinking', 'aria-label': 'Thinking' });

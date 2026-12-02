@@ -99,10 +99,10 @@ test('savedRows: every saved config with its model, context, last use and whethe
     const M = await load();
     const now = Date.UTC(2026, 11, 2, 12);
     const rows = M.savedRows([
-        { name: 'b-97k', model: 'Ternary-Bonsai-2.5-27B-PTQ1_0', ctxText: '95k', lastLoadedAt: now - 2 * 86400000, runnable: true, tag: 'kit', engine: 'llama' },
+        { name: 'b-97k', model: 'Ternary-Bonsai-2.5-27B-PTQ1_0', ctx: 97280, ctxText: '95k', lastLoadedAt: now - 2 * 86400000, runnable: true, tag: 'kit', engine: 'llama' },
         { name: 'flash', model: 'flash', ctxText: null, lastLoadedAt: null, runnable: false, reason: 'Needs 2x RX 7900 XTX.', engine: 'strata' },
     ], now);
-    assert.deepEqual(rows.map((r) => r.meta), ['Ternary-Bonsai-2.5-27B-PTQ1_0 · 95k · used 2d ago · tested on the kit', 'Strata · never used']);
+    assert.deepEqual(rows.map((r) => r.meta), ['Ternary-Bonsai-2.5-27B-PTQ1_0 · 97,280 tokens · used 2d ago · tested on the kit', 'Strata · never used']);
     assert.equal(rows[1].note, "can't run here: Needs 2x RX 7900 XTX.");
 });
 

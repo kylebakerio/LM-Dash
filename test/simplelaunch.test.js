@@ -141,6 +141,7 @@ test('catalog on the kit: its presets grouped by model (MTP siblings are the con
     assert.equal(b.defaultProfile, 'bonsai2.5-27b-97k', 'never used: MTP off at the full context (Kyle 11-28) is the default');
     assert.equal(b.variants[0].label, '97,280 tokens · MTP off · KV q4_0');
     assert.equal(b.variants[1].label, '50,176 tokens · MTP on · KV q4_0');
+    assert.equal(b.variants[1].short, '50,176 tokens · MTP on', 'what fits the sidebar\'s select');
     assert.deepEqual(c.saved.map((s) => s.name), ['my own', 'bonsai2-9b-262k', 'bonsai2.5-27b-97k', 'bonsai2.5-27b-mtp-50k', 'never used'], 'most recently used first, then by name');
     assert.equal(c.saved[1].tag, 'kit');
 });
@@ -258,4 +259,18 @@ test('server4.js: GET /api/launch/simple only answers (S.answer); the agent chat
     assert.ok(!/spawn|\/api\/start|launchAllow/.test(body), 'it starts nothing');
     const oc = src.slice(src.indexOf('function ocRoutes() {'), src.indexOf('function ocRoutes() {') + 1500);
     assert.match(oc, /simpleLaunch\.agentPaths\(ocConfig\.agentPaths\(os\.homedir\(\), o\), simpleKit\(\)\)/);
+});
+
+test('catalog: a profile of her own for a kit model joins that model\'s entry (named, after the kit\'s); same-context variants are told apart by name', () => {
+    const p = JSON.parse(JSON.stringify(KIT_PROFILES));
+    p['bonsai 64k mine'] = { config: { modelPath: '/home/u/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf', build: 'prism', ctx: 65536, cacheK: 'q8_0', cacheV: 'q8_0' }, savedAt: NOW - DAY, lastLoadedAt: NOW - 3 * DAY };
+    const c = S.buildCatalog({ profiles: p, availability: {}, now: NOW });
+    assert.equal(c.models.filter((m) => /Bonsai-2\.5/.test(m.label)).length, 1, 'one entry for the model');
+    const b = c.models.find((m) => m.key === 'bonsai2.5-27b');
+    assert.deepEqual(b.variants.map((v) => v.profile), ['bonsai2.5-27b-97k', 'bonsai2.5-27b-mtp-50k', 'bonsai 64k mine'], 'the kit\'s tested ones first');
+    assert.equal(b.variants[2].label, '65,536 tokens · MTP off · KV q8_0 · bonsai 64k mine');
+    assert.equal(b.variants[2].short, '65,536 tokens · bonsai 64k mine');
+    assert.equal(b.variants[2].tested, false);
+    assert.equal(b.variants[0].tested, true);
+    assert.equal(b.defaultProfile, 'bonsai 64k mine', 'used last: proposed again, as llm-launch proposes "You used ... last time"');
 });

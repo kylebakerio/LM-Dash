@@ -124,7 +124,7 @@ const ENGINE = { strata: 'Strata', hipfire: 'hipfire' };
 
 export function savedRows(saved, now = Date.now()) {
     return (saved || []).map((s) => {
-        const bits = [s.engine && s.engine !== 'llama' ? ENGINE[s.engine] || s.engine : s.model, s.ctxText,
+        const bits = [s.engine && s.engine !== 'llama' ? ENGINE[s.engine] || s.engine : s.model, s.ctx ? `${Number(s.ctx).toLocaleString('en-US')} tokens` : null,
             s.lastLoadedAt ? `used ${ago(now - s.lastLoadedAt)}` : 'never used', s.tag === 'kit' ? 'tested on the kit' : s.tag === 'tested' ? 'tested' : null].filter(Boolean);
         return { name: s.name, meta: bits.join(' · '), runnable: s.runnable !== false, note: s.runnable === false ? `can't run here: ${s.reason || 'unavailable'}` : '' };
     });
