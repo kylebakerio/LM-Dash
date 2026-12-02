@@ -30,13 +30,13 @@ test('the public site serves no opencode chat file, and none of the files it ser
     const list = publicUiList();
     if (!list) { t.skip(`no public site checkout at ${PUBLIC}`); return; }
     assert.ok(list.length > 5, 'the public file list was found');
-    assert.deepStrictEqual(list.filter((p) => /occhat|\/oc[a-z]*\.js$|^ui\/setup\//.test(p)), []);
+    assert.deepStrictEqual(list.filter((p) => /occhat|simplelaunch|\/oc[a-z]*\.js$|^ui\/setup\//.test(p)), []);
     const seen = new Set();
     const visit = (file) => {
         if (seen.has(file) || !fs.existsSync(file)) return;
         seen.add(file);
         const src = fs.readFileSync(file, 'utf8');
-        assert.ok(!/occhat|\/api\/oc\/|\/api\/setup\/|ui\/setup\//.test(src), `${path.relative(ROOT, file)} (served publicly) mentions the opencode chats or the setup page`);
+        assert.ok(!/occhat|\/api\/oc\/|\/api\/setup\/|ui\/setup\/|simplelaunch|\/api\/launch\/simple/.test(src), `${path.relative(ROOT, file)} (served publicly) mentions the opencode chats, the setup page or the Simple launcher`);
         for (const m of src.matchAll(/(?:import|from)\s*\(?\s*['"](\.[^'"]+)['"]/g)) visit(path.resolve(path.dirname(file), m[1]));
     };
     for (const p of list) visit(localFile(p));
@@ -45,7 +45,7 @@ test('the public site serves no opencode chat file, and none of the files it ser
 test('the public data writers never touch the opencode routes or files', () => {
     for (const f of ['publicdata.js', 'publiclive.js']) {
         const src = fs.readFileSync(path.join(ROOT, 'plugins', 'bench', 'lib', f), 'utf8');
-        assert.ok(!/occhat|\/api\/oc\/|ocsessions|ocgate|\/api\/setup\/|lib\/setup/.test(src), f);
+        assert.ok(!/occhat|\/api\/oc\/|ocsessions|ocgate|\/api\/setup\/|lib\/setup|simplelaunch/.test(src), f);
     }
 });
 

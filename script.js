@@ -753,6 +753,8 @@ let lastLaunchCommand = '';
 let lastKnownLaunchConfig = null;
 function handleSseMessage(e) {
     const data = JSON.parse(e.data);
+    // the same frame for the Simple launcher (ui/simplelaunch/index.js): one stream per page, no second EventSource
+    try { window.dispatchEvent(new CustomEvent('lldash:state', { detail: data })); } catch { /* an old browser: no Simple progress */ }
     lastSseAt = Date.now();
     lastKnownServerState = data.state || lastKnownServerState;
     if (data.model) lastKnownModelName = data.model;
@@ -1861,7 +1863,20 @@ document.getElementById('projection-toggle')?.addEventListener('change', (e) => 
 // (a custom flag, a jinja chat-template path, ...) belongs in Extra
 // llama-server args instead, which IS a real persisted field.
 let rawCommandRefreshTimer = null;
+// Each preview has a ticket; waitForCommandPreview() resolves once the latest one asked for has written the box (or after
+// a timeout), so a Start right after loading a profile sends that profile's command, not the one before it.
+let previewTicket = 0, previewSettled = 0, previewWaiters = [];
+function settlePreview(t) {
+    previewSettled = Math.max(previewSettled, t);
+    previewWaiters = previewWaiters.filter((w) => { if (w.t <= previewSettled) { w.resolve(); return false; } return true; });
+}
+function waitForCommandPreview(timeoutMs = 10000) {
+    const t = previewTicket;
+    if (t <= previewSettled) return Promise.resolve();
+    return new Promise((resolve) => { previewWaiters.push({ t, resolve }); setTimeout(resolve, timeoutMs); });
+}
 function refreshCommandPreview() {
+    const ticket = ++previewTicket;
     // Runs synchronously (not inside the debounce below) so the device table's
     // share percentages react immediately instead of waiting on the network
     // round-trip's debounce.
@@ -1889,7 +1904,7 @@ function refreshCommandPreview() {
         // Don't clobber an in-progress hand-edit -- if the user is focused in
         // the box, a GUI field change (however that happened) shouldn't yank
         // their cursor/selection out from under them.
-        if (document.activeElement === box) return;
+        if (document.activeElement === box) { settlePreview(ticket); return; }
         const statusEl = document.getElementById('raw-command-status');
         try {
             let data;
@@ -1938,14 +1953,17 @@ function refreshCommandPreview() {
         } catch (e) {
             statusEl.textContent = 'preview failed (' + e.message + ')';
         }
+        settlePreview(ticket);
     }, 300);
 }
 
-document.getElementById('btn-start-server').addEventListener('click', () => {
+// Load Model, and the Simple launcher's Start (window.LaunchForm below): the one start path of this page. Resolves with
+// the request's outcome -- { ok, status, error, code } -- for a caller that shows it; Load Model ignores it as before.
+function startLaunchFromForm() {
     // The button is disabled while the split is invalid; this covers anything
     // that still gets a click through.
     const splitProblem = devicePendingReason() || deviceSplitProblem();
-    if (splitProblem) { displayErrorInUI(splitProblem); return; }
+    if (splitProblem) { displayErrorInUI(splitProblem); return Promise.resolve({ ok: false, status: 0, error: splitProblem }); }
     const config = buildConfigFromUI();
     // The raw command box is what actually runs -- see server4.js /api/start.
     config.rawCommand = document.getElementById('raw-launch-command').value.trim();
@@ -1963,25 +1981,31 @@ document.getElementById('btn-start-server').addEventListener('click', () => {
     //   CARD_BUSY         a benchmark queue item is on a card this launch needs -> repeats with force
     // The flags are sent on the request only; neither is saved with the config.
     const attempt = (flags) => post({ ...config, ...flags }).then(async (res) => {
-        if (res.status !== 409) return;
+        if (res.status !== 409) {
+            if (res.ok) return { ok: true, status: res.status };
+            const e = await res.json().catch(() => ({}));
+            return { ok: false, status: res.status, error: e.error || `HTTP ${res.status}`, code: e.code || null };
+        }
         const j = await res.json().catch(() => ({}));
         if (j.code === 'UNAVAILABLE_HERE' && !flags.allowUnavailable) {
             // (a Maya config short of free memory, 2026-11-21: launched anyway it pins its whole RAM tier regardless)
             const risk = currentEngine() === 'strata' && mayaBaseSelected() ? 'Maya pins its whole RAM tier whatever is free: the machine can swap or stall.' : 'llama-server will most likely refuse to load.';
             if (window.confirm(`${j.error}\n\nLaunch anyway? ${risk}`)) return attempt({ ...flags, allowUnavailable: true });
-            return;
+            return { ok: false, status: 409, error: j.error, code: j.code, declined: true };
         }
         if (j.code === 'CARD_BUSY' && !flags.force) {
             // a take-over's kept engine (2026-11-28) is a loaded model, not a benchmark: launching anyway loads a second one beside it
             const keptOnly = Array.isArray(j.busy) && j.busy.length && j.busy.every((b) => b && b.kept);
             const risk = keptOnly ? "Both models will share the card's memory: the new one may not fit." : 'The running benchmark will lose its card.';
             if (window.confirm(`${j.error}\n\nLaunch anyway? ${risk}`)) return attempt({ ...flags, force: true });
-            return;
+            return { ok: false, status: 409, error: j.error, code: j.code, declined: true };
         }
         if (j.error) displayErrorInUI(j.error);
+        return { ok: false, status: 409, error: j.error || 'HTTP 409', code: j.code || null };
     });
-    attempt({}).catch(() => {});
-});
+    return attempt({}).catch((err) => ({ ok: false, status: 0, error: err && err.message ? err.message : 'the dashboard did not answer' }));
+}
+document.getElementById('btn-start-server').addEventListener('click', () => { startLaunchFromForm(); });
 
 // Any GUI field that feeds buildConfigFromUI() regenerates the command preview.
 ['model-select', 'server-ctx', 'server-ngl', 'server-fa',
@@ -2221,13 +2245,27 @@ async function loadLaunchProfile(name) {
     // loaded with "last used config for this model" instead -- looked like
     // the profile's settings flashing in and then vanishing a moment later.
     isApplyingHistoricalSnap = true;
-    applyConfigToUI(entry.config, { devices: toLoad })
+    const applied = applyConfigToUI(entry.config, { devices: toLoad })
         .catch(e => console.warn('Failed to load profile:', e))
         .finally(() => { isApplyingHistoricalSnap = false; });
     renderSavedConfigs();
     document.getElementById('load-profile-select').value = name;
     renderProfileFitNote(name);
+    await applied;
+    return true;
 }
+
+// The Advanced form, for the Simple launcher (ui/simplelaunch/index.js, 2026-12-02): it picks a saved profile and starts
+// it through this form -- the profile loaded as the dropdown loads it (its fit asked about, its use recorded), the
+// command previewed, then Load Model's own request with its confirms. So a Simple launch is exactly an Advanced one,
+// /api/start's allowlist included, and switching to Advanced shows the same launch filled in.
+window.LaunchForm = {
+    loadProfile: async (name) => { await fetchProfiles(); return (await loadLaunchProfile(name)) === true; },
+    loadedProfile: () => sessionActiveProfileName,
+    start: async () => { await waitForCommandPreview(); return startLaunchFromForm(); },
+    stop: () => { const b = document.getElementById('btn-stop-server'); if (b) b.click(); },
+    profilesChanged: () => fetchProfiles().then(renderSavedConfigs),
+};
 
 // One line under the profile row: the loaded profile's fit on this machine, when there is something to say
 // ("RX 7900 XTX: ROCm1 is now Vulkan1." / "Needs RTX 3060."), and where it runs.

@@ -1,0 +1,131 @@
+// The GUI's Simple launcher (2026-12-02): what decides rather than draws. ui/simplelaunch/index.js draws it. Pure
+// functions only (Node tests import this file: test/simplelaunchui.test.js).
+
+const MODES = ['simple', 'advanced'];
+
+// The mode a browser opens in: its own last choice; else dashboard.config.json launcher.default; else Simple for a new
+// user and Advanced for a browser that has launched from this dashboard before (it keeps the launcher it knows).
+export function initialMode({ stored = null, configDefault = null, usedBefore = false } = {}) {
+    if (MODES.includes(stored)) return stored;
+    if (MODES.includes(configDefault)) return configDefault;
+    return usedBefore ? 'advanced' : 'simple';
+}
+
+// { model, profile }: the menu's pick, kept where it still exists, else the first model at its default variant.
+export function selectionFor(catalog, prev) {
+    const models = (catalog && catalog.models) || [];
+    const m = (prev && models.find((x) => x.key === prev.model)) || models[0];
+    if (!m) return { model: null, profile: null };
+    const v = (prev && prev.model === m.key && m.variants.find((x) => x.profile === prev.profile)) || m.variants.find((x) => x.profile === m.defaultProfile) || m.variants[0];
+    return { model: m.key, profile: v ? v.profile : null };
+}
+
+// The menu entry a profile belongs to (the profile Advanced has loaded, when switching back), or null.
+export function selectionForProfile(catalog, name) {
+    for (const m of (catalog && catalog.models) || []) if (m.variants.some((v) => v.profile === name)) return { model: m.key, profile: name };
+    return null;
+}
+
+export function modelOf(catalog, key) { return ((catalog && catalog.models) || []).find((m) => m.key === key) || null; }
+
+// ---------------------------------------------------------------- progress
+// The status stream (/api/status frames: state, error, model, launchConfig, launchCommand) as the launch's progress.
+// phase: idle | starting | loading | ready | failed | stopping.
+const BANNER = /^(LAUNCH CMD|LOAD WARNING):/;
+
+export function serverUrl(launchConfig, launchCommand) {
+    const n = Number(launchConfig && launchConfig.port);
+    let port = launchConfig && launchConfig.port != null && Number.isFinite(n) ? n : null;
+    if (port == null) { const m = String(launchCommand || '').match(/--port[ =](\d+)/); if (m) port = parseInt(m[1], 10); }
+    if (port == null) port = /queue-serve\.sh/.test(String(launchCommand || '')) || (launchConfig && launchConfig.engine === 'strata') ? 8095 : 8080;
+    return `http://127.0.0.1:${port}/v1`;
+}
+
+export function started(p, profile, now) {
+    return { ...(p || {}), phase: 'starting', profile, since: now, error: null, sawActive: false, url: null };
+}
+
+export function refused(p, error) { return { ...(p || {}), phase: 'failed', error: String(error || 'not started') }; }
+
+export function progress(p, data, now) {
+    const prev = p || { phase: 'idle', profile: null, since: null, error: null, sawActive: false, url: null, model: null };
+    const d = data || {};
+    const s = d.state;
+    const out = { ...prev };
+    if (d.error && !BANNER.test(String(d.error))) out.error = String(d.error);
+    if (d.model) out.model = d.model;
+    if (s === 'ready') return { ...out, phase: 'ready', url: serverUrl(d.launchConfig, d.launchCommand), error: null, sawActive: true };
+    if (s === 'starting' || s === 'loading') {
+        return { ...out, phase: s, since: prev.phase === 'starting' || prev.phase === 'loading' ? prev.since : (prev.since || now), sawActive: true };
+    }
+    if (s === 'stopping') return { ...out, phase: 'stopping' };
+    if (s === 'stopped') {
+        if (prev.phase === 'failed') return out;
+        // stopped while starting or loading: the launch failed (with the reason it gave, when it gave one)
+        if ((prev.phase === 'starting' || prev.phase === 'loading') && prev.sawActive) return { ...out, phase: 'failed', error: out.error || 'the model server stopped before it was ready (see Server logs)' };
+        if (prev.phase === 'starting') return out;   // Start was just clicked: the stream has not moved yet
+        return { ...out, phase: 'idle', url: null, error: null };
+    }
+    return out;
+}
+
+export function seconds(p, now) { return p && p.since ? Math.max(0, Math.round((now - p.since) / 1000)) : 0; }
+
+// ---------------------------------------------------------------- opencode
+// A shell word: as it is when it is plain, else in single quotes ('it'\''s'). ~ at the start stays unquoted.
+function shWord(s) {
+    if (/^[\w@%+=:,./~-]+$/.test(s)) return s;
+    return `'${s.replace(/'/g, "'\\''")}'`;
+}
+
+// The terminal line for opencode on this server (dash-cli `lldash-cli opencode`, lib/occonfig.js), with only the
+// choices that differ from what it does anyway.
+export function opencodeCommand({ dir = '', agent = {}, choice = {} } = {}) {
+    const parts = ['lldash-cli', 'opencode'];
+    if (dir && String(dir).trim()) parts.push(shWord(String(dir).trim()));
+    const a = agent || {};
+    if (a.fixed) {
+        if (a.modes && choice.mode && choice.mode !== (a.modeDefault || 'autonomous')) parts.push('--mode', choice.mode);
+        if (a.sidebar && choice.sidebar === false) parts.push('--no-sidebar');
+    } else if (a.source === 'config') {
+        const d = a.defaults || {};
+        for (const k of ['driver', 'prompt', 'sidebar']) if (choice[k] !== undefined && !!choice[k] !== !!d[k]) parts.push(choice[k] ? `--${k}` : `--no-${k}`);
+    }
+    if (choice.thinking && choice.thinking !== 'default') parts.push('--think', choice.thinking);
+    return parts.join(' ');
+}
+
+// The agent chat's settings (ui/occhat's localStorage 'occhat.settings') from the Simple choices: the folder, and the
+// kit's setup (its driver and prompt always on, the interaction mode) or the lab's switches. Other settings stay.
+export function agentChatSettings({ prior = {}, dir = '', agent = {}, choice = {} } = {}) {
+    const s = { ...(prior || {}), dir: String(dir || '').trim() };
+    const a = agent || {};
+    if (a.fixed) { s.driver = true; s.prompt = true; if (a.modes) s.mode = choice.mode || a.modeDefault || 'autonomous'; }
+    else if (a.source === 'config') {
+        const d = a.defaults || {};
+        s.driver = choice.driver !== undefined ? !!choice.driver : !!d.driver;
+        s.prompt = choice.prompt !== undefined ? !!choice.prompt : !!d.prompt;
+    }
+    return s;
+}
+
+// ---------------------------------------------------------------- saved configs
+export function ago(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return 'just now';
+    const m = Math.floor(ms / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return `${m}m ago`;
+    const h = Math.floor(m / 60);
+    if (h < 48) return `${h}h ago`;
+    return `${Math.floor(h / 24)}d ago`;
+}
+
+const ENGINE = { strata: 'Strata', hipfire: 'hipfire' };
+
+export function savedRows(saved, now = Date.now()) {
+    return (saved || []).map((s) => {
+        const bits = [s.engine && s.engine !== 'llama' ? ENGINE[s.engine] || s.engine : s.model, s.ctxText,
+            s.lastLoadedAt ? `used ${ago(now - s.lastLoadedAt)}` : 'never used', s.tag === 'kit' ? 'tested on the kit' : s.tag === 'tested' ? 'tested' : null].filter(Boolean);
+        return { name: s.name, meta: bits.join(' · '), runnable: s.runnable !== false, note: s.runnable === false ? `can't run here: ${s.reason || 'unavailable'}` : '' };
+    });
+}
