@@ -70,7 +70,7 @@ export async function runSetup({ dashDir = dashDirDefault(), home = os.homedir()
         s = await tailscale.status();
       } else return;
     }
-    W.setTailscale({ dashDir, home });
+    W.setTailscale({ dashDir, home, dnsName: s.dnsName });
     const url = tailscale.dashboardUrl(s, port) || `http://<this machine's tailnet name>:${port}`;
     out(`     done. From your other devices on your tailnet: ${url}`);
     await checkStep(url, true);
@@ -81,6 +81,7 @@ export async function runSetup({ dashDir = dashDirDefault(), home = os.homedir()
     const password = readPassword(dashDir, home);
     const r = await tailscale.checkDashboard({ url, password, fetchImpl });
     if (!r.reachable) { out(`     ${justSet ? 'Restart the dashboard (Ctrl-C it, start it again), then check' : r.why}: lldash-cli setup --check`); return false; }
+    if (r.unexpected) { out(`     ${r.unexpected}: restart the dashboard, then lldash-cli setup --check`); return false; }
     if (!r.asksPassword) { out(`     WARNING: ${url} answers WITHOUT the password: restart the dashboard (it reads the password at start), then lldash-cli setup --check`); return false; }
     if (!r.passwordWorks) { out(`     ${url} asks for a password, but not this one: restart the dashboard (it reads the password at start), then lldash-cli setup --check`); return false; }
     out(`     checked: ${url} answers on the tailnet and asks for the dashboard password.`);
@@ -142,10 +143,11 @@ export async function checkTailscale({ dashDir = dashDirDefault(), home = os.hom
   const url = tailscale.dashboardUrl(s, port);
   const r = await tailscale.checkDashboard({ url, password: readPassword(dashDir, home), fetchImpl });
   if (!r.reachable) io.out(r.why);
+  else if (r.unexpected) io.out(`${r.unexpected}: restart the dashboard, then check again.`);
   else if (!r.asksPassword) io.out(`WARNING: ${url} answers without the password: restart the dashboard.`);
   else if (!r.passwordWorks) io.out(`${url} asks for a password, but not the one in the password file: restart the dashboard.`);
   else io.out(`OK: ${url} answers on the tailnet and asks for the dashboard password. Open it on your other devices.`);
-  return !!(r.reachable && r.asksPassword && r.passwordWorks);
+  return !!(r.reachable && !r.unexpected && r.asksPassword && r.passwordWorks);
 }
 
 export async function undoCloudflare({ home = os.homedir(), dashDir = dashDirDefault(), io, cloudflare = CF0, fetchImpl = globalThis.fetch }) {

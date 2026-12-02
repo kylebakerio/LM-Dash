@@ -74,9 +74,12 @@ No domain and no open port. Your own devices (laptop, phone) join a private netw
 5. On your other device open `http://<this computer's name>:3000`. The name is in the Tailscale app, or run
    `tailscale status` here. Enter the dashboard password.
 
-The wizard does steps 1 to 4 (it shows the install command, runs `tailscale up` and shows its login link) and then
-checks that the dashboard answers at its tailnet address and asks for its password there. To check again after a
-restart: `lldash-cli setup --check`, or **Check from the tailnet** on the setup page.
+   If it says "This dashboard does not answer to that name", add that name to `dashboard.config.json`
+   (`"allowedHosts": ["box.tail1234.ts.net"]`, your own name) and restart. The wizard does this for you.
+
+The wizard does steps 1, 2 and 4 for you: it shows the install command, runs `tailscale up` with its login link, and
+allows the tailnet name. Then it checks that the dashboard answers at its tailnet address and asks for its password
+there. To check again after a restart: `lldash-cli setup --check`, or **Check from the tailnet** on the setup page.
 
 ---
 

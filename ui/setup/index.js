@@ -54,6 +54,7 @@ async function render() {
         try {
             const r = await api('POST', '/api/setup/tailscale/check', {});
             if (!r.reachable) msg(out2, `Not answering at ${r.url || 'the tailnet address'} yet: restart the dashboard, then check again.`, 'err');
+            else if (r.unexpected) msg(out2, `${r.unexpected}. Restart the dashboard, then check again.`, 'err');
             else if (!r.asksPassword) msg(out2, `WARNING: ${r.url} answers without the password. Restart the dashboard, then check again.`, 'err');
             else if (!r.passwordWorks) msg(out2, `${r.url} asks for a password, but not the one set here. Restart the dashboard, then check again.`, 'err');
             else msg(out2, `Checked: ${r.url} answers on the tailnet and asks for the dashboard password. Open it on your other devices.`, 'ok');

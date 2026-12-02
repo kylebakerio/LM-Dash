@@ -54,4 +54,12 @@ test('check: the dashboard answers on the tailnet address, asks for its password
     assert.strictEqual(down.reachable, false);
     assert.match(down.why, /restart/);
     assert.ok(!JSON.stringify([r, open, down]).includes(PW));
+    // anything but 401-then-200 is said as it is, never as "answers without the password"
+    const seen = [];
+    const refused = await T.checkDashboard({ url: 'http://x:3000', password: PW, fetchImpl: async (u, o) => { seen.push(o.redirect); return { status: 421 }; } });
+    assert.strictEqual(refused.reachable, true);
+    assert.match(refused.unexpected, /421/);
+    assert.ok(seen.every((m) => m === 'manual'), 'a redirect is not followed');
+    const moved = await T.checkDashboard({ url: 'http://x:3000', password: PW, fetchImpl: async () => ({ status: 302 }) });
+    assert.match(moved.unexpected, /302/);
 });

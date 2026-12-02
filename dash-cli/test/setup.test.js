@@ -35,6 +35,7 @@ test('first run: generated password (shown once), Tailscale, agent chats in ~/co
   assert.equal(c.opencode.permissions, 'allow');
   assert.ok(lines.some((l) => l.includes('http://box.tail1.ts.net:3000')));
   assert.deepEqual(checks.at(-1), ['http://box.tail1.ts.net:3000', true], 'it checks the tailnet address with the password');
+  assert.deepEqual(w.cfg().allowedHosts, ['box.tail1.ts.net'], 'the tailnet name passes the Host check');
   assert.ok(lines.some((l) => /lldash-cli setup --check/.test(l)), 'not answering yet: restart, then --check');
   const gate = path.join(w.home, '.config', 'ai-dashboard', 'opencode-gate.json');
   assert.equal(fs.statSync(gate).mode & 0o777, 0o600);
