@@ -36,7 +36,8 @@ function world() {
         undo: async () => true,
     };
     const tailscale = { INSTALL_COMMAND: 'curl -fsSL https://tailscale.com/install.sh | sh', status: async () => ({ installed: true, running: true, dnsName: 'box.tail1.ts.net', ip: '100.64.0.9' }),
-        dashboardUrl: (s, p) => `http://${s.dnsName}:${p}`, up: async ({ onUrl }) => { calls.ts.push('up'); onUrl('https://login.tailscale.com/a/xyz'); return { ok: true }; } };
+        dashboardUrl: (s, p) => `http://${s.dnsName}:${p}`, up: async ({ onUrl }) => { calls.ts.push('up'); onUrl('https://login.tailscale.com/a/xyz'); return { ok: true }; },
+        checkDashboard: async ({ url, password }) => { calls.ts.push(['check', url, password]); return { reachable: true, asksPassword: true, passwordWorks: true }; } };
     const parseBody = (r) => new Promise((resolve) => { let b = ''; r.on('data', (c) => { b += c; }); r.on('end', () => resolve(b)); });
     const routes = R.createSetupRoutes({ dashDir, home, env: { PATH: '' }, port: 3000, parseBody, cloudflare, tailscale,
         onPasswordSet: async () => { calls.pw += 1; return { 'Set-Cookie': 'mc_session=s1.test; HttpOnly' }; }, onConfigChanged: async () => { calls.changed += 1; } });
@@ -86,8 +87,31 @@ test('remote: Tailscale needs the password first, then listens beyond loopback; 
     assert.strictEqual(cfg(w).listenHost, '0.0.0.0');
     const up = await (await post(`${w.base}/api/setup/tailscale/up`, {})).json();
     assert.strictEqual(up.loginUrl, 'https://login.tailscale.com/a/xyz');
+    const pw = fs.readFileSync(path.join(w.home, '.config', 'ai-dashboard', 'tunnel-password'), 'utf8');
+    const chk = await post(`${w.base}/api/setup/tailscale/check`, {});
+    const ct = await chk.text();
+    assert.deepStrictEqual(JSON.parse(ct), { reachable: true, asksPassword: true, passwordWorks: true, url: 'http://box.tail1.ts.net:3000' });
+    assert.deepStrictEqual(w.calls.ts.at(-1), ['check', 'http://box.tail1.ts.net:3000', pw], 'checked with the password from its file');
+    assert.ok(!ct.includes(pw), 'the password never comes back');
     await post(`${w.base}/api/setup/remote`, { mode: 'none' });
     assert.strictEqual(cfg(w).listenHost, '127.0.0.1');
+});
+
+test('the state says the Cloudflare automation is experimental, and where the guide is', async (t) => {
+    const w = await world(); t.after(() => w.srv.close());
+    const st = await (await fetch(`${w.base}/api/setup/state`)).json();
+    assert.strictEqual(st.cloudflare.experimental, true);
+    assert.match(st.cloudflare.guide, /REMOTE-ACCESS-AND-AGENTS\.md/);
+});
+
+test('/setup/guide: the guide itself, as plain text, on this machine only', async (t) => {
+    const w = await world(); t.after(() => w.srv.close());
+    const r = await fetch(`${w.base}/setup/guide`);
+    assert.strictEqual(r.status, 200);
+    assert.match(r.headers.get('content-type'), /^text\/plain/);
+    assert.match(await r.text(), /## 4\. Advanced, optional: Cloudflare/);
+    const far = await fetch(`${w.base}/setup/guide`, { headers: { 'X-Forwarded-For': '203.0.113.9' } });
+    assert.strictEqual(far.status, 403);
 });
 
 test('Cloudflare: the token goes to the step and nowhere else (not the config, not the answer); the config gets the tunnel', async (t) => {

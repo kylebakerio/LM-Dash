@@ -40,3 +40,18 @@ test('up: the login link is handed on as soon as tailscale prints it; "needs sud
     assert.strictEqual(d.ok, false);
     assert.match(d.run, /^sudo tailscale up --operator=\S+$/);
 });
+
+test('check: the dashboard answers on the tailnet address, asks for its password there, and takes it', async () => {
+    const PW = 'pw-for-check-123';
+    const calls = [];
+    const fetchImpl = async (u, o) => { calls.push([u, o.headers.Authorization ? 'with' : 'without']); return { status: o.headers.Authorization === `Bearer ${PW}` ? 200 : 401 }; };
+    const r = await T.checkDashboard({ url: 'http://box.tail1.ts.net:3000', password: PW, fetchImpl });
+    assert.deepStrictEqual(r, { reachable: true, asksPassword: true, passwordWorks: true });
+    assert.deepStrictEqual(calls, [['http://box.tail1.ts.net:3000/api/tunnel', 'without'], ['http://box.tail1.ts.net:3000/api/tunnel', 'with']]);
+    const open = await T.checkDashboard({ url: 'http://x:3000', password: PW, fetchImpl: async () => ({ status: 200 }) });
+    assert.strictEqual(open.asksPassword, false, 'answering without the password is reported, not passed');
+    const down = await T.checkDashboard({ url: 'http://x:3000', password: PW, fetchImpl: async () => { throw new Error('ECONNREFUSED'); } });
+    assert.strictEqual(down.reachable, false);
+    assert.match(down.why, /restart/);
+    assert.ok(!JSON.stringify([r, open, down]).includes(PW));
+});

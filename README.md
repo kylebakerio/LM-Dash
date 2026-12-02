@@ -271,8 +271,9 @@ before it is ready shows its last error lines as "Launch failed".
 
 **Start here:** run the setup wizard on the dashboard's machine, `lldash-cli setup` (from a checkout:
 `node dash-cli/cli.js setup`), or open `http://127.0.0.1:3000/setup` there. It sets the dashboard password, remote
-access (this machine only, Tailscale, or Cloudflare with an email lock) and agent chats. The step-by-step guide, by
-hand: **[docs/REMOTE-ACCESS-AND-AGENTS.md](docs/REMOTE-ACCESS-AND-AGENTS.md)**.
+access (this machine only, or Tailscale, then checks the dashboard answers on your tailnet) and agent chats. Your own
+domain on Cloudflare with an email lock is optional and advanced, by hand with the guide. The step-by-step guide:
+**[docs/REMOTE-ACCESS-AND-AGENTS.md](docs/REMOTE-ACCESS-AND-AGENTS.md)**.
 
 ### Default exposure
 

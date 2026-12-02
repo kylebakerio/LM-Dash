@@ -16,7 +16,7 @@ import { startProfile, stopServer } from './src/startstop.js';
 import { pluginCommands, runCommand, BUILTIN } from './src/plugincli.js';
 import { runLauncher, statusOnce, askLine, agentPaths } from './src/opencode.js';
 import { setAgentPassphrase, askHidden, gateFileFor } from './src/agentpass.js';
-import { runSetup, undoCloudflare } from './src/setup.js';
+import { runSetup, undoCloudflare, checkTailscale } from './src/setup.js';
 import chalk from 'chalk';
 
 // The TUI runs in the terminal's alternate screen buffer (like vim/btop) --
@@ -375,12 +375,14 @@ program
 // Cloudflare), agent chats. Run on the dashboard's machine (it writes that machine's config and secret files).
 program
   .command('setup')
-  .description('Set up this machine\'s dashboard: its password, remote access (local / Tailscale / Cloudflare), agent chats')
+  .description('Set up this machine\'s dashboard: its password, remote access (local / Tailscale), agent chats')
   .option('--port <n>', 'the dashboard\'s port', '3000')
-  .option('--undo-cloudflare', 'remove the Cloudflare tunnel, DNS record and Access app the setup made', false)
+  .option('--check', 'check the dashboard answers on the tailnet and asks for its password (after a restart)', false)
+  .option('--undo-cloudflare', 'experimental: remove the Cloudflare tunnel, DNS record and Access app its automated setup made', false)
   .action(async (opts) => {
-    if (!process.stdin.isTTY) { console.error('Failed: run llama-cli setup in a terminal (it asks questions)'); process.exit(1); }
     const io = { ask: askLine, askHidden, out: (l) => console.log(l) };
+    if (opts.check) process.exit((await checkTailscale({ io, port: Number(opts.port) || 3000 })) ? 0 : 1);
+    if (!process.stdin.isTTY) { console.error('Failed: run llama-cli setup in a terminal (it asks questions)'); process.exit(1); }
     try {
       if (opts.undoCloudflare) await undoCloudflare({ io });
       else await runSetup({ io, port: Number(opts.port) || 3000 });

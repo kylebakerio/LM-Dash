@@ -1,5 +1,6 @@
 // LL-Dash first-run setup page (2026-12-02, Kyle: "ideally, from within the gui / webapp during its initial launch"):
-// the same steps as `lldash-cli setup` -- the dashboard password, remote access (local / Tailscale / Cloudflare), agent
+// the same steps as `lldash-cli setup` -- the dashboard password, remote access (local only, or Tailscale: the path;
+// Cloudflare on your own domain folded away as advanced -- the guide by hand, or an EXPERIMENTAL automated setup), agent
 // chats -- against /api/setup/* (lib/setup/routes.js), which answers only on this machine. Text goes in with
 // textContent; secrets are typed into password fields and never shown back (a generated password is shown once).
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -49,6 +50,15 @@ async function render() {
         try { const r = await api('POST', '/api/setup/tailscale/up', {}); if (r.loginUrl) { tsBox.append(el('p', { text: 'Open this link to log in, then reload this page:' }), el('p', {}, el('a', { href: r.loginUrl, target: '_blank', rel: 'noopener noreferrer', text: r.loginUrl }))); } else if (r.run) tsBox.append(el('p', { text: 'Run this in a terminal, then reload this page:' }), el('p', {}, el('code', { text: r.run }))); } catch (e) { msg(out2, e.message, 'err'); }
     } }));
     else tsBox.append(el('p', { text: `Tailscale is up. From your other devices: ${ts.url}` }));
+    const tsCheck = el('button', { text: 'Check from the tailnet', onclick: async () => {
+        try {
+            const r = await api('POST', '/api/setup/tailscale/check', {});
+            if (!r.reachable) msg(out2, `Not answering at ${r.url || 'the tailnet address'} yet: restart the dashboard, then check again.`, 'err');
+            else if (!r.asksPassword) msg(out2, `WARNING: ${r.url} answers without the password. Restart the dashboard, then check again.`, 'err');
+            else if (!r.passwordWorks) msg(out2, `${r.url} asks for a password, but not the one set here. Restart the dashboard, then check again.`, 'err');
+            else msg(out2, `Checked: ${r.url} answers on the tailnet and asks for the dashboard password. Open it on your other devices.`, 'ok');
+        } catch (e) { msg(out2, e.message, 'err'); }
+    } });
     const cf = st.cloudflare || {};
     const host = el('input', { type: 'text', placeholder: 'dash.example.com' });
     const email = el('input', { type: 'email', placeholder: 'you@example.com' });
@@ -62,16 +72,20 @@ async function render() {
             if (!dryRun) { token.value = ''; out2.append(el('p', { class: 'ok', text: `Your address: ${r.url} (after the dashboard restarts). The token was not saved: you can revoke it on the token page now.` })); }
         } catch (e) { msg(out2, e.message, 'err'); }
     };
+    // Advanced, folded away: your own domain on Cloudflare. The guide's steps by hand are the tested way; the automated
+    // setup below them is experimental and never the default.
+    const adv = el('details', {}, el('summary', { text: 'Advanced: your own domain (Cloudflare)' }),
+        el('p', {}, 'A web address on your own domain, behind an email code login. Follow ', el('a', { href: cf.guideUrl || '/setup/guide', target: '_blank', rel: 'noopener noreferrer', text: 'the guide, section 4' }), ` (${cf.guide || 'docs/REMOTE-ACCESS-AND-AGENTS.md'}) by hand: it walks through each Cloudflare screen.`),
+        el('p', { class: 'warn' }, el('b', { text: 'Experimental: ' }), 'the automated setup below is not yet tested against a real Cloudflare account. Prefer the guide.'),
+        el('p', {}, 'Needs Zero Trust turned on once (one.dash.cloudflare.com, Free plan). 1. ', el('a', { href: cf.tokenUrl || 'https://dash.cloudflare.com/profile/api-tokens', target: '_blank', rel: 'noopener noreferrer', text: 'Make an API token' }), ' (the page opens with the permissions ticked; pick your domain). By hand: ' + (cf.permissions || []).join('; ') + '.'),
+        el('label', { text: '2. The address for the dashboard' }), host, el('label', { text: '3. The email that may sign in' }), email, el('label', { text: '4. The API token' }), token,
+        el('button', { text: 'Show what it will do', onclick: () => cfRun(true) }), el('button', { text: 'Set it up (experimental)', onclick: () => cfRun(false) }),
+        cf.recorded ? el('button', { text: 'Remove the Cloudflare setup (needs a token)', onclick: async () => { try { const r = await api('POST', '/api/setup/cloudflare/undo', { token: token.value }); token.value = ''; msg(out2, (r.log || []).join('; ') || 'Removed.', 'ok'); } catch (e) { msg(out2, e.message, 'err'); } } }) : null);
     s2.append(el('p', {}, el('b', { text: 'Local only' }), ' (safest): the dashboard answers on this machine only.'),
         el('button', { text: 'Local only', onclick: async () => { try { await api('POST', '/api/setup/remote', { mode: 'none' }); msg(out2, 'Local only. Restart the dashboard to apply.', 'ok'); } catch (e) { msg(out2, e.message, 'err'); } } }),
-        el('p', {}, el('b', { text: 'Tailscale' }), ': your own devices, no domain needed (recommended for most people).'), tsBox,
-        el('button', { text: 'Use Tailscale', onclick: async () => { try { await api('POST', '/api/setup/remote', { mode: 'tailscale' }); msg(out2, `Tailscale. Restart the dashboard, then open ${ts.url || 'http://<this machine>:' + st.port} from your other devices.`, 'ok'); } catch (e) { msg(out2, e.message, 'err'); } } }),
-        el('p', {}, el('b', { text: 'Cloudflare' }), ': a web address on your own domain (on Cloudflare), behind an email code login. Turn on Zero Trust once first (one.dash.cloudflare.com, Free plan).'),
-        el('p', {}, '1. ', el('a', { href: cf.tokenUrl || 'https://dash.cloudflare.com/profile/api-tokens', target: '_blank', rel: 'noopener noreferrer', text: 'Make an API token' }), ' (the page opens with the permissions ticked; pick your domain). By hand: ' + (cf.permissions || []).join('; ') + '.'),
-        el('label', { text: '2. The address for the dashboard' }), host, el('label', { text: '3. The email that may sign in' }), email, el('label', { text: '4. The API token' }), token,
-        el('button', { text: 'Show what it will do', onclick: () => cfRun(true) }), el('button', { class: 'primary', text: 'Set it up', onclick: () => cfRun(false) }),
-        cf.recorded ? el('button', { text: 'Remove the Cloudflare setup (needs a token)', onclick: async () => { try { const r = await api('POST', '/api/setup/cloudflare/undo', { token: token.value }); token.value = ''; msg(out2, (r.log || []).join('; ') || 'Removed.', 'ok'); } catch (e) { msg(out2, e.message, 'err'); } } }) : null,
-        out2);
+        el('p', {}, el('b', { text: 'Tailscale' }), ' (recommended): your phone and other computers, no domain needed.'), tsBox,
+        el('button', { class: 'primary', text: 'Use Tailscale', onclick: async () => { try { await api('POST', '/api/setup/remote', { mode: 'tailscale' }); msg(out2, `Tailscale. Restart the dashboard, then press "Check from the tailnet" and open ${ts.url || 'http://<this machine>:' + st.port} from your other devices.`, 'ok'); } catch (e) { msg(out2, e.message, 'err'); } } }),
+        ts.running ? tsCheck : null, out2, adv);
     main.appendChild(s2);
 
     // 3. agent chats

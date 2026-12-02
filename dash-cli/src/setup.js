@@ -1,6 +1,9 @@
 // `llama-cli setup` (2026-12-02, Kyle: "a script that does it with prompts and just have her just generate the key and
-// enter it"): the dashboard's set-up steps in the terminal, on the dashboard's machine -- (1) the dashboard password,
-// (2) remote access (local only / Tailscale / Cloudflare), (3) agent chats. The steps are the dashboard's own
+// enter it"; "tailscale should be sufficient. cloudflare can be optional and guided"): the dashboard's set-up steps in the
+// terminal, on the dashboard's machine -- (1) the dashboard password, (2) remote access: local only, or Tailscale (the
+// path: detect, the install command, `tailscale up`, its login link, the tailnet address, then a check that the dashboard
+// answers there and asks for its password); your own domain on Cloudflare is advanced -- the guide's steps by hand, or an
+// EXPERIMENTAL automated setup not yet tested against a real Cloudflare account -- (3) agent chats. The steps are the dashboard's own
 // (lib/setup/*, the same as its /setup page); secrets are typed without echo, kept in mode-600 files, never printed --
 // except a generated password, shown once.
 import { createRequire } from 'node:module';
@@ -43,11 +46,14 @@ export async function runSetup({ dashDir = dashDirDefault(), home = os.homedir()
   // 2. remote access
   out('');
   out(`2/3  Remote access -- now: ${st.remote === 'none' ? 'this machine only' : st.remote}.`);
-  out('     (l)ocal only (safest)   (t)ailscale: your own devices, no domain needed   (c)loudflare: a web address on your own domain, behind an email login');
-  const ra = String(await ask(`     choose (l/t/c), or Enter to keep [${st.remote === 'none' ? 'l' : st.remote[0]}]: `)).trim().toLowerCase();
+  out('     (l)ocal only: this computer only (safest)');
+  out('     (t)ailscale: from your phone and other computers, no domain needed (recommended)');
+  out('     Advanced, your own domain on Cloudflare: follow docs/REMOTE-ACCESS-AND-AGENTS.md, section 4, by hand;');
+  out('       or (x) the experimental automated setup (experimental: not yet tested against a real Cloudflare account)');
+  const ra = String(await ask('     choose l, t or x, or Enter to keep it as it is: ')).trim().toLowerCase();
   if (ra.startsWith('l')) { W.setRemoteNone({ dashDir, home }); out('     local only: http://127.0.0.1:' + port); }
   else if (ra.startsWith('t')) await tailscaleStep();
-  else if (ra.startsWith('c')) await cloudflareStep();
+  else if (ra.startsWith('x')) await cloudflareStep();
 
   async function tailscaleStep() {
     if (!W.state({ dashDir, home, env }).passwordSet) { out('     set the dashboard password first (step 1): remote access needs it.'); return; }
@@ -65,11 +71,25 @@ export async function runSetup({ dashDir = dashDirDefault(), home = os.homedir()
       } else return;
     }
     W.setTailscale({ dashDir, home });
-    out(`     done. From your other devices on your tailnet: ${tailscale.dashboardUrl(s, port) || `http://<this machine's tailnet name>:${port}`} (after the dashboard restarts)`);
+    const url = tailscale.dashboardUrl(s, port) || `http://<this machine's tailnet name>:${port}`;
+    out(`     done. From your other devices on your tailnet: ${url}`);
+    await checkStep(url, true);
+  }
+
+  // does the dashboard answer on the tailnet, ask for its password there, and take it?
+  async function checkStep(url, justSet) {
+    const password = readPassword(dashDir, home);
+    const r = await tailscale.checkDashboard({ url, password, fetchImpl });
+    if (!r.reachable) { out(`     ${justSet ? 'Restart the dashboard (Ctrl-C it, start it again), then check' : r.why}: lldash-cli setup --check`); return false; }
+    if (!r.asksPassword) { out(`     WARNING: ${url} answers WITHOUT the password: restart the dashboard (it reads the password at start), then lldash-cli setup --check`); return false; }
+    if (!r.passwordWorks) { out(`     ${url} asks for a password, but not this one: restart the dashboard (it reads the password at start), then lldash-cli setup --check`); return false; }
+    out(`     checked: ${url} answers on the tailnet and asks for the dashboard password.`);
+    return true;
   }
 
   async function cloudflareStep() {
     if (!W.state({ dashDir, home, env }).passwordSet) { out('     set the dashboard password first (step 1): remote access needs it.'); return; }
+    out('     EXPERIMENTAL: not yet tested against a real Cloudflare account. The guide\'s steps by hand are the tested way.');
     out('     Needs: a domain on your Cloudflare account, and Zero Trust turned on once (https://one.dash.cloudflare.com/, Free plan).');
     out('     1. Make an API token. This page opens with the permissions ticked; pick your domain, then "Create token":');
     out(`        ${cloudflare.tokenTemplateUrl()}`);
@@ -111,6 +131,21 @@ export async function runSetup({ dashDir = dashDirDefault(), home = os.homedir()
   }
   out('');
   out('Done. Restart the dashboard to apply (Ctrl-C it and start it again). Guide: docs/REMOTE-ACCESS-AND-AGENTS.md');
+}
+
+const readPassword = (dashDir, home) => W.readPassword({ dashDir, home });
+
+// `llama-cli setup --check`: after a restart, is the dashboard on the tailnet and asking for its password?
+export async function checkTailscale({ dashDir = dashDirDefault(), home = os.homedir(), port = 3000, io, tailscale = TS0, fetchImpl = globalThis.fetch }) {
+  const s = await tailscale.status();
+  if (!s.running) { io.out('Tailscale is not running here (sudo tailscale up).'); return false; }
+  const url = tailscale.dashboardUrl(s, port);
+  const r = await tailscale.checkDashboard({ url, password: readPassword(dashDir, home), fetchImpl });
+  if (!r.reachable) io.out(r.why);
+  else if (!r.asksPassword) io.out(`WARNING: ${url} answers without the password: restart the dashboard.`);
+  else if (!r.passwordWorks) io.out(`${url} asks for a password, but not the one in the password file: restart the dashboard.`);
+  else io.out(`OK: ${url} answers on the tailnet and asks for the dashboard password. Open it on your other devices.`);
+  return !!(r.reachable && r.asksPassword && r.passwordWorks);
 }
 
 export async function undoCloudflare({ home = os.homedir(), dashDir = dashDirDefault(), io, cloudflare = CF0, fetchImpl = globalThis.fetch }) {

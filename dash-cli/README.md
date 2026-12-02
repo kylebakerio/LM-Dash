@@ -37,6 +37,7 @@ node cli.js profile delete <name>
 node cli.js tunnel status          # is the remote tunnel up? what's the URL?
 node cli.js tunnel stop            # tear it down (with remoteAccess.passwordFile the password stays required)
 node cli.js setup                  # set up this machine's dashboard: password, remote access, agent chats
+node cli.js setup --check          # after a restart: does the dashboard answer on the tailnet and ask for its password?
 node cli.js agent-passphrase       # the passphrase that opens an agent chat (typed twice, not shown)
 node cli.js watch-run              # stream the running benchmark's agent/model
                                    # conversation (codebench record-proxy tap):

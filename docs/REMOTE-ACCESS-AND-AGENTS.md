@@ -1,9 +1,12 @@
 # Remote access and agent chats
 
-The easy way is the setup wizard. It asks a few questions and does every step below for you:
+The easy way is the setup wizard. It asks a few questions and does the password, Tailscale and agent-chat steps for you:
 
 - in a terminal on the dashboard's machine: `lldash-cli setup` (from a checkout: `node dash-cli/cli.js setup`)
 - or in a browser **on that same machine**: `http://127.0.0.1:3000/setup` (the page says so on first start)
+
+For remote access, Tailscale (section 3) is all most people need. Your own domain on Cloudflare (section 4) is
+optional and advanced: you do it by hand with this guide.
 
 This guide is the same thing by hand, and explains what each choice means.
 
@@ -71,18 +74,22 @@ No domain and no open port. Your own devices (laptop, phone) join a private netw
 5. On your other device open `http://<this computer's name>:3000`. The name is in the Tailscale app, or run
    `tailscale status` here. Enter the dashboard password.
 
+The wizard does steps 1 to 4 (it shows the install command, runs `tailscale up` and shows its login link) and then
+checks that the dashboard answers at its tailnet address and asks for its password there. To check again after a
+restart: `lldash-cli setup --check`, or **Check from the tailnet** on the setup page.
+
 ---
 
-## 4. Remote access with Cloudflare (a web address on your own domain)
+## 4. Advanced, optional: Cloudflare (a web address on your own domain)
 
-Use this only if you already have a domain on Cloudflare. It gives you `https://dash.example.com` with two locks:
+You do not need this if Tailscale works for you. Use it only if you already have a domain on Cloudflare. It gives you `https://dash.example.com` with two locks:
 Cloudflare asks for your email first (it mails you a code), then the dashboard asks for its password.
 
 Cloudflare's quick tunnels (the random `trycloudflare.com` addresses) cannot have the email lock. Do not leave one
 running.
 
-The wizard does steps 1 to 5 with an API token you create (the token page opens with the right permissions ticked).
-By hand:
+Do these steps by hand. (The wizard also has an automated Cloudflare setup, folded under "Advanced", option `x` in
+the terminal. It is **experimental: not yet tested against a real Cloudflare account**. Prefer these steps.)
 
 1. **Install cloudflared**: see Cloudflare's "Downloads" page for cloudflared and pick your system's package.
 2. **Create the tunnel**:
@@ -129,7 +136,9 @@ By hand:
 6. **Test it** in a private browser window: open `https://dash.example.com`. Cloudflare asks for your email, then
    mails you a code. After the code, the dashboard asks for its password.
 
-To undo the wizard's Cloudflare setup: `lldash-cli setup --undo-cloudflare`. It deletes only what it made.
+To undo it by hand: delete the Access application, the DNS record and the tunnel in Cloudflare's dashboard, and remove
+`tunnelConfig`/`autoStart` from `dashboard.config.json`. (The experimental automated setup has its own undo,
+`lldash-cli setup --undo-cloudflare`, which deletes only what it made.)
 
 ---
 

@@ -19,7 +19,9 @@ function io(answers, hidden) {
   const lines = [];
   return { lines, io: { ask: async () => answers.shift() ?? '', askHidden: async () => hidden.shift() ?? '', out: (l) => lines.push(l) } };
 }
-const tailscale = { INSTALL_COMMAND: 'curl -fsSL https://tailscale.com/install.sh | sh', status: async () => ({ installed: true, running: true, dnsName: 'box.tail1.ts.net', ip: '100.64.0.9' }), dashboardUrl: (s, p) => `http://${s.dnsName}:${p}`, up: async () => ({ ok: true }) };
+const checks = [];
+const tailscale = { INSTALL_COMMAND: 'curl -fsSL https://tailscale.com/install.sh | sh', status: async () => ({ installed: true, running: true, dnsName: 'box.tail1.ts.net', ip: '100.64.0.9' }), dashboardUrl: (s, p) => `http://${s.dnsName}:${p}`, up: async () => ({ ok: true }),
+  checkDashboard: async ({ url, password }) => { checks.push([url, !!password]); return { reachable: false, why: `no answer at ${url}: restart the dashboard so it listens on the tailnet, then check again` }; } };
 
 test('first run: generated password (shown once), Tailscale, agent chats in ~/code with a passphrase', async () => {
   const w = world();
@@ -32,18 +34,20 @@ test('first run: generated password (shown once), Tailscale, agent chats in ~/co
   assert.deepEqual(c.agentDirs, ['~/code']);
   assert.equal(c.opencode.permissions, 'allow');
   assert.ok(lines.some((l) => l.includes('http://box.tail1.ts.net:3000')));
+  assert.deepEqual(checks.at(-1), ['http://box.tail1.ts.net:3000', true], 'it checks the tailnet address with the password');
+  assert.ok(lines.some((l) => /lldash-cli setup --check/.test(l)), 'not answering yet: restart, then --check');
   const gate = path.join(w.home, '.config', 'ai-dashboard', 'opencode-gate.json');
   assert.equal(fs.statSync(gate).mode & 0o777, 0o600);
   assert.ok(!lines.join('\n').includes('sesame'), 'the passphrase is never printed');
 });
 
-test('Cloudflare: the token page, a dry run shown first, then applied on yes; the token never printed nor saved', async () => {
+test('Cloudflare (advanced, experimental: x): the token page, a dry run shown first, then applied on yes; the token never printed nor saved', async () => {
   const w = world();
   const TOKEN = 'cf-token-never-printed-42';
   const calls = [];
   const cloudflare = { tokenTemplateUrl: () => 'https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=x', PERMISSIONS: ['Zone > DNS: Edit'],
     apply: async (o) => { calls.push(o.dryRun); return { hostname: o.hostname, configFile: path.join(w.home, '.config', 'ai-dashboard', 'cloudflared', 'config.yml'), plan: ['create tunnel: lldash-x'] }; } };
-  const { lines, io: x } = io(['t', 'c', 'dash.example.dev', 'me@example.dev', 'y', 'n'], ['a typed password', 'a typed password', TOKEN]);
+  const { lines, io: x } = io(['t', 'x', 'dash.example.dev', 'me@example.dev', 'y', 'n'], ['a typed password', 'a typed password', TOKEN]);
   await runSetup({ dashDir: w.dashDir, home: w.home, env: { PATH: '' }, io: x, tailscale, cloudflare });
   assert.deepEqual(calls, [true, false], 'dry run first, then the real one');
   assert.ok(lines.some((l) => l.includes('permissionGroupKeys')) && lines.some((l) => /create tunnel/.test(l)));
@@ -51,6 +55,17 @@ test('Cloudflare: the token page, a dry run shown first, then applied on yes; th
   assert.ok(!all.includes(TOKEN) && !all.includes('a typed password'));
   assert.equal(w.cfg().remoteAccess.url, 'https://dash.example.dev');
   assert.equal(w.cfg().remoteAccess.autoStart, true);
+  assert.ok(lines.some((l) => /experimental: not yet tested against a real Cloudflare account/.test(l)));
+});
+
+test('the remote-access menu: Tailscale is the recommended path; Cloudflare is advanced, by the guide first', async () => {
+  const w = world();
+  const { lines, io: x } = io(['g', '', 'n'], []);
+  await runSetup({ dashDir: w.dashDir, home: w.home, env: { PATH: '' }, io: x, tailscale, cloudflare: {} });
+  const menu = lines.join('\n');
+  assert.match(menu, /\(t\)ailscale[^\n]*recommended/);
+  assert.match(menu, /Advanced[^\n]*own domain[^\n]*Cloudflare[^\n]*REMOTE-ACCESS-AND-AGENTS\.md/);
+  assert.match(menu, /\(x\)[^\n]*experimental/);
 });
 
 test('remote access without a password is refused; "no" to agent chats turns them off', async () => {

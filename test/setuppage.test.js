@@ -21,7 +21,9 @@ const json = (o, status = 200) => ({ ok: status < 400, status, json: async () =>
 test('the three steps; every secret field is a password field; the token page link and the install command are there', async () => {
     const doc = await page(async () => json(STATE));
     const text = doc.body.textContent;
-    for (const t of ['1. Dashboard password', '2. Remote access', '3. Agent chats', 'Tailscale is not installed', 'Make an API token']) assert.ok(text.includes(t), t);
+    for (const t of ['1. Dashboard password', '2. Remote access', '3. Agent chats', 'Tailscale is not installed', 'Make an API token', 'Advanced: your own domain', 'not yet tested against a real Cloudflare account']) assert.ok(text.includes(t), t);
+    assert.ok(doc.querySelector('details'), 'the Cloudflare part is folded away');
+    assert.ok(text.indexOf('Tailscale') < text.indexOf('Advanced: your own domain'), 'Tailscale first');
     assert.ok(text.includes(STATE.tailscale.install));
     assert.strictEqual(doc.querySelector('a[href^="https://dash.cloudflare.com/profile/api-tokens"]').getAttribute('target'), '_blank');
     const pw = [...doc.querySelectorAll('input')].filter((i) => /password|passphrase|token|again|your own/.test(i.getAttribute('placeholder') || ''));
