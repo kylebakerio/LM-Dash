@@ -602,11 +602,21 @@ profile started through `POST /api/start` (its allowlist and guards), as Advance
 ```
 
 - **models**: the 8 GB kit's presets (profiles whose `config.note` is `"llm-launch preset"`, written by the kit's
-  `make-profiles.py`), then profiles marked `config.tested: true`, then the 6 most recently used; grouped by model (a
+  `make-profiles.py`), then the tested profiles (`config.tested: true`, or 10+ scored runs on the profile's catalog row
+  at its context: the `launch.testedProfiles` hook, which the bench plugin answers -- docs/plugins.md), then the 6 most
+  recently used; grouped by model (a
   kit preset by its name less `-mtp` / `-<N>k`, any other llama-server profile by its model file; a Strata or hipfire
   profile is its own). A model's **variants** are its profiles -- the context choice; a profile's `ctx` is never changed.
-  `defaultProfile`: the one used last, else the largest context with MTP off. `thinking`: only where the model's chat
-  template (the profile's `chatTemplateFile`, else the GGUF's) takes `reasoning_effort`.
+  `defaultProfile`: the one used last, else the kit's (`config.kitDefault`), else the largest context with MTP off.
+  `thinking`: only where the model's chat template (the profile's `chatTemplateFile`, else the GGUF's) takes
+  `reasoning_effort`; for a kit-engine model the kit's five (`low` 0.2 ... `max` 0.99, `balanced` 0.4 by default) with
+  `start: true` -- sent with the start (`thinking` in the profile config), not to the chat or opencode.
+- **kit engines** (`config.engine: "kit"`, `kitEngine: "polystrata" | "exl3"`; `make-profiles.py` writes them for the
+  kit's PolyStrata models -- Inkling 2 Mini, Qwen 3.6 / Ornith 35B, Gemma 4 -- and its tested EXL3 model): `POST
+  /api/start` runs the kit's own `lldash-serve` with `--model --ctx --port [--draft on|off] [--thinking L]`, which starts
+  the model exactly as `llm-launch.py` does (its run config, RAM budget, checks, log). The allowlist knows that file by
+  its exact resolved path and only with those flags. Its port is never a taken one (8180-8199 then). A kit engine that is
+  not installed here shows as unavailable with the install step.
 - **saved**: every profile, most recently used first (the dropdown's order).
 - **kit / agent**: the kit found by `dashboard.config.json` `launcher.kit` (a folder; `false`: never look), else
   `LLDASH_KIT_DIR`, else the `~/.local/bin/llm-launch` wrapper its `install-lldash.sh` writes. Its `kit.json` is read
@@ -614,8 +624,7 @@ profile started through `POST /api/start` (its allowlist and guards), as Advance
   `problems`). The agent is the configured `"opencode"` paths when they name any part, else the kit's (driver and
   prompt fixed, `modes` = its interaction modes, `sidebar`), else none. Labels only: no path is sent.
 - **defaultMode**: `dashboard.config.json` `launcher.default` (`"simple"` / `"advanced"`), the mode a browser (or a
-  dash-cli user) without a choice of its own opens in; null = Simple for a new user, Advanced for one who has
-  launched from that browser (or set up dash-cli) before.
+  dash-cli user) without a choice of its own opens in; null = Simple. Each browser / dash-cli keeps its last choice.
 
 ## Telemetry
 

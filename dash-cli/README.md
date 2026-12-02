@@ -513,7 +513,8 @@ script she has been using, and an 'advanced' mode that switches to the full laun
 - **`llama-cli launch [dir]`** asks, in llm-launch's order and words: the model (the kit's tested setups -- the profiles
   its `make-profiles.py` wrote -- then profiles marked tested and the recently used ones; `s` lists every saved config),
   its context (the model's tested setups: MTP off at the full context, MTP on at less, your own profiles of it), its
-  thinking level (only for a model whose template takes `reasoning_effort`), how the agent works (the kit: `a`
+  thinking level (for the kit's Inkling 2 Mini the kit's five, balanced 0.4 by default, sent with the start; else only
+  for a model whose template takes `reasoning_effort`, then sent by opencode), how the agent works (the kit: `a`
   autonomous, the tested default; `p` plan first / `i` interactive, untested). Then it starts the profile as
   `llama-cli start` does (`/api/start`; a card held by the queue or a profile this machine cannot run is asked about),
   opens opencode on it as `llama-cli opencode` does (`[dir]`, else asked), and when opencode closes asks "Stop the model
@@ -523,8 +524,9 @@ script she has been using, and an 'advanced' mode that switches to the full laun
   with the reason, `o` to open it in opencode (the TUI closes, opencode runs in this terminal, "Stop the model server?"
   after), `x` to stop, and every saved config one Enter from starting as saved. Advanced is the Launch screens as they
   were. `a` switches (in Advanced: on the profile list); the choice is kept in `~/.llama-cli/config.json`
-  `"launchMode"`. With none kept: the dashboard's `launcher.default`, else Simple for a new user (no config file) and
-  Advanced for one who has one. The browser keeps its own choice (its localStorage `launch.mode`): the two are separate.
+  `"launchMode"`. With none kept: the dashboard's `launcher.default`, else Simple. The browser keeps its own choice (its localStorage `launch.mode`): the two are separate.
+- **The kit's PolyStrata / EXL3 models** (Inkling 2 Mini, ...): their profiles (engine `kit`, from the kit's
+  `make-profiles.py`) start through the kit's `lldash-serve`, as `llm-launch` starts them.
 - **The agent**: what `~/.llama-cli/config.json` `"opencode"` names; where it names nothing, the kit's tested setup
   (its `kit.json`: system prompt, task driver, interaction modes, sidebar -- each file checked against its sha256; the
   kit is found by the dashboard's `launcher.kit`, `LLDASH_KIT_DIR`, or the `~/.local/bin/llm-launch` wrapper).
