@@ -12,11 +12,11 @@ import { h } from '../h.js';
 import { KeymapBar } from '../components/statusbar.js';
 import { useAppStore } from '../state.js';
 import { startProfile, stopServer } from '../startstop.js';
-import { savedMenuLines, launchOptions, agentLine, defaultVariant } from '../simplelaunch.js';
+import { savedMenuLines, launchOptions, agentLine, defaultVariant, engineNote } from '../simplelaunch.js';
 import { createRequire } from 'node:module';
 
 // the GUI's progress reading (a classic script: required, not imported)
-const { progress, started, refused, seconds, selectionFor } = createRequire(import.meta.url)('../../../ui/simplelaunch/model.js');
+const { progress, started, refused, seconds, selectionFor, startOverrides, thinkingLabel } = createRequire(import.meta.url)('../../../ui/simplelaunch/model.js');
 const SOURCE = { kit: 'tested on 8 GB (the kit)', tested: 'tested', recent: 'used recently' };
 const cycle = (list, cur, d) => { const i = Math.max(0, list.indexOf(cur)); return list[(i + d + list.length) % list.length]; };
 
@@ -95,8 +95,11 @@ export function SimpleLaunch({ appStore, client, modeGateRef, visible = true, on
     setNote(null);
     setBusy(true);
     setProg((p) => started(p, name, now()));
+    // a kit engine's thinking level (Inkling on PolyStrata) goes with the start; the model it belongs to decides
+    const owner = models.find((x) => x.variants.some((y) => y.profile === name)) || null;
+    const overrides = startOverrides(owner, owner && m && owner.key === m.key ? choice : {});
     try {
-      await startProfile(client, name, { force: !!flags.force, anyway: !!flags.anyway, wait: false });
+      await startProfile(client, name, { force: !!flags.force, anyway: !!flags.anyway, wait: false, overrides });
     } catch (err) {
       const msg = String((err && err.message) || err);
       if (/--force to start anyway/.test(msg) && !flags.force) {
@@ -113,7 +116,7 @@ export function SimpleLaunch({ appStore, client, modeGateRef, visible = true, on
     if (!cur) return;
     if (cur.kind === 'model' && models.length) { const k = cycle(models.map((x) => x.key), choice.model, d); setChoice((c) => ({ ...c, ...selectionFor(catalog, { model: k }) })); }
     else if (cur.kind === 'variant' && m) setChoice((c) => ({ ...c, profile: cycle(m.variants.map((x) => x.profile), v.profile, d) }));
-    else if (cur.kind === 'thinking' && m && m.thinking) setChoice((c) => ({ ...c, thinking: cycle(m.thinking.levels, c.thinking || 'default', d) }));
+    else if (cur.kind === 'thinking' && m && m.thinking) setChoice((c) => ({ ...c, thinking: cycle(m.thinking.levels, m.thinking.levels.includes(c.thinking) ? c.thinking : m.thinking.default, d) }));
     else if (cur.kind === 'mode') setChoice((c) => ({ ...c, mode: cycle(agent.modes.map((x) => x.id), c.mode || agent.modeDefault, d) }));
     else if (cur.kind === 'sidebar') setChoice((c) => ({ ...c, sidebar: c.sidebar === false }));
     else if (cur.kind === 'driver' || cur.kind === 'prompt') {
@@ -145,7 +148,8 @@ export function SimpleLaunch({ appStore, client, modeGateRef, visible = true, on
     }
     else if (input === 'a') onAdvanced && onAdvanced();
     else if (input === 'o') {
-      if (prog.phase === 'ready' || srv.state === 'ready') onOpenOpencode && onOpenOpencode(launchOptions(choice, agent));
+      // a kit engine's level is the server's: opencode gets none
+      if (prog.phase === 'ready' || srv.state === 'ready') onOpenOpencode && onOpenOpencode(launchOptions(m && m.thinking && m.thinking.start ? { ...choice, thinking: 'default' } : choice, agent));
       else setNote({ ok: false, text: 'No model is ready yet: Start one first.' });
     }
     else if (input === 'x') { if (running) setAsk({ text: 'Stop the model server?', onYes: () => stopServer(client).catch((e) => setNote({ ok: false, text: e.message })) }); }
@@ -172,9 +176,12 @@ export function SimpleLaunch({ appStore, client, modeGateRef, visible = true, on
   if (!catalog) out.push(h(Text, { key: 'load', color: loadError ? 'red' : undefined, dimColor: !loadError }, loadError ? ` Could not read the launch list: ${loadError}` : ' loading…'));
   else if (!m) out.push(h(Text, { key: 'none', dimColor: true }, ' No tested setups here yet: start a saved config below, or set one up in Advanced (a) and save it.'));
   fields.forEach((f, i) => {
-    if (f.kind === 'model') out.push(row(i, 'Model', `‹ ${m.label} ›`, `${SOURCE[m.source] || ''} · ${m.variants.length} setup${m.variants.length === 1 ? '' : 's'} (${models.indexOf(m) + 1}/${models.length})`));
+    if (f.kind === 'model') out.push(row(i, 'Model', `‹ ${m.label} ›`, `${SOURCE[m.source] || ''}${engineNote(m)} · ${m.variants.length} setup${m.variants.length === 1 ? '' : 's'} (${models.indexOf(m) + 1}/${models.length})`));
     else if (f.kind === 'variant') out.push(row(i, 'Context', `‹ ${v.short || v.label} ›`, v.runnable ? [v.kv ? `KV ${v.kv}` : null, v.isDefault ? 'suggested' : null].filter(Boolean).join(' · ') : `can't run here: ${v.reason}`));
-    else if (f.kind === 'thinking') out.push(row(i, 'Thinking', `‹ ${choice.thinking === 'default' || !choice.thinking ? "default (the model's own)" : choice.thinking} ›`, 'higher levels write more tokens'));
+    else if (f.kind === 'thinking') {
+      const lv = m.thinking.levels.includes(choice.thinking) ? choice.thinking : m.thinking.default;
+      out.push(row(i, 'Thinking', `‹ ${thinkingLabel(m.thinking, lv)} ›`, m.thinking.start ? 'sent with the start · higher levels write more tokens' : 'higher levels write more tokens'));
+    }
     else if (f.kind === 'mode') {
       const md = agent.modes.find((x) => x.id === (choice.mode || agent.modeDefault)) || agent.modes[0];
       out.push(row(i, 'Agent', `‹ ${md.label}${md.untested ? ' (untested)' : ''} ›`, md.note));

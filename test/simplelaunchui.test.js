@@ -10,13 +10,26 @@ const path = require('path');
 require('../ui/shared/ctxlabel.js');
 const load = async () => require('../ui/simplelaunch/model.js');   // a classic script: require() loads it
 
-test('initialMode: this browser\'s own choice, else dashboard.config.json launcher.default, else simple for a new browser and advanced for one that has launched before', async () => {
+test('initialMode: this browser\'s own last choice, else dashboard.config.json launcher.default, else Simple (Kyle 12-02: the lab too)', async () => {
     const M = await load();
-    assert.equal(M.initialMode({ stored: 'advanced', configDefault: 'simple', usedBefore: false }), 'advanced');
-    assert.equal(M.initialMode({ stored: null, configDefault: 'advanced', usedBefore: false }), 'advanced');
-    assert.equal(M.initialMode({ stored: null, configDefault: null, usedBefore: false }), 'simple');
-    assert.equal(M.initialMode({ stored: null, configDefault: null, usedBefore: true }), 'advanced', 'an existing user keeps today\'s launcher');
-    assert.equal(M.initialMode({ stored: 'garbage', configDefault: null, usedBefore: false }), 'simple');
+    assert.equal(M.initialMode({ stored: 'advanced', configDefault: 'simple' }), 'advanced');
+    assert.equal(M.initialMode({ stored: null, configDefault: 'advanced' }), 'advanced');
+    assert.equal(M.initialMode({ stored: null, configDefault: null }), 'simple');
+    assert.equal(M.initialMode({ stored: null, configDefault: null, usedBefore: true }), 'simple', 'a browser that launched before opens Simple too');
+    assert.equal(M.initialMode({ stored: 'garbage', configDefault: null }), 'simple');
+});
+
+test('the kit\'s engines: a thinking level that is a start setting goes with the start; savedRows names the engine', async () => {
+    const M = await load();
+    const ink = { key: 'ink', engine: 'kit', kitEngine: 'polystrata', thinking: { levels: ['low', 'balanced', 'medium', 'high', 'max'], default: 'balanced', start: true,
+        labels: { balanced: 'balanced 0.4 (default, as tested)' } } };
+    assert.deepEqual(M.startOverrides(ink, { thinking: 'max' }), { thinking: 'max' });
+    assert.deepEqual(M.startOverrides(ink, { thinking: 'default' }), { thinking: 'balanced' }, 'the kit\'s default, sent explicitly');
+    assert.deepEqual(M.startOverrides({ key: 'q', engine: 'llama', thinking: { levels: ['default', 'high'], default: 'default' } }, { thinking: 'high' }), null, 'a llama.cpp model\'s level goes to the chat and opencode, not the start');
+    assert.equal(M.thinkingLabel(ink.thinking, 'balanced'), 'balanced 0.4 (default, as tested)');
+    assert.equal(M.thinkingLabel({ levels: ['default', 'high'] }, 'default'), "default (the model's own)");
+    assert.equal(M.savedRows([{ name: 'ink', engine: 'kit', kitEngine: 'polystrata', model: 'Inkling-2-Mini-UD-Q3_K_XL', ctx: 131072, runnable: true, tag: 'kit' }], 0)[0].meta,
+        'PolyStrata · Inkling-2-Mini-UD-Q3_K_XL · 131,072 tokens · never used · tested on the kit');
 });
 
 const CAT = {
@@ -122,4 +135,8 @@ test('the page: index.html loads the Simple launcher; script.js hands it the Adv
     assert.ok(!/fetch\(['"]\/api\/start/.test(ui), 'the Simple panel never posts /api/start itself: it goes through LaunchForm.start');
     assert.match(ui, /const F = window\.LaunchForm;[\s\S]*await F\.start\(\)/, 'it starts through the Advanced form');
     assert.match(ui, /window\.LaunchForm\.lastState\(\)/, 'it starts from the state the page already has');
+    // a kit-engine profile has no Advanced form: it goes through the same start request and confirms, with its config
+    assert.match(js, /startProfileAs: async \(name, overrides\) =>/);
+    assert.match(js, /function postLaunch\(config, risk\)/);
+    assert.match(ui, /F\.startProfileAs\(name, /);
 });

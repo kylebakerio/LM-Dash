@@ -1977,6 +1977,13 @@ function startLaunchFromForm() {
     if (loaded && loaded.needs && !config.needs && config.engine === 'strata' && loaded.engine === 'strata' && loaded.strataBase === config.strataBase) config.needs = loaded.needs;
     // Save config for page refresh restoration (Item #22)
     saveLastLaunchConfig(config);
+    // (a Maya config short of free memory, 2026-11-21: launched anyway it pins its whole RAM tier regardless)
+    const risk = currentEngine() === 'strata' && mayaBaseSelected() ? 'Maya pins its whole RAM tier whatever is free: the machine can swap or stall.' : 'llama-server will most likely refuse to load.';
+    return postLaunch(config, risk);
+}
+// POST /api/start with its two confirms -- Load model's, and the Simple launcher's for a kit-engine profile (2026-12-02),
+// which has no form here. `risk`: what "launch anyway" risks when this machine cannot run the launch as written.
+function postLaunch(config, risk) {
     const post = (body) => fetch('/api/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     // Two refusals the server can answer with 409, each asked about once and each with its own flag:
     //   UNAVAILABLE_HERE  this machine cannot run the launch as written (a device id it lacks, a card it does not
@@ -1991,8 +1998,6 @@ function startLaunchFromForm() {
         }
         const j = await res.json().catch(() => ({}));
         if (j.code === 'UNAVAILABLE_HERE' && !flags.allowUnavailable) {
-            // (a Maya config short of free memory, 2026-11-21: launched anyway it pins its whole RAM tier regardless)
-            const risk = currentEngine() === 'strata' && mayaBaseSelected() ? 'Maya pins its whole RAM tier whatever is free: the machine can swap or stall.' : 'llama-server will most likely refuse to load.';
             if (window.confirm(`${j.error}\n\nLaunch anyway? ${risk}`)) return attempt({ ...flags, allowUnavailable: true });
             return { ok: false, status: 409, error: j.error, code: j.code, declined: true };
         }
@@ -2218,6 +2223,13 @@ async function loadLaunchProfile(name) {
     const profiles = getLaunchProfiles();
     const entry = profiles.find(p => p.name === name);
     if (!entry) return;
+    // a kit-engine profile (the 8 GB kit's PolyStrata / EXL3 models, 2026-12-02) has no form here: Simple starts it
+    if (entry.config && entry.config.engine === 'kit') {
+        window.alert(`"${name}" runs on the 8 GB kit's ${entry.config.kitEngine === 'exl3' ? 'EXL3 engine' : 'PolyStrata'}, which this form does not set up: start it from Simple.`);
+        renderSavedConfigs();
+        document.getElementById('load-profile-select').value = sessionActiveProfileName || '';
+        return;
+    }
     // A profile this machine cannot run as saved is not loaded by accident: say what it needs and ask. Loading it
     // anyway fills the form with what does exist here (the devices this machine lacks are left out and listed).
     const fit = TV.fitOf(profileAvailability, name);
@@ -2266,6 +2278,15 @@ window.LaunchForm = {
     loadProfile: async (name) => { await fetchProfiles(); return (await loadLaunchProfile(name)) === true; },
     loadedProfile: () => sessionActiveProfileName,
     start: async () => { await waitForCommandPreview(); return startLaunchFromForm(); },
+    // a profile started as saved, without the form (a kit-engine one): its config plus `overrides` (its thinking level)
+    startProfileAs: async (name, overrides) => {
+        await fetchProfiles();
+        const e = serverProfiles[name];
+        if (!e || !e.config) return { ok: false, status: 404, error: `no profile "${name}"` };
+        pushProfile(name, null, Date.now()).catch(() => {});
+        const { rawCommand: _r, ...config } = e.config;
+        return postLaunch({ ...config, ...(overrides || {}) }, 'it will most likely not start.');
+    },
     stop: () => { const b = document.getElementById('btn-stop-server'); if (b) b.click(); },
     profilesChanged: () => fetchProfiles().then(renderSavedConfigs),
     lastState: () => lastSseFrame,

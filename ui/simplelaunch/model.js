@@ -9,12 +9,27 @@
 
 const MODES = ['simple', 'advanced'];
 
-// The mode a browser opens in: its own last choice; else dashboard.config.json launcher.default; else Simple for a new
-// user and Advanced for a browser that has launched from this dashboard before (it keeps the launcher it knows).
-function initialMode({ stored = null, configDefault = null, usedBefore = false } = {}) {
+// The mode a browser opens in: its own last choice; else dashboard.config.json launcher.default; else Simple (Kyle 12-02:
+// the lab too -- each browser remembers its last choice).
+function initialMode({ stored = null, configDefault = null } = {}) {
     if (MODES.includes(stored)) return stored;
     if (MODES.includes(configDefault)) return configDefault;
-    return usedBefore ? 'advanced' : 'simple';
+    return 'simple';
+}
+
+// What a start sends beside its profile: the thinking level of a kit-engine model (lldash-serve writes it into the run
+// config: a start setting, the kit's default when none was picked); null for any other model (its level goes to the
+// chat and to opencode).
+function startOverrides(model, choice) {
+    const t = model && model.thinking;
+    if (!t || !t.start) return null;
+    const lv = choice && t.levels.includes(choice.thinking) ? choice.thinking : t.default;
+    return { thinking: lv };
+}
+
+function thinkingLabel(thinking, level) {
+    if (thinking && thinking.labels && thinking.labels[level]) return thinking.labels[level];
+    return level === 'default' ? "default (the model's own)" : level;
 }
 
 // { model, profile }: the menu's pick, kept where it still exists, else the model used most recently (else the first) at
@@ -129,16 +144,18 @@ function ago(ms) {
 }
 
 const ENGINE = { strata: 'Strata', hipfire: 'hipfire' };
+const KIT_ENGINE = { polystrata: 'PolyStrata', exl3: 'EXL3' };
 
 function savedRows(saved, now = Date.now()) {
     return (saved || []).map((s) => {
-        const bits = [s.engine && s.engine !== 'llama' ? ENGINE[s.engine] || s.engine : s.model, s.ctx ? `${Number(s.ctx).toLocaleString('en-US')} tokens` : null,
+        const bits = [s.engine === 'kit' ? KIT_ENGINE[s.kitEngine] || 'kit' : null, s.engine && s.engine !== 'llama' && s.engine !== 'kit' ? ENGINE[s.engine] || s.engine : s.model,
+            s.ctx ? `${Number(s.ctx).toLocaleString('en-US')} tokens` : null,
             s.lastLoadedAt ? `used ${ago(now - s.lastLoadedAt)}` : 'never used', s.tag === 'kit' ? 'tested on the kit' : s.tag === 'tested' ? 'tested' : null].filter(Boolean);
         return { name: s.name, meta: bits.join(' · '), runnable: s.runnable !== false, note: s.runnable === false ? `can't run here: ${s.reason || 'unavailable'}` : '' };
     });
 }
 
-const api = { initialMode, selectionFor, selectionForProfile, modelOf, serverUrl, started, refused, progress, seconds, opencodeCommand, agentChatSettings, ago, savedRows };
+const api = { initialMode, startOverrides, thinkingLabel, selectionFor, selectionForProfile, modelOf, serverUrl, started, refused, progress, seconds, opencodeCommand, agentChatSettings, ago, savedRows };
 root.SimpleLaunchModel = api;
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 })(globalThis);

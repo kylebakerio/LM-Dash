@@ -17,7 +17,7 @@
 // LAB DASHBOARD ONLY: the public site serves none of this (test/ocpublic.test.js).
 import './model.js';
 
-const { initialMode, selectionFor, selectionForProfile, modelOf, started, refused, progress, seconds, opencodeCommand, agentChatSettings, savedRows } = globalThis.SimpleLaunchModel;
+const { initialMode, startOverrides, thinkingLabel, selectionFor, selectionForProfile, modelOf, started, refused, progress, seconds, opencodeCommand, agentChatSettings, savedRows } = globalThis.SimpleLaunchModel;
 
 const LS_MODE = 'launch.mode';
 const LS_CHOICE = 'launch.simple';
@@ -111,6 +111,9 @@ function boot() {
         setMode('advanced');
         // Simple -> Advanced: the form shows the pick (unless a model runs: then it shows the running launch)
         const F = window.LaunchForm;
+        const m = modelOf(catalog, choice.model);
+        // a kit-engine pick (PolyStrata / EXL3) has no form there: Advanced keeps what it had
+        if (m && m.engine === 'kit') return;
         if (F && choice.profile && F.loadedProfile() !== choice.profile && (!lastFrame || lastFrame.state === 'stopped')) await F.loadProfile(choice.profile);
     };
 
@@ -136,10 +139,17 @@ function boot() {
     function applyThinking() {
         const sel = document.getElementById('chat-thinking');
         const m = modelOf(catalog, choice.model);
-        if (!sel || !choice.thinking || !m || !m.thinking) return;
+        if (!sel || !choice.thinking || !m || !m.thinking || m.thinking.start) return;   // a kit engine's level went with its start
         const want = choice.thinking === 'default' ? '' : choice.thinking;
         if ([...sel.options].some((o) => o.value === want)) { sel.value = want; sel.dispatchEvent(new Event('change')); }
     }
+    // the model entry a profile belongs to (its engine and thinking), or null for one only under Saved configs
+    const modelOfProfile = (name) => ((catalog && catalog.models) || []).find((x) => x.variants.some((v) => v.profile === name)) || null;
+    const engineOfProfile = (name) => {
+        const v = ((catalog && catalog.models) || []).flatMap((x) => x.variants).find((x) => x.profile === name);
+        const sv = ((catalog && catalog.saved) || []).find((x) => x.name === name);
+        return (v && v.engine) || (sv && sv.engine) || 'llama';
+    };
     async function startProfile(name) {
         const F = window.LaunchForm;
         if (!F || busy) return;
@@ -147,8 +157,15 @@ function boot() {
         prog = started(prog, name, Date.now());
         draw();
         try {
-            if (!(await F.loadProfile(name))) { prog = { ...prog, phase: 'idle' }; return; }   // declined at "cannot run here as saved"
-            const r = await F.start();
+            let r;
+            if (engineOfProfile(name) === 'kit') {
+                // the kit's PolyStrata / EXL3 models: no form; the profile as saved, with the thinking level picked here
+                const m = modelOfProfile(name);
+                r = await F.startProfileAs(name, startOverrides(m, m && m.key === choice.model ? choice : {}));
+            } else {
+                if (!(await F.loadProfile(name))) { prog = { ...prog, phase: 'idle' }; return; }   // declined at "cannot run here as saved"
+                r = await F.start();
+            }
             if (r && !r.ok) prog = r.declined ? { ...prog, phase: 'idle' } : refused(prog, /^running$/i.test(String(r.error)) ? 'A model is already running: Stop it first.' : r.error);
             else applyThinking();
         } finally { busy = false; draw(); }
@@ -188,7 +205,8 @@ function boot() {
             panel.appendChild(el('label', {}, el('span', { class: 'field-label', text: 'Model' }), ms));
             if (m) {
                 const src = m.source === 'kit' ? 'tested on an 8 GB card by the kit' : m.source === 'tested' ? 'marked tested' : 'used recently';
-                panel.appendChild(el('div', { class: 'sl-note', text: `${src} · ${m.variants.length} setup${m.variants.length === 1 ? '' : 's'}` }));
+                const eng = m.engine === 'kit' ? ` · runs on ${m.kitEngine === 'exl3' ? 'EXL3' : 'PolyStrata'} (experimental), as llm-launch runs it` : '';
+                panel.appendChild(el('div', { class: 'sl-note', text: `${src} · ${m.variants.length} setup${m.variants.length === 1 ? '' : 's'}${eng}` }));
                 // context: the model's variants
                 const vs = el('select', { class: 'field', id: 'sl-variant', 'aria-label': 'Context' });
                 for (const v of m.variants) vs.appendChild(option(v.profile, v.short || v.label, v.profile === choice.profile));
@@ -200,7 +218,8 @@ function boot() {
                 // thinking, where the template takes a level
                 if (m.thinking) {
                     const ts = el('select', { class: 'field', id: 'sl-thinking', 'aria-label': 'Thinking' });
-                    for (const lv of m.thinking.levels) ts.appendChild(option(lv, lv === 'default' ? "default (the model's own)" : lv, lv === (choice.thinking || 'default')));
+                    const cur = m.thinking.levels.includes(choice.thinking) ? choice.thinking : m.thinking.default;
+                    for (const lv of m.thinking.levels) ts.appendChild(option(lv, thinkingLabel(m.thinking, lv), lv === cur));
                     ts.onchange = () => { choice.thinking = ts.value; save(); };
                     panel.appendChild(el('label', {}, el('span', { class: 'field-label', text: 'Thinking (higher levels write more tokens, so answers take longer)' }), ts));
                 }
@@ -298,9 +317,11 @@ function boot() {
         const dl = el('datalist', { id: 'sl-dirs' });
         for (const d of dirs) dl.appendChild(el('option', { value: d }));
         const dir = el('input', { type: 'text', class: 'field', id: 'sl-dir', list: 'sl-dirs', placeholder: '~/code/my-project', value: choice.dir || '' });
-        dir.oninput = () => { choice.dir = dir.value; save(); cmd.textContent = opencodeCommand({ dir: dir.value, agent: a, choice }); };
+        dir.oninput = () => { choice.dir = dir.value; save(); cmd.textContent = opencodeCommand({ dir: dir.value, agent: a, choice: ocChoice }); };
         wrap.append(el('label', {}, el('span', { class: 'field-label', text: 'Project folder' }), dir), dl);
-        const cmd = el('code', { class: 'sl-code', id: 'sl-cmd', text: opencodeCommand({ dir: choice.dir, agent: a, choice }) });
+        const m = modelOf(catalog, choice.model);
+        const ocChoice = m && m.thinking && m.thinking.start ? { ...choice, thinking: 'default' } : choice;   // a kit engine's level is the server's
+        const cmd = el('code', { class: 'sl-code', id: 'sl-cmd', text: opencodeCommand({ dir: choice.dir, agent: a, choice: ocChoice }) });
         const copy = el('button', { type: 'button', class: 'btn btn-sm', text: copied ? 'Copied' : 'Copy', onclick: async () => {
             try { await navigator.clipboard.writeText(cmd.textContent); copied = true; } catch { copied = false; }
             copy.textContent = copied ? 'Copied' : 'Select and copy';
@@ -353,11 +374,10 @@ function boot() {
         const first = window.LaunchForm && window.LaunchForm.lastState ? window.LaunchForm.lastState() : null;
         if (first) { lastFrame = first; prog = progress(prog, first, Date.now()); }
     } catch { /* none yet */ }
-    const usedBefore = (() => { try { return localStorage.getItem('last_launch_config') != null; } catch { return false; } })();
-    setMode(initialMode({ stored: lsGet(LS_MODE, null), configDefault: null, usedBefore }), { remember: false });
+    setMode(initialMode({ stored: lsGet(LS_MODE, null), configDefault: null }), { remember: false });
     refresh().then(() => {
         // the dashboard's configured default counts only for a browser that has not chosen yet
-        if (lsGet(LS_MODE, null) == null && catalog) setMode(initialMode({ stored: null, configDefault: catalog.defaultMode, usedBefore }), { remember: false });
+        if (lsGet(LS_MODE, null) == null && catalog) setMode(initialMode({ stored: null, configDefault: catalog.defaultMode }), { remember: false });
     });
 }
 

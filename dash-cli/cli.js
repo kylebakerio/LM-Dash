@@ -406,8 +406,8 @@ program
         deps: {
           catalog: () => client.getJson('/api/launch/simple'),
           status: () => statusOnce(client, { McClient }),
-          start: async (name, flags) => {
-            try { return await startProfile(client, name, { force: !!flags.force, anyway: !!flags.anyway, wait: true, subscribe: watch, timeoutMs: Number(opts.timeout) * 1000 }); }
+          start: async (name, flags, overrides) => {
+            try { return await startProfile(client, name, { force: !!flags.force, anyway: !!flags.anyway, wait: true, subscribe: watch, timeoutMs: Number(opts.timeout) * 1000, overrides }); }
             catch (err) { if (lastErr && /stopped before it was ready/.test(err.message)) err.message = `the model server stopped before it was ready: ${lastErr}`; throw err; }
           },
           openOpencode: async (o) => runLauncher({ opts: { ...o, dir }, status: await statusOnce(client, { McClient }), dashboardUrl: client.baseUrl,

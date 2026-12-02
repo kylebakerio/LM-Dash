@@ -36,7 +36,9 @@ export function waitForServer(subscribe, { timeoutMs = 900000 } = {}) {
   });
 }
 
-export async function startProfile(client, name, { force = false, anyway = false, wait = true, subscribe = null, timeoutMs } = {}) {
+// `overrides` (2026-12-02): the Simple launcher's thinking level for a kit-engine profile (the kit's PolyStrata models take it
+// at the start); nothing else of a profile is overridden here.
+export async function startProfile(client, name, { force = false, anyway = false, wait = true, subscribe = null, timeoutMs, overrides = null } = {}) {
   const st = await listProfileState(client);
   const entry = findProfile(st.entries, name);
   const avail = st.availability && st.availability[entry.name];
@@ -45,6 +47,7 @@ export async function startProfile(client, name, { force = false, anyway = false
   }
   const plan = await profileLaunchPlan(client, entry.config);
   if (plan.problem) throw new Error(`"${entry.name}": ${plan.problem}`);
+  if (overrides && overrides.thinking && plan.config && plan.config.engine === 'kit') plan.config = { ...plan.config, thinking: String(overrides.thinking) };
   try {
     await client.postJson('/api/start', startBody(plan.config, { force, allowUnavailable: anyway }), { timeoutMs: 120000 });
   } catch (err) {

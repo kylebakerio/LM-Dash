@@ -1160,6 +1160,8 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
   // rawCommand and unknown keys drop.
   async function editProfile(row) {
     if (row.strata) { openStrataEditor(row); return; }
+    // a kit-engine profile (the 8 GB kit's PolyStrata / EXL3 models, 2026-12-02): no form here; Simple starts it
+    if (row.config && row.config.engine === 'kit') { flash(`"${row.name}" runs on the 8 GB kit's engine: start it from Simple (a), or Enter to review it`); return; }
     const prof = row.config;
     // A profile whose devices the server re-pointed at this machine (ids that
     // moved, a stand-in card) is loaded with that list, not the saved one --

@@ -48,11 +48,34 @@ test('launcherSettings carries the interaction mode to occonfig', () => {
   assert.equal(launcherSettings({}).mode, undefined);
 });
 
-test('defaultLaunchMode: ~/.llama-cli/config.json launchMode, else the dashboard\'s launcher.default, else Simple for a new user (no config file yet)', () => {
+test('defaultLaunchMode: ~/.llama-cli/config.json launchMode (the last choice), else the dashboard\'s launcher.default, else Simple (the lab too)', () => {
   assert.equal(defaultLaunchMode({ cfg: { launchMode: 'advanced', fromFile: true }, catalog: { defaultMode: 'simple' } }), 'advanced');
-  assert.equal(defaultLaunchMode({ cfg: { fromFile: true }, catalog: { defaultMode: 'simple' } }), 'simple');
-  assert.equal(defaultLaunchMode({ cfg: { fromFile: true }, catalog: null }), 'advanced');
+  assert.equal(defaultLaunchMode({ cfg: { fromFile: true }, catalog: { defaultMode: 'advanced' } }), 'advanced');
+  assert.equal(defaultLaunchMode({ cfg: { fromFile: true }, catalog: null }), 'simple');
   assert.equal(defaultLaunchMode({ cfg: { fromFile: false }, catalog: null }), 'simple');
+});
+
+// Her main model (2026-12-02): Inkling 2 Mini on PolyStrata, a kit-engine profile started by the kit's lldash-serve; its
+// thinking level is the kit's (balanced 0.4 by default) and goes with the start.
+const INK_MODEL = { key: 'ink', label: 'Inkling-2-Mini-UD-Q3_K_XL', source: 'kit', engine: 'kit', kitEngine: 'polystrata', defaultProfile: 'ink-131k', lastUsed: null,
+  thinking: { levels: ['low', 'balanced', 'medium', 'high', 'max'], default: 'balanced', start: true,
+    labels: { low: 'low 0.2', balanced: 'balanced 0.4 (default, as tested)', medium: 'medium 0.7', high: 'high 0.9 (the model\'s own default)', max: 'max 0.99 (slowest, most tokens)' } },
+  variants: [
+    { profile: 'ink-262k', ctx: 262144, label: '262,144 tokens · drafting off · KV q8_0', short: '262,144 tokens', isDefault: false, runnable: true, engine: 'kit' },
+    { profile: 'ink-131k', ctx: 131072, label: '131,072 tokens · drafting off · KV q8_0', short: '131,072 tokens', isDefault: true, runnable: true, engine: 'kit' }] };
+
+test('lldash-cli launch, Inkling: the kit\'s thinking levels with their numbers; the level goes with the start (Enter: balanced), not to opencode', async () => {
+  const cat = { ...CATALOG, models: [INK_MODEL, ...CATALOG.models] };
+  for (const [answer, want] of [['', 'balanced'], ['5', 'max']]) {
+    const r = fakeRun({ catalog: cat, answers: ['1', '', answer, '', ''] });
+    await r.run();
+    assert.deepEqual(r.did.started.map((s) => [s.name, s.overrides]), [['ink-131k', { thinking: want }]]);
+    assert.deepEqual(r.did.opened, [{ mode: 'autonomous', sidebar: true }], 'no --think for opencode: PolyStrata applies the level itself');
+    const text = r.out.join('\n');
+    assert.match(text, /2\) balanced 0\.4 \(default, as tested\)/);
+    assert.match(text, /5\) max 0\.99 \(slowest, most tokens\)/);
+    assert.match(text, /Inkling-2-Mini-UD-Q3_K_XL +131,072 tokens \(\+1 more\) +tested on 8 GB \(the kit\), PolyStrata/);
+  }
 });
 
 const NOW = Date.UTC(2026, 11, 2, 12);
@@ -105,8 +128,8 @@ function fakeRun({ answers, catalog = CATALOG, startError = null, afterState = '
   const deps = {
     catalog: async () => catalog,
     status: async () => (running ? { state: 'ready', model: running, launchConfig: { port: 8080 } } : did.started.length ? { state: did.opened.length ? afterState : 'ready', model: 'm.gguf', launchConfig: { port: 8080 } } : { state: 'stopped' }),
-    start: async (name, flags = {}) => {
-      did.started.push({ name, ...flags });
+    start: async (name, flags = {}, overrides = null) => {
+      did.started.push({ name, ...flags, ...(overrides ? { overrides } : {}) });
       if (startError && did.started.length === 1) throw startError;
       return { name, ready: { state: 'ready' } };
     },

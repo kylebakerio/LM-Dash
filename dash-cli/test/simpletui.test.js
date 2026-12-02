@@ -38,14 +38,14 @@ const CATALOG = {
     { id: 'interactive', label: 'interactive', untested: true, note: 'it asks its questions up front and as they come up' }] },
 };
 
-function fakeDashboard() {
+function fakeDashboard({ catalog = CATALOG, profiles = PROFILES } = {}) {
   const posts = [];
   return {
     baseUrl: 'http://fake', posts,
     of: (p) => posts.filter(([x]) => x === p).map(([, b]) => b),
     getJson: async (p) => {
-      if (p === '/api/launch/simple') return CATALOG;
-      if (p === '/api/profiles') return { version: 3, profiles: PROFILES };
+      if (p === '/api/launch/simple') return catalog;
+      if (p === '/api/profiles') return { version: 3, profiles };
       if (p === '/api/models') return [];
       if (p === '/api/builds') return { builds: [{ id: 'prism', label: 'PrismML', path: '/x/llama-server' }] };
       if (p === '/api/strata/configs') return { configs: [] };
@@ -169,4 +169,29 @@ test('Simple: a launch that fails says why', async (t) => {
   appStore.onSSEEvent({ state: 'stopped', model: '', log: '' });
   await sleep(100);
   assert.match(view.lastFrame(), /did not start: cudaMalloc failed: out of memory/);
+});
+
+
+// Her main model (2026-12-02): Inkling 2 Mini on PolyStrata, a kit-engine profile; its thinking level is the kit's and goes
+// with the start (the server's lldash-serve writes it into PolyStrata's run config).
+test('Simple: Inkling on PolyStrata -- the kit\'s thinking levels with their numbers; the picked one goes with the start, the profile as saved', async (t) => {
+  const ink = { engine: 'kit', kitEngine: 'polystrata', modelPath: '/m/Inkling-2-Mini-UD-Q3_K_XL.gguf', ctx: 131072, draft: false, port: 8080, kv: 'q8_0', thinking: 'balanced', note: 'llm-launch preset', kitDefault: true };
+  const catalog = { ...CATALOG, models: [{ key: 'ink', label: 'Inkling-2-Mini-UD-Q3_K_XL', source: 'kit', engine: 'kit', kitEngine: 'polystrata', defaultProfile: 'ink-131k', lastUsed: 5,
+    thinking: { levels: ['low', 'balanced', 'medium', 'high', 'max'], default: 'balanced', start: true, labels: { low: 'low 0.2', balanced: 'balanced 0.4 (default, as tested)', medium: 'medium 0.7', high: 'high 0.9 (the model\'s own default)', max: 'max 0.99 (slowest, most tokens)' } },
+    variants: [{ profile: 'ink-131k', ctx: 131072, label: '131,072 tokens · drafting off · KV q8_0', short: '131,072 tokens', kv: 'q8_0', isDefault: true, runnable: true, engine: 'kit' }] }, ...CATALOG.models] };
+  const client = fakeDashboard({ catalog, profiles: { ...PROFILES, 'ink-131k': { config: ink, savedAt: 1, lastLoadedAt: 5 } } });
+  const view = await mount(t, { client, appStore: stopped(), launchMode: 'simple' });
+  view.stdin.write('2');
+  await sleep(150);
+  let out = view.lastFrame();
+  assert.match(out, /Model +‹ Inkling-2-Mini-UD-Q3_K_XL ›   tested on 8 GB \(the kit\), PolyStrata/);
+  assert.match(out, /Thinking +‹ balanced 0\.4 \(default, as tested\) ›/);
+  view.stdin.write(DOWN); await sleep(25); view.stdin.write(DOWN); await sleep(25);
+  view.stdin.write(RIGHT); await sleep(40);
+  assert.match(view.lastFrame(), /Thinking +‹ medium 0\.7 ›/);
+  view.stdin.write(ENTER);
+  await sleep(300);
+  const starts = client.of('/api/start');
+  assert.equal(starts.length, 1);
+  assert.deepEqual(starts[0], { ...ink, thinking: 'medium' });
 });

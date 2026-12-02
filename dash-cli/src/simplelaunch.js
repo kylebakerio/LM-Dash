@@ -30,13 +30,17 @@ export function cliAgentPaths(cfg, { kit = null, home = os.homedir() } = {}) {
 
 export function cliAgent(paths, kit) { return S.agentSummary({ paths, kit }); }
 
-// Simple or Advanced for the TUI's Launch tab: this user's own choice (~/.llama-cli/config.json launchMode), else the
-// dashboard's launcher.default, else Simple for a new user (no config file yet) and Advanced for one who has used dash-cli.
+// Simple or Advanced for the TUI's Launch tab: this user's last choice (~/.llama-cli/config.json launchMode), else the
+// dashboard's launcher.default, else Simple (Kyle 12-02: the lab too).
 export function defaultLaunchMode({ cfg = {}, catalog = null } = {}) {
   if (cfg.launchMode === 'simple' || cfg.launchMode === 'advanced') return cfg.launchMode;
   if (catalog && (catalog.defaultMode === 'simple' || catalog.defaultMode === 'advanced')) return catalog.defaultMode;
-  return cfg.fromFile ? 'advanced' : 'simple';
+  return 'simple';
 }
+
+// the engine a kit-engine model runs on, for the menus
+export const KIT_ENGINE = { polystrata: 'PolyStrata', exl3: 'EXL3' };
+export const engineNote = (m) => (m && m.engine === 'kit' ? `, ${KIT_ENGINE[m.kitEngine] || 'kit engine'}` : '');
 
 // ---------------------------------------------------------------- wording
 const fmt = (n) => Number(n).toLocaleString('en-US');
@@ -61,7 +65,7 @@ export function modelMenuLines(catalog) {
     const v = defaultVariant(m);
     const more = m.variants.length > 1 ? ` (+${m.variants.length - 1} more)` : '';
     const off = v && !v.runnable ? `  can't run here: ${v.reason || 'unavailable'}` : '';
-    return `  ${String(i + 1).padStart(2)}) ${pad(m.label, w)}  ${pad(`${v ? v.short || v.label : ''}${more}`, 34)}  ${SOURCE[m.source] || ''}${off}`;
+    return `  ${String(i + 1).padStart(2)}) ${pad(m.label, w)}  ${pad(`${v ? v.short || v.label : ''}${more}`, 34)}  ${SOURCE[m.source] || ''}${engineNote(m)}${off}`;
   });
 }
 
@@ -195,18 +199,24 @@ export async function runLaunchCommand({ ask, out, deps, opts = {}, now = Date.n
         out('   type a number from the list');
       }
     }
+    let overrides = null;
     if (m.thinking && !opts.think) {
+      // a kit engine's level (Inkling on PolyStrata) goes with the start: llm-launch's question and numbers
+      const t = m.thinking;
       out('');
-      out('Thinking (how much the model thinks before it answers). Higher levels write several times more tokens, so each answer takes longer.');
-      m.thinking.levels.forEach((l, i) => out(`  ${i + 1}) ${l === 'default' ? "default (the model's own)" : l}`));
+      out('Thinking (how much the model thinks before it answers). Higher levels write several times more tokens, so each answer takes longer'
+        + (t.start ? '; in our tests that brought little or no gain.' : '.'));
+      t.levels.forEach((l, i) => out(`  ${i + 1}) ${(t.labels && t.labels[l]) || (l === 'default' ? "default (the model's own)" : l)}`));
+      const d = t.levels.indexOf(t.default) + 1 || 1;
       for (;;) {
-        const a = String(await ask('Thinking [1]: ')).trim().toLowerCase();
-        const l = a === '' ? 'default' : /^\d$/.test(a) ? m.thinking.levels[Number(a) - 1] : m.thinking.levels.find((x) => x === a);
-        if (l) { choice.thinking = l; break; }
-        out(`   type a number from 1 to ${m.thinking.levels.length}`);
+        const a = String(await ask(`Thinking [${d}]: `)).trim().toLowerCase();
+        const l = a === '' ? t.levels[d - 1] : /^\d$/.test(a) ? t.levels[Number(a) - 1] : t.levels.find((x) => x === a);
+        if (l) { if (t.start) overrides = { thinking: l }; else choice.thinking = l; break; }
+        out(`   type a number from 1 to ${t.levels.length}`);
       }
-    }
-    pick = { profile: variant.profile, what: `${m.label}, ${variant.label}` };
+    } else if (m.thinking && m.thinking.start && opts.think) overrides = { thinking: opts.think };
+    if (m.thinking && m.thinking.start && opts.think) choice.thinking = 'default';   // the server's level, not opencode's
+    pick = { profile: variant.profile, what: `${m.label}, ${variant.label}${engineNote(m)}`, overrides };
   }
   await askMode();
 
@@ -214,7 +224,7 @@ export async function runLaunchCommand({ ask, out, deps, opts = {}, now = Date.n
   out(`Starting ${pick.profile}: ${pick.what}`);
   let flags = {};
   for (;;) {
-    try { await deps.start(pick.profile, flags); break; }
+    try { await deps.start(pick.profile, flags, pick.overrides || null); break; }
     catch (err) {
       const msg = String((err && err.message) || err);
       if (/--force to start anyway/.test(msg) && !flags.force) {

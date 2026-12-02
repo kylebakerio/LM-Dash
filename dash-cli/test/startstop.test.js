@@ -74,3 +74,15 @@ test('stopServer posts /api/stop', async () => {
   await stopServer(c);
   assert.deepEqual(c.calls.at(-1).slice(0, 2), ['POST', '/api/stop']);
 });
+
+
+// a kit-engine profile (the 8 GB kit's PolyStrata / EXL3 models, 2026-12-02): sent as saved -- the server resolves it to
+// the kit's lldash-serve -- with only the thinking level the Simple launcher picked on top
+test('startProfile: a kit-engine profile goes as saved (no llama form), with its thinking override', async () => {
+  const { startProfile } = await import('../src/startstop.js');
+  const posts = [];
+  const cfg = { engine: 'kit', kitEngine: 'polystrata', modelPath: '/m/Inkling-2-Mini-UD-Q3_K_XL.gguf', ctx: 131072, draft: false, port: 8080, thinking: 'balanced', note: 'llm-launch preset' };
+  const client = { getJson: async () => ({ version: 3, profiles: { ink: { config: cfg } } }), postJson: async (p, b) => { posts.push([p, b]); return {}; } };
+  await startProfile(client, 'ink', { wait: false, overrides: { thinking: 'max', modelPath: '/etc/passwd' } });
+  assert.deepEqual(posts[0][1], { ...cfg, thinking: 'max' }, 'the thinking level only: nothing else is overridden');
+});

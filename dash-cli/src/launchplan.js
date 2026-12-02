@@ -31,6 +31,12 @@ export function isStrataConfig(cfg) {
   return !!cfg && typeof cfg === 'object' && cfg.engine === 'strata';
 }
 
+// A kit-engine profile (2026-12-02: the 8 GB kit's PolyStrata / EXL3 models, make-profiles.py): started as saved -- the
+// server resolves it to the kit's lldash-serve -- never through the llama-server form.
+export function isKitConfig(cfg) {
+  return !!cfg && typeof cfg === 'object' && cfg.engine === 'kit';
+}
+
 // The server's lib/strata.js OVERRIDE_KEYS (test/strataform.test.js holds the
 // two lists equal). 2026-10-17: + pipeline windows, resident budget, the cards
 // (gpu) and their layer split, and the two env switches.
@@ -62,6 +68,10 @@ export function strataLaunchConfig(cfg) {
 // { config, notes, problem }: `notes` are conversion warnings, `problem` a
 // reason the profile can't launch as saved (null when it can).
 export async function profileLaunchPlan(client, cfg) {
+  if (isKitConfig(cfg)) {
+    const { rawCommand, ...config } = cfg;
+    return { config, notes: [], problem: config.modelPath ? null : 'This kit-engine profile has no model file.' };
+  }
   if (isStrataConfig(cfg)) {
     const config = strataLaunchConfig(cfg);
     return { config, notes: [], problem: config.strataBase ? null : 'This Strata profile has no base config file.' };
