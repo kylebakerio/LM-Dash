@@ -49,7 +49,7 @@ test('OcRunner: a serve-mode launch (yolo by default, driver B2 + prompt), a ses
   assert.equal(await r.start(), true);
   const cfg = JSON.parse(FakeServe.last.o.env.OPENCODE_CONFIG_CONTENT);
   assert.deepEqual(cfg.permission, { '*': 'allow', task: 'deny' });
-  assert.ok(!cfg.provider.lldash.models['lldash-32k'].options, 'serve mode: no base thinking level');
+  assert.ok(!cfg.provider.lldash.models['lldash-32k'].options, 'thinking default: no base level (the server template decides)');
   assert.equal(FakeServe.last.o.cwd, dir);
   await r.send('please run ls', { variant: 'low' });
   assert.deepEqual(FakeServe.last.calls.find((c) => c[0] === 'prompt'), ['prompt', SID, dir, 'please run ls', { variant: 'low' }]);

@@ -89,7 +89,7 @@ test('buildConfig: a window override, a reserve override and the agent mode', ()
     assert.throws(() => C.buildConfig({ target: TARGET, settings: { window: 200000 }, paths: p }), /larger than the server/);
 });
 
-test('buildConfig: thinking -- every level is a variant; the TUI also bakes the chosen level into the base options', () => {
+test('buildConfig: thinking -- every level is a variant, and the chosen level is the base options', () => {
     const { p } = labHome();
     const tui = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, thinking: 'low' }, paths: p, mode: 'tui' });
     const m = tui.provider.lldash.models['lldash-128k'];
@@ -98,7 +98,8 @@ test('buildConfig: thinking -- every level is a variant; the TUI also bakes the 
     assert.deepStrictEqual(m.variants.off, { chat_template_kwargs: { enable_thinking: false } });
     assert.ok(!('reasoningEffort' in m.options), 'one knob only: chat_template_kwargs');
     const serve = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, thinking: 'low' }, paths: p, mode: 'serve' });
-    assert.ok(!serve.provider.lldash.models['lldash-128k'].options, 'serve: the level goes with each message (variant), never merged under another');
+    assert.deepStrictEqual(serve.provider.lldash.models['lldash-128k'].options, { chat_template_kwargs: { enable_thinking: true, reasoning_effort: 'low' } },
+        'serve too: the task driver\'s follow-up turns name no variant and go out with the base options');
     const dflt = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false }, paths: p, mode: 'tui' });
     assert.ok(!dflt.provider.lldash.models['lldash-128k'].options, 'default: the server template decides');
 });

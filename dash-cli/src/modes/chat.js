@@ -553,7 +553,8 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
     note_(`starting opencode in ${dir}…`, 'cyan');
     let runner;
     try {
-      runner = await ocRunnerFactory({ status: s.server, serverUrl, dir, settings: ocSettingsRef.current, onState: (snap) => setOc(snap) });
+      // the chat's thinking level is the session's base level too: the driver's follow-ups name no variant
+      runner = await ocRunnerFactory({ status: s.server, serverUrl, dir, settings: { thinking: thinkingRef.current, ...ocSettingsRef.current }, onState: (snap) => setOc(snap) });
     } catch (err) { note_(`opencode: ${err.message}`, 'red'); return; }
     ocRef.current = runner;
     setOc(runner.snapshot());
