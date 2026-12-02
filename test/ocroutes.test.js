@@ -40,6 +40,8 @@ function fakeManager() {
         async update(id, s) { calls.push(['update', id, s]); return { id, settings: s }; },
         async close(id) { calls.push(['close', id]); return true; },
         async tasks() { return { tasks: [{ id: 1, title: 't', status: 'open' }] }; },
+        rebound: [],
+        rebind(from, to) { this.rebound.push([from, to]); for (const c of chats.values()) if (c.owner === from) c.owner = to; },
     };
 }
 
@@ -105,7 +107,10 @@ test('a chat answers only the browser that opened it: without its cookie (or wit
     assert.strictEqual(ok.status, 200);
     assert.match(ok.headers.get('set-cookie') || '', /Max-Age=43200/, 'used: its 12 hours start again');
     const again = await post(`${base}/api/oc/first`, { text: FAKE, settings: { dir: '/home/u/code/p' } }, { Cookie: cookie });
-    assert.strictEqual(cookieOf(again), cookie, 'a second chat in the same browser reuses its key');
+    const fresh = cookieOf(again);
+    assert.match(fresh, /^oc_owner=/);
+    assert.notStrictEqual(fresh, cookie, 'every gate pass mints a fresh key (a planted cookie is never adopted)');
+    assert.deepStrictEqual(m.rebound, [[require('../lib/ocroutes.js').ownerHash(cookie.split('=')[1]), require('../lib/ocroutes.js').ownerHash(fresh.split('=')[1])]], 'this browser\'s earlier chats move to the new key');
 });
 
 test('same origin only: a request from another site is refused, and no route here carries the any-origin CORS header', async (t) => {
@@ -165,20 +170,24 @@ test('the event stream: the snapshot first, then the chat\'s events', async (t) 
     assert.deepStrictEqual(types, ['lldash.snapshot', 'session.idle']);
 });
 
-test('config: the lab defaults (yolo), the allowed roots, the model; nothing about the gate -- and 404 when no gate file is set', async (t) => {
+test('the settings data (defaults, roots, model, backends) is a chat\'s, behind its cookie; /api/oc/config answers 404 whether or not a gate is set', async (t) => {
     const m = fakeManager();
     const { srv, base } = await serverWith(m, gateFile());
     t.after(() => srv.close());
-    const j = await (await fetch(`${base}/api/oc/config`)).json();
+    const unset = await serverWith(fakeManager(), gateFile(false));
+    t.after(() => unset.srv.close());
+    const a = await fetch(`${base}/api/oc/config`); const b = await fetch(`${unset.base}/api/oc/config`);
+    assert.deepStrictEqual([a.status, await a.text()], [b.status, await b.text()], 'the same answer: nothing says whether a gate file exists');
+    assert.strictEqual(a.status, 404);
+    const { cookie } = await opened(base);
+    const j = await (await fetch(`${base}/api/oc/chats/${ID}/config`, { headers: { Cookie: cookie } })).json();
     assert.strictEqual(j.defaults.permissions, 'allow');
     assert.strictEqual(j.defaults.reserved, 22528);
     assert.deepStrictEqual(j.roots, ['/home/u/code']);
     assert.strictEqual(j.model.ctx, 65536);
-    assert.deepStrictEqual(j.backends.map((b) => b.id), ['opencode', 'claude']);
+    assert.deepStrictEqual(j.backends.map((x) => x.id), ['opencode', 'claude']);
     assert.ok(!/gate|pass/i.test(JSON.stringify(j)));
-    const unset = await serverWith(fakeManager(), gateFile(false));
-    t.after(() => unset.srv.close());
-    assert.strictEqual((await fetch(`${unset.base}/api/oc/config`)).status, 404, 'agent mode is not offered');
+    assert.strictEqual((await fetch(`${base}/api/oc/chats/${ID}/config`)).status, 404, 'no cookie: nothing');
 });
 
 test('no gate file: the first message is answered {plain:true} like any miss, and nothing opens', async (t) => {

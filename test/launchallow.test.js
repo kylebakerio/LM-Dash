@@ -125,3 +125,16 @@ test('a lane\'s Strata config registered at take-over is allowed with its launch
     w.allow.allowRuntime(w.script, lane);
     assert.strictEqual(w.allow.check(w.script, [lane, '--port', '8190']), null);
 });
+
+test('a take-over registers only an engine: never an interpreter (bash, python ...) even if a lane ran one, nor a link to one', () => {
+    const m = machine();
+    const root = m.root;
+    const mk = (rel, target) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); if (target) fs.symlinkSync(target, f); else fs.writeFileSync(f, '#!/bin/sh\n', { mode: 0o755 }); return f; };
+    for (const b of ['/bin/bash', '/usr/bin/python3', mk('lane/bin/node'), mk('lane2/llama-server', '/bin/sh')]) {
+        m.allow.allowRuntime(b);
+        assert.match(String(m.allow.check(b, ['-c', 'id'])), /not an engine/, b);
+    }
+    const ok = mk('lane3/build/bin/llama-server');
+    m.allow.allowRuntime(ok);
+    assert.strictEqual(m.allow.check(ok, ['-m', '/m/x.gguf']), null);
+});

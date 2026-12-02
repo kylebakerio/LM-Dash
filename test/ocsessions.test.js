@@ -275,3 +275,15 @@ test('a chat reloaded from the registry must still be in an allowed directory (t
     assert.strictEqual(await narrow.load(c.id), null);
     assert.strictEqual(FakeServe.all.length, before, 'nothing started for it');
 });
+
+test('rebind: a browser\'s chats move to its fresh key (memory and registry)', async () => {
+    FakeServe.all = [];
+    const { m, a, home, p } = setup();
+    const c = await m.open({ dir: a, settings: {}, owner: 'o'.repeat(64) });
+    const other = await m.open({ dir: a, settings: {}, owner: 'x'.repeat(64) });
+    m.rebind('o'.repeat(64), 'n'.repeat(64));
+    assert.strictEqual(m.get(c.id).owner, 'n'.repeat(64));
+    assert.strictEqual(m.get(other.id).owner, 'x'.repeat(64));
+    const m2 = S.createManager({ home, paths: p, allowRoots: [path.join(home, 'code')], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0 });
+    assert.strictEqual((await m2.load(c.id)).owner, 'n'.repeat(64));
+});

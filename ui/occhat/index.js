@@ -206,7 +206,6 @@ function boot() {
     doc.head.appendChild(style);
 
     let cfg = null;
-    let enabled = false; // the dashboard offers agent chats (its /api/oc/config answers)
     let active = null;   // { chat, state, es, tasks, error }
     let pending = false;
     const container = () => doc.getElementById('chat-container');
@@ -247,7 +246,7 @@ function boot() {
     function open(chat) {
         OcChat.leave();
         active = { chat, state: null, es: null, tasks: null, error: null };
-        if (cfg == null) loadConfig().then(draw);
+        loadConfig(chat.id).then(draw);
         const es = new EventSource(`/api/oc/chats/${chat.id}/events`);
         active.es = es;
         es.onmessage = (m) => {
@@ -274,8 +273,11 @@ function boot() {
         draw();
     }
 
-    async function loadConfig() {
-        try { cfg = await api('GET', '/api/oc/config'); } catch { cfg = null; }
+    // The settings' data (defaults, allowed roots, the model, the agents) is an open chat's (GET /api/oc/chats/:id/config,
+    // behind its cookie): nothing outside a chat says whether agent chats exist here. Before one, the page's own defaults.
+    async function loadConfig(chatId) {
+        if (!chatId) return cfg;
+        try { cfg = await api('GET', `/api/oc/chats/${chatId}/config`); } catch { /* keep what we had */ }
         return cfg;
     }
 
@@ -296,7 +298,7 @@ function boot() {
         label();
         b.onclick = async () => {
             if (pop.classList.contains('oc-open')) { pop.classList.remove('oc-open'); return; }
-            if (!cfg) await loadConfig();
+            if (!cfg && active) await loadConfig(active.chat.id);
             fillPop(pop, label);
             pop.classList.add('oc-open');
         };
@@ -368,7 +370,7 @@ function boot() {
                 return true;
             }
             const host = window.ChatHost;
-            if (!enabled || !lsGet(LS_MODE, false) || !host || !host.isNewChat()) return false;
+            if (!lsGet(LS_MODE, false) || !host || !host.isNewChat()) return false;
             const { dir, ...rest } = settings();
             let r;
             try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }); } catch { r = null; }
@@ -400,12 +402,9 @@ function boot() {
         isActive: () => !!active,
     };
     window.OcChat = OcChat;
-    // Agent mode is offered only when the dashboard offers it (2026-12-02: no passphrase set on the machine -> /api/oc/config
-    // is 404, and the page shows no chip and sends nothing to /api/oc/first: fail closed).
-    loadConfig().then((c) => {
-        enabled = !!c;
-        if (enabled) chip(); else lsSet(LS_MODE, false);
-    });
+    // The same page for everyone (2026-12-02): the chip is always there; whether a phrase opens anything is the server's
+    // alone, and its answer to a miss and to "no gate here" is the same.
+    chip();
     decorate();
 }
 

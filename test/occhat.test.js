@@ -141,10 +141,10 @@ test('first message: the route fails -> the message stays in the input, unsent (
     }
 });
 
-test('no passphrase set on the machine (config 404): no agent chip, agent mode off, the first message is a plain chat\'s', async () => {
+test('the page is the same whether or not a passphrase is set: the chip is there, and the server\'s {plain:true} makes it a plain chat', async () => {
     const calls = [];
     const p = await bootPage(routes(async (u) => { calls.push(u); return jsonRes({ plain: true }); }, async () => ({ ok: false, status: 404, json: async () => ({ error: 'not found' }) })));
-    assert.strictEqual(p.document.getElementById('oc-chip'), null);
+    assert.ok(p.document.getElementById('oc-chip'));
     assert.strictEqual(await p.window.OcChat.beforeSend('anything'), false);
-    assert.deepStrictEqual(calls, [], 'nothing sent to /api/oc/first');
+    assert.deepStrictEqual(calls, ['/api/oc/first']);
 });
