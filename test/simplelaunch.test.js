@@ -219,11 +219,13 @@ test('defaultMode: dashboard.config.json launcher.default when it says simple or
     assert.equal(S.defaultMode({}), null);
 });
 
-// The real kit, when this machine has its checkout: every file it names matches, and the prompt opencode gets from
-// lib/occonfig.js (trimmed, written into the launch dir) is byte for byte the one kit.json pins.
-test('the real 8 GB kit (when checked out here): every file matches kit.json, and occonfig\'s prompt copy hashes to prompt_sha256', (t) => {
-    const dir = process.env.LLDASH_TEST_KIT || path.join(os.homedir(), 'code', 'local-llm-8gb-kit');
-    if (!fs.existsSync(path.join(dir, 'kit.json'))) { t.skip(`no kit at ${dir}`); return; }
+// The real kit, opt-in (LLDASH_TEST_KIT=<its checkout>; another repo's working tree never decides this suite): every file
+// it names matches, and the prompt opencode gets from lib/occonfig.js (trimmed, written into the launch dir) is byte for
+// byte the one kit.json pins. Checked 2026-12-02 against the kit at 0.4.4-cb2 / v1-3-b2.
+test('the real 8 GB kit (LLDASH_TEST_KIT): every file matches kit.json, and occonfig\'s prompt copy hashes to prompt_sha256', (t) => {
+    const dir = process.env.LLDASH_TEST_KIT;
+    if (!dir) { t.skip('set LLDASH_TEST_KIT to a kit checkout to run this'); return; }
+    if (!fs.existsSync(path.join(dir, 'kit.json'))) { t.skip(`no kit.json at ${dir}`); return; }
     const k = S.readKit(dir, { home: tmp() });
     assert.deepEqual(k.problems, []);
     const C = require('../lib/occonfig');
