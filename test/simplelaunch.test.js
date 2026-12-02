@@ -1,0 +1,231 @@
+'use strict';
+// lib/simplelaunch.js (2026-12-02, Kyle: "the engine launching interface should be updated to have the simple equivalent
+// of the current launch script she has been using, and an 'advanced' mode that switches to the full launch gui ... the
+// simple mode should allow selecting existing configs"). What the Simple launcher shows, from what is on this machine:
+//   - the 8 GB kit (llm-launch.py's folder): found by dashboard.config.json launcher.kit, LLDASH_KIT_DIR, or the
+//     llm-launch wrapper install-lldash.sh writes; read for the agent setup only (kit.json: plugins checked by sha256,
+//     the sidebar, the interaction modes) -- the tested MODELS are the profiles make-profiles.py wrote ("llm-launch preset")
+//   - the model menu: those kit presets, profiles marked tested, then the most recently used, grouped by model; a model's
+//     variants (its sibling profiles) are the context choice, never a changed ctx
+//   - the saved configs: every profile, most recently used first
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const S = require('../lib/simplelaunch');
+
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+
+function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'simplelaunch-')); }
+
+// A kit folder like the 8 GB kit's: kit.json + plugins/ + prompts/, the files' checksums in kit.json.
+function makeKit(dir, { tamper = null, noMode = false, sidebar = true } = {}) {
+    const files = {
+        'plugins/system-prompt.js': '// system prompt plugin\n',
+        'plugins/opencode-task-driver-0.4.4-cb2.js': '// opencode-task-driver 0.4.4-cb2\n',
+        'plugins/interaction-mode.js': '// interaction modes\n',
+        'plugins/driver-tui-0.2.0.tsx': '// sidebar\n',
+        'prompts/v1-3-b2.md': 'You are a careful coding agent.',
+    };
+    for (const [f, text] of Object.entries(files)) { fs.mkdirSync(path.join(dir, path.dirname(f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); }
+    const plugins = [
+        { name: 'system prompt v1.3-B2', file: 'plugins/system-prompt.js', sha256: sha(files['plugins/system-prompt.js']), prompt_sha256: sha(files['prompts/v1-3-b2.md']), options: { file: '{kit}/prompts/v1-3-b2.md' } },
+        { name: 'task driver 0.4.4-cb2 (B2)', file: 'plugins/opencode-task-driver-0.4.4-cb2.js', sha256: sha(files['plugins/opencode-task-driver-0.4.4-cb2.js']), options: { mode: 'focus' } },
+    ];
+    if (!noMode) plugins.push({ name: 'interaction modes', file: 'plugins/interaction-mode.js', sha256: sha(files['plugins/interaction-mode.js']), untested: true, options: { default: 'autonomous' } });
+    const kit = { setup: 'task driver 0.4.4-cb2 (B2)', setup_version: 4, opencode: '1.18.34', setups: [{ id: 'task-driver', default: true, name: 'task driver 0.4.4-cb2 (B2)', plugins }],
+        opencode_config: { compaction: { reserved: 22528 } } };
+    if (sidebar) kit.sidebar = { name: 'task driver sidebar 0.2.0', file: 'plugins/driver-tui-0.2.0.tsx', sha256: sha(files['plugins/driver-tui-0.2.0.tsx']), options: {}, hides: ['internal:sidebar-todo'] };
+    fs.writeFileSync(path.join(dir, 'kit.json'), JSON.stringify(kit, null, 2));
+    if (tamper) fs.appendFileSync(path.join(dir, tamper), '// changed\n');
+    return dir;
+}
+
+// ---------------------------------------------------------------- finding the kit
+test('findKit: dashboard.config.json launcher.kit first, then LLDASH_KIT_DIR, then the llm-launch wrapper; each must hold a kit.json', () => {
+    const home = tmp();
+    const a = makeKit(path.join(home, 'kit-a')), b = makeKit(path.join(home, 'kit-b')), c = makeKit(path.join(home, 'kit-c'));
+    fs.mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
+    // install-lldash.sh's wrapper, as it writes it
+    fs.writeFileSync(path.join(home, '.local', 'bin', 'llm-launch'), `#!/usr/bin/env bash\nexec python3 "${c}/llm-launch.py" "$@"\n`);
+    assert.equal(S.findKit({ config: { launcher: { kit: '~/kit-a' } }, env: { LLDASH_KIT_DIR: b }, home }), a);
+    assert.equal(S.findKit({ config: {}, env: { LLDASH_KIT_DIR: b }, home }), b);
+    assert.equal(S.findKit({ config: {}, env: {}, home }), c, 'the wrapper names the kit folder');
+    // a named folder without kit.json is no kit (and nothing further down is guessed instead)
+    assert.equal(S.findKit({ config: { launcher: { kit: path.join(home, 'nothing') } }, env: {}, home }), null);
+    // launcher.kit false: never look
+    assert.equal(S.findKit({ config: { launcher: { kit: false } }, env: { LLDASH_KIT_DIR: b }, home }), null);
+    // no wrapper, nothing named: none (the lab)
+    assert.equal(S.findKit({ config: {}, env: {}, home: tmp() }), null);
+});
+
+// ---------------------------------------------------------------- reading it
+test('readKit: the setup, its plugins by role with each file checked against kit.json, the sidebar, the interaction modes', () => {
+    const dir = makeKit(tmp());
+    const k = S.readKit(dir, { home: tmp() });
+    assert.equal(k.setup, 'task driver 0.4.4-cb2 (B2)');
+    assert.equal(k.opencode, '1.18.34');
+    assert.equal(k.reserved, 22528);
+    assert.deepEqual(k.problems, []);
+    assert.equal(k.paths.driver, path.join(dir, 'plugins/opencode-task-driver-0.4.4-cb2.js'));
+    assert.equal(k.paths.systemPromptPlugin, path.join(dir, 'plugins/system-prompt.js'));
+    assert.equal(k.paths.prompt, path.join(dir, 'prompts/v1-3-b2.md'), '{kit} in the option is the kit folder');
+    assert.equal(k.paths.modePlugin, path.join(dir, 'plugins/interaction-mode.js'));
+    assert.equal(k.paths.sidebar, path.join(dir, 'plugins/driver-tui-0.2.0.tsx'));
+    assert.deepEqual(k.modes.map((m) => m.id), ['autonomous', 'plan-first', 'interactive']);
+    assert.equal(k.modeDefault, 'autonomous');
+    assert.deepEqual(k.modes.map((m) => m.untested), [false, true, true], 'plan-first and interactive are untested (the kit says so)');
+});
+
+test('readKit: a changed file is not used and is named (llm-launch\'s plugin_path rule); a kit without the mode plugin has no modes', () => {
+    const k = S.readKit(makeKit(tmp(), { tamper: 'plugins/opencode-task-driver-0.4.4-cb2.js' }), { home: tmp() });
+    assert.equal(k.paths.driver, null);
+    assert.match(k.problems.join(' '), /task driver 0\.4\.4-cb2 \(B2\).*changed/);
+    const p = S.readKit(makeKit(tmp(), { tamper: 'prompts/v1-3-b2.md' }), { home: tmp() });
+    assert.equal(p.paths.prompt, null, 'the prompt is pinned by prompt_sha256');
+    assert.equal(p.paths.systemPromptPlugin, null, 'no plugin without its prompt');
+    const n = S.readKit(makeKit(tmp(), { noMode: true }), { home: tmp() });
+    assert.equal(n.modes, null);
+    assert.equal(n.paths.modePlugin, null);
+});
+
+test('readKit: a url plugin is looked for where llm-launch saves its downloads, never fetched', () => {
+    const dir = makeKit(tmp());
+    const home = tmp();
+    const kit = JSON.parse(fs.readFileSync(path.join(dir, 'kit.json'), 'utf8'));
+    const body = '// downloaded driver\n';
+    kit.setups[0].plugins[1] = { name: 'task driver (download)', url: 'https://example.invalid/x/opencode-task-driver.js', sha256: sha(body), options: { mode: 'focus' } };
+    fs.writeFileSync(path.join(dir, 'kit.json'), JSON.stringify(kit));
+    assert.equal(S.readKit(dir, { home }).paths.driver, null, 'not downloaded yet: none');
+    fs.mkdirSync(path.join(home, '.config', 'llm-launch', 'plugins'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.config', 'llm-launch', 'plugins', 'opencode-task-driver.js'), body);
+    assert.equal(S.readKit(dir, { home }).paths.driver, path.join(home, '.config', 'llm-launch', 'plugins', 'opencode-task-driver.js'));
+});
+
+test('agentPaths: configured "opencode" paths always win; the kit\'s only where the config names none', () => {
+    const kit = S.readKit(makeKit(tmp()), { home: tmp() });
+    const configured = { driver: '/lab/driver.js', prompt: '/lab/p.md', systemPromptPlugin: '/lab/sp.js', sidebar: null, docsPlugin: null, bin: null, driverVersion: null, modePlugin: null };
+    assert.equal(S.agentPaths(configured, kit).driver, '/lab/driver.js');
+    assert.equal(S.agentPaths(configured, kit).source, 'config');
+    const none = { driver: null, prompt: null, systemPromptPlugin: null, sidebar: null, docsPlugin: null, bin: '/usr/bin/opencode', driverVersion: null, modePlugin: null };
+    const p = S.agentPaths(none, kit);
+    assert.equal(p.source, 'kit');
+    assert.equal(p.driver, kit.paths.driver);
+    assert.equal(p.modePlugin, kit.paths.modePlugin);
+    assert.equal(p.bin, '/usr/bin/opencode', 'a configured opencode binary stays');
+    assert.equal(S.agentPaths(none, null).source, 'none');
+});
+
+// ---------------------------------------------------------------- the model menu
+const NOW = Date.UTC(2026, 11, 2, 12);
+const DAY = 86400000;
+// make-profiles.py's profiles (note "llm-launch preset"), as it names them: <model>[-mtp]-<ctx>k
+const KIT_PROFILES = {
+    'bonsai2.5-27b-97k': { config: { modelPath: '/home/u/models/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf', build: 'prism', ctx: 97280, cacheK: 'q4_0', cacheV: 'q4_0', note: 'llm-launch preset' }, savedAt: NOW - 9 * DAY, lastLoadedAt: null },
+    'bonsai2.5-27b-mtp-50k': { config: { modelPath: '/home/u/models/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf', build: 'prism', ctx: 50176, cacheK: 'q4_0', cacheV: 'q4_0', specType: 'draft-mtp', specDraftNMax: 3, note: 'llm-launch preset' }, savedAt: NOW - 9 * DAY, lastLoadedAt: null },
+    'bonsai2-9b-262k': { config: { modelPath: '/home/u/models/Ternary-Bonsai-2-9B-PTQ1_0.gguf', build: 'prism', ctx: 262144, cacheK: 'q8_0', cacheV: 'q8_0', note: 'llm-launch preset' }, savedAt: NOW - 9 * DAY, lastLoadedAt: NOW - 2 * DAY },
+    'my own': { config: { modelPath: '/home/u/models/Other-7B-Q4_K_M.gguf', build: 'prism', ctx: 32768 }, savedAt: NOW - 3 * DAY, lastLoadedAt: NOW - DAY },
+    'never used': { config: { modelPath: '/home/u/models/Old-7B-Q4_K_M.gguf', build: 'prism', ctx: 8192 }, savedAt: NOW - 30 * DAY, lastLoadedAt: null },
+};
+
+test('catalog on the kit: its presets grouped by model (MTP siblings are the context choice), then recently used profiles; saved = every profile', () => {
+    const c = S.buildCatalog({ profiles: KIT_PROFILES, availability: {}, now: NOW });
+    assert.deepEqual(c.models.map((m) => [m.key, m.source]), [
+        ['bonsai2-9b', 'kit'], ['bonsai2.5-27b', 'kit'], ['other-7b-q4_k_m.gguf', 'recent'],
+    ], 'kit presets first (the most recently used first), then the recent ones; a never-used own profile is only under Saved');
+    const b = c.models.find((m) => m.key === 'bonsai2.5-27b');
+    assert.equal(b.label, 'Ternary-Bonsai-2.5-27B-PTQ1_0');
+    assert.deepEqual(b.variants.map((v) => [v.profile, v.ctx, v.mtp]), [['bonsai2.5-27b-97k', 97280, false], ['bonsai2.5-27b-mtp-50k', 50176, true]], 'largest context first');
+    assert.equal(b.defaultProfile, 'bonsai2.5-27b-97k', 'never used: MTP off at the full context (Kyle 11-28) is the default');
+    assert.equal(b.variants[0].label, '97,280 tokens · MTP off · KV q4_0');
+    assert.equal(b.variants[1].label, '50,176 tokens · MTP on · KV q4_0');
+    assert.deepEqual(c.saved.map((s) => s.name), ['my own', 'bonsai2-9b-262k', 'bonsai2.5-27b-97k', 'bonsai2.5-27b-mtp-50k', 'never used'], 'most recently used first, then by name');
+    assert.equal(c.saved[1].tag, 'kit');
+});
+
+test('catalog: a model\'s default variant is the one used last; none is ever made up from a changed ctx', () => {
+    const p = JSON.parse(JSON.stringify(KIT_PROFILES));
+    p['bonsai2.5-27b-mtp-50k'].lastLoadedAt = NOW - 3600000;
+    const c = S.buildCatalog({ profiles: p, availability: {}, now: NOW });
+    const b = c.models.find((m) => m.key === 'bonsai2.5-27b');
+    assert.equal(b.defaultProfile, 'bonsai2.5-27b-mtp-50k');
+    assert.equal(c.models[0].key, 'bonsai2.5-27b', 'and it moves up: used most recently');
+    for (const m of c.models) for (const v of m.variants) assert.equal(v.ctx, p[v.profile].config.ctx);
+});
+
+test('catalog in the lab: no kit presets -> tested profiles, then the most recently used (grouped by model file); strata/hipfire profiles stand alone', () => {
+    const Q4 = '/models/Qwen3.8-27B-UD-Q4_K_XL.gguf';
+    const profiles = {
+        'daily · Qwen3.8-27B UD-Q4_K_XL': { config: { modelPath: Q4, build: 'b', ctx: 131072, cacheK: 'q8_0', cacheV: 'q8_0' }, lastLoadedAt: NOW - 5 * DAY },
+        'bench · Qwen3.8-27B UD-Q4_K_XL · 128k': { config: { modelPath: Q4, build: 'b', ctx: 131072, cacheK: 'q8_0', cacheV: 'q8_0', specType: 'draft-mtp' }, lastLoadedAt: NOW - 2 * DAY },
+        'opt · 262k': { config: { modelPath: Q4, build: 'b', ctx: 262144, cacheK: 'q8_0', cacheV: 'q8_0', tested: true }, lastLoadedAt: null },
+        'opt · Strata Flash-Next': { config: { engine: 'strata', strataBase: '/s/strata-iq3.json' }, lastLoadedAt: NOW - DAY },
+        'opt · hipfire 27B': { config: { engine: 'hipfire', hipfire: { model: 'qwen3.8-27b-mq4', ctx: 131072 }, rawCommand: '/h/shim --bin /h/hipfire' }, lastLoadedAt: null },
+    };
+    const c = S.buildCatalog({ profiles, availability: { 'opt · Strata Flash-Next': { status: 'unavailable', reason: 'Needs 2x RX 7900 XTX.' } }, now: NOW });
+    assert.deepEqual(c.models.map((m) => [m.label, m.source]), [['Qwen3.8-27B-UD-Q4_K_XL', 'tested'], ['opt · Strata Flash-Next', 'recent']]);
+    const q = c.models[0];
+    assert.deepEqual(q.variants.map((v) => v.profile), ['opt · 262k', 'bench · Qwen3.8-27B UD-Q4_K_XL · 128k', 'daily · Qwen3.8-27B UD-Q4_K_XL'],
+        'a tested model brings its other (recent) variants along; largest context first, then most recently used');
+    assert.equal(q.defaultProfile, 'bench · Qwen3.8-27B UD-Q4_K_XL · 128k');
+    assert.equal(c.models[1].variants[0].runnable, false);
+    assert.equal(c.models[1].variants[0].reason, 'Needs 2x RX 7900 XTX.');
+    assert.equal(c.saved.find((s) => s.name === 'opt · hipfire 27B').engine, 'hipfire');
+    assert.equal(c.saved.find((s) => s.name === 'opt · hipfire 27B').ctx, 131072);
+});
+
+test('catalog: at most `recent` recently used models; profiles with no config are skipped', () => {
+    const profiles = {};
+    for (let i = 0; i < 9; i++) profiles[`p${i}`] = { config: { modelPath: `/m/M${i}.gguf`, ctx: 4096 }, lastLoadedAt: NOW - i * DAY };
+    profiles.broken = { config: null };
+    const c = S.buildCatalog({ profiles, availability: {}, now: NOW, recent: 4 });
+    assert.deepEqual(c.models.map((m) => m.label), ['M0', 'M1', 'M2', 'M3']);
+    assert.equal(c.saved.length, 9);
+});
+
+test('thinking: a template that takes reasoning_effort offers the levels; enable_thinking alone (on/off) or none offers no level', () => {
+    assert.deepEqual(S.thinkingFromTemplate('{% if reasoning_effort is defined %}x{% endif %}'), { levels: ['default', 'low', 'medium', 'high', 'xhigh'], default: 'default' });
+    assert.equal(S.thinkingFromTemplate('{% if enable_thinking %}<think>{% endif %}'), null);
+    assert.equal(S.thinkingFromTemplate(''), null);
+    assert.equal(S.thinkingFromTemplate(null), null);
+    const c = S.buildCatalog({ profiles: KIT_PROFILES, availability: {}, now: NOW, thinkingOf: (cfg) => (/9B/.test(cfg.modelPath) ? S.thinkingFromTemplate('reasoning_effort') : null) });
+    assert.ok(c.models.find((m) => m.key === 'bonsai2-9b').thinking);
+    assert.equal(c.models.find((m) => m.key === 'bonsai2.5-27b').thinking, null);
+});
+
+test('agentSummary: the kit\'s setup is fixed (driver and prompt always on), sidebar and mode offered; the lab\'s parts are switches; no paths', () => {
+    const kit = S.readKit(makeKit(tmp()), { home: tmp() });
+    const a = S.agentSummary({ paths: S.agentPaths(null, kit), kit });
+    assert.equal(a.source, 'kit');
+    assert.equal(a.fixed, true);
+    assert.equal(a.setup, 'task driver 0.4.4-cb2 (B2)');
+    assert.equal(a.sidebar, true);
+    assert.deepEqual(a.modes.map((m) => m.id), ['autonomous', 'plan-first', 'interactive']);
+    assert.ok(!JSON.stringify(a).includes(kit.dir), 'labels only, never a path');
+    const lab = S.agentSummary({ paths: { driver: __filename, systemPromptPlugin: __filename, prompt: __filename, sidebar: null, source: 'config' }, kit: null });
+    assert.equal(lab.fixed, false);
+    assert.deepEqual(lab.defaults, { driver: true, prompt: true, sidebar: false });
+    assert.equal(lab.modes, null);
+    assert.equal(S.agentSummary({ paths: { source: 'none' }, kit: null }).source, 'none');
+});
+
+test('defaultMode: dashboard.config.json launcher.default when it says simple or advanced, else null (the client decides)', () => {
+    assert.equal(S.defaultMode({ launcher: { default: 'advanced' } }), 'advanced');
+    assert.equal(S.defaultMode({ launcher: { default: 'simple' } }), 'simple');
+    assert.equal(S.defaultMode({ launcher: { default: 'weird' } }), null);
+    assert.equal(S.defaultMode({}), null);
+});
+
+// The real kit, when this machine has its checkout: every file it names matches, and the prompt opencode gets from
+// lib/occonfig.js (trimmed, written into the launch dir) is byte for byte the one kit.json pins.
+test('the real 8 GB kit (when checked out here): every file matches kit.json, and occonfig\'s prompt copy hashes to prompt_sha256', (t) => {
+    const dir = process.env.LLDASH_TEST_KIT || path.join(os.homedir(), 'code', 'local-llm-8gb-kit');
+    if (!fs.existsSync(path.join(dir, 'kit.json'))) { t.skip(`no kit at ${dir}`); return; }
+    const k = S.readKit(dir, { home: tmp() });
+    assert.deepEqual(k.problems, []);
+    const C = require('../lib/occonfig');
+    const want = JSON.parse(fs.readFileSync(path.join(dir, 'kit.json'), 'utf8')).setups[0].plugins.find((p) => p.prompt_sha256).prompt_sha256;
+    assert.equal(sha(C.promptText(k.paths.prompt).text), want);
+});
