@@ -348,6 +348,11 @@ function boot() {
     }
 
     // ---- go
+    // the stream may have spoken before this module booted: start from the page's last frame
+    try {
+        const first = window.LaunchForm && window.LaunchForm.lastState ? window.LaunchForm.lastState() : null;
+        if (first) { lastFrame = first; prog = progress(prog, first, Date.now()); }
+    } catch { /* none yet */ }
     const usedBefore = (() => { try { return localStorage.getItem('last_launch_config') != null; } catch { return false; } })();
     setMode(initialMode({ stored: lsGet(LS_MODE, null), configDefault: null, usedBefore }), { remember: false });
     refresh().then(() => {

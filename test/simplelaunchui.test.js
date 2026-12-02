@@ -116,7 +116,10 @@ test('the page: index.html loads the Simple launcher; script.js hands it the Adv
     assert.match(js, /window\.LaunchForm = \{/);
     assert.match(js, /document\.getElementById\('btn-start-server'\)\.addEventListener\('click', \(\) => \{ startLaunchFromForm\(\); \}\);/);
     assert.match(js, /new CustomEvent\('lldash:state', \{ detail: data \}\)/);
+    // the stream's first frame can come before the module boots: the panel starts from the page's last one
+    assert.match(js, /lastState: \(\) => lastSseFrame,/);
     const ui = fs.readFileSync(path.join(__dirname, '..', 'ui', 'simplelaunch', 'index.js'), 'utf8');
     assert.ok(!/fetch\(['"]\/api\/start/.test(ui), 'the Simple panel never posts /api/start itself: it goes through LaunchForm.start');
     assert.match(ui, /const F = window\.LaunchForm;[\s\S]*await F\.start\(\)/, 'it starts through the Advanced form');
+    assert.match(ui, /window\.LaunchForm\.lastState\(\)/, 'it starts from the state the page already has');
 });

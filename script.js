@@ -751,9 +751,12 @@ let lastLaunchCommand = '';
 // populateLaunchConfig), since it's what gets written to the CSV's
 // config_json column per completed prompt -- see the /api/log call site.
 let lastKnownLaunchConfig = null;
+let lastSseFrame = null;   // the status stream's last frame with a state (window.LaunchForm.lastState)
 function handleSseMessage(e) {
     const data = JSON.parse(e.data);
-    // the same frame for the Simple launcher (ui/simplelaunch/index.js): one stream per page, no second EventSource
+    // the same frame for the Simple launcher (ui/simplelaunch/index.js): one stream per page, no second EventSource; the
+    // last one is kept for it too (the first can come before it boots)
+    if (data && data.state) lastSseFrame = data;
     try { window.dispatchEvent(new CustomEvent('lldash:state', { detail: data })); } catch { /* an old browser: no Simple progress */ }
     lastSseAt = Date.now();
     lastKnownServerState = data.state || lastKnownServerState;
@@ -2265,6 +2268,7 @@ window.LaunchForm = {
     start: async () => { await waitForCommandPreview(); return startLaunchFromForm(); },
     stop: () => { const b = document.getElementById('btn-stop-server'); if (b) b.click(); },
     profilesChanged: () => fetchProfiles().then(renderSavedConfigs),
+    lastState: () => lastSseFrame,
 };
 
 // One line under the profile row: the loaded profile's fit on this machine, when there is something to say
