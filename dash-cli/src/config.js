@@ -34,21 +34,27 @@ export function defaultToken(serverUrl, cfg) {
   return cfg && cfg.localToken && isLoopback(serverUrl) ? cfg.localToken : null;
 }
 
+// `fromFile`: whether ~/.llama-cli/config.json was there (a user who has set dash-cli up; the Launch tab's default mode).
 export async function loadConfig() {
   let cfg;
   try {
     const raw = await fs.readFile(path.join(configDir(), 'config.json'), 'utf-8');
-    cfg = { ...DEFAULTS, ...JSON.parse(raw) };
+    cfg = { ...DEFAULTS, ...JSON.parse(raw), fromFile: true };
   } catch {
-    cfg = { ...DEFAULTS };
+    cfg = { ...DEFAULTS, fromFile: false };
   }
   cfg.localToken = localToken();
   return cfg;
 }
 
+// The file's own keys plus the patch: never the defaults or what loadConfig derives (the dashboard's password from its
+// own file must not land in this one).
 export async function saveConfig(patch) {
-  const current = await loadConfig();
-  const next = { ...current, ...patch };
+  let own = {};
+  try { own = JSON.parse(await fs.readFile(path.join(configDir(), 'config.json'), 'utf-8')) || {}; } catch { own = {}; }
+  const next = { ...own, ...patch };
+  delete next.localToken;
+  delete next.fromFile;
   await fs.mkdir(configDir(), { recursive: true });
   await fs.writeFile(path.join(configDir(), 'config.json'), JSON.stringify(next, null, 2));
   return next;

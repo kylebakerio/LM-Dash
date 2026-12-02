@@ -3,6 +3,7 @@ import { Box, Text, useApp, useInput } from 'ink';
 import { h } from './h.js';
 import { Monitor } from './modes/monitor.js';
 import { Launch } from './modes/launch.js';
+import { SimpleLaunch } from './modes/simplelaunch.js';
 import { Chat } from './modes/chat.js';
 import { StatusBar, tabLayout } from './components/statusbar.js';
 import { Help } from './components/help.js';
@@ -11,10 +12,15 @@ import { useMouseClicks } from './mouse.js';
 
 const TAB_ROW = 2; // StatusBar's second row, 1-indexed
 
-export default function App({ client, appStore, serverUrl }) {
+// launchMode (2026-12-02): the Launch tab's form -- 'simple' (src/modes/simplelaunch.js) or 'advanced' (the full Launch
+// screens); a toggles it (Advanced: on the profile list only), onLaunchMode keeps the choice (cli.js: ~/.llama-cli/
+// config.json). postExit: what cli.js runs once the TUI has closed (Simple's "open in opencode": opencode in this terminal).
+export default function App({ client, appStore, serverUrl, launchMode: initialLaunchMode = 'advanced', onLaunchMode = null, postExit = null }) {
   const { exit } = useApp();
   const s = useAppStore(appStore);
   const [mode, setMode] = useState('mode1');
+  const [launchMode, setLaunchModeState] = useState(initialLaunchMode === 'simple' ? 'simple' : 'advanced');
+  const setLaunchMode = (m) => { setLaunchModeState(m); if (onLaunchMode) onLaunchMode(m); };
   const [showHelp, setShowHelp] = useState(false);
   // Set by the active mode while it owns the keyboard (field editors,
   // confirms, in-flight actions). The app-level handler stands down then,
@@ -49,6 +55,8 @@ export default function App({ client, appStore, serverUrl }) {
     // main area until a valid key is pressed.
     if (input === '?') setShowHelp((hh) => !hh);
     else if (input === 'q' && !key.ctrl) exit();
+    // Advanced -> Simple from the profile list (Simple's own a goes the other way)
+    else if (input === 'a' && mode === 'mode2' && launchMode === 'advanced' && launchViewRef.current === 'list') setLaunchMode('simple');
     else if (input.length === 1 && input >= '1' && input <= '3') setMode(`mode${input}`);
   });
 
@@ -84,13 +92,23 @@ export default function App({ client, appStore, serverUrl }) {
           onLaunchMode: () => setMode('mode2'),
         })
       : null,
-    mode === 'mode2'
+    mode === 'mode2' && launchMode === 'simple'
+      ? h(SimpleLaunch, {
+          appStore, client,
+          modeGateRef,
+          visible: !showHelp,
+          onAdvanced: () => setLaunchMode('advanced'),
+          onOpenOpencode: (opts) => { if (postExit) postExit.current = { action: 'opencode', opts }; exit(); },
+        })
+      : null,
+    mode === 'mode2' && launchMode === 'advanced'
       ? h(Launch, {
           appStore, client, serverUrl,
           modeGateRef,
           visible: !showHelp,
           viewRef: launchViewRef,
           onLaunched: () => setMode('mode1'),
+          extraHints: [['a', 'simple']],
         })
       : null,
     // Chat is rendered unconditionally (not `mode === 'mode3' ? ... : null`)
@@ -105,6 +123,6 @@ export default function App({ client, appStore, serverUrl }) {
       onExit: exit,
       onShowHelp: () => setShowHelp(true),
     }),
-    showHelp ? h(Help, { mode, topic: mode === 'mode2' ? launchViewRef.current : undefined }) : null,
+    showHelp ? h(Help, { mode, topic: mode === 'mode2' ? (launchMode === 'simple' ? 'simple' : launchViewRef.current) : undefined }) : null,
   );
 }

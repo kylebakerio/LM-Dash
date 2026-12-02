@@ -246,7 +246,8 @@ function tailLines(text, n) {
 
 const gb = (mib) => (Number.isFinite(mib) ? (mib / 1024).toFixed(1) : '--');
 
-export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, visible = true, viewRef }) {
+// extraHints (2026-12-02): keys the app adds to the profile list's second hint row (the Simple / Advanced switch).
+export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, visible = true, viewRef, extraHints = [] }) {
   const { stdout } = useStdout();
   const cols = (stdout && stdout.columns) || 80;
   const termRows = (stdout && stdout.rows) || 24;
@@ -1749,7 +1750,7 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
       h(KeymapBar, {
         hints: filtering
           ? []
-          : [['d', 'delete'], ['r', 'rename'], ['c', 'duplicate'], ...serverKeys, ['?', 'help'], ['q', 'quit']],
+          : [['d', 'delete'], ['r', 'rename'], ['c', 'duplicate'], ...serverKeys, ...extraHints, ['?', 'help'], ['q', 'quit']],
       }),
     );
   }

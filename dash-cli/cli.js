@@ -3,7 +3,7 @@ import { Command } from 'commander';
 import React from 'react';
 import { render } from 'ink';
 import readline from 'node:readline';
-import { loadConfig, defaultToken } from './src/config.js';
+import { loadConfig, saveConfig, defaultToken } from './src/config.js';
 import { McClient } from './src/client.js';
 import { createAppStore } from './src/state.js';
 import App from './src/app.js';
@@ -14,7 +14,8 @@ import { normalizeTopology } from './src/topology.js';
 import { portFromCommand, modelName, isLaunchableModel } from './src/format.js';
 import { startProfile, stopServer } from './src/startstop.js';
 import { pluginCommands, runCommand, BUILTIN } from './src/plugincli.js';
-import { runLauncher, statusOnce, askLine, agentPaths } from './src/opencode.js';
+import { runLauncher, statusOnce, askLine } from './src/opencode.js';
+import { localKit, cliAgentPaths, cliAgent, defaultLaunchMode, runLaunchCommand, opencodeThenStop } from './src/simplelaunch.js';
 import { setAgentPassphrase, askHidden, gateFileFor } from './src/agentpass.js';
 import { runSetup, undoCloudflare, checkTailscale } from './src/setup.js';
 import chalk from 'chalk';
@@ -350,6 +351,7 @@ program
   .option('--permissions <mode>', 'config (your opencode config decides), ask (edit/bash ask), allow (everything)', 'config')
   .option('--reserved <n>', 'compaction reserve in tokens', '22528')
   .option('--agent <name>', 'build or plan', 'build')
+  .option('--mode <mode>', 'the 8 GB kit\'s interaction mode: autonomous (tested), plan-first or interactive (untested)')
   .option('--continue', 'continue the last session in that directory', false)
   .option('--print', 'write the config and print the command; do not start opencode', false)
   .option('-s, --server <url>', 'Dashboard URL', null)
@@ -360,9 +362,58 @@ program
     const status = named ? null : await statusOnce(client, { McClient });
     const cfg = await loadConfig();
     try {
+      // the agent's files: ~/.llama-cli/config.json "opencode", else the 8 GB kit's tested setup (lib/simplelaunch.js)
       const r = await runLauncher({
-        opts: { ...opts, dir }, status, dashboardUrl: client.baseUrl, paths: agentPaths(undefined, cfg.opencode || {}),
+        opts: { ...opts, dir }, status, dashboardUrl: client.baseUrl, paths: cliAgentPaths(cfg, { kit: localKit() }),
         ask: process.stdin.isTTY && !dir ? askLine : null,
+      });
+      process.exit(r.code == null ? 0 : r.code);
+    } catch (err) {
+      console.error(`Failed: ${err.message}`);
+      process.exit(1);
+    }
+  });
+
+// launch (2026-12-02, Kyle: "the cli tool should have simple vs advanced mode"): the Simple launch as questions, in the 8 GB
+// kit's llm-launch order -- a tested setup (or any saved config), its context, its thinking level, how the agent works;
+// start it (as `start` does: /api/start), open opencode on it (as `opencode` does), and when opencode closes, "Stop the
+// model server?". The full launch screens are the TUI's Launch tab (Advanced).
+program
+  .command('launch [dir]')
+  .description('Simple launch: pick a tested setup or a saved config, start it, open opencode on it, stop it after')
+  .option('--no-opencode', 'start the model and stop there (it keeps running)')
+  .option('--mode <mode>', 'how the agent works (the 8 GB kit): autonomous, plan-first or interactive')
+  .option('--think <level>', 'thinking level, for a model whose template takes one: low, medium, high, xhigh')
+  .option('--no-sidebar', 'no task list in opencode\'s sidebar')
+  .option('--timeout <s>', 'seconds to wait for ready', '900')
+  .option('-s, --server <url>', 'Dashboard URL', null)
+  .option('--token <pw>', 'Tunnel-gate password', null)
+  .action(async (dir, opts) => {
+    if (!process.stdin.isTTY) { console.error('Failed: lldash-cli launch asks questions: run it in a terminal (lldash-cli start <profile> does not)'); process.exit(1); }
+    const client = await profileClient(opts);
+    const cfg = await loadConfig();
+    const subscribe = (onEvent) => { const c = new McClient(client.baseUrl, { token: client.token, onEvent }); c.connect(); return () => c.close(); };
+    // the state as it moves (loading, the reason a load failed), printed once each while waiting for ready
+    let lastErr = '', lastState = '';
+    const watch = (onEvent) => subscribe((ev) => {
+      if (ev && ev.error && !/^(LAUNCH CMD|LOAD WARNING):/.test(ev.error)) lastErr = ev.error;
+      if (ev && ev.state && ev.state !== lastState) { lastState = ev.state; if (ev.state === 'loading') console.log('   loading the model...'); }
+      onEvent(ev);
+    });
+    try {
+      const r = await runLaunchCommand({
+        ask: askLine, out: (l) => console.log(l), opts,
+        deps: {
+          catalog: () => client.getJson('/api/launch/simple'),
+          status: () => statusOnce(client, { McClient }),
+          start: async (name, flags) => {
+            try { return await startProfile(client, name, { force: !!flags.force, anyway: !!flags.anyway, wait: true, subscribe: watch, timeoutMs: Number(opts.timeout) * 1000 }); }
+            catch (err) { if (lastErr && /stopped before it was ready/.test(err.message)) err.message = `the model server stopped before it was ready: ${lastErr}`; throw err; }
+          },
+          openOpencode: async (o) => runLauncher({ opts: { ...o, dir }, status: await statusOnce(client, { McClient }), dashboardUrl: client.baseUrl,
+            paths: cliAgentPaths(cfg, { kit: localKit() }), ask: dir ? null : askLine }),
+          stop: () => stopServer(client),
+        },
       });
       process.exit(r.code == null ? 0 : r.code);
     } catch (err) {
@@ -498,9 +549,18 @@ if (!KNOWN_SUBCOMMANDS.has(sub)) {
   poll();
   const poller = setInterval(poll, Math.max(250, cfg.telemetryMs));
 
+  // The Launch tab's form (2026-12-02): Simple or Advanced, this user's choice in ~/.llama-cli/config.json (launchMode),
+  // else the dashboard's launcher.default, else Simple for a new user. The browser keeps its own choice (localStorage):
+  // the two are separate stores. A dashboard without the Simple list (older) answers nothing: Advanced as before.
+  let simpleCatalog = null;
+  try { simpleCatalog = await Promise.race([client.getJson('/api/launch/simple'), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 3000))]); } catch { simpleCatalog = null; }
+  const launchMode = simpleCatalog ? defaultLaunchMode({ cfg, catalog: simpleCatalog }) : (cfg.launchMode === 'simple' ? 'simple' : 'advanced');
+  const postExit = { current: null };
+
   enterAltScreen();
   const { waitUntilExit } = render(
-    React.createElement(App, { client, appStore, serverUrl }),
+    React.createElement(App, { client, appStore, serverUrl, launchMode, postExit,
+      onLaunchMode: (m) => { saveConfig({ launchMode: m }).catch(() => {}); } }),
   );
 
   let shuttingDown = false;
@@ -516,6 +576,25 @@ if (!KNOWN_SUBCOMMANDS.has(sub)) {
 
   await waitUntilExit();
   shutdown();
+  // Simple's "open in opencode": the TUI has closed; opencode runs in this terminal, then "Stop the model server?"
+  if (postExit.current && postExit.current.action === 'opencode') {
+    const kit = localKit();
+    const paths = cliAgentPaths(cfg, { kit });
+    try {
+      const code = await opencodeThenStop({
+        ask: askLine, out: (l) => console.log(l), agent: (simpleCatalog && simpleCatalog.agent) || cliAgent(paths, kit), options: postExit.current.opts || {},
+        deps: {
+          openOpencode: async (o) => runLauncher({ opts: o, status: await statusOnce(client, { McClient }), dashboardUrl: client.baseUrl, paths, ask: askLine }),
+          status: () => statusOnce(client, { McClient }),
+          stop: () => stopServer(client),
+        },
+      });
+      process.exit(code);
+    } catch (err) {
+      console.error(`Failed: ${err.message}`);
+      process.exit(1);
+    }
+  }
 } else {
   program.parse();
 }

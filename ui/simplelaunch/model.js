@@ -1,11 +1,17 @@
-// The GUI's Simple launcher (2026-12-02): what decides rather than draws. ui/simplelaunch/index.js draws it. Pure
-// functions only (Node tests import this file: test/simplelaunchui.test.js).
+// The Simple launcher (2026-12-02): what decides rather than draws -- for the GUI (ui/simplelaunch/index.js draws it) and
+// the TUI's Simple launch (dash-cli src/modes/simplelaunch.js: the same progress reading). Pure functions only.
+//
+// A classic script, not an ES module, for the same reason as ui/occhat/model.js: Node 20's require() cannot load ESM (and
+// dash-cli importing an ES module from here printed Node's module-type warning). It sets `globalThis.SimpleLaunchModel`
+// and, under Node's CommonJS loader, `module.exports`.
+(function (root) {
+'use strict';
 
 const MODES = ['simple', 'advanced'];
 
 // The mode a browser opens in: its own last choice; else dashboard.config.json launcher.default; else Simple for a new
 // user and Advanced for a browser that has launched from this dashboard before (it keeps the launcher it knows).
-export function initialMode({ stored = null, configDefault = null, usedBefore = false } = {}) {
+function initialMode({ stored = null, configDefault = null, usedBefore = false } = {}) {
     if (MODES.includes(stored)) return stored;
     if (MODES.includes(configDefault)) return configDefault;
     return usedBefore ? 'advanced' : 'simple';
@@ -13,7 +19,7 @@ export function initialMode({ stored = null, configDefault = null, usedBefore = 
 
 // { model, profile }: the menu's pick, kept where it still exists, else the model used most recently (else the first) at
 // its default variant.
-export function selectionFor(catalog, prev) {
+function selectionFor(catalog, prev) {
     const models = (catalog && catalog.models) || [];
     const recent = models.reduce((best, x) => ((x.lastUsed || 0) > ((best && best.lastUsed) || 0) ? x : best), null);
     const m = (prev && models.find((x) => x.key === prev.model)) || recent || models[0];
@@ -23,19 +29,19 @@ export function selectionFor(catalog, prev) {
 }
 
 // The menu entry a profile belongs to (the profile Advanced has loaded, when switching back), or null.
-export function selectionForProfile(catalog, name) {
+function selectionForProfile(catalog, name) {
     for (const m of (catalog && catalog.models) || []) if (m.variants.some((v) => v.profile === name)) return { model: m.key, profile: name };
     return null;
 }
 
-export function modelOf(catalog, key) { return ((catalog && catalog.models) || []).find((m) => m.key === key) || null; }
+function modelOf(catalog, key) { return ((catalog && catalog.models) || []).find((m) => m.key === key) || null; }
 
 // ---------------------------------------------------------------- progress
 // The status stream (/api/status frames: state, error, model, launchConfig, launchCommand) as the launch's progress.
 // phase: idle | starting | loading | ready | failed | stopping.
 const BANNER = /^(LAUNCH CMD|LOAD WARNING):/;
 
-export function serverUrl(launchConfig, launchCommand) {
+function serverUrl(launchConfig, launchCommand) {
     const n = Number(launchConfig && launchConfig.port);
     let port = launchConfig && launchConfig.port != null && Number.isFinite(n) ? n : null;
     if (port == null) { const m = String(launchCommand || '').match(/--port[ =](\d+)/); if (m) port = parseInt(m[1], 10); }
@@ -43,13 +49,13 @@ export function serverUrl(launchConfig, launchCommand) {
     return `http://127.0.0.1:${port}/v1`;
 }
 
-export function started(p, profile, now) {
+function started(p, profile, now) {
     return { ...(p || {}), phase: 'starting', profile, since: now, error: null, sawActive: false, url: null };
 }
 
-export function refused(p, error) { return { ...(p || {}), phase: 'failed', error: String(error || 'not started') }; }
+function refused(p, error) { return { ...(p || {}), phase: 'failed', error: String(error || 'not started') }; }
 
-export function progress(p, data, now) {
+function progress(p, data, now) {
     const prev = p || { phase: 'idle', profile: null, since: null, error: null, sawActive: false, url: null, model: null };
     const d = data || {};
     const s = d.state;
@@ -71,7 +77,7 @@ export function progress(p, data, now) {
     return out;
 }
 
-export function seconds(p, now) { return p && p.since ? Math.max(0, Math.round((now - p.since) / 1000)) : 0; }
+function seconds(p, now) { return p && p.since ? Math.max(0, Math.round((now - p.since) / 1000)) : 0; }
 
 // ---------------------------------------------------------------- opencode
 // A shell word: as it is when it is plain, else in single quotes ('it'\''s'). ~ at the start stays unquoted.
@@ -82,7 +88,7 @@ function shWord(s) {
 
 // The terminal line for opencode on this server (dash-cli `lldash-cli opencode`, lib/occonfig.js), with only the
 // choices that differ from what it does anyway.
-export function opencodeCommand({ dir = '', agent = {}, choice = {} } = {}) {
+function opencodeCommand({ dir = '', agent = {}, choice = {} } = {}) {
     const parts = ['lldash-cli', 'opencode'];
     if (dir && String(dir).trim()) parts.push(shWord(String(dir).trim()));
     const a = agent || {};
@@ -99,7 +105,7 @@ export function opencodeCommand({ dir = '', agent = {}, choice = {} } = {}) {
 
 // The agent chat's settings (ui/occhat's localStorage 'occhat.settings') from the Simple choices: the folder, and the
 // kit's setup (its driver and prompt always on, the interaction mode) or the lab's switches. Other settings stay.
-export function agentChatSettings({ prior = {}, dir = '', agent = {}, choice = {} } = {}) {
+function agentChatSettings({ prior = {}, dir = '', agent = {}, choice = {} } = {}) {
     const s = { ...(prior || {}), dir: String(dir || '').trim() };
     const a = agent || {};
     if (a.fixed) { s.driver = true; s.prompt = true; if (a.modes) s.mode = choice.mode || a.modeDefault || 'autonomous'; }
@@ -112,7 +118,7 @@ export function agentChatSettings({ prior = {}, dir = '', agent = {}, choice = {
 }
 
 // ---------------------------------------------------------------- saved configs
-export function ago(ms) {
+function ago(ms) {
     if (!Number.isFinite(ms) || ms < 0) return 'just now';
     const m = Math.floor(ms / 60000);
     if (m < 1) return 'just now';
@@ -124,10 +130,15 @@ export function ago(ms) {
 
 const ENGINE = { strata: 'Strata', hipfire: 'hipfire' };
 
-export function savedRows(saved, now = Date.now()) {
+function savedRows(saved, now = Date.now()) {
     return (saved || []).map((s) => {
         const bits = [s.engine && s.engine !== 'llama' ? ENGINE[s.engine] || s.engine : s.model, s.ctx ? `${Number(s.ctx).toLocaleString('en-US')} tokens` : null,
             s.lastLoadedAt ? `used ${ago(now - s.lastLoadedAt)}` : 'never used', s.tag === 'kit' ? 'tested on the kit' : s.tag === 'tested' ? 'tested' : null].filter(Boolean);
         return { name: s.name, meta: bits.join(' · '), runnable: s.runnable !== false, note: s.runnable === false ? `can't run here: ${s.reason || 'unavailable'}` : '' };
     });
 }
+
+const api = { initialMode, selectionFor, selectionForProfile, modelOf, serverUrl, started, refused, progress, seconds, opencodeCommand, agentChatSettings, ago, savedRows };
+root.SimpleLaunchModel = api;
+if (typeof module === 'object' && module && module.exports) module.exports = api;
+})(globalThis);

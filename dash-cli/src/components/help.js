@@ -22,12 +22,24 @@ const HELP = {
     ['d  r  c', 'delete (asks) / rename / duplicate the selected profile'],
     ['x', 'stop the model server (asks to confirm)'],
     ['R', 'restart it with the same config (asks to confirm)'],
+    ['a', 'Simple launch: the tested setups, one screen (kept in ~/.llama-cli/config.json)'],
     ['', 'Review (after Enter, or b in the editor)'],
     ['Enter', 'launch \u2014 or, if a card is busy, a server must stop or the file is missing, ask once more'],
     ['y', 'at that second question: go ahead (busy cards are then launched over with force)'],
     ['O', 'a profile this machine can\u2019t run: override, launch it as saved (asks again)'],
     ['e', 'edit before launching'],
     ['Esc', 'back'],
+  ],
+  // the Simple launch (2026-12-02, src/modes/simplelaunch.js)
+  mode2simple: [
+    ['', 'Simple launch (the tested setups; a switches to Advanced, the full launch screens)'],
+    ['\u2191/\u2193 or j/k', 'move: model, context, thinking, agent, sidebar, Start, then the saved configs'],
+    ['\u2190/\u2192 or space', 'change the focused choice (a model\u2019s contexts are its tested setups)'],
+    ['Enter', 'start the setup -- or, on a saved config, start that one as saved'],
+    ['o', 'open the ready model in opencode: the TUI closes, opencode runs here; "Stop the model server?" after'],
+    ['x', 'stop the model server (asks)'],
+    ['a', 'Advanced: the full launch screens (the choice is kept)'],
+    ['r', 'read the list again'],
   ],
   mode2editor: [
     ['', 'Config editor (e / n from the profiles)'],
@@ -100,7 +112,7 @@ const GLOBAL = [
 // topic (Launch only): 'editor', 'strata' or 'list' -- the screen `?` was pressed on.
 export function Help({ mode, topic }) {
   const own = mode === 'mode2'
-    ? (topic === 'editor' ? HELP.mode2editor : topic === 'strata' ? HELP.mode2strata : topic ? HELP.mode2 : [...HELP.mode2, ...HELP.mode2editor, ...HELP.mode2strata])
+    ? (topic === 'simple' ? HELP.mode2simple : topic === 'editor' ? HELP.mode2editor : topic === 'strata' ? HELP.mode2strata : topic ? HELP.mode2 : [...HELP.mode2, ...HELP.mode2editor, ...HELP.mode2strata])
     : (HELP[mode] || []);
   const rows = [...own, ...GLOBAL];
   return h(Box, { borderStyle: 'round', borderColor: 'blue', paddingX: 1, marginTop: 1 },

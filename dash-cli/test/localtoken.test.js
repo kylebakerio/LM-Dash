@@ -26,3 +26,24 @@ test('defaultToken: the given one first; the local file only for a dashboard on 
   assert.equal(defaultToken('https://ai.example.dev', cfg), null, 'never sent to another host');
   assert.equal(defaultToken('http://localhost:3000', { token: 'pw-config', localToken: 'pw-local' }), 'pw-config');
 });
+
+// saveConfig (2026-12-02, the TUI's Simple / Advanced choice is kept in ~/.llama-cli/config.json): it writes the file's own
+// keys plus the patch -- never what loadConfig derives (the dashboard password read from its file, defaults, fromFile).
+test('saveConfig keeps the file\'s own keys and the patch; never the password from the token file; loadConfig says whether the file was there', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'dashcli-save-'));
+  const prevHome = process.env.HOME;
+  process.env.HOME = home;
+  try {
+    const { saveConfig, loadConfig } = await import('../src/config.js');
+    fs.mkdirSync(path.join(home, '.config', 'ai-dashboard'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.config', 'ai-dashboard', 'tunnel-password'), 'pw-secret');
+    assert.equal((await loadConfig()).fromFile, false);
+    fs.mkdirSync(path.join(home, '.llama-cli'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.llama-cli', 'config.json'), JSON.stringify({ opencode: { driver: '~/d.js' } }));
+    assert.equal((await loadConfig()).fromFile, true);
+    await saveConfig({ launchMode: 'simple' });
+    const raw = fs.readFileSync(path.join(home, '.llama-cli', 'config.json'), 'utf8');
+    assert.deepEqual(JSON.parse(raw), { opencode: { driver: '~/d.js' }, launchMode: 'simple' });
+    assert.ok(!raw.includes('pw-secret'));
+  } finally { process.env.HOME = prevHome; }
+});

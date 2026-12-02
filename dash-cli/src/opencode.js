@@ -110,6 +110,7 @@ export function launcherSettings(o = {}) {
   if (o.reserved != null) s.reserved = parseInt(o.reserved, 10);
   if (o.window != null) s.window = parseInt(o.window, 10);
   if (o.agent) s.agent = o.agent;
+  if (o.mode) s.mode = o.mode;   // the 8 GB kit's interaction modes (lib/occonfig.js; only with an interaction-mode plugin)
   return s;
 }
 
@@ -132,7 +133,7 @@ export function summaryLines(launch, target, dir, paths) {
   return [
     `model    ${target.model || '(unknown)'} -- ${target.engine} on ${target.baseURL}`,
     `window   ${fmt(window)} tokens (${target.ctxSource}), output = window, compacts at ${fmt(window - s.reserved)}`,
-    `setup    ${plug.join(' + ') || 'plain opencode'}; thinking ${s.thinking}; permissions ${s.permissions}; agent ${s.agent}`,
+    `setup    ${plug.join(' + ') || 'plain opencode'}${s.mode ? `; works ${s.mode}` : ''}; thinking ${s.thinking}; permissions ${s.permissions}; agent ${s.agent}`,
     `dir      ${dir}`,
     `config   ${path.join(launch.dir, 'opencode.json')}`,
   ];

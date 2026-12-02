@@ -15,7 +15,9 @@
 // (script.js window.LaunchForm), so /api/start's allowlist and its card / availability confirms are the same, and
 // switching to Advanced shows that launch filled in. The status comes from the page's own stream ('lldash:state').
 // LAB DASHBOARD ONLY: the public site serves none of this (test/ocpublic.test.js).
-import { initialMode, selectionFor, selectionForProfile, modelOf, started, refused, progress, seconds, opencodeCommand, agentChatSettings, savedRows } from './model.js';
+import './model.js';
+
+const { initialMode, selectionFor, selectionForProfile, modelOf, started, refused, progress, seconds, opencodeCommand, agentChatSettings, savedRows } = globalThis.SimpleLaunchModel;
 
 const LS_MODE = 'launch.mode';
 const LS_CHOICE = 'launch.simple';

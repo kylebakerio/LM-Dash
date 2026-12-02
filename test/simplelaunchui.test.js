@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 require('../ui/shared/ctxlabel.js');
-const load = () => import('../ui/simplelaunch/model.js');
+const load = async () => require('../ui/simplelaunch/model.js');   // a classic script: require() loads it
 
 test('initialMode: this browser\'s own choice, else dashboard.config.json launcher.default, else simple for a new browser and advanced for one that has launched before', async () => {
     const M = await load();
