@@ -156,13 +156,15 @@ export function SimpleLaunch({ appStore, client, modeGateRef, visible = true, on
 
   // ---- drawing
   const label = (text) => h(Text, { dimColor: true }, text.padEnd(10));
+  // the marker, the label and the value keep their width; only the note on the right is cut to fit
   const row = (i, title, body, side = '') => {
     const f = fi === i;
     return h(Box, { key: `f${i}` },
-      h(Text, { color: f ? 'cyan' : undefined }, f ? ' ▸ ' : '   '),
-      label(title),
-      h(Text, { bold: f, color: f ? 'cyan' : undefined, wrap: 'truncate-end' }, body),
-      side ? h(Text, { dimColor: true, wrap: 'truncate-end' }, `   ${side}`) : null);
+      h(Box, { flexShrink: 0 },
+        h(Text, { color: f ? 'cyan' : undefined }, f ? ' ▸ ' : '   '),
+        label(title),
+        h(Text, { bold: f, color: f ? 'cyan' : undefined }, body)),
+      side ? h(Box, { flexShrink: 1 }, h(Text, { dimColor: true, wrap: 'truncate-end' }, `   ${side}`)) : null);
   };
   const out = [];
   out.push(h(Box, { key: 'title' }, h(Text, { bold: true }, ' Simple launch'), h(Text, { dimColor: true }, '  the tested setups · a: Advanced (the full launch screens)')));
