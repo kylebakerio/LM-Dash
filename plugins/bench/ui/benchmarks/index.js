@@ -28,7 +28,8 @@ import { api, pollEvery } from './util.js';
 // its own. Auto-queue's settings and proposal are two columns on a wide screen, so its panel is wider. Where the screen has
 // room (1400 px and up) New run sits BESIDE the view: the Lab makes room for it, so the Lab's own nav and buttons and the
 // queue's filters stay in reach; narrower, and for Auto-queue's wide panel, it lies over the view. On a phone it is the
-// whole screen. Kept here, not in tailwind.src.css, so the panel needs no CSS rebuild.
+// whole screen. On E-ink its edge is a black line, not a shadow (a grey shadow barely shows there). Kept here, not in
+// tailwind.src.css, so the panel needs no CSS rebuild.
 export const LAB_PANEL_CSS = `#lab-panel { position: fixed; z-index: 40; top: 4.5rem; right: 1rem; bottom: 1rem; margin: 0; width: min(46rem, calc(100vw - 2rem));
   overflow-y: auto; overscroll-behavior: contain; padding: 0 1.1rem 1.1rem; box-shadow: 0 12px 40px rgba(0, 0, 0, .45); outline: none; }
 #lab-panel[data-panel="autoqueue"] { width: min(66rem, calc(100vw - 2rem)); }
@@ -37,7 +38,9 @@ export const LAB_PANEL_CSS = `#lab-panel { position: fixed; z-index: 40; top: 4.
 #lab-panel .lab-panel-head .btn { min-width: 2.25rem; min-height: 2.25rem; display: inline-flex; align-items: center; justify-content: center; }
 @media (min-width: 1400px) { #lab-view[data-panel="kickoff"] { padding-right: calc(46rem + 2rem); } }
 #lab-panel label, #lab-panel select, #lab-panel input { max-width: 100%; }
-@media (max-width: 639.98px) { #lab-panel, #lab-panel[data-panel] { top: 0; right: 0; bottom: 0; left: 0; width: auto; z-index: 55; border-radius: 0; border: 0; box-shadow: none; } }`;
+:root[data-theme="light"][data-motion="off"] #lab-panel { box-shadow: none; border: 2px solid #000; }
+:root[data-theme="light"][data-motion="off"] #lab-panel .lab-panel-head { border-bottom: 2px solid #000; }
+@media (max-width: 639.98px) { #lab-panel, #lab-panel[data-panel], :root[data-theme="light"][data-motion="off"] #lab-panel { top: 0; right: 0; bottom: 0; left: 0; width: auto; z-index: 55; border-radius: 0; border: 0; box-shadow: none; } }`;
 function injectPanelCss() {
     if (document.getElementById('lab-panel-css')) return;
     const st = document.createElement('style');
