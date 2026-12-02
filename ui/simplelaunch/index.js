@@ -129,9 +129,12 @@ function boot() {
     }
 
     // ---- starting
+    // the thinking level goes to this page's chat too -- only for a model that offers levels (the chat's own choice stays
+    // otherwise)
     function applyThinking() {
         const sel = document.getElementById('chat-thinking');
-        if (!sel || !choice.thinking) return;
+        const m = modelOf(catalog, choice.model);
+        if (!sel || !choice.thinking || !m || !m.thinking) return;
         const want = choice.thinking === 'default' ? '' : choice.thinking;
         if ([...sel.options].some((o) => o.value === want)) { sel.value = want; sel.dispatchEvent(new Event('change')); }
     }

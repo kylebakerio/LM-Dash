@@ -11,10 +11,12 @@ export function initialMode({ stored = null, configDefault = null, usedBefore = 
     return usedBefore ? 'advanced' : 'simple';
 }
 
-// { model, profile }: the menu's pick, kept where it still exists, else the first model at its default variant.
+// { model, profile }: the menu's pick, kept where it still exists, else the model used most recently (else the first) at
+// its default variant.
 export function selectionFor(catalog, prev) {
     const models = (catalog && catalog.models) || [];
-    const m = (prev && models.find((x) => x.key === prev.model)) || models[0];
+    const recent = models.reduce((best, x) => ((x.lastUsed || 0) > ((best && best.lastUsed) || 0) ? x : best), null);
+    const m = (prev && models.find((x) => x.key === prev.model)) || recent || models[0];
     if (!m) return { model: null, profile: null };
     const v = (prev && prev.model === m.key && m.variants.find((x) => x.profile === prev.profile)) || m.variants.find((x) => x.profile === m.defaultProfile) || m.variants[0];
     return { model: m.key, profile: v ? v.profile : null };

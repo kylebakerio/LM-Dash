@@ -37,6 +37,9 @@ test('selection: a model starts as its default variant; a profile name finds its
     assert.deepEqual(M.selectionForProfile(CAT, 'b-mtp-50k'), { model: 'bonsai2.5-27b', profile: 'b-mtp-50k' });
     assert.equal(M.selectionForProfile(CAT, 'not in the menu'), null);
     assert.deepEqual(M.selectionFor({ models: [] }, null), { model: null, profile: null });
+    // nothing picked yet: the model used most recently (llm-launch remembers the last one too), else the first
+    const used = { models: [{ ...CAT.models[0], lastUsed: 5 }, { ...CAT.models[1], lastUsed: 9 }] };
+    assert.deepEqual(M.selectionFor(used, null), { model: 'ink', profile: 'ink' });
 });
 
 test('progress: the status stream read as idle / starting / loading / ready / failed / stopping, with the time since Start and the failure\'s reason', async () => {
