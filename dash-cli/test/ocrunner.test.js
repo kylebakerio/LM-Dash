@@ -1,0 +1,179 @@
+// Chat's opencode runner (src/ocrunner.js + the /oc commands in src/modes/chat.js, 2026-12-01). A fake opencode serve
+// (the recorded 1.18.34 event stream replayed) and a fake runner for the Chat view: nothing starts.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import React from 'react';
+import { render } from 'ink-testing-library';
+import { createRequire } from 'node:module';
+import { OcRunner, ocEntries, RUNNER_DEFAULTS } from '../src/ocrunner.js';
+import { createAppStore } from '../src/state.js';
+
+const require = createRequire(import.meta.url);
+const C = require('../../lib/occonfig.js');
+const M = require('../../ui/occhat/model.js');
+const EVENTS = fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '..', '..', 'test', 'fixtures', 'opencode-events-1.18.34.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+const SID = EVENTS.find((e) => e.type === 'session.created').properties.sessionID;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function labHome() {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ocrunner-'));
+  const p = C.labPaths(home);
+  const put = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
+  put(p.driver, '// opencode-task-driver 0.4.4-cb2 -- built\n');
+  put(p.systemPromptPlugin, '//\n');
+  put(p.prompt, 'You are a coding agent.\n');
+  return { home, p };
+}
+
+class FakeServe {
+  constructor(o) { FakeServe.last = this; this.o = o; this.calls = []; this.listener = null; }
+  async start() { this.calls.push(['start']); return 'http://127.0.0.1:1'; }
+  subscribe(dir, fn) { this.listener = fn; return () => { this.listener = null; }; }
+  async createSession(dir) { this.calls.push(['session', dir]); return { id: SID }; }
+  async prompt(sid, dir, text, o) { this.calls.push(['prompt', sid, dir, text, o]); setTimeout(() => { for (const e of EVENTS) this.listener && this.listener(e); }, 5); }
+  async abort(sid, dir) { this.calls.push(['abort', sid, dir]); }
+  async replyPermission(id, dir, r) { this.calls.push(['reply', id, dir, r]); }
+  async stop() { this.calls.push(['stop']); }
+  killNow() {}
+}
+
+test('OcRunner: a serve-mode launch (yolo by default, driver B2 + prompt), a session, a message with its variant, the stream reduced', async () => {
+  const { home, p } = labHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocwork-'));
+  const seen = [];
+  const r = new OcRunner({ dir, target: { baseURL: 'http://127.0.0.1:9/v1', port: 9, ctx: 32768, model: 'm', engine: 'llama' }, paths: p, home, env: {}, ServeImpl: FakeServe, onState: (s) => seen.push(s.status) });
+  assert.deepEqual({ ...RUNNER_DEFAULTS }, { driver: true, prompt: true, docs: false, permissions: 'allow', agent: 'build' });
+  assert.equal(await r.start(), true);
+  const cfg = JSON.parse(FakeServe.last.o.env.OPENCODE_CONFIG_CONTENT);
+  assert.deepEqual(cfg.permission, { '*': 'allow', task: 'deny' });
+  assert.ok(!cfg.provider.lldash.models['lldash-32k'].options, 'serve mode: no base thinking level');
+  assert.equal(FakeServe.last.o.cwd, dir);
+  await r.send('please run ls', { variant: 'low' });
+  assert.deepEqual(FakeServe.last.calls.find((c) => c[0] === 'prompt'), ['prompt', SID, dir, 'please run ls', { variant: 'low' }]);
+  await sleep(30);
+  assert.equal(r.state.busy, false);
+  const v = M.view(r.state);
+  assert.deepEqual(v.map((e) => e.kind), ['user', 'reasoning', 'tool', 'text']);
+  assert.equal(v[0].from, 'you');
+  await r.stop();
+  assert.ok(seen.includes('starting') && seen.includes('ready') && seen.at(-1) === 'stopped');
+  assert.deepEqual(C.recentDirs(path.join(home, '.llama-cli', 'opencode', 'state.json')), [dir]);
+});
+
+test('OcRunner: a start that fails is an error state with the reason; nothing is left running', async () => {
+  const { home, p } = labHome();
+  class Broken extends FakeServe { async start() { throw new Error('opencode serve exited (1) before it listened: bad config'); } }
+  const r = new OcRunner({ dir: home, target: { baseURL: 'x', port: 9, ctx: 4096, model: 'm' }, paths: p, home, env: {}, ServeImpl: Broken });
+  assert.equal(await r.start(), false);
+  assert.equal(r.status, 'error');
+  assert.match(r.error, /bad config/);
+  assert.ok(Broken.last.calls.some((c) => c[0] === 'stop'));
+});
+
+test('ocEntries: thinking + answer as one model turn, each tool call its own line', () => {
+  let st = M.initial(SID, { sent: ['please run ls'] });
+  for (const e of EVENTS) st = M.reduce(st, e);
+  const en = ocEntries(st);
+  assert.deepEqual(en.map((e) => e.kind), ['user', 'assistant', 'tool', 'assistant']);
+  assert.equal(en[1].reasoning, 'I should list files.');
+  assert.equal(en[1].text, '');
+  assert.match(en[2].label, /^bash: ls -> done$/);
+  assert.equal(en[3].text, 'Done. Here is my answer from the stub.');
+});
+
+function fakeRunnerFactory(record) {
+  return async ({ dir, settings, onState }) => {
+    const r = {
+      dir, settings, status: 'stopped', state: null,
+      snapshot() { return { status: this.status, error: null, dir, state: this.state, settings, target: { ctx: 32768, model: '/m/Qwen.gguf' } }; },
+      async start() { this.status = 'ready'; this.state = M.initial(SID); onState(this.snapshot()); return true; },
+      async send(text, o) {
+        record.push(['send', text, o]);
+        this.state = { ...M.noteSent(this.state, text), busy: true };
+        onState(this.snapshot());
+        const upto = EVENTS.findIndex((e) => e.type === 'permission.asked');
+        for (const e of EVENTS.slice(0, upto + 1)) this.state = M.reduce(this.state, e);
+        onState(this.snapshot());
+      },
+      async reply(id, rep) {
+        record.push(['reply', id, rep]);
+        const from = EVENTS.findIndex((e) => e.type === 'permission.asked') + 1;
+        for (const e of EVENTS.slice(from)) this.state = M.reduce(this.state, e);
+        onState(this.snapshot());
+      },
+      async abort() { record.push(['abort']); },
+      async stop() { record.push(['stop']); this.status = 'stopped'; },
+      async newSession() { record.push(['new']); this.state = M.initial('ses_new'); onState(this.snapshot()); },
+    };
+    record.push(['create', dir, settings]);
+    return r;
+  };
+}
+
+function chatView(record) {
+  return import('../src/modes/chat.js').then(({ Chat }) => {
+    const appStore = createAppStore();
+    appStore.onConnState('live');
+    appStore.onSSEEvent({ state: 'ready', model: '/m/Qwen.gguf', launchCommand: '/x/llama-server -m /m/Qwen.gguf --port 8080', launchConfig: {}, log: '' });
+    const client = { getJson: async () => ({}), postJson: async () => ({}), postStream: async () => { throw new Error('the raw endpoint must not be used'); }, connect() {}, close() {} };
+    return render(React.createElement(Chat, {
+      client, appStore, serverUrl: 'http://localhost:3000', modeGateRef: { current: false }, onMode: () => {}, onExit: () => {}, onShowHelp: () => {},
+      ocRunnerFactory: fakeRunnerFactory(record),
+    }));
+  });
+}
+
+async function type(view, text) { view.stdin.write(text); await sleep(20); view.stdin.write('\r'); await sleep(80); }
+
+test('chat: /oc on <dir> switches to the opencode runner; a message goes to it with the thinking level; tools and the answer render', async (t) => {
+  const record = [];
+  const view = await chatView(record);
+  t.after(view.unmount);
+  await sleep(40);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'occhat-'));
+  await type(view, `/oc on ${dir}`);
+  assert.deepEqual(record[0].slice(0, 2), ['create', dir]);
+  let out = view.lastFrame();
+  assert.match(out, /opencode/);
+  assert.ok(out.includes(path.basename(dir)), 'where it runs is on screen');
+  await type(view, 'please run ls');
+  assert.deepEqual(record.find((r) => r[0] === 'send'), ['send', 'please run ls', { variant: 'xhigh' }]);
+  out = view.lastFrame();
+  assert.match(out, /allow bash: ls\?/, 'the permission question');
+  view.stdin.write('y');
+  await sleep(80);
+  assert.deepEqual(record.find((r) => r[0] === 'reply').slice(2), ['once']);
+  out = view.lastFrame();
+  assert.match(out, /bash: ls -> done/);
+  assert.match(out, /Done\. Here is my answer from the stub\./);
+  assert.match(out, /You: please run ls/);
+});
+
+test('chat: /oc off goes back to the raw chat and stops opencode; Esc while busy aborts', async (t) => {
+  const record = [];
+  const view = await chatView(record);
+  t.after(view.unmount);
+  await sleep(40);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'occhat-'));
+  await type(view, `/oc on ${dir}`);
+  await type(view, 'please run ls');
+  view.stdin.write('\u001b');
+  await sleep(80);
+  assert.ok(record.some((r) => r[0] === 'abort'), 'Esc aborts the opencode session');
+  await type(view, '/oc off');
+  assert.ok(record.some((r) => r[0] === 'stop'));
+  assert.doesNotMatch(view.lastFrame(), /runner: opencode/);
+});
+
+test('chat: /oc with a directory that does not exist says so and starts nothing', async (t) => {
+  const record = [];
+  const view = await chatView(record);
+  t.after(view.unmount);
+  await sleep(40);
+  await type(view, '/oc on /no/such/dir/here');
+  assert.equal(record.length, 0);
+  assert.match(view.lastFrame(), /not a directory/);
+});

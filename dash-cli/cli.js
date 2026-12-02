@@ -14,6 +14,7 @@ import { normalizeTopology } from './src/topology.js';
 import { portFromCommand, modelName, isLaunchableModel } from './src/format.js';
 import { startProfile, stopServer } from './src/startstop.js';
 import { pluginCommands, runCommand, BUILTIN } from './src/plugincli.js';
+import { runLauncher, statusOnce, askLine, labPaths } from './src/opencode.js';
 import chalk from 'chalk';
 
 // The TUI runs in the terminal's alternate screen buffer (like vim/btop) --
@@ -319,6 +320,45 @@ program
     try {
       await stopServer(await profileClient(opts));
       console.log('stopping the model server');
+    } catch (err) {
+      console.error(`Failed: ${err.message}`);
+      process.exit(1);
+    }
+  });
+
+// opencode (2026-12-01): opencode's own window on the running model server, set up as the lab runs it (src/opencode.js,
+// lib/occonfig.js): the server's context as the window, no response cap, compaction at window - 22,528, task driver B2
+// and its prompt. The config goes to a per-launch dir (~/.llama-cli/opencode/launches/); ~/.config/opencode is not edited.
+program
+  .command('opencode [dir]')
+  .description('Open opencode in a directory on the running model server (lab setup: driver B2 + its prompt)')
+  .option('--port <n>', 'a model server on this machine by port (default: the dashboard\'s running server)')
+  .option('--url <url>', 'an OpenAI-compatible server by url instead')
+  .option('--ctx <n>', 'the server\'s context, when /props cannot be read')
+  .option('--window <n>', 'a smaller agent window than the server\'s context')
+  .option('--think <level>', 'thinking: default (the server\'s template decides), xhigh, high, medium, low, off')
+  .option('--no-driver', 'without task driver B2')
+  .option('--no-prompt', 'without the B2 system prompt (opencode\'s own instructions)')
+  .option('--no-sidebar', 'without the driver\'s task list in opencode\'s sidebar')
+  .option('--docs', 'webfetch answers with the offline-docs note (the benchmark\'s +docs setup)', false)
+  .option('--permissions <mode>', 'config (your opencode config decides), ask (edit/bash ask), allow (everything)', 'config')
+  .option('--reserved <n>', 'compaction reserve in tokens', '22528')
+  .option('--agent <name>', 'build or plan', 'build')
+  .option('--continue', 'continue the last session in that directory', false)
+  .option('--print', 'write the config and print the command; do not start opencode', false)
+  .option('-s, --server <url>', 'Dashboard URL', null)
+  .option('--token <pw>', 'Tunnel-gate password', null)
+  .action(async (dir, opts) => {
+    const client = await profileClient(opts);
+    const named = opts.port || opts.url;
+    const status = named ? null : await statusOnce(client, { McClient });
+    const cfg = await loadConfig();
+    try {
+      const r = await runLauncher({
+        opts: { ...opts, dir }, status, dashboardUrl: client.baseUrl, paths: labPaths(undefined, cfg.opencode || {}),
+        ask: process.stdin.isTTY && !dir ? askLine : null,
+      });
+      process.exit(r.code == null ? 0 : r.code);
     } catch (err) {
       console.error(`Failed: ${err.message}`);
       process.exit(1);

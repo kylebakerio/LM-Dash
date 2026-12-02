@@ -1,0 +1,201 @@
+// An opencode chat's state, from opencode serve's event stream (2026-12-01). ONE reducer for every client: dash-cli's
+// chat runner, the dashboard's session manager (lib/ocsessions.js keeps a state per chat and sends it as the snapshot a
+// reloaded page starts from) and the browser's opencode chat (ui/occhat/index.js).
+//
+// A classic script, not an ES module, for the same reason as ui/shared/modelname.js: Node 20's require() cannot load ESM.
+// It sets `globalThis.OcChatModel` and, under Node's CommonJS loader, `module.exports`.
+//
+// opencode 1.18.34's stream (GET /event; checked against a recorded run, test/fixtures/opencode-events-1.18.34.jsonl):
+//   message.updated {info}                     a message's role, tokens, finish, error, time
+//   message.part.updated {part}                a part: text / reasoning (text), tool (tool, callID, state {status,
+//                                              input, output, title, error}), step-start / step-finish (tokens)
+//   message.part.delta {messageID, partID, field, delta}   streamed text of a part
+//   session.status {status:{type}}             busy / idle / retry;  session.idle: the turn is over
+//   permission.asked {id, permission, patterns, metadata}; permission.replied {requestID}
+//   todo.updated {todos}; session.diff {diff}; session.error {error}; session.compacted
+// Every one carries a sessionID (properties.sessionID, or in info / part); other sessions' events are ignored.
+(function (root) {
+    'use strict';
+
+    function initial(sessionID, { sent = [] } = {}) {
+        return { sessionID, busy: false, status: 'idle', messages: [], permissions: [], todos: [], diff: [], error: null, compactions: 0, tokens: null, sent: sent.slice(-50) };
+    }
+
+    function sidOf(p) {
+        if (!p) return null;
+        return p.sessionID || (p.info && p.info.sessionID) || (p.part && p.part.sessionID) || null;
+    }
+
+    function msgIndex(st, id) { return st.messages.findIndex((m) => m.info.id === id); }
+
+    function ensureMsg(st, id, role) {
+        let i = msgIndex(st, id);
+        if (i < 0) { st.messages.push({ info: { id, role: role || 'assistant' }, parts: [] }); i = st.messages.length - 1; }
+        return st.messages[i];
+    }
+
+    function errText(err) {
+        if (!err) return null;
+        if (typeof err === 'string') return err;
+        const d = err.data || {};
+        return d.message || err.message || err.name || JSON.stringify(err).slice(0, 300);
+    }
+
+    // Copy-on-write enough for React / the browser to see a change; the state stays plain JSON.
+    function reduce(prev, evt) {
+        if (!evt || !evt.type) return prev;
+        const p = evt.properties || {};
+        const sid = sidOf(p);
+        if (sid && sid !== prev.sessionID) return prev;
+        if (!sid && evt.type !== 'permission.replied') return prev;
+        const st = { ...prev, messages: prev.messages.slice() };
+        switch (evt.type) {
+            case 'message.updated': {
+                const info = p.info || {};
+                const i = msgIndex(st, info.id);
+                if (i < 0) st.messages.push({ info: { ...info }, parts: [] });
+                else st.messages[i] = { ...st.messages[i], info: { ...st.messages[i].info, ...info } };
+                if (info.role === 'assistant' && info.tokens && info.tokens.input) st.tokens = info.tokens;
+                if (info.error) st.error = errText(info.error);
+                return st;
+            }
+            case 'message.part.updated': {
+                const part = p.part || {};
+                const m0 = ensureMsg(st, part.messageID);
+                const mi = msgIndex(st, part.messageID);
+                const parts = m0.parts.slice();
+                const j = parts.findIndex((x) => x.id === part.id);
+                if (j < 0) parts.push({ ...part }); else parts[j] = { ...part };
+                st.messages[mi] = { ...m0, parts };
+                if (part.type === 'step-finish' && part.tokens && part.tokens.input) st.tokens = part.tokens;
+                return st;
+            }
+            case 'message.part.delta': {
+                const mi = msgIndex(st, p.messageID);
+                if (mi < 0) return prev;
+                const m0 = st.messages[mi];
+                const j = m0.parts.findIndex((x) => x.id === p.partID);
+                if (j < 0) return prev;
+                const parts = m0.parts.slice();
+                const field = p.field || 'text';
+                parts[j] = { ...parts[j], [field]: String(parts[j][field] || '') + String(p.delta || '') };
+                st.messages[mi] = { ...m0, parts };
+                return st;
+            }
+            case 'message.removed': {
+                st.messages = st.messages.filter((m) => m.info.id !== p.messageID);
+                return st;
+            }
+            case 'message.part.removed': {
+                const mi = msgIndex(st, p.messageID);
+                if (mi >= 0) st.messages[mi] = { ...st.messages[mi], parts: st.messages[mi].parts.filter((x) => x.id !== p.partID) };
+                return st;
+            }
+            case 'session.status': {
+                const t = (p.status && p.status.type) || 'idle';
+                st.status = t;
+                st.busy = t !== 'idle';
+                if (st.busy) st.error = null;
+                return st;
+            }
+            case 'session.idle':
+                st.status = 'idle'; st.busy = false;
+                return st;
+            case 'session.error':
+                st.error = errText(p.error) || 'error';
+                return st;
+            case 'session.compacted':
+                st.compactions = (st.compactions || 0) + 1;
+                return st;
+            case 'permission.asked':
+                st.permissions = prev.permissions.filter((x) => x.id !== p.id).concat([{ id: p.id, permission: p.permission, patterns: p.patterns || [], metadata: p.metadata || {}, always: p.always || [] }]);
+                return st;
+            case 'permission.replied':
+                st.permissions = prev.permissions.filter((x) => x.id !== (p.requestID || p.permissionID || p.id));
+                return st;
+            case 'todo.updated':
+                st.todos = Array.isArray(p.todos) ? p.todos : [];
+                return st;
+            case 'session.diff':
+                st.diff = Array.isArray(p.diff) ? p.diff : [];
+                return st;
+            default:
+                return prev;
+        }
+    }
+
+    // GET /session/:id/message -> the same state (a page reloaded, or a chat reopened).
+    function fromMessages(sessionID, list, { sent = [] } = {}) {
+        const st = initial(sessionID, { sent });
+        for (const m of list || []) {
+            st.messages.push({ info: { ...(m.info || {}) }, parts: (m.parts || []).map((x) => ({ ...x })) });
+            const t = m.info && m.info.tokens;
+            if (m.info && m.info.role === 'assistant' && t && t.input) st.tokens = t;
+        }
+        return st;
+    }
+
+    function noteSent(st, text) { return { ...st, sent: (st.sent || []).concat([String(text)]).slice(-50) }; }
+
+    // A flat list for renderers: {kind: user|reasoning|text|tool|error, ...}. A user message whose text this client
+    // did not send is the task driver's (or opencode's own) follow-up: from 'followup'.
+    function view(st) {
+        const out = [];
+        const sent = new Set(st.sent || []);
+        for (const m of st.messages) {
+            if (m.info.role === 'user') {
+                const text = m.parts.filter((x) => x.type === 'text' && !x.synthetic).map((x) => x.text || '').join('\n');
+                if (!text) continue;
+                out.push({ kind: 'user', id: m.info.id, text, from: sent.has(text) ? 'you' : 'followup' });
+                continue;
+            }
+            for (const x of m.parts) {
+                if (x.type === 'reasoning' && x.text) out.push({ kind: 'reasoning', id: x.id, text: x.text });
+                else if (x.type === 'text' && x.text && !x.synthetic) out.push({ kind: 'text', id: x.id, text: x.text });
+                else if (x.type === 'tool') {
+                    const s = x.state || {};
+                    out.push({ kind: 'tool', id: x.id, tool: x.tool, status: s.status || 'pending', title: s.title || '', input: s.input || {}, output: s.output != null ? s.output : ((s.metadata && s.metadata.output) || ''), error: s.error || null, metadata: s.metadata || {} });
+                }
+            }
+            if (m.info.error) out.push({ kind: 'error', id: m.info.id + ':err', text: errText(m.info.error) });
+        }
+        return out;
+    }
+
+    function argOf(input) {
+        if (!input || typeof input !== 'object') return '';
+        const v = input.command || input.filePath || input.file_path || input.path || input.pattern || input.url || input.query || input.description;
+        return typeof v === 'string' ? v.split('\n')[0] : JSON.stringify(input).slice(0, 120);
+    }
+
+    // `bash: ls -> completed` (one line per tool call).
+    function toolLine(e) {
+        const arg = e.title || argOf(e.input);
+        const st = e.status === 'completed' ? 'done' : e.status === 'error' ? `error: ${String(e.error || '').split('\n')[0]}` : e.status;
+        return `${e.tool}${arg ? `: ${arg}` : ''} -> ${st}`;
+    }
+
+    function permissionLine(p) {
+        const what = (p.metadata && (p.metadata.command || p.metadata.filepath || p.metadata.filePath)) || (p.patterns || []).join(' ');
+        return `${p.permission}${what ? `: ${what}` : ''}`;
+    }
+
+    // One SSE chunk -> parsed `data:` JSON payloads, and the unfinished tail to prepend to the next chunk.
+    function parseSSE(text, into) {
+        const events = into || [];
+        let rest = String(text);
+        let i;
+        while ((i = rest.indexOf('\n\n')) !== -1) {
+            const frame = rest.slice(0, i);
+            rest = rest.slice(i + 2);
+            const data = frame.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).replace(/^ /, '')).join('\n');
+            if (!data) continue;
+            try { events.push(JSON.parse(data)); } catch { /* a broken frame */ }
+        }
+        return { events, rest };
+    }
+
+    const api = { initial, reduce, fromMessages, noteSent, view, toolLine, permissionLine, parseSSE, sidOf };
+    root.OcChatModel = api;
+    if (typeof module === 'object' && module && module.exports) module.exports = api;
+})(globalThis);

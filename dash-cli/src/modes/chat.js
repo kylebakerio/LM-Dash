@@ -6,6 +6,8 @@ import { modelName as displayModelName } from '../format.js';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
+import { createRunner, ocEntries, OcModel } from '../ocrunner.js';
+import { loadConfig } from '../config.js';
 
 // Chat mode (mode 3). Streams completions through the dashboard's
 // /api/chat proxy so the SAME conversation works locally and through the
@@ -35,6 +37,11 @@ import fs from 'node:fs/promises';
 //     unsupported image would.
 //   - middle-click paste: the terminal's primary selection arrives as ONE
 //     multi-character input event, which the input handler inserts verbatim.
+//   - opencode runner (2026-12-01, src/ocrunner.js): /oc on [dir] sends the
+//     conversation to an opencode session in that directory instead of the raw
+//     model endpoint -- the agent's text, thinking and tool calls stream in,
+//     a permission it asks for is answered with y / a / n, Esc aborts, /oc off
+//     goes back to the raw chat (the default).
 
 const IMG_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.tiff', '.tif', '.avif']);
 const VID_EXT = new Set(['.mp4', '.mkv', '.webm', '.mov', '.avi', '.m4v', '.mpg', '.mpeg']);
@@ -251,7 +258,7 @@ export async function extractMedia(text) {
 // toggle keys. A terminal middle-click paste arrives as ONE event whose
 // `input` is the whole selection -- inserting it verbatim is what makes
 // primary-selection paste work here.
-function useChatInput({ value, onChange, onSubmit, onKey, active = true }) {
+function useChatInput({ value, onChange, onSubmit, onKey, active = true, intercept = null }) {
   const [cursor, setCursor] = useState(() => value.length);
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -290,6 +297,7 @@ function useChatInput({ value, onChange, onSubmit, onKey, active = true }) {
       // keys were matched above, so strip any remaining control characters
       // instead of inserting them verbatim.
       const clean = input.replace(/[\u0000-\u001f\u007f]/g, '');
+      if (clean && intercept && intercept(clean, v)) return;
       if (clean) {
         onChange(v.slice(0, cur) + clean + v.slice(cur));
         setCursor(cur + clean.length);
@@ -360,7 +368,7 @@ function entryLines(e, { showThinking, wrapW }) {
   if (e.kind === 'user') {
     return String(e.text).split('\n').length + (e.media && e.media.length ? 1 : 0);
   }
-  let n = String(e.text).split('\n').length; // Model: line (may wrap into lines)
+  let n = e.text ? String(e.text).split('\n').length : 0; // Model: line (may wrap into lines); none for thinking alone
   if (e.stats) n += 1;
   if (e.reasoning && showThinking !== 'hidden') {
     n += 3 + thinkingLines(e.reasoning, wrapW, showThinking).length; // borders + title + content
@@ -453,7 +461,21 @@ function modelTextLines(text) {
   return out;
 }
 
-export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit, onShowHelp, visible = true }) {
+const defaultRunnerFactory = async (o) => createRunner({ ...o, cfg: await loadConfig() });
+
+// /oc's arguments: on [dir] | off | dir <path> | new | driver|prompt on|off | perms allow|ask -> { cmd, arg }.
+export function parseOcCommand(arg) {
+  const [sub = '', ...rest] = String(arg || '').trim().split(/\s+/);
+  const val = rest.join(' ');
+  if (!sub) return { cmd: 'status' };
+  if (sub === 'on' || sub === 'off' || sub === 'new' || sub === 'status') return { cmd: sub, arg: val };
+  if (sub === 'dir') return val ? { cmd: 'dir', arg: val } : { error: 'usage: /oc dir <path>' };
+  if (sub === 'driver' || sub === 'prompt') return ['on', 'off'].includes(val) ? { cmd: sub, arg: val === 'on' } : { error: `usage: /oc ${sub} on|off` };
+  if (sub === 'perms') return ['allow', 'ask'].includes(val) ? { cmd: 'perms', arg: val } : { error: 'usage: /oc perms allow|ask' };
+  return { error: 'usage: /oc on [dir] | off | dir <path> | new | driver on|off | prompt on|off | perms allow|ask' };
+}
+
+export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit, onShowHelp, visible = true, ocRunnerFactory = defaultRunnerFactory }) {
   const { exit } = useApp();
   const s = useAppStore(appStore);
   const { columns: termCols = 80, rows: termRows = 24 } = useStdout().stdout;
@@ -478,6 +500,11 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
   const [live, setLive] = useState({ reasoning: '', text: '' });
   const [note, setNote] = useState({ msg: '', color: 'yellow' });
   const [spin, setSpin] = useState(0);
+  // The opencode runner (src/ocrunner.js): its snapshot {status, error, dir, state, settings, target}, or null (raw chat).
+  const [oc, setOc] = useState(null);
+  const ocRef = useRef(null);
+  const ocDirRef = useRef(null);
+  const ocSettingsRef = useRef({});
 
   const abortRef = useRef(null);
   const genStartRef = useRef(0); // Date.now() of the current in-flight turn (live elapsed)
@@ -502,13 +529,85 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
   // the keyboard gate, so this write is gated on `visible` -- a hidden Chat
   // must not stomp the ref another mode set in its own render.
   if (visible) modeGateRef.current = true;
-  useEffect(() => () => { modeGateRef.current = false; }, []);
+  useEffect(() => () => {
+    modeGateRef.current = false;
+    if (ocRef.current) ocRef.current.stop().catch(() => {});
+  }, []);
 
+  const ocActive = !!(oc && oc.status !== 'stopped');
+  const ocBusy = !!(ocActive && oc.state && oc.state.busy);
+  const ocPerm = ocActive && oc.state && oc.state.permissions && oc.state.permissions.length ? oc.state.permissions[0] : null;
+  const anyBusy = busy || ocBusy;
   useEffect(() => {
-    if (!busy) return undefined;
+    if (!anyBusy) return undefined;
     const iv = setInterval(() => setSpin((n) => (n + 1) % SPINNER.length), 80);
     return () => clearInterval(iv);
-  }, [busy]);
+  }, [anyBusy]);
+
+  async function ocStart(dir) {
+    let st = null;
+    try { st = await fs.stat(dir); } catch { /* below */ }
+    if (!st || !st.isDirectory()) { note_(`${dir} is not a directory`, 'red'); return; }
+    if (ocRef.current) { await ocRef.current.stop().catch(() => {}); ocRef.current = null; }
+    ocDirRef.current = dir;
+    note_(`starting opencode in ${dir}…`, 'cyan');
+    let runner;
+    try {
+      runner = await ocRunnerFactory({ status: s.server, serverUrl, dir, settings: ocSettingsRef.current, onState: (snap) => setOc(snap) });
+    } catch (err) { note_(`opencode: ${err.message}`, 'red'); return; }
+    ocRef.current = runner;
+    setOc(runner.snapshot());
+    const ok = await runner.start();
+    if (ok) note_(`opencode runs in ${dir} -- /oc off for the raw chat`, 'cyan');
+    else note_(`opencode did not start: ${runner.snapshot().error}`, 'red');
+  }
+
+  async function ocStop() {
+    const r = ocRef.current;
+    ocRef.current = null;
+    setOc(null);
+    if (r) await r.stop().catch(() => {});
+  }
+
+  async function ocCommand(arg) {
+    const c = parseOcCommand(arg);
+    if (c.error) { note_(c.error); return; }
+    const restart = async () => { if (ocRef.current) await ocStart(ocDirRef.current); };
+    switch (c.cmd) {
+      case 'status':
+        note_(ocActive ? `opencode ${oc.status} in ${oc.dir}${oc.error ? ` -- ${oc.error}` : ''} (launch dir ${oc.launchDir || '-'})` : 'raw chat (opencode off) -- /oc on [dir] to use opencode', 'cyan');
+        return;
+      case 'on': return ocStart(c.arg ? path.resolve(c.arg.replace(/^~(?=\/|$)/, os.homedir())) : (ocDirRef.current || process.cwd()));
+      case 'dir': return ocStart(path.resolve(c.arg.replace(/^~(?=\/|$)/, os.homedir())));
+      case 'off': await ocStop(); note_('raw chat (opencode stopped)'); return;
+      case 'new':
+        if (!ocRef.current) { note_('opencode is off -- /oc on [dir]'); return; }
+        await ocRef.current.newSession(); note_('new opencode session', 'cyan'); return;
+      case 'driver': ocSettingsRef.current = { ...ocSettingsRef.current, driver: c.arg }; note_(`task driver B2: ${c.arg ? 'on' : 'off'}${ocRef.current ? ' (restarting opencode)' : ''}`); return restart();
+      case 'prompt': ocSettingsRef.current = { ...ocSettingsRef.current, prompt: c.arg }; note_(`B2 prompt: ${c.arg ? 'on' : 'off'}${ocRef.current ? ' (restarting opencode)' : ''}`); return restart();
+      case 'perms': ocSettingsRef.current = { ...ocSettingsRef.current, permissions: c.arg }; note_(`permissions: ${c.arg}${ocRef.current ? ' (restarting opencode)' : ''}`); return restart();
+      default: return undefined;
+    }
+  }
+
+  async function ocSend(text) {
+    const r = ocRef.current;
+    if (!r || oc.status !== 'ready') { note_(`opencode is ${oc ? oc.status : 'off'}${oc && oc.error ? `: ${oc.error}` : ''}`, 'red'); return; }
+    if (ocBusy) { note_('opencode is still working -- esc stops it first'); return; }
+    setInput('');
+    setNote({ msg: '', color: 'yellow' });
+    try { await r.send(text, { variant: thinkingRef.current }); } catch (err) { note_(`opencode: ${err.message}`, 'red'); }
+  }
+
+  // y / a / n answer the permission opencode asks for (only on an empty input line).
+  function ocIntercept(ch, value) {
+    if (!ocPerm || value || ch.length !== 1) return false;
+    const reply = ch === 'y' ? 'once' : ch === 'a' ? 'always' : ch === 'n' ? 'reject' : null;
+    if (!reply) return false;
+    ocRef.current.reply(ocPerm.id, reply).catch((err) => note_(`opencode: ${err.message}`, 'red'));
+    note_(`${reply === 'reject' ? 'denied' : 'allowed'}: ${OcModel.permissionLine(ocPerm)}`, 'cyan');
+    return true;
+  }
 
   const modelName = modelRef.current ? displayModelName(modelRef.current) : 'no model';
   const modelReady = s.server.state === 'ready';
@@ -573,6 +672,7 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
         // Ctrl+C (exit). See app.js key comment.)
         onMode(`mode${cmd.slice(1)}`);
         return true;
+      case '/oc': await ocCommand(arg); return true;
       case '/help': onShowHelp(); return true;
       case '/exit': exit(); return true;
       default:
@@ -664,6 +764,7 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
       await handleCommand(text0);
       return;
     }
+    if (ocActive) { await ocSend(text0); return; }
     if (busy) { note_('still generating -- press esc to cancel first'); return; }
     if (!modelReady) { note_(`no model running (${s.server.state}) -- launch one first (/l)`, 'red'); return; }
 
@@ -832,11 +933,12 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
         return next;
       });
     } else if (k === 'escape') {
+      if (ocBusy && ocRef.current) { ocRef.current.abort().catch(() => {}); note_('opencode: stopping…'); return; }
       if (busy && abortRef.current) abortRef.current.abort();
     }
   }
 
-  const inputView = useChatInput({ value: input, onChange: setInput, onSubmit: send, onKey, active: visible });
+  const inputView = useChatInput({ value: input, onChange: setInput, onSubmit: send, onKey, active: visible, intercept: ocIntercept });
 
   // Hidden (another mode is on screen): render nothing. All hooks above have
   // already run, so the in-flight request and every piece of state keep
@@ -847,10 +949,18 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
   // line budgets) as soon as generation starts, not just once content
   // arrives -- reserving it incrementally as tokens stream in would shrink
   // transcriptH out from under the already-rendered transcript mid-stream.
-  const reservedLive = busy ? (showThinking !== 'hidden' ? LIVE_REASONING_LINES + 3 : 0) + LIVE_TEXT_LINES + 1 : 0;
+  const reservedLive = busy && !ocActive ? (showThinking !== 'hidden' ? LIVE_REASONING_LINES + 3 : 0) + LIVE_TEXT_LINES + 1 : 0;
   const transcriptH = Math.max(4, termRows - 10 - reservedLive);
   const wrapW = Math.max(20, termCols - 10);
-  const statusBits = [
+  const ocTokens = ocActive && oc.state && oc.state.tokens ? (oc.state.tokens.input || 0) + (oc.state.tokens.output || 0) + ((oc.state.tokens.cache && oc.state.tokens.cache.read) || 0) : null;
+  const statusBits = ocActive ? [
+    `runner: opencode in ${oc.dir}`,
+    oc.status !== 'ready' ? oc.status : null,
+    `thinking: ${thinking}`,
+    `perms: ${oc.settings ? oc.settings.permissions : '?'}`,
+    `driver: ${oc.settings && oc.settings.driver ? 'B2' : 'off'}`,
+    ocTokens != null && oc.target && oc.target.ctx ? `ctx ${Math.round(ocTokens / 1000)}k/${Math.round(oc.target.ctx / 1000)}k` : null,
+  ].filter(Boolean) : [
     `thinking: ${thinking}`,
     `web: ${maxSearches === 0 ? 'off' : maxSearches < 0 ? 'on (unlimited)' : `on (≤${maxSearches})`}`,
     `think shown: ${showThinking === 'hidden' ? 'off' : showThinking}`,
@@ -860,7 +970,8 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
   // Window the transcript by LINE COUNT (not entry count) so the fixed-height
   // Box below can never overflow -- see entryLines' comment on why. One line
   // is always reserved for the "…N earlier" marker (or slack).
-  const pool = transcript.length > 30 ? transcript.slice(-30) : transcript;
+  const shown = ocActive ? ocEntries(oc.state) : transcript;
+  const pool = shown.length > 30 ? shown.slice(-30) : shown;
   const budget = transcriptH - 1;
   let used = 0;
   let start = pool.length;
@@ -871,16 +982,16 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
     start = i;
   }
   const windowed = pool.slice(start);
-  const hidden = (transcript.length - pool.length) + (pool.length - windowed.length);
+  const hidden = (shown.length - pool.length) + (pool.length - windowed.length);
 
   const entryViews = windowed.map((e, i) => {
     if (e.kind === 'tool') {
-      return h(Text, { key: i, dimColor: true }, `  \u{1F50D} ${e.label}`);
+      return h(Text, { key: i, dimColor: true }, `  ${e.icon || '\u{1F50D}'} ${e.label}`);
     }
     if (e.kind === 'user') {
       const media = e.media.length ? `  (${e.media.map((it) => `[${it.kind} ${it.n}] ${it.name} ${fmtBytes(it.size)}`).join(' · ')})` : '';
       return h(Box, { key: i, flexDirection: 'column' },
-        h(Text, null, h(Text, { color: 'cyan', bold: true }, 'You: '), e.text),
+        h(Text, null, e.from === 'followup' ? h(Text, { color: 'yellow', bold: true }, 'Driver: ') : h(Text, { color: 'cyan', bold: true }, 'You: '), e.text),
         media ? h(Text, { dimColor: true }, media) : null);
     }
     const hasIn = e.stats?.pin != null && e.stats.pin !== '';
@@ -901,7 +1012,7 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
           h(Text, { dimColor: true }, showThinking === 'full' ? 'thinking (full)' : 'thinking'),
           ...thinkingLines(e.reasoning, wrapW, showThinking).map((l, j) => h(Text, { key: j, dimColor: true }, l)))
         : null,
-      ...modelTextLines(e.text),
+      ...(e.text ? modelTextLines(e.text) : []),
       stats ? h(Text, { dimColor: true }, stats) : null);
   });
 
@@ -916,20 +1027,27 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
   return h(Box, { flexDirection: 'column' },
     h(Box, null,
       h(Text, { bold: true, color: 'blue' }, 'CHAT'),
-      h(Text, { dimColor: true }, `  ${modelReady ? modelName : `(${s.server.state})`}  ·  ${statusBits.join(' · ')}`),
+      h(Text, { dimColor: true }, `  ${ocActive ? 'opencode · ' : ''}${modelReady ? modelName : `(${s.server.state})`}  ·  ${statusBits.join(' · ')}`),
     ),
     h(Text, { dimColor: true }, '─'.repeat(termCols)),
-    transcript.length === 0 && !busy
-      ? h(Box, { flexDirection: 'column' },
+    shown.length === 0 && !anyBusy
+      ? (ocActive ? h(Box, { flexDirection: 'column' },
+        h(Text, { dimColor: true }, `  opencode ${oc.status} in ${oc.dir}${oc.error ? ` -- ${oc.error}` : ''}`),
+        h(Text, { dimColor: true }, '  type a request: the agent reads and changes files there (permissions: ' + (oc.settings ? oc.settings.permissions : '?') + ')'),
+        h(Text, { dimColor: true }, '  esc stops it · /oc new a new session · /oc off back to the raw chat'))
+      : h(Box, { flexDirection: 'column' },
         h(Text, { dimColor: true }, '  type a message and press enter'),
         h(Text, { dimColor: true }, '  paste an image path (e.g. ~/pics/cat.png) to attach it -- it becomes [image 1]'),
         h(Text, { dimColor: true }, '  paste a video or audio path to attach it -- needs a model/mmproj with that support'),
         h(Text, { dimColor: true }, '  highlight text with the mouse to copy it (primary selection); middle-click pastes here'),
-        h(Text, { dimColor: true }, '  /help for commands'))
+        h(Text, { dimColor: true }, '  /oc on [dir] runs the chat through opencode in that directory'),
+        h(Text, { dimColor: true }, '  /help for commands')))
       : h(Box, { flexDirection: 'column', height: transcriptH },
         hidden > 0 ? h(Text, { dimColor: true }, `  … ${hidden} earlier message${hidden === 1 ? '' : 's'}`) : null,
         ...entryViews),
-    busy
+    ocPerm ? h(Text, { color: 'yellow' }, `  ? allow ${OcModel.permissionLine(ocPerm)}?  y once · a always · n deny`) : null,
+    ocActive && oc.state && oc.state.error ? h(Text, { color: 'red' }, `  opencode: ${oc.state.error}`) : null,
+    busy && !ocActive
       ? h(Box, { flexDirection: 'column' },
         h(Text, { dimColor: true }, liveStatsLine(s.live, (Date.now() - genStartRef.current) / 1000)),
         live.reasoning && showThinking !== 'hidden'
@@ -946,8 +1064,10 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
     inputLine,
     note.msg ? h(Text, { color: note.color }, `  ${note.msg}`) : null,
     h(Text, { dimColor: true },
-      busy
-        ? `${SPINNER[spin]} generating…   esc cancel · ^t think · ^w web · ^o show · /help`
-        : 'enter send · ^t think · ^w web · ^o show · alt+1..3 mode · /new /exit'),
+      ocActive
+        ? (ocBusy ? `${SPINNER[spin]} opencode working…   esc stop · ^t think · ^o show · /oc off` : 'enter send · ^t think · ^o show · /oc new · /oc off · alt+1..3 mode')
+        : busy
+          ? `${SPINNER[spin]} generating…   esc cancel · ^t think · ^w web · ^o show · /help`
+          : 'enter send · ^t think · ^w web · ^o show · alt+1..3 mode · /new /exit · /oc'),
   );
 }

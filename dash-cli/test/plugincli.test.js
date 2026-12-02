@@ -58,7 +58,7 @@ test('llama-cli help lists a plugin\'s command only when the plugin is there', (
 test('without the plugin, its command is an unknown command, said plainly (no stack trace, no TUI)', () => {
   const r = cli(['watch-run']);
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /^llama-cli: unknown command 'watch-run'\. Commands: models, profile, tunnel, start, stop\. Plugins add more/);
+  assert.match(r.stderr, /^llama-cli: unknown command 'watch-run'\. Commands: models, profile, tunnel, start, stop, opencode\. Plugins add more/);
   assert.doesNotMatch(r.stderr, /\n\s+at /, 'no stack trace');
   assert.equal(r.stdout, '');
 });

@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // dash-cli's own commands: a plugin's command of the same name is left out
-export const BUILTIN = ['models', 'profile', 'tunnel', 'start', 'stop', 'help'];
+export const BUILTIN = ['models', 'profile', 'tunnel', 'start', 'stop', 'opencode', 'help'];
 
 /** -> [{plugin, name, description, module}] for this machine's plugins; `warnings` gets why one was left out. */
 export function pluginCommands({ dashDir = process.env.LLDASH_DIR || path.join(HERE, '..', '..'), env = process.env, warnings = [] } = {}) {
