@@ -229,3 +229,33 @@ test('the real 8 GB kit (when checked out here): every file matches kit.json, an
     const want = JSON.parse(fs.readFileSync(path.join(dir, 'kit.json'), 'utf8')).setups[0].plugins.find((p) => p.prompt_sha256).prompt_sha256;
     assert.equal(sha(C.promptText(k.paths.prompt).text), want);
 });
+
+// GET /api/launch/simple's answer (server4.js wires it; nothing here starts anything)
+test('answer: the menu, the saved configs, the kit (labels, no paths), the agent summary and the configured default mode', () => {
+    const home = tmp();
+    const kitDir = makeKit(path.join(home, 'kit'));
+    const a = S.answer({ profiles: KIT_PROFILES, availability: {}, fileConfig: { launcher: { kit: kitDir, default: 'simple' } }, env: {}, home, configured: {}, now: NOW });
+    assert.equal(a.defaultMode, 'simple');
+    assert.equal(a.kit.setup, 'task driver 0.4.4-cb2 (B2)');
+    assert.deepEqual(a.kit.problems, []);
+    assert.equal(a.agent.source, 'kit');
+    assert.equal(a.models.length, 3);
+    assert.equal(a.saved.length, 5);
+    assert.ok(!JSON.stringify(a).includes(kitDir), 'no kit path leaves the server');
+    // the lab: no kit, its configured agent
+    const lab = S.answer({ profiles: KIT_PROFILES, availability: {}, fileConfig: {}, env: {}, home: tmp(), configured: { driver: __filename, systemPromptPlugin: __filename, prompt: __filename }, now: NOW });
+    assert.equal(lab.kit, null);
+    assert.equal(lab.agent.source, 'config');
+    assert.equal(lab.defaultMode, null);
+});
+
+test('server4.js: GET /api/launch/simple only answers (S.answer); the agent chats take the kit\'s files only where "opencode" names none', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
+    const at = src.indexOf("req.url === '/api/launch/simple'");
+    assert.ok(at > 0, 'the route exists');
+    const body = src.slice(at, src.indexOf('else if (', at + 10));
+    assert.match(body, /simpleLaunch\.answer\(/);
+    assert.ok(!/spawn|\/api\/start|launchAllow/.test(body), 'it starts nothing');
+    const oc = src.slice(src.indexOf('function ocRoutes() {'), src.indexOf('function ocRoutes() {') + 1500);
+    assert.match(oc, /simpleLaunch\.agentPaths\(ocConfig\.agentPaths\(os\.homedir\(\), o\), simpleKit\(\)\)/);
+});

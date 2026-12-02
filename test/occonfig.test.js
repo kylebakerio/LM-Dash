@@ -194,7 +194,7 @@ test('prepareLaunch: no sidebar when the driver is off, or when the user set OPE
 
 test('settings: normalizeSettings fills the lab defaults and rejects what opencode would not take', () => {
     const s = C.normalizeSettings({});
-    assert.deepStrictEqual(s, { thinking: 'default', driver: true, prompt: true, sidebar: true, docs: false, permissions: 'config', reserved: 22528, window: null, agent: 'build' });
+    assert.deepStrictEqual(s, { thinking: 'default', driver: true, prompt: true, sidebar: true, docs: false, permissions: 'config', reserved: 22528, window: null, agent: 'build', mode: null });
     assert.strictEqual(C.normalizeSettings({ permissions: 'allow' }, { permissions: 'ask' }).permissions, 'allow');
     assert.strictEqual(C.normalizeSettings({}, { permissions: 'allow' }).permissions, 'allow');
     assert.throws(() => C.normalizeSettings({ reserved: -1 }), /reserved/);
@@ -250,4 +250,25 @@ test('server4.js reads the agent settings from the config file itself (dashboard
     const fn = src.slice(src.indexOf('function ocRoutes() {'), src.indexOf('function ocRoutes() {') + 1500);
     assert.match(fn, /const o = \(dashboardFile && dashboardFile\.opencode\) \|\| \{\};/);
     assert.match(fn, /allowRoots: ocSessions\.agentDirs\(dashboardFile\)/);
+});
+
+// The 8 GB kit's interaction modes (2026-12-02, the Simple launcher): kit.json's setup carries interaction-mode.js after
+// the system prompt and the task driver, its 'default' option the mode llm-launch asked for. Only where a mode plugin is
+// named (the kit's, or "opencode": {"modePlugin": ...}); nothing changes without one.
+test('buildConfig: the interaction-mode plugin after the driver, started in the chosen mode (autonomous by default); none without the plugin', () => {
+    const { p } = labHome();
+    const withMode = { ...p, modePlugin: path.join(path.dirname(p.driver), 'interaction-mode.js') };
+    fs.writeFileSync(withMode.modePlugin, '// interaction modes\n');
+    const plain = C.buildConfig({ target: TARGET, settings: { driver: true, prompt: true }, paths: withMode, promptFile: '/x/p.md' });
+    assert.deepStrictEqual(plain.plugin.map((x) => path.basename(x[0])), ['system-prompt.js', 'opencode-task-driver.js', 'interaction-mode.js']);
+    assert.deepStrictEqual(plain.plugin[2][1], { default: 'autonomous' });
+    const plan = C.buildConfig({ target: TARGET, settings: { driver: true, prompt: true, docs: true, mode: 'plan-first' }, paths: withMode, promptFile: '/x/p.md' });
+    assert.deepStrictEqual(plan.plugin.map((x) => path.basename(x[0])), ['system-prompt.js', 'opencode-task-driver.js', 'interaction-mode.js', 'offline-webfetch.js']);
+    assert.deepStrictEqual(plan.plugin[2][1], { default: 'plan-first' });
+    const lab = C.buildConfig({ target: TARGET, settings: { driver: true, prompt: true }, paths: p, promptFile: '/x/p.md' });
+    assert.ok(!lab.plugin.some((x) => /interaction-mode/.test(x[0])), 'the lab names no mode plugin: unchanged');
+    assert.throws(() => C.normalizeSettings({ mode: 'yolo' }), /mode/);
+    assert.strictEqual(C.normalizeSettings({}).mode, null);
+    assert.deepStrictEqual(C.checkPaths({ ...C.normalizeSettings({ mode: 'interactive' }), driver: false, prompt: false }, p), ['interaction mode asked for, but no interaction-mode plugin is configured']);
+    assert.strictEqual(C.agentPaths('/h', { modePlugin: '~/m.js' }).modePlugin, '/h/m.js', 'a config can name one too');
 });

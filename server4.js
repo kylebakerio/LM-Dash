@@ -143,6 +143,7 @@ const mayaModel = require('./lib/maya');
 // lib/ocroutes.js: /api/oc/..., same origin only; lib/ocgate.js: a chat's first message must be the owner's passphrase).
 // The lab dashboard only: the public site is another server with its own file list (test/ocpublic.test.js).
 const ocConfig = require('./lib/occonfig');
+const simpleLaunch = require('./lib/simplelaunch');   // the Simple launcher's menu and the 8 GB kit's agent setup (2026-12-02)
 const ocSessions = require('./lib/ocsessions');
 const ocGate = require('./lib/ocgate');
 const ocRoutesModel = require('./lib/ocroutes');
@@ -2846,9 +2847,24 @@ function ocRoutes() {
     const o = (dashboardFile && dashboardFile.opencode) || {};   // the file's own key: dashboardConfig keeps only the keys it knows
     // the folders agents may work in (dashboard.config.json agentDirs; none = agent chats off) and the agent's optional
     // files (dashboard.config.json "opencode": driver, systemPromptPlugin, prompt, sidebar, docsPlugin, driverVersion, bin)
-    ocManager = ocSessions.createManager({ paths: ocConfig.agentPaths(os.homedir(), o), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`) });
+    // a machine set up from the 8 GB kit names no "opencode": its agent chats get the kit's tested setup (lib/simplelaunch.js)
+    ocManager = ocSessions.createManager({ paths: simpleLaunch.agentPaths(ocConfig.agentPaths(os.homedir(), o), simpleKit()), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`) });
     ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget });
     return ocRoutesInst;
+}
+
+// The 8 GB kit on this machine (lib/simplelaunch.js: dashboard.config.json launcher.kit, LLDASH_KIT_DIR, or the llm-launch
+// wrapper its install-lldash.sh writes), read for its agent setup; null without one (the lab) or when it cannot be read.
+function simpleKit() {
+    try { const dir = simpleLaunch.findKit({ config: dashboardFile, env: process.env, home: os.homedir() }); return dir ? simpleLaunch.readKit(dir) : null; } catch { return null; }
+}
+
+// A model's thinking levels for the Simple launcher: only where its chat template takes reasoning_effort (the profile's own
+// template file, else the GGUF's). Read through lib/gguf.js's cache.
+function simpleThinkingOf(cfg) {
+    if (cfg.chatTemplateFile) { try { return simpleLaunch.thinkingFromTemplate(fsSync.readFileSync(cfg.chatTemplateFile, 'utf8')); } catch { return null; } }
+    if (!cfg.modelPath) return null;
+    try { return simpleLaunch.thinkingFromTemplate(require('./lib/gguf').readFile(cfg.modelPath).kv['tokenizer.chat_template']); } catch { return null; }
 }
 
 // Stop the dashboard's own engine (POST /api/stop, and a plugin's ctx.stopEngine(): the Chat take-over gives a lane its
@@ -3903,6 +3919,17 @@ const server = http.createServer(async (req, res) => {
             // paths is served byte for byte as stored.
             const served = { ...doc, profiles: Object.fromEntries(Object.entries(doc.profiles).map(([n, p]) => [n, p && p.config ? { ...p, config: pathsModel.expandProfile(p.config, pathCtx) } : p])) };
             return res.end(JSON.stringify({ ...served, availability: profileAvailability(served), topology: currentTopology() }));
+        }
+        // The Simple launcher's menu (2026-12-02, lib/simplelaunch.js): the tested / recently used profiles grouped by model,
+        // every saved profile, the 8 GB kit's agent setup (labels only), the configured default mode. It starts nothing: a
+        // Simple launch is a saved profile started through /api/start, as in Advanced.
+        else if (req.url === '/api/launch/simple' && req.method === 'GET') {
+            const doc = await loadProfilesDoc();
+            const served = { ...doc, profiles: Object.fromEntries(Object.entries(doc.profiles).map(([n, p]) => [n, p && p.config ? { ...p, config: pathsModel.expandProfile(p.config, pathCtx) } : p])) };
+            const answer = simpleLaunch.answer({ profiles: served.profiles, availability: profileAvailability(served), fileConfig: dashboardFile || {},
+                configured: ocConfig.agentPaths(os.homedir(), (dashboardFile && dashboardFile.opencode) || {}), thinkingOf: simpleThinkingOf });
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify(answer));
         }
         else if (req.url === '/api/topology' && req.method === 'GET') {
             res.writeHead(200, { 'Content-Type': 'application/json' });
