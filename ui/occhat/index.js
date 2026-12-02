@@ -268,6 +268,7 @@ function boot() {
         };
         clearInterval(tasksTimer);
         tasksTimer = setInterval(() => { if (active && active.state && active.state.busy) refreshTasks(); }, 5000);
+        if (tasksTimer && tasksTimer.unref) tasksTimer.unref();
         refreshTasks();
         draw();
     }
@@ -355,7 +356,8 @@ function boot() {
             if (s) s.textContent = !c ? 'gone' : c.busy ? '● working' : 'agent';
         }
     }
-    setInterval(decorate, 5000);
+    const decorateTimer = setInterval(decorate, 5000);
+    if (decorateTimer && decorateTimer.unref) decorateTimer.unref();
 
     const OcChat = {
         async beforeSend(text) {
@@ -368,8 +370,15 @@ function boot() {
             if (!lsGet(LS_MODE, false) || !host || !host.isNewChat()) return false;
             const { dir, ...rest } = settings();
             let r;
-            try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }); } catch { return false; }
-            if (!r || !r.opencode) return false;
+            try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }); } catch { r = null; }
+            if (r && r.plain === true) return false;
+            if (!r || !r.opencode) {
+                // the route did not answer: keep the message here, unsent -- it may be the passphrase, which must never
+                // go on to the model as a plain first message
+                const i = doc.getElementById('user-prompt');
+                if (i) i.value = text;
+                return true;
+            }
             if (r.error) {
                 active = null;
                 const c = container();

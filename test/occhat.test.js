@@ -92,3 +92,47 @@ test('an open error (a directory outside the allowlist) is shown in the view', a
     renderView(r, null, { chat: { dir: '/etc', settings: {} }, error: '/etc is not under the allowed directories (/home/u/code)' });
     assert.match(r.textContent, /not under the allowed directories/);
 });
+
+// The page's first-message step (boot() in a linkedom page, fetch and EventSource faked): the server's {plain:true} hands
+// the message back to script.js; an opencode chat is adopted and opened; a route that does not answer keeps the message
+// in the input, unsent -- it may be the passphrase, which must never go on to the model as a plain first message.
+async function bootPage(fetchImpl) {
+    const { window, document } = parseHTML('<html><head></head><body><div class="row"><label><select id="chat-thinking"><option value="low" selected>low</option></select></label></div><textarea id="user-prompt"></textarea><div id="chat-container"></div></body></html>');
+    const store = new Map([['occhat.mode', 'true'], ['occhat.settings', JSON.stringify({ dir: '/home/u/code/p' })]]);
+    const adopted = [];
+    const opened = [];
+    Object.assign(globalThis, {
+        window, document, localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) },
+        fetch: fetchImpl, requestAnimationFrame: (f) => setTimeout(f, 0),
+        EventSource: class { constructor(u) { opened.push(u); } close() {} },
+    });
+    window.ChatHost = { isNewChat: () => true, adoptOc: (o) => adopted.push(o), updateOc() {}, forgetOc() {}, newChat() {} };
+    await import(`../ui/occhat/index.js?page=${Math.random()}`);
+    return { window, document, adopted, opened };
+}
+const jsonRes = (o) => ({ ok: true, status: 200, json: async () => o });
+
+test('first message: {plain:true} -> script.js sends it as a plain chat; nothing adopted', async () => {
+    const calls = [];
+    const p = await bootPage(async (u, o) => { calls.push([u, JSON.parse(o.body)]); return jsonRes({ plain: true }); });
+    assert.strictEqual(await p.window.OcChat.beforeSend('hello'), false);
+    assert.deepStrictEqual(calls[0], ['/api/oc/first', { text: 'hello', settings: { dir: '/home/u/code/p' } }]);
+    assert.deepStrictEqual(p.adopted, []);
+});
+
+test('first message: an opencode chat comes back -> adopted into the history and its stream opened', async () => {
+    const chat = { id: 'b'.repeat(32), dir: '/home/u/code/p', title: 'p', settings: {} };
+    const p = await bootPage(async () => jsonRes({ opencode: true, chat }));
+    assert.strictEqual(await p.window.OcChat.beforeSend('the phrase'), true);
+    assert.deepStrictEqual(p.adopted, [{ id: chat.id, dir: chat.dir, title: 'p' }]);
+    assert.deepStrictEqual(p.opened, [`/api/oc/chats/${chat.id}/events`]);
+    p.window.OcChat.leave();
+});
+
+test('first message: the route fails -> the message stays in the input, unsent (never on to the model)', async () => {
+    for (const f of [async () => { throw new Error('network'); }, async () => ({ ok: false, status: 404, json: async () => ({ error: 'not found' }) })]) {
+        const p = await bootPage(f);
+        assert.strictEqual(await p.window.OcChat.beforeSend('maybe the phrase'), true, 'taken: script.js must not send it');
+        assert.strictEqual(p.document.getElementById('user-prompt').value, 'maybe the phrase');
+    }
+});

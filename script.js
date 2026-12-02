@@ -3206,7 +3206,7 @@ async function submitPrompt() {
     if (window.OcChat) {
         inputEl.value = '';
         let taken = false;
-        try { taken = await window.OcChat.beforeSend(text); } catch (e) { taken = false; }
+        try { taken = await window.OcChat.beforeSend(text); } catch (e) { inputEl.value = text; return; }   // unsent, never on to the model
         if (taken) return;
     }
     // Clear immediately on send, not at completion -- clearing at completion
