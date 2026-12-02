@@ -3201,6 +3201,14 @@ async function submitPrompt() {
     const inputEl = document.getElementById('user-prompt');
     const text = inputEl.value.trim();
     if (!text) return;
+    // An opencode chat (ui/occhat/index.js, 2026-12-01) takes the message: the chat on screen is one, or opencode mode is
+    // on and this is a new chat's first message (the server decides; anything else comes back here as a plain chat).
+    if (window.OcChat) {
+        inputEl.value = '';
+        let taken = false;
+        try { taken = await window.OcChat.beforeSend(text); } catch (e) { taken = false; }
+        if (taken) return;
+    }
     // Clear immediately on send, not at completion -- clearing at completion
     // both delayed the visual feedback of having sent (the box kept showing
     // the just-submitted text for the whole generation) and blew away
@@ -5405,7 +5413,14 @@ function renderChatHistory() {
         
         const header = document.createElement('div');
         header.className = 'p-2 cursor-pointer hover:bg-gray-800 text-indigo-300 font-medium flex justify-between items-center';
-        header.innerHTML = `<span>Session: ${date}</span><span class="text-[10px] text-gray-500">${session.messages.length} msgs</span>`;
+        header.innerHTML = session.oc
+            ? `<span class="truncate min-w-0" data-oc-title></span><span class="text-[10px] text-gray-500 shrink-0 ml-2" data-oc-status>agent</span>`
+            : `<span>Session: ${date}</span><span class="text-[10px] text-gray-500">${session.messages.length} msgs</span>`;
+        if (session.oc) {
+            // an opencode chat: its title / directory as text, never as HTML (the title is the agent's first request)
+            header.dataset.ocId = session.oc.id;
+            header.querySelector('[data-oc-title]').textContent = `${session.oc.title || 'opencode'} · ${String(session.oc.dir || '').split('/').pop()}`;
+        }
         
         const msgList = document.createElement('div');
         msgList.className = 'hidden flex-col divide-y divide-gray-700/30 bg-gray-900 border-t border-gray-700/50';
@@ -5433,6 +5448,13 @@ function renderChatHistory() {
         });
         
         header.onclick = () => {
+            if (session.oc && window.OcChat) {
+                currentSessionId = session.id;
+                chatContext = [];
+                window.OcChat.show(session.oc);
+                return;
+            }
+            if (window.OcChat) window.OcChat.leave();
             msgList.classList.toggle('hidden');
             msgList.classList.toggle('flex');
             if (session.id !== currentSessionId) {
@@ -5446,7 +5468,34 @@ function renderChatHistory() {
         wrapper.appendChild(msgList);
         list.appendChild(wrapper);
     });
+    if (window.OcChat && window.OcChat.decorateHistory) window.OcChat.decorateHistory();
 }
+
+// The chat page's side of the opencode chats (ui/occhat/index.js): which chat is on screen, and an opencode chat kept in
+// this browser's chat history (its id, directory and title only: the conversation lives on the dashboard).
+window.ChatHost = {
+    isNewChat: () => chatContext.length === 0 && !allChatSessions.some((x) => x.id === currentSessionId && x.oc),
+    currentOc: () => { const x = allChatSessions.find((y) => y.id === currentSessionId); return (x && x.oc) || null; },
+    adoptOc(oc) {
+        const x = allChatSessions.find((y) => y.id === currentSessionId);
+        if (x) x.oc = oc; else allChatSessions.push({ id: currentSessionId, messages: [], oc });
+        try { localStorage.setItem('cluster_chat_history', JSON.stringify(allChatSessions)); } catch (e) { /* quota: still on screen */ }
+        renderChatHistory();
+    },
+    updateOc(id, patch) {
+        const x = allChatSessions.find((y) => y.oc && y.oc.id === id);
+        if (!x) return;
+        Object.assign(x.oc, patch);
+        try { localStorage.setItem('cluster_chat_history', JSON.stringify(allChatSessions)); } catch (e) { /* quota */ }
+        renderChatHistory();
+    },
+    forgetOc(id) {
+        allChatSessions = allChatSessions.filter((y) => !(y.oc && y.oc.id === id));
+        try { localStorage.setItem('cluster_chat_history', JSON.stringify(allChatSessions)); } catch (e) { /* quota */ }
+        renderChatHistory();
+    },
+    newChat: () => document.getElementById('btn-new-chat').click(),
+};
 
 function saveChatSession() {
     // Strip .media from messages before persisting — base64 data (images,
@@ -5455,6 +5504,7 @@ function saveChatSession() {
     const msgsWithoutMedia = chatContext.map(({ media: _drop, ...rest }) => rest);
     const existingIndex = allChatSessions.findIndex(s => s.id === currentSessionId);
     const session = { id: currentSessionId, messages: msgsWithoutMedia };
+    if (existingIndex > -1 && allChatSessions[existingIndex].oc) session.oc = allChatSessions[existingIndex].oc;   // an opencode chat stays one
     if (existingIndex > -1) {
         allChatSessions[existingIndex] = session;
     } else {
@@ -5492,6 +5542,7 @@ try {
 
 document.getElementById('btn-clear-history').addEventListener('click', () => {
     if(confirm("Clear all chat history?")) {
+        if (window.OcChat) window.OcChat.leave();
         allChatSessions = [];
         chatContext = [];
         currentSessionId = Date.now().toString();
@@ -5503,6 +5554,7 @@ document.getElementById('btn-clear-history').addEventListener('click', () => {
 
 // --- New Chat button ---
 document.getElementById('btn-new-chat').addEventListener('click', () => {
+    if (window.OcChat) window.OcChat.leave();
     if (chatContext.length > 0) saveChatSession();
     chatContext = [];
     currentSessionId = Date.now().toString();

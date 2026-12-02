@@ -83,7 +83,7 @@ test('buildConfig: window = server context, output = context, reserve 22528, mod
 test('buildConfig: a window override, a reserve override and the agent mode', () => {
     const { p } = labHome();
     const cfg = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, window: 100000, reserved: 16384, agent: 'plan' }, paths: p });
-    assert.deepStrictEqual(cfg.provider.lldash.models['lldash-98k'].limit, { context: 100000, input: 100000, output: 100000 });
+    assert.deepStrictEqual(cfg.provider.lldash.models['lldash-100k'].limit, { context: 100000, input: 100000, output: 100000 });
     assert.strictEqual(cfg.compaction.reserved, 16384);
     assert.strictEqual(cfg.default_agent, 'plan');
     assert.throws(() => C.buildConfig({ target: TARGET, settings: { window: 200000 }, paths: p }), /larger than the server/);
@@ -94,7 +94,7 @@ test('buildConfig: thinking -- every level is a variant, and the chosen level is
     const tui = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, thinking: 'low' }, paths: p, mode: 'tui' });
     const m = tui.provider.lldash.models['lldash-128k'];
     assert.deepStrictEqual(m.options, { chat_template_kwargs: { enable_thinking: true, reasoning_effort: 'low' } });
-    assert.deepStrictEqual(Object.keys(m.variants), ['xhigh', 'high', 'medium', 'low', 'off']);
+    assert.deepStrictEqual(Object.keys(m.variants), ['off', 'low', 'medium', 'high', 'xhigh'], 'off first: opencode gives the title request the first variant when there is no base level');
     assert.deepStrictEqual(m.variants.off, { chat_template_kwargs: { enable_thinking: false } });
     assert.ok(!('reasoningEffort' in m.options), 'one knob only: chat_template_kwargs');
     const serve = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, thinking: 'low' }, paths: p, mode: 'serve' });

@@ -1,0 +1,94 @@
+'use strict';
+// The GUI's opencode chat view (ui/occhat/index.js renderView, 2026-12-01), on linkedom: the recorded opencode stream
+// drawn as the page draws it -- the request, thinking and each tool call folded, the answer; a permission question with
+// its three buttons; the driver's tasks, opencode's todos and the files changed; Stop while busy. Agent text never
+// becomes markup (an agent reads untrusted files, and this page can drive a shell).
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const { parseHTML } = require('linkedom');
+const M = require('../ui/occhat/model.js');
+
+const EVENTS = fs.readFileSync(path.join(__dirname, 'fixtures', 'opencode-events-1.18.34.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+const SID = EVENTS.find((e) => e.type === 'session.created').properties.sessionID;
+const load = () => import('../ui/occhat/index.js');
+function stateUpTo(pred) {
+    let st = M.initial(SID, { sent: ['please run ls'] });
+    for (const e of EVENTS) { st = M.reduce(st, e); if (pred && pred(e)) break; }
+    return st;
+}
+function root() { const { document } = parseHTML('<html><body><div id="c"></div></body></html>'); return document.getElementById('c'); }
+const CHAT = { id: 'a'.repeat(32), dir: '/home/u/code/proj', settings: { driver: true, permissions: 'allow' } };
+
+test('the finished turn: request, thinking and the bash call folded (status on the fold), the answer; no Stop when idle', async () => {
+    const { renderView } = await load();
+    const r = root();
+    renderView(r, stateUpTo(null), { chat: CHAT, model: '/m/Qwen-27B.gguf', window: 131072, onStop: () => {} });
+    const text = r.textContent;
+    assert.match(text, /📁 \/home\/u\/code\/proj/, 'where it runs');
+    assert.match(text, /driver B2 · allow all/);
+    assert.match(text, /context 0\.1k \/ 131k/);
+    assert.match(text, /please run ls/);
+    const folds = [...r.querySelectorAll('details.oc-fold')];
+    assert.deepStrictEqual(folds.map((d) => d.querySelector('summary').textContent), ['thinking · 20 chars', '⚙ bash: ls -> done']);
+    assert.strictEqual(folds[1].dataset.status, 'completed');
+    assert.match(folds[1].textContent, /a\.txt/, 'the output is inside the fold');
+    assert.match(text, /Done\. Here is my answer from the stub\./);
+    assert.ok(![...r.querySelectorAll('button')].some((b) => b.textContent === 'Stop'));
+});
+
+test('waiting on a permission: Allow once / Always / Deny call back with the request id; Stop while busy', async () => {
+    const { renderView } = await load();
+    const r = root();
+    const replies = []; let stopped = 0;
+    renderView(r, stateUpTo((e) => e.type === 'permission.asked'), { chat: CHAT, onReply: (id, a) => replies.push([id, a]), onStop: () => { stopped += 1; } });
+    assert.match(r.textContent, /Allow bash: ls\?/);
+    const btn = (t) => [...r.querySelectorAll('button')].find((b) => b.textContent === t);
+    btn('Allow once').onclick(); btn('Always').onclick(); btn('Deny').onclick(); btn('Stop').onclick();
+    const id = EVENTS.find((e) => e.type === 'permission.asked').properties.id;
+    assert.deepStrictEqual(replies, [[id, 'once'], [id, 'always'], [id, 'reject']]);
+    assert.strictEqual(stopped, 1);
+});
+
+test('agent text is escaped: a <script> or an <img onerror> in the answer is text, not markup; fences and inline code are drawn', async () => {
+    const { renderView, miniMarkdown } = await load();
+    const evil = 'see <img src=x onerror="alert(1)"> and <script>steal()</script> then `ls -la` and **bold**\n```js\nconst a = "<b>";\n```';
+    const html = miniMarkdown(evil);
+    assert.ok(!/<img|<script/i.test(html));
+    assert.match(html, /<code class="oc-code">ls -la<\/code>/);
+    assert.match(html, /<strong>bold<\/strong>/);
+    assert.match(html, /<pre class="oc-pre"><code>const a = &quot;&lt;b&gt;&quot;;\n<\/code><\/pre>/);
+    let st = M.initial(SID);
+    st = M.reduce(st, { type: 'message.part.updated', properties: { sessionID: SID, part: { id: 'p1', messageID: 'm1', sessionID: SID, type: 'text', text: evil } } });
+    const r = root();
+    renderView(r, st, { chat: CHAT });
+    assert.strictEqual(r.querySelectorAll('img, script').length, 0);
+});
+
+test('the side panels: the driver\'s tasks, opencode\'s todos, files changed with their patch; an opened fold stays open', async () => {
+    const { renderView } = await load();
+    let st = stateUpTo(null);
+    st = M.reduce(st, { type: 'todo.updated', properties: { sessionID: SID, todos: [{ content: 'read the code', status: 'completed' }, { content: 'fix it', status: 'in_progress' }] } });
+    st = M.reduce(st, { type: 'session.diff', properties: { sessionID: SID, diff: [{ file: 'src/a.js', additions: 2, deletions: 1, patch: '--- a\n+++ b\n-old\n+new\n+more' }] } });
+    const r = root();
+    const tasks = { tasks: [{ id: 1, title: 'fix the bug', status: 'done' }, { id: 2, title: 'add a test', status: 'open' }] };
+    renderView(r, st, { chat: CHAT, tasks });
+    const sum = [...r.querySelectorAll('details.oc-fold > summary')].map((s) => s.textContent);
+    assert.ok(sum.includes('task driver · 1/2 tasks done'));
+    assert.ok(sum.includes('todo · 1/2'));
+    assert.ok(sum.includes('files changed · 1'));
+    assert.ok(sum.includes('src/a.js  +2 -1'));
+    assert.strictEqual(r.querySelectorAll('.oc-add').length, 2);
+    assert.strictEqual(r.querySelectorAll('.oc-del').length, 1);
+    r.querySelector('details[data-key="tasks"]').open = true;
+    renderView(r, st, { chat: CHAT, tasks });
+    assert.strictEqual(r.querySelector('details[data-key="tasks"]').open, true);
+});
+
+test('an open error (a directory outside the allowlist) is shown in the view', async () => {
+    const { renderView } = await load();
+    const r = root();
+    renderView(r, null, { chat: { dir: '/etc', settings: {} }, error: '/etc is not under the allowed directories (/home/u/code)' });
+    assert.match(r.textContent, /not under the allowed directories/);
+});

@@ -138,7 +138,14 @@ const pluginsModel = require('./lib/plugins');   // 2026-11-25: optional plugins
 let plugins = pluginsModel.createRegistry();     // empty until initServer has read dashboard.config.json `plugins`
 const gateModel = require('./lib/gate');          // the tunnel gate's login: a wrong password's answer (remoteAccess.failRedirect), the page's script
 const strataModel = require('./lib/strata'); // Strata engine (Qwen3.8-Flash-Next IQ3_XXS / coder IQ1_M): base configs + GUI-override merge, launched via queue-serve.sh
-const mayaModel = require('./lib/maya');     // 2026-11-21: Project Maya configs (dashboard.config.json mayaInstalls), launched on the Strata engine path
+const mayaModel = require('./lib/maya');
+// 2026-12-01: opencode chats in the GUI (lib/ocsessions.js: one opencode session per chat, serves per directory + setup;
+// lib/ocroutes.js: /api/oc/..., same origin only; lib/ocgate.js: a chat's first message must be the owner's passphrase).
+// The lab dashboard only: the public site is another server with its own file list (test/ocpublic.test.js).
+const ocConfig = require('./lib/occonfig');
+const ocSessions = require('./lib/ocsessions');
+const ocGate = require('./lib/ocgate');
+const ocRoutesModel = require('./lib/ocroutes');     // 2026-11-21: Project Maya configs (dashboard.config.json mayaInstalls), launched on the Strata engine path
 const DASHBOARD_CONFIG_FILE = path.join(__dirname, 'dashboard.config.json');
 let dashboardConfig = { llamaServerBuilds: DEFAULT_LLAMA_SERVER_BUILDS, rpcWorkers: {} };
 // The file as written (2026-11-26): `plugins` and each plugin's own keys are read from it, not from dashboardConfig,
@@ -2752,6 +2759,20 @@ function portFromLaunchCommand() {
     return 8080;
 }
 
+// The GUI's opencode chats (2026-12-01): created on first use, so a dashboard that never sees /api/oc/ starts nothing.
+// Their model is always this dashboard's own running server (ocSessions.ownTarget), never a queue lane's.
+let ocManager = null, ocRoutesInst = null;
+function ocTarget() {
+    return ocSessions.ownTarget({ state: serverState, model: currentModel, launchConfig: currentLaunchConfig, launchCommand: currentLaunchCommand });
+}
+function ocRoutes() {
+    if (ocRoutesInst) return ocRoutesInst;
+    const o = dashboardConfig.opencode || {};
+    ocManager = ocSessions.createManager({ paths: ocConfig.labPaths(os.homedir(), o), target: ocTarget, log: (m) => console.log(`[opencode] ${m}`) });
+    ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile() }), parseBody, target: ocTarget });
+    return ocRoutesInst;
+}
+
 // Stop the dashboard's own engine (POST /api/stop, and a plugin's ctx.stopEngine(): the Chat take-over gives a lane its
 // card back after 30 idle minutes, 2026-11-27).
 function stopOwnEngine() {
@@ -2952,6 +2973,8 @@ function closeLoopbackBridge() {
 
 const server = http.createServer(async (req, res) => {
     reqTally.count(req, res);   // every request, before OPTIONS and the gate: the gate's 401s are requests too
+    // opencode chats are same-origin only (lib/ocroutes.js): no any-origin header, and no preflight ever passes
+    if (req.method === 'OPTIONS' && String(req.url || '').startsWith('/api/oc/')) { res.writeHead(403); return res.end(); }
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -2983,6 +3006,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     try {
+        // --- OPENCODE CHATS (behind the tunnel gate above; lib/ocroutes.js) ---
+        if (String(req.url || '').startsWith('/api/oc/')) { if (await ocRoutes().handle(req, res)) return; }
+
         // --- VERSIONED ASSETS: /v/<hash>/script.js, /v/<hash>/ui/models/index.js, ... (lib/assets.js, 2026-10-06) ---
         // Immutable only while <hash> is the current one, and then from the very bytes that were hashed. Under an old
         // hash (a page opened before an edit, importing a module late) or for a file outside the set, the prefix is
@@ -4495,6 +4521,7 @@ async function initServer() {
 
 process.on('exit', () => {
     try { plugins.runShutdown(); } catch { }   // once: a plugin's children (llama-bench) die with the dashboard
+    try { if (ocManager) ocManager.killAll(); } catch { }   // the opencode chats' serves die with the dashboard
     if (pythonProcess) { try { pythonProcess.kill(); } catch { } }
 });
 process.on('SIGINT', shutdownHandler);

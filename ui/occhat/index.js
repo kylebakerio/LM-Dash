@@ -1,0 +1,399 @@
+// opencode chats in the dashboard's chat (2026-12-01, Kyle: "use opencode as a 'runner' behind the scenes for our chat
+// interface ... specify the directory we want it to launch in ... upgrade the gui there to allow specifying the various
+// opencode settings"). LAB DASHBOARD ONLY: the public site never serves this folder (test/ocpublic.test.js).
+//
+// - The composer gets an "agent" chip: opencode mode on/off and its settings (directory, permissions, task driver B2,
+//   its prompt, offline docs, agent mode, compaction reserve, window). The thinking level is the composer's own select,
+//   sent with each message.
+// - In opencode mode a NEW chat's first message goes to POST /api/oc/first; the server decides (lib/ocgate.js). An
+//   opencode chat comes back -> it is shown here and kept in the chat history (id, directory, title); anything else ->
+//   script.js sends the message as the plain chat it is, and nothing here says a word.
+// - An opencode chat on screen: the conversation from the dashboard's state for it (GET /api/oc/chats/:id/events: a
+//   snapshot, then opencode's events, reduced by ui/occhat/model.js), tool calls collapsible, thinking collapsible,
+//   permission questions with Allow / Always / Deny, the files changed (with their patches), the driver's task list and
+//   opencode's todo list, the context in use, Stop. Several chats run at once; switching or reloading reconnects.
+// Agent text is never put into the page as HTML: it is escaped, then a few markdown forms are drawn (fences, inline code,
+// bold) -- an agent reads untrusted files, and this page can drive a shell.
+import './model.js';
+
+const M = globalThis.OcChatModel;
+const LS_MODE = 'occhat.mode';
+const LS_SETTINGS = 'occhat.settings';
+const LS_DIRS = 'occhat.dirs';
+
+const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } };
+
+export function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Escaped first, then fences / inline code / bold: the result can hold no tag the text did not get from here.
+export function miniMarkdown(text) {
+    const parts = String(text).split(/```/);
+    return parts.map((p, i) => {
+        if (i % 2) { const body = p.replace(/^[\w+-]*\n/, ''); return `<pre class="oc-pre"><code>${escapeHtml(body)}</code></pre>`; }
+        return escapeHtml(p)
+            .replace(/`([^`\n]+)`/g, '<code class="oc-code">$1</code>')
+            .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+            .replace(/\n/g, '<br>');
+    }).join('');
+}
+
+export function ctxLine(state, window) {
+    const t = state && state.tokens;
+    if (!t || !window) return '';
+    const used = (t.input || 0) + (t.output || 0) + ((t.cache && t.cache.read) || 0);
+    return `context ${(used / 1000).toFixed(1)}k / ${Math.round(window / 1000)}k`;
+}
+
+const CSS = `
+.oc-view{display:flex;flex-direction:column;gap:10px;max-width:56rem;margin:0 auto;width:100%;font-size:13.5px;color:var(--text-1)}
+.oc-bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius)}
+.oc-chip{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border:1px solid var(--border-strong);border-radius:999px;font-size:11.5px;color:var(--text-2);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.oc-chip.oc-busy{border-color:var(--accent-line);color:var(--accent)}
+.oc-btn{font-size:11.5px;padding:2px 10px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface-2);color:var(--text-1);cursor:pointer}
+.oc-btn:hover{border-color:var(--accent-line)}
+.oc-btn.oc-danger{color:var(--bad)}
+.oc-msgs{display:flex;flex-direction:column;gap:8px}
+.oc-user{align-self:flex-end;max-width:85%;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:8px 12px;white-space:pre-wrap;word-break:break-word}
+.oc-user.oc-followup{align-self:stretch;max-width:100%;background:transparent;border-style:dashed;color:var(--text-3);font-size:12px}
+.oc-text{line-height:1.55;word-break:break-word}
+.oc-pre{background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:8px;overflow-x:auto;font-family:var(--font-mono);font-size:12px;white-space:pre}
+.oc-code{font-family:var(--font-mono);font-size:12px;background:var(--surface-2);padding:0 3px;border-radius:3px}
+.oc-fold{border:1px solid var(--border);border-radius:6px;background:var(--surface-1)}
+.oc-fold>summary{cursor:pointer;padding:4px 8px;font-size:12px;color:var(--text-3);font-family:var(--font-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.oc-fold[data-status=error]>summary{color:var(--bad)}
+.oc-fold[data-status=running]>summary,.oc-fold[data-status=pending]>summary{color:var(--accent)}
+.oc-fold .oc-pre{margin:0 8px 8px;max-height:360px;overflow:auto}
+.oc-think{white-space:pre-wrap;color:var(--text-muted);font-size:12px;padding:0 8px 8px}
+.oc-perm{border:1px solid var(--warn);border-radius:var(--radius);padding:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.oc-err{color:var(--bad);font-size:12px}
+.oc-side{display:flex;flex-direction:column;gap:6px}
+.oc-list{margin:0;padding:0 8px 8px 22px;font-size:12px;color:var(--text-2)}
+.oc-add{color:var(--good)} .oc-del{color:var(--bad)}
+.oc-pop{position:absolute;bottom:100%;left:0;margin-bottom:6px;z-index:30;width:min(26rem,92vw);background:var(--surface-1);border:1px solid var(--border-strong);border-radius:var(--radius);padding:10px;display:none;flex-direction:column;gap:8px;font-size:12px;color:var(--text-2);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.oc-pop.oc-open{display:flex}
+.oc-pop label{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.oc-pop input[type=text],.oc-pop input[type=number],.oc-pop select{background:var(--surface-2);border:1px solid var(--border);border-radius:5px;color:var(--text-1);padding:2px 6px;font-size:12px;min-width:0;flex:1;max-width:16rem}
+.oc-note{color:var(--text-muted);font-size:11px}
+`;
+
+// ---------------------------------------------------------------- rendering (DOM-generic: tests use linkedom)
+function el(doc, tag, cls, text) {
+    const e = doc.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+}
+
+function foldNode(doc, key, summary, bodyFn, open = false) {
+    const d = el(doc, 'details', 'oc-fold');
+    d.dataset.key = key;
+    if (open) d.open = true;
+    d.appendChild(el(doc, 'summary', null, summary));
+    bodyFn(d);
+    return d;
+}
+
+function preNode(doc, text) {
+    const p = el(doc, 'pre', 'oc-pre');
+    p.appendChild(el(doc, 'code', null, text));
+    return p;
+}
+
+function patchNode(doc, patch) {
+    const p = el(doc, 'pre', 'oc-pre');
+    for (const line of String(patch || '').split('\n')) {
+        const cls = line.startsWith('+') && !line.startsWith('+++') ? 'oc-add' : line.startsWith('-') && !line.startsWith('---') ? 'oc-del' : null;
+        p.appendChild(el(doc, 'span', cls, line + '\n'));
+    }
+    return p;
+}
+
+// One entry of M.view -> its node (built fresh; the caller keeps <details> open state by key).
+function entryNode(doc, e) {
+    if (e.kind === 'user') return el(doc, 'div', `oc-user${e.from === 'followup' ? ' oc-followup' : ''}`, e.from === 'followup' ? `task driver: ${e.text}` : e.text);
+    if (e.kind === 'text') { const d = el(doc, 'div', 'oc-text'); d.innerHTML = miniMarkdown(e.text); return d; }
+    if (e.kind === 'reasoning') return foldNode(doc, e.id, `thinking · ${e.text.length.toLocaleString()} chars`, (d) => d.appendChild(el(doc, 'div', 'oc-think', e.text)));
+    if (e.kind === 'tool') {
+        const f = foldNode(doc, e.id, `⚙ ${M.toolLine(e)}`, (d) => {
+            d.appendChild(preNode(doc, JSON.stringify(e.input, null, 2)));
+            if (e.metadata && e.metadata.diff) d.appendChild(patchNode(doc, e.metadata.diff));
+            if (e.output) d.appendChild(preNode(doc, String(e.output).slice(0, 20000)));
+            if (e.error) d.appendChild(el(doc, 'div', 'oc-err', String(e.error)));
+        });
+        f.dataset.status = e.status;
+        return f;
+    }
+    if (e.kind === 'error') return el(doc, 'div', 'oc-err', e.text);
+    return el(doc, 'div', null, '');
+}
+
+// The whole chat view into `root` (a container element). opts: {chat, model, tasks, onStop, onReply, onSettings,
+// onClose}. <details> left open stay open across renders (by key).
+export function renderView(root, state, opts = {}) {
+    const doc = root.ownerDocument;
+    const openKeys = new Set([...root.querySelectorAll('details[data-key]')].filter((d) => d.open).map((d) => d.dataset.key));
+    const atBottom = !root.scrollHeight || root.scrollHeight - root.scrollTop - root.clientHeight < 40;
+    root.textContent = '';
+    const view = el(doc, 'div', 'oc-view');
+    const chat = opts.chat || {};
+    const bar = el(doc, 'div', 'oc-bar');
+    bar.appendChild(el(doc, 'span', 'oc-chip', `📁 ${chat.dir || ''}`));
+    if (opts.model) bar.appendChild(el(doc, 'span', 'oc-chip', String(opts.model).split('/').pop()));
+    const s = chat.settings || {};
+    bar.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'driver B2' : 'no driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
+    const ctx = ctxLine(state, opts.window);
+    if (ctx) bar.appendChild(el(doc, 'span', 'oc-chip', ctx));
+    const busy = !!(state && state.busy);
+    bar.appendChild(el(doc, 'span', `oc-chip${busy ? ' oc-busy' : ''}`, busy ? 'working…' : 'idle'));
+    if (busy && opts.onStop) { const b = el(doc, 'button', 'oc-btn oc-danger', 'Stop'); b.type = 'button'; b.onclick = opts.onStop; bar.appendChild(b); }
+    if (opts.onClose) { const b = el(doc, 'button', 'oc-btn', 'Forget'); b.type = 'button'; b.title = 'Remove this chat from the list (opencode keeps the session)'; b.onclick = opts.onClose; bar.appendChild(b); }
+    view.appendChild(bar);
+
+    const side = el(doc, 'div', 'oc-side');
+    const tasks = (opts.tasks && opts.tasks.tasks) || [];
+    if (tasks.length) side.appendChild(foldNode(doc, 'tasks', `task driver · ${tasks.filter((t) => t.status === 'done').length}/${tasks.length} tasks done`, (d) => {
+        const ul = el(doc, 'ol', 'oc-list');
+        for (const t of tasks) ul.appendChild(el(doc, 'li', null, `${t.status === 'done' ? '✓' : t.status === 'open' ? '•' : '–'} ${t.title}`));
+        d.appendChild(ul);
+    }));
+    const todos = (state && state.todos) || [];
+    if (todos.length) side.appendChild(foldNode(doc, 'todos', `todo · ${todos.filter((t) => t.status === 'completed').length}/${todos.length}`, (d) => {
+        const ul = el(doc, 'ul', 'oc-list');
+        for (const t of todos) ul.appendChild(el(doc, 'li', null, `${t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '•' : '·'} ${t.content}`));
+        d.appendChild(ul);
+    }));
+    const diff = (state && state.diff) || [];
+    if (diff.length) side.appendChild(foldNode(doc, 'diff', `files changed · ${diff.length}`, (d) => {
+        for (const f of diff) {
+            const name = f.file || f.path || '?';
+            d.appendChild(foldNode(doc, `diff:${name}`, `${name}  +${f.additions || 0} -${f.deletions || 0}`, (dd) => { if (f.patch) dd.appendChild(patchNode(doc, f.patch)); }));
+        }
+    }));
+    if (side.childNodes.length) view.appendChild(side);
+
+    const msgs = el(doc, 'div', 'oc-msgs');
+    const entries = state ? M.view(state) : [];
+    if (!entries.length) msgs.appendChild(el(doc, 'div', 'oc-note', 'Type a request: the agent works in this directory (reads, edits, runs commands).'));
+    for (const e of entries) msgs.appendChild(entryNode(doc, e));
+    view.appendChild(msgs);
+
+    for (const p of (state && state.permissions) || []) {
+        const box = el(doc, 'div', 'oc-perm');
+        box.appendChild(el(doc, 'span', null, `Allow ${M.permissionLine(p)}?`));
+        for (const [label, reply] of [['Allow once', 'once'], ['Always', 'always'], ['Deny', 'reject']]) {
+            const b = el(doc, 'button', `oc-btn${reply === 'reject' ? ' oc-danger' : ''}`, label);
+            b.type = 'button';
+            b.onclick = () => opts.onReply && opts.onReply(p.id, reply);
+            box.appendChild(b);
+        }
+        view.appendChild(box);
+    }
+    if (state && state.error) view.appendChild(el(doc, 'div', 'oc-err', `opencode: ${state.error}`));
+    if (opts.error) view.appendChild(el(doc, 'div', 'oc-err', opts.error));
+    root.appendChild(view);
+    for (const d of root.querySelectorAll('details[data-key]')) if (openKeys.has(d.dataset.key)) d.open = true;
+    if (atBottom) root.scrollTop = root.scrollHeight;
+}
+
+// ---------------------------------------------------------------- the page (browser only)
+function boot() {
+    const doc = document;
+    const style = doc.createElement('style');
+    style.textContent = CSS;
+    doc.head.appendChild(style);
+
+    let cfg = null;
+    let active = null;   // { chat, state, es, tasks, error }
+    let pending = false;
+    const container = () => doc.getElementById('chat-container');
+    const settings = () => ({ dir: '', ...lsGet(LS_SETTINGS, {}) });
+    const thinking = () => { const v = (doc.getElementById('chat-thinking') || {}).value; return v || 'default'; };
+
+    async function api(method, url, body) {
+        const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+        return j;
+    }
+
+    function draw() {
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(() => {
+            pending = false;
+            if (!active) return;
+            const c = container();
+            if (!c) return;
+            renderView(c, active.state, {
+                chat: active.chat, model: cfg && cfg.model && cfg.model.model, window: (active.chat.settings && active.chat.settings.window) || (cfg && cfg.model && cfg.model.ctx),
+                tasks: active.tasks, error: active.error,
+                onStop: () => api('POST', `/api/oc/chats/${active.chat.id}/abort`).catch((e) => { active.error = e.message; draw(); }),
+                onReply: (id, reply) => api('POST', `/api/oc/chats/${active.chat.id}/permission`, { requestId: id, reply }).catch((e) => { active.error = e.message; draw(); }),
+                onClose: () => { const id = active.chat.id; api('DELETE', `/api/oc/chats/${id}`).catch(() => {}); if (window.ChatHost) window.ChatHost.forgetOc(id); OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); },
+            });
+        });
+    }
+
+    let tasksTimer = null;
+    async function refreshTasks() {
+        if (!active || !(active.chat.settings && active.chat.settings.driver)) return;
+        try { active.tasks = await api('GET', `/api/oc/chats/${active.chat.id}/tasks`); draw(); } catch { /* none yet */ }
+    }
+
+    function open(chat) {
+        OcChat.leave();
+        active = { chat, state: null, es: null, tasks: null, error: null };
+        if (cfg == null) loadConfig().then(draw);
+        const es = new EventSource(`/api/oc/chats/${chat.id}/events`);
+        active.es = es;
+        es.onmessage = (m) => {
+            if (!active || active.es !== es) return;
+            let e;
+            try { e = JSON.parse(m.data); } catch { return; }
+            if (e.type === 'lldash.snapshot') { active.state = e.state; active.chat = { ...active.chat, ...e.chat }; if (window.ChatHost) window.ChatHost.updateOc(chat.id, { title: e.chat.title, dir: e.chat.dir }); }
+            else if (e.type === 'lldash.sent') active.state = { ...M.noteSent(active.state, e.text), busy: true };
+            else if (e.type === 'lldash.error') active.error = e.error;
+            else if (e.type === 'lldash.settings') active.chat = { ...active.chat, settings: e.settings };
+            else if (active.state) active.state = M.reduce(active.state, e);
+            if (e.type === 'session.idle' || e.type === 'todo.updated') refreshTasks();
+            draw();
+        };
+        es.onerror = () => {
+            if (!active || active.es !== es || es.readyState !== EventSource.CLOSED) return;
+            active.error = 'this opencode chat is not on the dashboard any more (Forget removes it from the list)';
+            draw();
+        };
+        clearInterval(tasksTimer);
+        tasksTimer = setInterval(() => { if (active && active.state && active.state.busy) refreshTasks(); }, 5000);
+        refreshTasks();
+        draw();
+    }
+
+    async function loadConfig() {
+        try { cfg = await api('GET', '/api/oc/config'); } catch { cfg = null; }
+        return cfg;
+    }
+
+    // ---- the composer's chip + settings
+    function chip() {
+        const thinkingLabel = doc.getElementById('chat-thinking') && doc.getElementById('chat-thinking').closest('label');
+        if (!thinkingLabel || doc.getElementById('oc-chip')) return;
+        const wrap = el(doc, 'span', null);
+        wrap.style.position = 'relative';
+        const b = el(doc, 'button', 'composer-chip', '');
+        b.type = 'button'; b.id = 'oc-chip';
+        b.title = 'Agent mode: new chats run as an opencode agent in a directory (settings here)';
+        const pop = el(doc, 'div', 'oc-pop');
+        pop.id = 'oc-pop';
+        wrap.appendChild(b); wrap.appendChild(pop);
+        thinkingLabel.parentNode.insertBefore(wrap, thinkingLabel);
+        const label = () => { b.textContent = lsGet(LS_MODE, false) ? `agent · opencode${settings().dir ? ` · ${settings().dir.split('/').pop()}` : ''}` : 'agent · off'; };
+        label();
+        b.onclick = async () => {
+            if (pop.classList.contains('oc-open')) { pop.classList.remove('oc-open'); return; }
+            if (!cfg) await loadConfig();
+            fillPop(pop, label);
+            pop.classList.add('oc-open');
+        };
+        doc.addEventListener('click', (ev) => { if (!wrap.contains(ev.target)) pop.classList.remove('oc-open'); });
+    }
+
+    function fillPop(pop, label) {
+        pop.textContent = '';
+        const d = { ...((cfg && cfg.defaults) || {}), ...settings() };
+        const row = (text, input) => { const l = el(doc, 'label', null); l.appendChild(el(doc, 'span', null, text)); l.appendChild(input); pop.appendChild(l); return input; };
+        const sel = (opts, v) => { const s = el(doc, 'select', null); for (const [val, t] of opts) { const o = el(doc, 'option', null, t); o.value = val; if (String(v) === String(val)) o.selected = true; s.appendChild(o); } return s; };
+        const chk = (v) => { const i = el(doc, 'input', null); i.type = 'checkbox'; i.checked = !!v; return i; };
+        const mode = row('Agent mode for new chats', chk(lsGet(LS_MODE, false)));
+        const bks = (cfg && cfg.backends) || [{ id: 'opencode', name: 'opencode', available: true }];
+        const backend = row('Agent', sel(bks.map((b) => [b.id, `${b.name}${b.available ? (b.id === 'opencode' ? ' (local model)' : '') : b.installed ? ` ${b.version || ''} (not in this version)` : ' (not installed)'}`]), 'opencode'));
+        for (const o of backend.options) o.disabled = !(bks.find((b) => b.id === o.value) || {}).available;
+        const dir = el(doc, 'input', null); dir.type = 'text'; dir.value = d.dir || ''; dir.placeholder = (cfg && cfg.roots && cfg.roots[0]) ? `${cfg.roots[0]}/…` : '/path/to/project';
+        const dl = el(doc, 'datalist', null); dl.id = 'oc-dirs';
+        for (const x of lsGet(LS_DIRS, [])) { const o = el(doc, 'option', null); o.value = x; dl.appendChild(o); }
+        dir.setAttribute('list', 'oc-dirs');
+        row('Directory', dir); pop.appendChild(dl);
+        const perms = row('Permissions', sel([['allow', 'allow everything'], ['ask', 'ask before edits / commands']], d.permissions || 'allow'));
+        const driver = row('Task driver B2', chk(d.driver !== false));
+        const prompt = row('B2 system prompt', chk(d.prompt !== false));
+        const docs = row('Offline docs (webfetch says offline)', chk(!!d.docs));
+        const agent = row('opencode agent', sel([['build', 'build'], ['plan', 'plan (read-only)']], d.agent || 'build'));
+        const reserved = el(doc, 'input', null); reserved.type = 'number'; reserved.min = '0'; reserved.value = d.reserved || 22528; row('Compaction reserve', reserved);
+        const win = el(doc, 'input', null); win.type = 'number'; win.min = '1024'; win.placeholder = cfg && cfg.model ? `server: ${cfg.model.ctx}` : 'server context'; win.value = d.window || ''; row('Window (blank = server)', win);
+        pop.appendChild(el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the composer's select, per message.` : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`));
+        if (cfg && cfg.roots) pop.appendChild(el(doc, 'div', 'oc-note', `Directories under: ${cfg.roots.join(', ')}`));
+        const save = el(doc, 'button', 'oc-btn', active ? 'Save (this chat: from its next message)' : 'Save');
+        save.type = 'button';
+        save.onclick = async () => {
+            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null };
+            lsSet(LS_SETTINGS, s);
+            lsSet(LS_MODE, mode.checked);
+            if (s.dir) lsSet(LS_DIRS, [s.dir, ...lsGet(LS_DIRS, []).filter((x) => x !== s.dir)].slice(0, 10));
+            if (active) {
+                const { dir: _d, ...rest } = s;
+                try { const r = await api('POST', `/api/oc/chats/${active.chat.id}/settings`, { settings: rest }); active.chat = { ...active.chat, ...r.chat }; draw(); } catch (e) { active.error = e.message; draw(); }
+            }
+            label();
+            pop.classList.remove('oc-open');
+        };
+        pop.appendChild(save);
+    }
+
+    // History rows of opencode chats: busy ones get a mark (one status call for all of them, every 5 s while visible).
+    async function decorate() {
+        const heads = [...doc.querySelectorAll('[data-oc-id]')];
+        if (!heads.length || doc.hidden) return;
+        let st;
+        try { st = await api('POST', '/api/oc/chats/status', { ids: heads.map((h) => h.dataset.ocId) }); } catch { return; }
+        const by = new Map((st.chats || []).map((c) => [c.id, c]));
+        for (const h of heads) {
+            const c = by.get(h.dataset.ocId);
+            const s = h.querySelector('[data-oc-status]');
+            if (s) s.textContent = !c ? 'gone' : c.busy ? '● working' : 'agent';
+        }
+    }
+    setInterval(decorate, 5000);
+
+    const OcChat = {
+        async beforeSend(text) {
+            if (active) {
+                active.error = null;
+                try { await api('POST', `/api/oc/chats/${active.chat.id}/prompt`, { text, variant: thinking() }); } catch (e) { active.error = e.message; draw(); }
+                return true;
+            }
+            const host = window.ChatHost;
+            if (!lsGet(LS_MODE, false) || !host || !host.isNewChat()) return false;
+            const { dir, ...rest } = settings();
+            let r;
+            try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }); } catch { return false; }
+            if (!r || !r.opencode) return false;
+            if (r.error) {
+                active = null;
+                const c = container();
+                if (c) renderView(c, null, { chat: { dir, settings: rest }, error: r.error });
+                return true;
+            }
+            host.adoptOc({ id: r.chat.id, dir: r.chat.dir, title: r.chat.title });
+            open(r.chat);
+            return true;
+        },
+        show(oc) { open({ id: oc.id, dir: oc.dir, title: oc.title, settings: {} }); },
+        leave() {
+            if (active && active.es) active.es.close();
+            active = null;
+            clearInterval(tasksTimer);
+        },
+        decorateHistory() { decorate(); },
+        isActive: () => !!active,
+    };
+    window.OcChat = OcChat;
+    chip();
+    decorate();
+}
+
+if (typeof window !== 'undefined' && typeof document !== 'undefined' && !window.__OC_NO_BOOT) {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+}

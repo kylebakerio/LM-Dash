@@ -1,0 +1,234 @@
+'use strict';
+// The dashboard's opencode chats (lib/ocsessions.js, Kyle 2026-12-01): N chats at once, each its own opencode session,
+// stream, stop and state (kept on the server, so a reloaded page picks it up); one `opencode serve` per directory and
+// setup, shared by the chats that match, stopped when idle; directories only under the owner's allowlist. A fake
+// opencode serve here (the recorded 1.18.34 stream replayed per session): nothing starts.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const C = require('../lib/occonfig.js');
+const S = require('../lib/ocsessions.js');
+const M = require('../ui/occhat/model.js');
+
+const EVENTS = fs.readFileSync(path.join(__dirname, 'fixtures', 'opencode-events-1.18.34.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+const SID0 = EVENTS.find((e) => e.type === 'session.created').properties.sessionID;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let nSes = 0;
+class FakeServe {
+    constructor(o) { this.o = o; this.calls = []; this.listeners = new Set(); this.stopped = false; FakeServe.all.push(this); }
+    async start() { return 'http://127.0.0.1:1'; }
+    subscribe(dir, fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+    async createSession(dir) { nSes += 1; this.calls.push(['session', dir]); return { id: `ses_fake${nSes}` }; }
+    async prompt(sid, dir, text, o) {
+        this.calls.push(['prompt', sid, dir, text, o]);
+        const evs = EVENTS.map((e) => JSON.parse(JSON.stringify(e).split(SID0).join(sid)).valueOf()).map((e) => {
+            if (e.type === 'message.part.updated' && e.properties.part.type === 'text' && e.properties.part.text === 'please run ls') e.properties.part.text = text;
+            return e;
+        });
+        setTimeout(() => { for (const e of evs) for (const l of this.listeners) l(e); }, 5);
+    }
+    async abort(sid, dir) { this.calls.push(['abort', sid, dir]); }
+    async replyPermission(id, dir, r) { this.calls.push(['reply', id, dir, r]); }
+    async messages(sid) { return [{ info: { id: 'msg_1', role: 'user', sessionID: sid }, parts: [{ id: 'p1', type: 'text', text: 'earlier' }] }]; }
+    async stop() { this.stopped = true; this.calls.push(['stop']); }
+    killNow() { this.stopped = true; }
+}
+FakeServe.all = [];
+
+function setup(over = {}) {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ocsessions-'));
+    const p = C.labPaths(home);
+    const put = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
+    put(p.driver, '// opencode-task-driver 0.4.4-cb2 -- built\n');
+    put(p.systemPromptPlugin, '//\n');
+    put(p.prompt, 'You are a coding agent.\n');
+    const code = path.join(home, 'code');
+    const a = path.join(code, 'proj-a'), b = path.join(code, 'proj-b');
+    fs.mkdirSync(a, { recursive: true }); fs.mkdirSync(b, { recursive: true });
+    fs.mkdirSync(path.join(home, 'private'));
+    let target = { baseURL: 'http://127.0.0.1:8095/v1', port: 8095, ctx: 65536, model: '/m/q.gguf', engine: 'llama' };
+    const m = S.createManager({ home, paths: p, allowRoots: [code], ServeImpl: FakeServe, target: async () => target, env: { PATH: '/bin', HOME: home, SECRET_TOKEN: 'x' }, sweepMs: 0, ...over });
+    return { home, p, code, a, b, m, setTarget: (t) => { target = t; } };
+}
+
+test('directories: only under the allowlist (after resolving links); not a directory -> refused', async () => {
+    const { m, a, home, code } = setup();
+    assert.strictEqual(m.allowedDir(a), fs.realpathSync(a));
+    assert.throws(() => m.allowedDir(path.join(home, 'private')), /not under/);
+    fs.mkdirSync(code + '-evil');
+    assert.throws(() => m.allowedDir(code + '-evil'), /not under/, 'a prefix is not a parent');
+    fs.symlinkSync(path.join(home, 'private'), path.join(code, 'sneaky'));
+    assert.throws(() => m.allowedDir(path.join(code, 'sneaky')), /not under/);
+    assert.throws(() => m.allowedDir(path.join(code, 'nope')), /not a directory/);
+    assert.throws(() => m.allowedDir('relative/dir'), /absolute/);
+    assert.deepStrictEqual(S.loadAllowRoots(path.join(home, 'none.json'), home), [path.join(home, 'code')], 'default: ~/code');
+});
+
+test('open + prompt: yolo by default, the lab setup, a minimal env; the stream lands in the chat\'s state', async () => {
+    FakeServe.all = [];
+    const { m, a } = setup();
+    const chat = await m.open({ dir: a, settings: {} });
+    assert.match(chat.id, /^[0-9a-f]{32}$/, 'an unguessable id: it is the chat\'s key');
+    const sv = FakeServe.all[0];
+    const cfg = JSON.parse(sv.o.env.OPENCODE_CONFIG_CONTENT);
+    assert.deepStrictEqual(cfg.permission, { '*': 'allow', task: 'deny' });
+    assert.strictEqual(cfg.plugin.length, 2);
+    assert.strictEqual(sv.o.cwd, fs.realpathSync(a));
+    assert.ok(!('SECRET_TOKEN' in sv.o.env), 'the dashboard\'s own env does not reach the agent');
+    assert.strictEqual(sv.o.env.PATH, '/bin');
+    const got = [];
+    const unsub = m.subscribe(chat.id, (e) => got.push(e.type));
+    await m.prompt(chat.id, 'please run ls', 'low');
+    assert.deepStrictEqual(sv.calls.find((c) => c[0] === 'prompt').slice(3), ['please run ls', { variant: 'low' }]);
+    await sleep(40);
+    unsub();
+    const st = m.get(chat.id).state;
+    assert.deepStrictEqual(M.view(st).map((e) => e.kind), ['user', 'reasoning', 'tool', 'text']);
+    assert.strictEqual(M.view(st)[0].from, 'you');
+    assert.strictEqual(got[0], 'lldash.snapshot');
+    assert.ok(got.includes('session.idle'));
+    assert.strictEqual(m.get(chat.id).title, 'please run ls');
+});
+
+test('several chats at once: same dir + setup share one opencode serve, each its own session and state; another dir gets its own', async () => {
+    FakeServe.all = [];
+    const { m, a, b } = setup();
+    const c1 = await m.open({ dir: a, settings: {} });
+    const c2 = await m.open({ dir: a, settings: {} });
+    const c3 = await m.open({ dir: b, settings: {} });
+    const c4 = await m.open({ dir: a, settings: { driver: false } });
+    assert.strictEqual(FakeServe.all.length, 3);
+    assert.notStrictEqual(m.get(c1.id).sessionID, m.get(c2.id).sessionID);
+    await m.prompt(c1.id, 'one', null);
+    await m.prompt(c2.id, 'two', null);
+    await sleep(40);
+    assert.strictEqual(M.view(m.get(c1.id).state)[0].text, 'one');
+    assert.strictEqual(M.view(m.get(c2.id).state)[0].text, 'two');
+    assert.deepStrictEqual(M.view(m.get(c3.id).state), []);
+    assert.deepStrictEqual(m.statuses([c1.id, c3.id, 'f'.repeat(32)]).map((s) => s.id), [c1.id, c3.id], 'unknown ids are left out');
+    await m.abort(c4.id);
+    assert.ok(FakeServe.all[2].calls.some((c) => c[0] === 'abort'));
+});
+
+test('a permission answer and an abort go to the chat\'s own serve and session', async () => {
+    FakeServe.all = [];
+    const { m, a } = setup();
+    const c = await m.open({ dir: a, settings: { permissions: 'ask' } });
+    await m.reply(c.id, 'per_1', 'once');
+    await m.abort(c.id);
+    const calls = FakeServe.all[0].calls;
+    assert.deepStrictEqual(calls.find((x) => x[0] === 'reply'), ['reply', 'per_1', fs.realpathSync(a), 'once']);
+    assert.deepStrictEqual(calls.find((x) => x[0] === 'abort'), ['abort', m.get(c.id).sessionID, fs.realpathSync(a)]);
+    await assert.rejects(m.reply(c.id, 'per_1', 'sure'), /once, always or reject/);
+});
+
+test('idle serves are stopped; the chat keeps its session and starts a serve again on its next message', async () => {
+    FakeServe.all = [];
+    let now = 0;
+    const { m, a } = setup({ idleMs: 1000, now: () => now });
+    const c = await m.open({ dir: a, settings: {} });
+    const sid = m.get(c.id).sessionID;
+    now = 500; m.sweep();
+    assert.strictEqual(FakeServe.all[0].stopped, false);
+    now = 5000; m.sweep();
+    assert.strictEqual(FakeServe.all[0].stopped, true);
+    await m.prompt(c.id, 'again', null);
+    assert.strictEqual(FakeServe.all.length, 2);
+    assert.strictEqual(m.get(c.id).sessionID, sid, 'the same opencode session (it is on disk)');
+    assert.ok(FakeServe.all[1].calls.some((x) => x[0] === 'prompt' && x[1] === sid));
+});
+
+test('a busy serve is never swept; at the cap the least recently used idle serve makes room, all busy -> refused', async () => {
+    FakeServe.all = [];
+    let now = 0;
+    const { m, a, b, code } = setup({ idleMs: 1000, now: () => now, maxServes: 2 });
+    const c1 = await m.open({ dir: a, settings: {} });
+    m.get(c1.id).state = { ...m.get(c1.id).state, busy: true };
+    now = 9999; m.sweep();
+    assert.strictEqual(FakeServe.all[0].stopped, false);
+    const c2 = await m.open({ dir: b, settings: {} });
+    m.get(c2.id).state = { ...m.get(c2.id).state, busy: true };
+    const d = path.join(code, 'proj-c'); fs.mkdirSync(d);
+    await assert.rejects(m.open({ dir: d, settings: {} }), /busy/);
+    m.get(c2.id).state = { ...m.get(c2.id).state, busy: false };
+    await m.open({ dir: d, settings: {} });
+    assert.strictEqual(FakeServe.all[1].stopped, true);
+    assert.strictEqual(FakeServe.all[0].stopped, false);
+});
+
+test('the chats survive a dashboard restart: the registry (mode 600) has them, the state comes back from opencode', async () => {
+    FakeServe.all = [];
+    const { m, a, home, p } = setup();
+    const c = await m.open({ dir: a, settings: { thinking: 'low' } });
+    const reg = S.registryFile(home);
+    assert.strictEqual(fs.statSync(reg).mode & 0o777, 0o600);
+    await m.stopAll();
+    const m2 = S.createManager({ home, paths: p, allowRoots: [path.join(home, 'code')], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0 });
+    assert.strictEqual(m2.get(c.id), null, 'not in memory until asked');
+    const back = await m2.load(c.id);
+    assert.strictEqual(back.settings.thinking, 'low');
+    assert.strictEqual(M.view(back.state)[0].text, 'earlier');
+    assert.strictEqual(await m2.load('0'.repeat(32)), null);
+    await m2.close(c.id);
+    assert.strictEqual(await S.createManager({ home, paths: p, allowRoots: [], ServeImpl: FakeServe, target: async () => null, env: {}, sweepMs: 0 }).load(c.id), null, 'closed: forgotten');
+});
+
+test('the model server changed (another model, another context): the next message moves the chat to a serve that matches', async () => {
+    FakeServe.all = [];
+    const { m, a, setTarget } = setup();
+    const c = await m.open({ dir: a, settings: {} });
+    setTarget({ baseURL: 'http://127.0.0.1:8095/v1', port: 8095, ctx: 131072, model: '/m/other.gguf', engine: 'llama' });
+    await m.prompt(c.id, 'hi', null);
+    assert.strictEqual(FakeServe.all.length, 2);
+    assert.strictEqual(JSON.parse(FakeServe.all[1].o.env.OPENCODE_CONFIG_CONTENT).provider.lldash.models['lldash-128k'].limit.context, 131072);
+});
+
+test('no model running: open refuses with the reason', async () => {
+    const { m, a } = setup({ target: async () => { throw new Error('no model is running'); } });
+    await assert.rejects(m.open({ dir: a, settings: {} }), /no model is running/);
+});
+
+test('ownTarget: the dashboard\'s own server only (port by server4\'s rule, context from /props, else the launch)', async () => {
+    const props = async () => ({ ok: true, json: async () => ({ default_generation_settings: { n_ctx: 32768 } }) });
+    const t = await S.ownTarget({ state: 'ready', model: '/m/q.gguf', launchConfig: { engine: 'strata' }, launchCommand: 'queue-serve.sh' }, props);
+    assert.deepStrictEqual([t.port, t.ctx, t.engine, t.baseURL], [8095, 32768, 'strata', 'http://127.0.0.1:8095/v1']);
+    const down = async () => { throw new Error('x'); };
+    assert.strictEqual((await S.ownTarget({ state: 'ready', launchConfig: { ctx: 8192 }, launchCommand: 'llama-server --port 8080' }, down)).ctx, 8192);
+    await assert.rejects(S.ownTarget({ state: 'stopped' }, props), /no model is running/);
+});
+
+test('the driver\'s task list: read from its state file for the chat\'s session (the sidebar\'s rule)', async () => {
+    FakeServe.all = [];
+    const { m, a, home } = setup();
+    const c = await m.open({ dir: a, settings: {} });
+    assert.deepStrictEqual(await m.tasks(c.id), { tasks: [] });
+    const dir = path.join(home, '.local', 'share', 'opencode', 'task-driver');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, m.get(c.id).sessionID + '.json'), JSON.stringify({ tasks: [{ id: 1, title: 'fix the bug', status: 'open', details: 'long' }, 'junk'] }));
+    assert.deepStrictEqual(await m.tasks(c.id), { tasks: [{ id: 1, title: 'fix the bug', status: 'open' }] });
+});
+
+test('two chats opened at once in the same dir share ONE serve, started once (the second waits for it)', async () => {
+    FakeServe.all = [];
+    class Slow extends FakeServe { async start() { await sleep(30); this.url = 'http://127.0.0.1:1'; return this.url; } async createSession(dir) { if (!this.url) throw new Error('opencode serve is not running'); return super.createSession(dir); } }
+    const { m, a } = setup({ ServeImpl: Slow });
+    const [c1, c2] = await Promise.all([m.open({ dir: a, settings: {} }), m.open({ dir: a, settings: {} })]);
+    assert.ok(c1.id && c2.id && c1.id !== c2.id);
+    assert.strictEqual(FakeServe.all.length, 1);
+});
+
+test('backends: opencode is built; another agent is refused by name, before anything starts', async () => {
+    FakeServe.all = [];
+    const { m, a } = setup();
+    await assert.rejects(m.open({ dir: a, settings: {}, backend: 'claude' }), /claude agent is not in this version/);
+    assert.strictEqual(FakeServe.all.length, 0);
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ocbk-'));
+    fs.mkdirSync(path.join(home, 'bin'));
+    fs.writeFileSync(path.join(home, 'bin', 'claude'), '#!/bin/sh\necho "9.9.9 (Claude Code)"\n', { mode: 0o755 });
+    const list = S.detectBackends({ PATH: path.join(home, 'bin') }, home, (f, args) => require('child_process').execFileSync(f, args, { encoding: 'utf8' }));
+    assert.deepStrictEqual(list.map((b) => [b.id, b.installed, b.available]), [['opencode', false, false], ['claude', true, false], ['gemini', false, false]]);
+    assert.strictEqual(list[1].version, '9.9.9 (Claude Code)');
+});
