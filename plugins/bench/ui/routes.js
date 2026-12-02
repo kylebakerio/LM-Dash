@@ -46,7 +46,11 @@
     //   #bench/llama-bench -> #speed/card-test   #bench/sweep -> #speed/sweep   #bench/suites -> #lab/new
     //   #bench/codebench/<view>[/...] -> #lab/<view>[/...] (kickoff -> new), except board -> #results/by-config and
     //   experiments -> #results/experiments; #bench, #bench/codebench -> #lab; #livechat -> #lab/live with the chat on
+    // New run and Auto-queue rules are PANELS (2026-12-02, the mockup's board 2: its two buttons open beside the queue): their
+    // addresses stay, and the Lab keeps the view it was showing behind them (labBehind). #lab never opens on a panel.
     const LAB_VIEWS = ['live', 'queue', 'runs', 'new', 'autoqueue'];
+    const LAB_BASE = ['live', 'queue', 'runs'];
+    const LAB_PANELS = ['new', 'autoqueue'];
     const SPEED_VIEWS = ['card-test', 'sweep', 'measured'];
     const lastLab = () => { try { return root.localStorage.getItem('lab_view'); } catch { return null; } };
     const lastSpeed = () => { try { return root.localStorage.getItem('speed_view'); } catch { return null; } };
@@ -80,11 +84,11 @@
             if ((r.view === 'runs' || r.view === 'live') && r.dir) h += '/' + enc(r.dir) + (r.view === 'live' && r.task ? '/' + enc(r.task) : '');
             return h;
         },
-        // #lab -> the view last used (Live the first time)
+        // #lab -> the view last used (Live the first time); a panel is never one (a key stored before 12-02 may say so)
         resolve(r, defaults) {
             if (r.view) return r;
             const d = (defaults && defaults.labView) || lastLab();
-            return { ...r, view: LAB_VIEWS.includes(d) ? d : 'live' };
+            return { ...r, view: LAB_BASE.includes(d) ? d : 'live' };
         },
     });
     Route.addTab('speed', {
@@ -97,7 +101,16 @@
         },
     });
     Route.LAB_VIEWS = LAB_VIEWS;
+    Route.LAB_BASE = LAB_BASE;
+    Route.LAB_PANELS = LAB_PANELS;
     Route.SPEED_VIEWS = SPEED_VIEWS;
+    // The Lab view a panel opens over: the one this page last showed (the Lab's route handler records it), else the one
+    // last used, else Live. One answer for every module that draws behind a panel (the Lab's views, the queue grid).
+    let labBehind = null;
+    Route.setLabBehind = (r) => { if (r && r.tab === 'lab' && LAB_BASE.includes(r.view)) labBehind = { ...r }; };
+    Route.labBehind = () => (labBehind ? { ...labBehind } : { tab: 'lab', view: LAB_BASE.includes(lastLab()) ? lastLab() : 'live' });
+    /** the route a Lab module draws for: the view behind when `r` is a panel, else `r` itself */
+    Route.labUnder = (r) => (r && r.tab === 'lab' && LAB_PANELS.includes(r.view) ? Route.labBehind() : r);
 
     // The Results tab
     // Results' own pages beside the Solve map and the Leaderboard (the redesign): Experiments, Public suites (experimental),

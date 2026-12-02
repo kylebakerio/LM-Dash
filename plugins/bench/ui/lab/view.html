@@ -1,6 +1,7 @@
 <!-- Lab (2026-11-29, the redesign: the Bench tab's quality half). Quality runs: Live · Queue · Runs, with New run and
-     Auto-queue rules as buttons. ui/benchmarks/index.js draws codebench's views into #bench-card-codebench (Live, Queue, Runs,
-     New run's kick-off, Auto-queue rules); New run also shows the public suites (ui/bench/bench.js drives that form).
+     Auto-queue rules as buttons. ui/benchmarks/index.js draws codebench's views into #bench-card-codebench (Live, Queue, Runs)
+     and, since 2026-12-02 (the mockup's board 2), New run's kick-off and Auto-queue rules into #lab-panel, a panel beside the
+     view they were opened from; New run also shows the public suites (ui/bench/bench.js drives that form).
      Routes: #lab/<view> (ui/routes.js). -->
 <div id="lab-view" class="hidden flex-1 flex-col overflow-y-auto p-3 md:p-6 space-y-4">
     <div class="flex flex-wrap items-end gap-3 shrink-0 pt-1">
@@ -23,8 +24,16 @@
          draws its switch and, on, the grid (GET /api/queue-grid) here, on Live only; full width, as the official grid -->
     <div id="lab-queue-grid" class="hidden shrink-0" style="max-width:none"></div>
     <div id="bench-card-codebench" class="bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3"><div class="loading" role="status"><span class="loading-spin" aria-hidden="true"></span><div class="loading-text">Loading the Lab…</div></div></div>
+    <!-- New run and Auto-queue rules (#lab/new, #lab/autoqueue): a panel over the view they were opened from. Its views are
+         drawn by ui/benchmarks/index.js; New run shows the public suites below its kick-off. -->
+    <aside id="lab-panel" class="lab-panel card hidden" role="dialog" aria-modal="false" aria-labelledby="lab-panel-title" tabindex="-1">
+    <div class="lab-panel-head">
+        <h3 id="lab-panel-title" class="text-[15px] font-semibold text-white"></h3>
+        <button type="button" id="lab-panel-close" class="btn btn-sm btn-ghost ml-auto" aria-label="Close" title="Close (Esc)"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"></path></svg></button>
+    </div>
+    <div id="lab-panel-body" class="space-y-4"></div>
     <!-- New run: the public suites too (#lab/new) -->
-    <div id="lab-suites" class="hidden">
+    <div id="lab-suites" class="hidden mt-4">
     <!-- Public coding suites against the served model (lib/suites.js) -->
     <div id="bench-card-suites" class="bg-gray-900 border border-gray-800 rounded-xl p-4 space-y-3">
         <div class="card-title">Public suites <span class="tag tag-amber align-middle">experimental</span></div>
@@ -49,4 +58,5 @@
         <pre id="suite-log" class="text-[10px] font-mono text-gray-300 bg-gray-950 border border-gray-800 rounded p-2 max-h-[55vh] overflow-auto whitespace-pre-wrap"></pre>
     </div>
     </div>
+    </aside>
 </div>

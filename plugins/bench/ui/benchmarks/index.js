@@ -1,9 +1,10 @@
 // The Lab tab's codebench views (2026-11-29, the redesign; until then the "quality · codebench" sub-tab of the Bench tab).
 // ui/lab/view.html carries the card #bench-card-codebench and the Lab's nav (Live · Queue · Runs, Auto-queue rules, New
-// run: data-lab-view buttons); this module draws Live, Queue, Runs, New run's kick-off and Auto-queue rules into the card,
-// and two views that moved to Results into Results' own pages (ui/models/view.html): the config board
-// (#results/by-config, "Leaderboard, by config") and Experiments (#results/experiments). The view last used is
-// localStorage 'lab_view'.
+// run: data-lab-view buttons); this module draws Live, Queue and Runs into the card, New run's kick-off and Auto-queue rules
+// into the panel #lab-panel (2026-12-02, the mockup's board 2: they open beside the view they were opened from, which keeps
+// running behind them), and two views that moved to Results into Results' own pages (ui/models/view.html): the config board
+// (#results/by-config, "Leaderboard, by config") and Experiments (#results/experiments). The view last used (Live, Queue or
+// Runs; never a panel) is localStorage 'lab_view'.
 // The card IS the battery list: there is no "Runs" button to click, because the run list is
 // not somewhere you navigate to. Clicking a battery drills into its task rows; the breadcrumb comes
 // back. Leaderboard, Live and Kick off are alternate views of the same card, reached by their own buttons.
@@ -21,6 +22,29 @@ import { createBoardView } from './board.js';
 import { createLiveView } from './live.js';
 import { createKickoffView } from './kickoff.js';
 import { api, pollEvery } from './util.js';
+
+// THE PANEL (#lab-panel, 2026-12-02): New run and Auto-queue rules beside the view they were opened from, as the
+// Leaderboard's row drawer sits beside its table (curated.js .cu-drawer): fixed to the right, below the header, scrolling on
+// its own. Auto-queue's settings and proposal are two columns on a wide screen, so its panel is wider. Where the screen has
+// room (1400 px and up) New run sits BESIDE the view: the Lab makes room for it, so the Lab's own nav and buttons and the
+// queue's filters stay in reach; narrower, and for Auto-queue's wide panel, it lies over the view. On a phone it is the
+// whole screen. Kept here, not in tailwind.src.css, so the panel needs no CSS rebuild.
+export const LAB_PANEL_CSS = `#lab-panel { position: fixed; z-index: 40; top: 4.5rem; right: 1rem; bottom: 1rem; margin: 0; width: min(46rem, calc(100vw - 2rem));
+  overflow-y: auto; overscroll-behavior: contain; padding: 0 1.1rem 1.1rem; box-shadow: 0 12px 40px rgba(0, 0, 0, .45); outline: none; }
+#lab-panel[data-panel="autoqueue"] { width: min(66rem, calc(100vw - 2rem)); }
+#lab-panel .lab-panel-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: .5rem; margin: 0 -1.1rem .9rem;
+  padding: .7rem .6rem .7rem 1.1rem; background: var(--surface-1); border-bottom: 1px solid var(--border); }
+#lab-panel .lab-panel-head .btn { min-width: 2.25rem; min-height: 2.25rem; display: inline-flex; align-items: center; justify-content: center; }
+@media (min-width: 1400px) { #lab-view[data-panel="kickoff"] { padding-right: calc(46rem + 2rem); } }
+#lab-panel label, #lab-panel select, #lab-panel input { max-width: 100%; }
+@media (max-width: 639.98px) { #lab-panel, #lab-panel[data-panel] { top: 0; right: 0; bottom: 0; left: 0; width: auto; z-index: 55; border-radius: 0; border: 0; box-shadow: none; } }`;
+function injectPanelCss() {
+    if (document.getElementById('lab-panel-css')) return;
+    const st = document.createElement('style');
+    st.id = 'lab-panel-css';
+    st.textContent = LAB_PANEL_CSS;
+    document.head.appendChild(st);
+}
 
 const card = document.getElementById('bench-card-codebench');
 if (card) init();
@@ -58,7 +82,9 @@ function init() {
     const ON = 'seg-btn is-on';   // .seg-btn: tailwind.src.css
     const OFF = 'seg-btn';
     // the Lab's own views, in the card; New run's kick-off is 'new' in the URL ('kickoff' inside, as its module is named)
-    const VIEWS = ['runs', 'live', 'kickoff', 'autoqueue', 'queue'];
+    const VIEWS = ['runs', 'live', 'queue'];
+    // the panels, beside the card's view (#lab-panel): New run and Auto-queue rules
+    const PANELS = ['kickoff', 'autoqueue'];
     const toView = (v) => (v === 'new' ? 'kickoff' : v);
     const toRoute = (v) => (v === 'kickoff' ? 'new' : v);
 
@@ -69,13 +95,19 @@ function init() {
         </div>
         <div id="cb-view-runs" class="space-y-2"></div>
         <div id="cb-view-live" class="hidden space-y-2"></div>
-        <div id="cb-view-kickoff" class="hidden space-y-2"></div>
-        <div id="cb-view-autoqueue" class="hidden space-y-2"></div>
         <div id="cb-view-queue" class="hidden space-y-2"></div>`;
     const TITLE = { runs: 'Runs <span class="text-gray-600 normal-case font-normal">— every codebench run (~/code/codebench)</span>',
-        live: 'Live', kickoff: 'New run <span class="text-gray-600 normal-case font-normal">— codebench</span>', autoqueue: 'Auto-queue rules', queue: 'Queue' };
+        live: 'Live', queue: 'Queue' };
+    const PANEL_TITLE = { kickoff: 'New run <span class="text-gray-500 font-normal text-[12px]">· codebench</span>', autoqueue: 'Auto-queue rules' };
     const labNav = [...document.querySelectorAll('[data-lab-view]')];
     const suitesEl = document.getElementById('lab-suites');
+    // The panel (ui/lab/view.html). A page without it (an older view.html) still gets both views: in the card, as before.
+    const panelEl = document.getElementById('lab-panel');
+    const panelBody = panelEl ? panelEl.querySelector('#lab-panel-body') : card;
+    panelBody.insertAdjacentHTML('beforeend', `
+        <div id="cb-view-kickoff" class="hidden space-y-2"></div>
+        <div id="cb-view-autoqueue" class="hidden space-y-2"></div>`);
+    if (panelEl) injectPanelCss();
     // the two views that moved to Results (their containers are Results' pages)
     const boardEl = document.getElementById('cb-view-board');
     const expEl = document.getElementById('cb-view-experiments');
@@ -103,13 +135,13 @@ function init() {
             go({ view: 'live', dir });
         },
     });
-    const kickoff = createKickoffView(card.querySelector('#cb-view-kickoff'), { onStarted: () => go({ view: 'live' }) });
+    const kickoff = createKickoffView(panelBody.querySelector('#cb-view-kickoff'), { onStarted: () => go({ view: 'live' }) });
     // The quality master list (Results › Leaderboard, by config). Clicking a row lands on that config's run in Lab › Runs.
     const board = boardEl ? createBoardView(boardEl, { onOpenRun: (dir) => go({ view: 'runs', dir }) }) : { load() {}, refresh() {} };
     // Auto queue (ui/autoqueue/): loaded on first use, so a problem there can never blank the other views.
     let autoQueue = null;
     function loadAutoQueue() {
-        const el = card.querySelector('#cb-view-autoqueue');
+        const el = panelBody.querySelector('#cb-view-autoqueue');
         (autoQueue ? Promise.resolve(autoQueue) : import('../autoqueue/index.js').then((m) => (autoQueue = m.createAutoQueueView(el))))
             .then((v) => v.load())
             .catch((e) => { el.innerHTML = `<div class="text-xs text-red-300">Auto queue failed to load: ${String(e && e.message).replace(/</g, '&lt;')}</div>`; });
@@ -134,30 +166,62 @@ function init() {
     }
     const badge = card.querySelector('#cb-live-badge');
     let view = null; let active = false; let es = null; let pollTimer = null;   // view: null until the first route is drawn
+    let panel = null;            // the panel on show beside the view: 'kickoff' | 'autoqueue' | null
+    let behindHash = null;       // the address of the view behind it, where closing the panel returns
+    let opener = null;           // what had focus when the panel opened (focus goes back there when it closes)
 
+    // the card's view: Live, Queue or Runs. A panel never changes it, so Live keeps following its run behind one.
     function setView(v) {
         view = v;
-        for (const b of labNav) {
-            const on = toView(b.dataset.labView) === v;
-            if (b.classList.contains('seg-btn')) b.className = on ? ON : OFF;
-            else b.classList.toggle('is-active', on);
-        }
+        for (const b of labNav) if (b.classList.contains('seg-btn')) b.className = toView(b.dataset.labView) === v ? ON : OFF;
         for (const k of VIEWS) card.querySelector('#cb-view-' + k).classList.toggle('hidden', k !== v);
         const t = card.querySelector('#cb-view-title'); if (t) t.innerHTML = TITLE[v] || '';
         badge.classList.toggle('hidden', v === 'live');   // Live's own lane strip says it
-        if (suitesEl) suitesEl.classList.toggle('hidden', v !== 'kickoff');   // New run: the public suites too
         if (v === 'runs') runs.refresh();
         if (v === 'live') live.show(); else live.hide();
-        if (v === 'kickoff') kickoff.load();
-        if (v === 'autoqueue') loadAutoQueue();
         if (v === 'queue') loadQueue(); else if (queueView) queueView.hide();
         try { localStorage.setItem('lab_view', toRoute(v)); } catch { /* private mode */ }
     }
+    // the panel: New run, Auto-queue rules, or none
+    function setPanel(p) {
+        const was = panel;
+        panel = p;
+        for (const b of labNav) if (!b.classList.contains('seg-btn')) { const on = toView(b.dataset.labView) === p; b.classList.toggle('is-active', on); b.setAttribute('aria-expanded', String(on)); }
+        for (const k of PANELS) panelBody.querySelector('#cb-view-' + k).classList.toggle('hidden', k !== p);
+        if (suitesEl) suitesEl.classList.toggle('hidden', p !== 'kickoff');   // New run: the public suites too
+        if (p === 'kickoff') kickoff.load();
+        if (p === 'autoqueue') loadAutoQueue();
+        if (!panelEl) return;
+        panelEl.dataset.panel = p || '';
+        const labEl = document.getElementById('lab-view');
+        if (labEl) labEl.dataset.panel = p || '';
+        panelEl.querySelector('#lab-panel-title').innerHTML = p ? PANEL_TITLE[p] : '';
+        panelEl.classList.toggle('hidden', !p);
+        if (p && p !== was) {
+            if (!was) opener = document.activeElement;
+            panelEl.scrollTop = 0;
+            try { panelEl.focus({ preventScroll: true }); } catch { /* old browser */ }
+        }
+        if (!p && was) {
+            if (opener && opener.isConnected && (!document.activeElement || document.activeElement === document.body || panelEl.contains(document.activeElement))) {
+                try { opener.focus({ preventScroll: true }); } catch { /* gone */ }
+            }
+            opener = null;
+        }
+    }
+    // Closing returns to the view behind: Back when that is the entry before (so Back never reopens the panel), else a step.
+    const closePanel = () => nav.up(behindHash || here(window.Route.labBehind()), (r) => r.tab === 'lab' && VIEWS.includes(toView(r.view)));
+    if (panelEl) {
+        panelEl.querySelector('#lab-panel-close').addEventListener('click', closePanel);
+        panelEl.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closePanel(); } });
+    }
     // A nav button returns to that view as you left it (a run still open in the list), and refreshes it when it is
     // already the one on show.
+    // From one panel to the other: the same history entry, so closing (or Back) still lands on the view behind.
     labNav.forEach((b) => b.addEventListener('click', () => {
         const hash = here({ view: b.dataset.labView });
-        nav.go(nav.last(hash) || hash, { again: 'view' });
+        const swap = panel && PANELS.includes(toView(b.dataset.labView)) && toView(b.dataset.labView) !== panel;
+        nav.go(nav.last(hash) || hash, swap ? { replace: true } : { again: 'view' });
     }));
 
     function updateBadge(s) {
@@ -222,7 +286,22 @@ function init() {
         if (r.tab !== 'lab') return;        // the Lab going out of sight: the observer above
         const fresh = !info.prev || info.prev.tab !== 'lab';   // coming to the Lab from another tab
         activate();
-        r = { ...r, view: toView(r.view) };
+        // A panel: beside the view it was opened from. Opened by a link (nothing drawn yet, or from another tab), that is
+        // the view last used (Route.labBehind, which the queue grid asks too).
+        if (PANELS.includes(toView(r.view))) {
+            const under = window.Route.labBehind();
+            if (view == null || fresh) { behindHash = behindHash || here(under); showView({ ...under, view: toView(under.view) }, info, fresh); }
+            setPanel(toView(r.view));
+            return;
+        }
+        window.Route.setLabBehind(r);
+        behindHash = here(r);
+        if (panel) setPanel(null);
+        showView({ ...r, view: toView(r.view) }, info, fresh);
+        openAcc = null;
+    });
+    // the card's view for a route (Live, Queue or Runs), with its run or task
+    function showView(r, info, fresh) {
         if (r.chat) live.setTextMode('chat');   // an old /#livechat link (the live chat was a top-level tab until 2026-09-25): Live, with the chat on
         if (r.view !== view || fresh || info.again) setView(r.view);
         if (r.view === 'runs') runs.show(r.dir || null);
@@ -234,8 +313,7 @@ function init() {
                 if (r.dir && (r.dir !== live.chosen || !b || b.name !== r.dir)) live.choose(r.dir);   // also when it is the chosen one but not (yet) the one drawn
             }
         }
-        openAcc = null;
-    });
+    }
     // Modest background badge so a running battery is visible from the other Bench sub-tabs
     // once this one has been opened; nothing is fetched until then (no cost when unused).
     window.addEventListener('beforeunload', () => { if (pollTimer) pollTimer.stop(); if (es) es.close(); });

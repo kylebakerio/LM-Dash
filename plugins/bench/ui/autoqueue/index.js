@@ -374,10 +374,18 @@ export function createAutoQueueView(root) {
         for (const L of legs) { const T = tot[L.lane] || tot.local; T.legs++; T.runs += L.runs.length; T.min += L.runs.reduce((a, r) => a + (r.expMinutes != null ? r.expMinutes : r.minutes), 0) + (L.lane === 'local' ? s.budget.switchMin : 0); }
         const chain = st.server && st.server.chain;
         const pend = (st.server && st.server.pending) || { queues: [] };
-        const pendTxt = pend.queues.map((q) => `${esc(q.name)}: ${q.legs.map((l) => `${esc(((st.byId.get(l.model) || {}).label) || l.om || '?')} ${l.tasks.length}`).join(', ') || 'nothing left'}`).join(' · ');
+        // What is still queued, per queue: one entry per config with its tasks summed, most first (2026-12-02: one entry per
+        // leg made a wall of "local-128k 1, local-128k 1, …" hundreds long above the settings), folded under a one-line count.
+        let pendRuns = 0;
+        const pendTxt = pend.queues.map((q) => {
+            const by = new Map();
+            for (const l of q.legs) { const k = ((st.byId.get(l.model) || {}).label) || l.om || '?'; by.set(k, (by.get(k) || 0) + l.tasks.length); pendRuns += l.tasks.length; }
+            const list = [...by].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([k, n]) => `${esc(k)} ${n}`).join(', ');
+            return `${esc(q.name)}: ${list || 'nothing left'}`;
+        }).join(' · ');
         elStatus.innerHTML = chain
             ? `Enqueue appends the batch to the <b>Queue</b> (Bench → codebench → Queue) as rows of ${esc(String(s.chunkTasks ?? 4))} tasks interleaved per lane (each config's own lane: local-gpu unless it names one), after whatever is already pending there; cloud rows go in <b>held</b> until Kyle releases them.${chain.waitFor ? ` <span class="text-yellow-300">⚠ queue${chain.waitFor}.sh is still running: the GPU lane waits for it.</span>` : ''}
-               ${pendTxt ? `<span class="text-gray-600">Still queued, never re-proposed — ${pendTxt}.</span>` : ''}`
+               ${pendTxt ? `<details class="mt-1 text-gray-500"><summary class="cursor-pointer">▸ Still queued, never re-proposed: ${pendRuns} task run${pendRuns === 1 ? '' : 's'}</summary><div class="mt-1">${pendTxt}.</div></details>` : ''}`
             : '';
         const removedN = st.removed.size;
         const legHtml = legs.map((L, li) => {

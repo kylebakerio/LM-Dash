@@ -36,7 +36,9 @@ const start = () => {
     if (el && !sw) sw = queueSwitch(el);
 };
 if (typeof window !== 'undefined' && window.Nav) window.Nav.on((r) => {
-    const on = r.tab === 'lab' && r.view === 'live' && !r.task;
+    // a panel (New run, Auto-queue rules) opened over Live keeps the grid up: the view behind it decides
+    const u = (window.Route && window.Route.labUnder) ? window.Route.labUnder(r) : r;
+    const on = u.tab === 'lab' && u.view === 'live' && !u.task;
     if (on) start();
     if (sw) sw.setVisible(on);
     const el = typeof document !== 'undefined' && document.getElementById('lab-queue-grid');

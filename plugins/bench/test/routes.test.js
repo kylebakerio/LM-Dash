@@ -140,4 +140,26 @@ test('resolve fills a short link from what was last used, and falls back when th
     assert.equal(R.format(R.resolve(R.parse('#speed'), null)), '#speed/card-test');
     const models = R.parse('#models/m');
     assert.equal(R.resolve(models, { labView: 'queue' }), models);
+    // New run and Auto-queue rules are panels (2026-12-02): a key stored before then may name one; #lab never opens on it
+    assert.equal(R.format(R.resolve(R.parse('#lab'), { labView: 'new' })), '#lab/live', 'a panel is not a view to open on');
+    assert.equal(R.format(R.resolve(R.parse('#lab'), { labView: 'autoqueue' })), '#lab/live');
+    assert.equal(R.format(R.resolve(R.parse('#lab/new'), { labView: 'queue' })), '#lab/new', 'a link to a panel still opens it');
+});
+
+test('a panel opens over the view behind it: the one last shown, else Live', () => {
+    const route = R;   // ui/routes.js adds its words to the core's Route
+    assert.deepEqual(R.LAB_BASE, ['live', 'queue', 'runs']);
+    assert.deepEqual(R.LAB_PANELS, ['new', 'autoqueue']);
+    assert.ok(R.LAB_PANELS.every((v) => R.LAB_VIEWS.includes(v)) && R.LAB_BASE.every((v) => R.LAB_VIEWS.includes(v)));
+    assert.equal(route.labBehind().view, 'live', 'nothing shown yet, nothing stored: Live');
+    route.setLabBehind({ tab: 'lab', view: 'new' });
+    assert.equal(route.labBehind().view, 'live', 'a panel is never the view behind');
+    route.setLabBehind({ tab: 'lab', view: 'live', dir: 'bat-1', task: 't' });
+    assert.deepEqual(route.labUnder(R.parse('#lab/new')), { tab: 'lab', view: 'live', dir: 'bat-1', task: 't' }, 'with its run and task');
+    route.setLabBehind({ tab: 'lab', view: 'queue' });
+    assert.deepEqual(route.labUnder(R.parse('#lab/autoqueue')), { tab: 'lab', view: 'queue' });
+    assert.deepEqual(route.labUnder(R.parse('#lab/runs')), R.parse('#lab/runs'), 'a view is its own');
+    assert.deepEqual(route.labUnder(R.parse('#speed/sweep')), R.parse('#speed/sweep'));
+    const b = route.labBehind(); b.view = 'runs';
+    assert.equal(route.labBehind().view, 'queue', 'a copy: a caller cannot change it');
 });
