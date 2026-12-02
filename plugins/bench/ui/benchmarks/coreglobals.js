@@ -1,5 +1,6 @@
 // The core's page helpers this plugin's modules read as globals (2026-11-26, the page split): ModelName
-// (ui/shared/modelname.js), Poll (poll.js) and CtxLabel (ctxlabel.js), classic scripts of the dashboard's that set them.
+// (ui/shared/modelname.js), Poll (poll.js) and CtxLabel (ctxlabel.js), classic scripts of the dashboard's that set them;
+// and, optional, SafeMarkdown (safemd.js) with DOMPurify (vendor/purify.min.js) for transcript markdown.
 //
 //   - the dashboard's page loads them before any module (index.html): nothing to do here
 //   - the public site serves them beside this folder (/ui/shared/, the public site's server.js), as a test's copy of the tree
@@ -12,6 +13,14 @@ const loaded = () => !!(globalThis.ModelName && globalThis.Poll && globalThis.Ct
 
 // Node by Node itself, not by a missing `window`: a test may give Node a DOM of its own
 const NODE = typeof process !== 'undefined' && !!(process.versions && process.versions.node);
+
+// The markdown sanitizer (2026-12-02): ui/shared/safemd.js and its second stage vendor/purify.min.js (DOMPurify). The
+// dashboard's page loads both (index.html); the public site serves them beside this folder (/ui/shared/, /vendor/) and
+// they are loaded here. Optional: a site that serves neither still works -- transcript.js then shows the text escaped.
+if (!NODE && !globalThis.SafeMarkdown) {
+    try { await import('../../vendor/purify.min.js'); } catch { /* not served: the allowlist alone */ }
+    try { await import('../shared/safemd.js'); } catch { /* not served: escaped text */ }
+}
 
 if (!loaded()) {
     if (!NODE) {

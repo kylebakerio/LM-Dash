@@ -65,3 +65,37 @@ test('script.js and the bench transcripts never hand marked output to innerHTML 
     const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
     assert.ok(html.indexOf('ui/shared/safemd.js') > 0 && html.indexOf('ui/shared/safemd.js') < html.indexOf('src="./script.js"'), 'loaded before script.js');
 });
+
+// DOMPurify (Kyle 12-02: vendored, strict) runs after the allowlist, wherever it is loaded (lab and public pages); never
+// instead of it: under a DOM it does not support it hands its input back unchanged.
+test('DOMPurify is the second stage, with a strict config; an unsupported one is skipped (the allowlist already ran)', () => {
+    const seen = [];
+    const fake = { isSupported: true, sanitize: (html, cfg) => { seen.push({ html, cfg }); return `[purified]${html}`; } };
+    const out = S.render('**b** <img src=x onerror=1>', { parse, marked, purify: fake });
+    assert.ok(out.startsWith('[purified]'));
+    assert.ok(!/onerror|<img/.test(seen[0].html), 'the allowlist ran first');
+    const cfg = seen[0].cfg;
+    for (const t of ['script', 'style', 'iframe', 'form', 'svg', 'math', 'object', 'embed']) assert.ok(cfg.FORBID_TAGS.includes(t), t);
+    assert.ok(!cfg.ALLOWED_TAGS.includes('img') && !cfg.ALLOWED_TAGS.includes('style'));
+    assert.ok(cfg.ALLOWED_ATTR.every((a) => !/^on/.test(a) && a !== 'style' && a !== 'src'));
+    assert.strictEqual(cfg.ALLOW_DATA_ATTR, false);
+    for (const u of ['javascript:alert(1)', 'data:text/html,x', 'vbscript:x', 'file:///etc/passwd']) assert.ok(!cfg.ALLOWED_URI_REGEXP.test(u), u);
+    for (const u of ['https://e.x/a', 'http://e.x', 'mailto:a@b.c', '/api/x', '#h', 'rel/path']) assert.ok(cfg.ALLOWED_URI_REGEXP.test(u), u);
+    const unsupported = { isSupported: false, sanitize: () => '<script>x</script>' };
+    assert.strictEqual(S.render('**b**', { parse, marked, purify: unsupported }), '<p><strong>b</strong></p>\n');
+});
+
+test('the vendored DOMPurify is the recorded one (vendor/VENDOR.md: version + sha256), and the lab page loads it before safemd.js', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const crypto = require('crypto');
+    const root = path.join(__dirname, '..');
+    const note = fs.readFileSync(path.join(root, 'vendor', 'VENDOR.md'), 'utf8');
+    const sha = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'vendor', 'purify.min.js'))).digest('hex');
+    assert.match(note, /DOMPurify[ |]+3\.4\.18/);
+    assert.ok(note.includes(sha), 'the sha256 in the note is the file\'s');
+    assert.match(fs.readFileSync(path.join(root, 'vendor', 'purify.min.js'), 'utf8').slice(0, 200), /DOMPurify 3\.4\.18/);
+    const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+    const iP = html.indexOf('vendor/purify.min.js'), iS = html.indexOf('ui/shared/safemd.js');
+    assert.ok(iP > 0 && iP < iS, 'purify before safemd');
+});

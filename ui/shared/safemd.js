@@ -83,14 +83,31 @@
         return out.join('');
     }
 
-    /** Markdown -> sanitized HTML (marked, then sanitize). */
+    // THE SECOND STAGE (Kyle 2026-12-02: "DOMPurify is OK"): vendor/purify.min.js (DOMPurify 3.4.18, vendor/VENDOR.md),
+    // strict, after the allowlist above -- never instead of it: under a DOM it does not support (isSupported false) it
+    // hands its input back unchanged, so it is skipped there and the allowlist's output stands.
+    const STRICT = {
+        ALLOWED_TAGS: Array.from(KEEP),
+        ALLOWED_ATTR: ['href', 'title', 'class', 'align', 'start', 'type', 'checked', 'disabled', 'rel', 'target'],
+        FORBID_TAGS: ['script', 'style', 'iframe', 'frame', 'form', 'svg', 'math', 'object', 'embed', 'link', 'meta', 'base', 'template', 'img'],
+        FORBID_ATTR: ['style', 'srcset', 'src', 'formaction', 'action', 'xlink:href'],
+        ALLOW_DATA_ATTR: false,
+        ALLOW_UNKNOWN_PROTOCOLS: false,
+        ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+    };
+    function purify(html, opts) {
+        const P = opts.purify !== undefined ? opts.purify : root.DOMPurify;
+        return P && P.isSupported && typeof P.sanitize === 'function' ? String(P.sanitize(html, STRICT)) : html;
+    }
+
+    /** Markdown -> sanitized HTML (marked, then the allowlist, then DOMPurify where it is loaded). */
     function render(md, opts = {}) {
         const m = opts.marked || root.marked;
         const html = m && typeof m.parse === 'function' ? m.parse(String(md == null ? '' : md)) : `<pre>${esc(md == null ? '' : md)}</pre>`;
-        return sanitize(html, opts);
+        return purify(sanitize(html, opts), opts);
     }
 
-    const api = { sanitize, render, safeHref };
+    const api = { sanitize, render, safeHref, STRICT };
     root.SafeMarkdown = api;
     if (typeof module === 'object' && module && module.exports) module.exports = api;
 })(globalThis);

@@ -1341,6 +1341,7 @@
     <script src="./ui/shared/launchprojection.js"></script> <!-- the launcher's Projection row (2026-11-21); before script.js, which reads globalThis.LaunchProjection -->
     <script src="./ui/shared/lldash.js"></script> <!-- the page's plugin API (window.LLDash: plugin tabs, stream events; 2026-11-26); before the plugins' early scripts and script.js -->
     <!-- plugin:early -->
+    <script src="./vendor/purify.min.js"></script> <!-- DOMPurify 3.4.18 (vendor/VENDOR.md): safemd.js's second stage -->
     <script src="./ui/shared/safemd.js"></script> <!-- model markdown, sanitized (2026-12-02); before script.js, which reads globalThis.SafeMarkdown -->
     <script src="./script.js"></script>
     <script src="./ui/shared/sidegroups.js"></script> <!-- launch-sidebar group state + header summaries -->
