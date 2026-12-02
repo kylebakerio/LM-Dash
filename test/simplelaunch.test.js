@@ -256,7 +256,7 @@ test('server4.js: GET /api/launch/simple only answers (S.answer); the agent chat
     const src = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
     const at = src.indexOf("req.url === '/api/launch/simple'");
     assert.ok(at > 0, 'the route exists');
-    const body = src.slice(at, src.indexOf('else if (', at + 10));
+    const body = src.slice(at, src.indexOf('else if (req.url', at + 10));
     assert.match(body, /simpleLaunch\.answer\(/);
     assert.ok(!/spawn|\/api\/start|launchAllow/.test(body), 'it starts nothing');
     const oc = src.slice(src.indexOf('function ocRoutes() {'), src.indexOf('function ocRoutes() {') + 1500);
@@ -275,4 +275,78 @@ test('catalog: a profile of her own for a kit model joins that model\'s entry (n
     assert.equal(b.variants[2].tested, false);
     assert.equal(b.variants[0].tested, true);
     assert.equal(b.defaultProfile, 'bonsai 64k mine', 'used last: proposed again, as llm-launch proposes "You used ... last time"');
+});
+
+// ---------------------------------------------------------------- the kit's engines (2026-12-02, second part)
+// Her main model is Inkling 2 Mini on PolyStrata: make-profiles.py writes its profiles with engine "kit", and LL-Dash
+// starts them through the kit's own lldash-serve (llm-launch's start, no questions), allowed by its exact path.
+const INK = '/home/u/models/Inkling-2-Mini-UD-Q3_K_XL.gguf';
+const KIT_ENGINE = {
+    'inkling-2-mini-ud-q3-k-xl-131k': { config: { engine: 'kit', kitEngine: 'polystrata', modelPath: INK, ctx: 131072, draft: false, port: 8080, kv: 'q8_0', note: 'llm-launch preset', kitDefault: true, thinking: 'balanced' }, savedAt: NOW - 5 * DAY, lastLoadedAt: null },
+    'inkling-2-mini-ud-q3-k-xl-262k': { config: { engine: 'kit', kitEngine: 'polystrata', modelPath: INK, ctx: 262144, draft: false, port: 8080, kv: 'q8_0', note: 'llm-launch preset', kitDefault: false, thinking: 'balanced' }, savedAt: NOW - 5 * DAY, lastLoadedAt: null },
+};
+
+test('readKit: the kit\'s lldash-serve when it is there and executable', () => {
+    const dir = makeKit(tmp());
+    assert.equal(S.readKit(dir, { home: tmp() }).serve, null);
+    fs.writeFileSync(path.join(dir, 'lldash-serve'), '#!/usr/bin/env python3\n');
+    assert.equal(S.readKit(dir, { home: tmp() }).serve, null, 'not executable: not offered');
+    fs.chmodSync(path.join(dir, 'lldash-serve'), 0o755);
+    assert.equal(S.readKit(dir, { home: tmp() }).serve, path.join(dir, 'lldash-serve'));
+});
+
+test('catalog: a PolyStrata model is one entry; its default context is the kit\'s (kitDefault), the larger one the other choice; the thinking level is a start setting with the kit\'s five', () => {
+    const c = S.buildCatalog({ profiles: { ...KIT_PROFILES, ...KIT_ENGINE }, availability: {}, now: NOW });
+    const m = c.models.find((x) => x.key === 'inkling-2-mini-ud-q3-k-xl');
+    assert.ok(m);
+    assert.equal(m.label, 'Inkling-2-Mini-UD-Q3_K_XL');
+    assert.equal(m.engine, 'kit');
+    assert.equal(m.kitEngine, 'polystrata');
+    assert.deepEqual(m.variants.map((v) => [v.profile, v.label, v.short]), [
+        ['inkling-2-mini-ud-q3-k-xl-262k', '262,144 tokens · drafting off · KV q8_0', '262,144 tokens'],
+        ['inkling-2-mini-ud-q3-k-xl-131k', '131,072 tokens · drafting off · KV q8_0', '131,072 tokens'],
+    ]);
+    assert.equal(m.defaultProfile, 'inkling-2-mini-ud-q3-k-xl-131k', 'never used: the kit\'s default (131,072, Kyle 11-28), not the largest');
+    assert.deepEqual(m.thinking.levels, ['low', 'balanced', 'medium', 'high', 'max']);
+    assert.equal(m.thinking.default, 'balanced');
+    assert.equal(m.thinking.start, true, 'sent with the start (PolyStrata applies it to every request)');
+    assert.equal(m.thinking.labels.balanced, 'balanced 0.4 (default, as tested)');
+    assert.equal(m.thinking.labels.max, 'max 0.99 (slowest, most tokens)');
+    assert.equal(c.saved.find((s) => s.name === 'inkling-2-mini-ud-q3-k-xl-131k').kitEngine, 'polystrata');
+    // the llama.cpp presets: kitDefault decides too where nothing was used
+    const p = JSON.parse(JSON.stringify(KIT_PROFILES));
+    p['bonsai2.5-27b-mtp-50k'].config.kitDefault = true; p['bonsai2.5-27b-97k'].config.kitDefault = false;
+    assert.equal(S.buildCatalog({ profiles: p, availability: {}, now: NOW }).models.find((x) => x.key === 'bonsai2.5-27b').defaultProfile, 'bonsai2.5-27b-mtp-50k');
+});
+
+test('catalog: a kit engine that is not installed (or a kit without lldash-serve) cannot run, and says how to get it', () => {
+    const c = S.buildCatalog({ profiles: KIT_ENGINE, availability: {}, now: NOW, kitEngineProblem: (e) => (e === 'polystrata' ? 'PolyStrata is not installed (bash install-polystrata.sh in the kit)' : null) });
+    const v = c.models[0].variants[0];
+    assert.equal(v.runnable, false);
+    assert.match(v.reason, /install-polystrata\.sh/);
+});
+
+test('kitLaunchArgs: lldash-serve\'s arguments from a kit-engine config; nothing else gets through', () => {
+    assert.deepEqual(S.kitLaunchArgs({ engine: 'kit', modelPath: INK, ctx: 131072, port: 8190, draft: false, thinking: 'high' }),
+        ['--model', INK, '--ctx', '131072', '--port', '8190', '--draft', 'off', '--thinking', 'high']);
+    assert.deepEqual(S.kitLaunchArgs({ engine: 'kit', modelPath: INK, ctx: 65536 }), ['--model', INK, '--ctx', '65536', '--port', '8080']);
+    assert.throws(() => S.kitLaunchArgs({ engine: 'kit', modelPath: INK, ctx: 131072, thinking: '--log-file=/x' }), /thinking/);
+    assert.throws(() => S.kitLaunchArgs({ engine: 'kit', modelPath: 'rel.gguf', ctx: 131072 }), /absolute/);
+    assert.throws(() => S.kitLaunchArgs({ engine: 'kit', modelPath: INK, ctx: 'x' }), /ctx/);
+    assert.throws(() => S.kitLaunchArgs({ engine: 'kit', modelPath: INK, ctx: 131072, port: 70000 }), /port/);
+});
+
+// "tested" in the lab (Kyle 12-02): a profile whose launch config matches a catalog row with at least 10 scored runs. The
+// bench plugin answers the launch.testedProfiles hook (its config identity: the folded row + context); core counts here.
+test('catalog: tested = 10 or more scored runs on the profile\'s catalog row (the bench plugin\'s count); fewer is not', () => {
+    const Q4 = '/models/Qwen3.8-27B-UD-Q4_K_XL.gguf';
+    const profiles = {
+        'opt · 262k': { config: { modelPath: Q4, ctx: 262144 }, lastLoadedAt: null },
+        'opt · 229k': { config: { modelPath: Q4, ctx: 229376 }, lastLoadedAt: null },
+    };
+    const c = S.buildCatalog({ profiles, availability: {}, now: NOW, scoredRuns: { 'opt · 262k': 12, 'opt · 229k': 9 } });
+    assert.deepEqual(c.models.map((m) => [m.label, m.source, m.variants.map((v) => v.profile)]), [['Qwen3.8-27B-UD-Q4_K_XL', 'tested', ['opt · 262k']]]);
+    assert.equal(c.models[0].variants[0].runs, 12);
+    assert.equal(c.saved.find((s) => s.name === 'opt · 262k').tag, 'tested');
+    assert.equal(c.saved.find((s) => s.name === 'opt · 229k').tag, null);
 });

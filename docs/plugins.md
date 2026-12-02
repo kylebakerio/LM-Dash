@@ -85,6 +85,7 @@ behaves as a dashboard without that feature.
 | `slots.finished` | a request finished on a server the dashboard did not launch, with `{finished}` | nothing | told to every plugin |
 | `launch.busyCards` | before a launch, with this machine's topology | `[{cardKey, ...}]`: cards another workload holds. A launch that needs one is refused unless forced | concatenated |
 | `launch.lanes` | while the Chat tab is open (`GET /api/launch/lanes`, every few seconds) | engines other work is running that the user could take over, as records with their own actions (below) | concatenated |
+| `launch.testedProfiles` | when the Simple launcher's list is asked for (`GET /api/launch/simple`) | `[{name, runs, row}]`: scored runs on each given profile's catalog row at its context (the bench plugin: lib/testedprofiles.js); the core marks 10 or more tested | concatenated |
 | `launch.started` | the dashboard's own engine started, with `{devices, port, engine, command}` (`devices`: the physical ids of its cards, `ROCm<n>` / `CUDA<n>`) | nothing: the place to keep other work off those cards | told to every plugin |
 | `launch.stopped` | the dashboard's own engine exited | nothing | told to every plugin |
 | `deviceProbe.busy` | before a `--list-devices` probe | why the probe should wait, or `null`. An explicit refresh probes anyway | the first reason |

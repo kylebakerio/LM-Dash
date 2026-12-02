@@ -141,6 +141,14 @@ exports.register = (ctx) => {
     ctx.hook('launch.lanes', () => { try { return takeover.records(); } catch (err) { console.warn(`[takeover] ${err.message}`); return []; } });
     ctx.hook('telemetry.tick', (args) => lanes.telemetryTick(args));
     ctx.hook('slots.finished', (args) => lanes.slotsFinished(args));
+    // the core's Simple launcher (2026-12-02): scored runs on each profile's catalog row, by this plugin's config identity
+    // (lib/testedprofiles.js); answered from a cache built in the background
+    const testedProfiles = require('./lib/testedprofiles').createTestedProfiles({
+        identityOf: (command) => require('./lib/configid').identityOfSpec({ launch: command }),
+        index: () => require('./lib/configid').scoredIndex(),
+        log: (m) => console.warn(`[bench] ${m}`),
+    });
+    ctx.hook('launch.testedProfiles', (profiles) => testedProfiles.answer(profiles));
     ctx.onStart(() => lanes.start());
     ctx.onShutdown(() => lanes.stop());
 

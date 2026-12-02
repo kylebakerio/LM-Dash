@@ -179,6 +179,8 @@ const launchAllow = require('./lib/launchallow').createLaunchAllow({ sources: ()
     maya: (() => { try { return mayaModel.installs().map((i) => path.join(i.dir, 'queue-serve.sh')); } catch { return []; } })(),
     hipfire: (() => { try { return hipfireModel.installs(dashboardFile, expandPath).map((i) => ({ shim: i.shim, bin: i.bin })); } catch { return []; } })(),
     extra: Array.isArray(dashboardFile && dashboardFile.launchBinaries) ? dashboardFile.launchBinaries.map((p) => expandPath(String(p))) : [],
+    // the 8 GB kit's lldash-serve (2026-12-02): the kit's PolyStrata / EXL3 models, started as llm-launch starts them
+    kit: (() => { const k = simpleKit(); return k && k.serve ? [k.serve] : []; })(),
     // a Strata / Maya launcher runs what its config names: configs from the installs and the dashboard's derived dirs only
     configDirs: [...engineInstallDirs(), strataModel.DERIVED_DIR, mayaModel.DERIVED_DIR],
     engineDirs: engineInstallDirs(),
@@ -1453,6 +1455,13 @@ function buildLlamaArgs(config, { mapModelPath, deviceArgs }) {
 // -- any mix of local GPUs and RPC workers (lib/devices.js). Configs from
 // clients that still send deviceA/deviceB/rpcTarget/tensorSplit are converted.
 function resolveLaunchCommand(config) {
+    // a kit-engine profile (make-profiles.py: the kit's PolyStrata / EXL3 models): the kit's own lldash-serve starts it,
+    // with llm-launch's run config (lib/simplelaunch.js kitLaunchArgs; /api/start's allowlist knows that file by its path)
+    if (config.engine === 'kit') {
+        const kit = simpleKit();
+        if (!kit || !kit.serve) throw new Error('this profile starts through the 8 GB kit\'s lldash-serve, and no kit with one was found here (dashboard.config.json launcher.kit)');
+        return { command: kit.serve, args: simpleLaunch.kitLaunchArgs(config), plan: { devices: [], workers: [], warnings: [] } };
+    }
     if (config.engine === 'strata') {
         // `images: true` (the launcher's Images switch) is passed as the option, never read from the overrides (lib/strata.js)
         const baseWhy = strataBaseOk(config.strataBase);
@@ -3928,8 +3937,25 @@ const server = http.createServer(async (req, res) => {
         else if (req.url === '/api/launch/simple' && req.method === 'GET') {
             const doc = await loadProfilesDoc();
             const served = { ...doc, profiles: Object.fromEntries(Object.entries(doc.profiles).map(([n, p]) => [n, p && p.config ? { ...p, config: pathsModel.expandProfile(p.config, pathCtx) } : p])) };
+            // "tested" in the lab: scored runs on each profile's catalog row (a plugin answers: the bench plugin), from the
+            // command a start of it would run (a llama-server or kit profile resolved here -- nothing runs; another its saved command)
+            const scoredRuns = {};
+            if (plugins.has('launch.testedProfiles')) {
+                try {
+                    const list = Object.entries(served.profiles).filter(([, p]) => p && p.config).map(([name, p]) => {
+                        let command = null;
+                        try {
+                            const c = p.config;
+                            if (!c.engine || c.engine === 'llama' || c.engine === 'kit') { const r = resolveLaunchCommand(c); command = formatCommand(r.command, r.args); }
+                            else if (c.rawCommand) command = String(c.rawCommand);
+                        } catch { command = null; }
+                        return { name, command, config: p.config };
+                    });
+                    for (const a of plugins.call('launch.testedProfiles', list) || []) if (a && a.name) scoredRuns[a.name] = Number(a.runs) || 0;
+                } catch (e) { console.warn(`[simple launch] tested profiles: ${e.message}`); }
+            }
             const answer = simpleLaunch.answer({ profiles: served.profiles, availability: profileAvailability(served), fileConfig: dashboardFile || {},
-                configured: ocConfig.agentPaths(os.homedir(), (dashboardFile && dashboardFile.opencode) || {}), thinkingOf: simpleThinkingOf });
+                configured: ocConfig.agentPaths(os.homedir(), (dashboardFile && dashboardFile.opencode) || {}), thinkingOf: simpleThinkingOf, scoredRuns });
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify(answer));
         }
@@ -4205,6 +4231,17 @@ const server = http.createServer(async (req, res) => {
             if (cardVar) { res.writeHead(400); return res.end(JSON.stringify({ error: `${cardVar} is not accepted: name the card with -dev in the command` })); }
             if (extraEnv.dropped.length) console.warn(`[start] env ignored: ${extraEnv.dropped.join(', ')}`);
             const launchExtraEnv = extraEnv.env;
+            // A kit-engine launch (lldash-serve) names its own port: never one that is taken (8080 is a queue lane's
+            // record-proxy here, as for llama-server below), then 8180-8199; and its model's name for the status line.
+            if (config.engine === 'kit' && !(config.rawCommand && config.rawCommand.trim())) {
+                if (!(await tcpPortFree(Number(config.port) || 8080))) {
+                    let p = null;
+                    for (let c = 8180; c <= 8199 && p == null; c++) if (await tcpPortFree(c)) p = c;
+                    if (p == null) { res.writeHead(409); return res.end(JSON.stringify({ error: `port ${Number(config.port) || 8080} is taken and 8180-8199 are all in use` })); }
+                    config = { ...config, port: p, loopback: false };
+                }
+                config = { ...config, model: path.basename(String(config.modelPath || '')) };
+            }
 
             // The raw command box is the actual source of truth for what runs --
             // structured `config` fields are used for display/CSV/Item-22-restore
@@ -4334,7 +4371,7 @@ const server = http.createServer(async (req, res) => {
                 let gate = null;
                 try {
                     let gateBinary = null;
-                    try { gateBinary = config.engine === 'strata' ? null : launchBinaryOf(config, formatCommand(command, args)); } catch { gateBinary = null; }
+                    try { gateBinary = config.engine === 'strata' || config.engine === 'kit' ? null : launchBinaryOf(config, formatCommand(command, args)); } catch { gateBinary = null; }
                     // an engine with its own launcher names no device id: what it needs is the request's `needs`
                     // (a client sends the loaded profile's) and the card count its own `gpu` list asks for
                     // + a Maya config's fixed RAM tier: the free memory it must find now (withMayaNeeds, 2026-11-21)

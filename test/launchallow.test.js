@@ -138,3 +138,19 @@ test('a take-over registers only an engine: never an interpreter (bash, python .
     m.allow.allowRuntime(ok);
     assert.strictEqual(m.allow.check(ok, ['-m', '/m/x.gguf']), null);
 });
+
+// The 8 GB kit's lldash-serve (2026-12-02): LL-Dash's Simple launcher starts her PolyStrata / EXL3 models through it. That
+// file is allowed by its exact path (the kit server4.js finds: launcher.kit, LLDASH_KIT_DIR, the llm-launch wrapper) --
+// never the python it runs on, never another file of the kit, and only with lldash-serve's own flags.
+test('the kit\'s lldash-serve starts, by its exact path and with its own flags only; its interpreter and the kit\'s other files do not', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'launchallow-kit-'));
+    const mk = (rel) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, '#!/usr/bin/env python3\n', { mode: 0o755 }); return f; };
+    const serve = mk('kit/lldash-serve');
+    const other = mk('kit/llm-tune.py');
+    const allow = A.createLaunchAllow({ sources: () => ({ kit: [serve] }) });
+    assert.strictEqual(allow.check(serve, ['--model', '/m/Inkling.gguf', '--ctx', '131072', '--port', '8190', '--thinking', 'balanced']), null);
+    assert.match(String(allow.check(serve, ['--model', '/m/x.gguf', '--ctx', '131072', '--port', '8190', '--exec', 'sh'])), /lldash-serve takes/);
+    assert.match(String(allow.check(serve, ['-c', 'import os'])), /lldash-serve takes/);
+    assert.match(String(allow.check(other, [])), /not an engine LL-Dash launches/);
+    assert.match(String(allow.check('/usr/bin/python3', [serve, '--model', '/m/x.gguf'])), /not an engine LL-Dash launches/);
+});
