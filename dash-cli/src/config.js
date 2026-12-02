@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
@@ -14,13 +15,35 @@ const DEFAULTS = {
   token: null, // optional tunnel-gate password (prefer --token / MC_TOKEN)
 };
 
+// The dashboard's password from this machine's own file (2026-12-02: the dashboard asks for it on every interface, not
+// only while its tunnel runs): ~/.config/ai-dashboard/tunnel-password (remoteAccess.passwordFile), MC_TOKEN_FILE to name
+// another. null without one.
+export function localToken({ home = os.homedir(), env = process.env } = {}) {
+  const f = env.MC_TOKEN_FILE || path.join(home, '.config', 'ai-dashboard', 'tunnel-password');
+  try { return fsSync.readFileSync(f, 'utf-8').trim() || null; } catch { return null; }
+}
+
+function isLoopback(u) {
+  try { const h = new URL(String(u)).hostname.replace(/^\[|\]$/g, ''); return h === 'localhost' || h === '::1' || /^127\./.test(h); } catch { return false; }
+}
+
+// The token for a server: config.token, else the local file's -- for a dashboard on this machine only (the password is
+// never sent to another host unasked). --token / MC_TOKEN are read before this (cli.js tokenFrom).
+export function defaultToken(serverUrl, cfg) {
+  if (cfg && cfg.token) return cfg.token;
+  return cfg && cfg.localToken && isLoopback(serverUrl) ? cfg.localToken : null;
+}
+
 export async function loadConfig() {
+  let cfg;
   try {
     const raw = await fs.readFile(path.join(configDir(), 'config.json'), 'utf-8');
-    return { ...DEFAULTS, ...JSON.parse(raw) };
+    cfg = { ...DEFAULTS, ...JSON.parse(raw) };
   } catch {
-    return { ...DEFAULTS };
+    cfg = { ...DEFAULTS };
   }
+  cfg.localToken = localToken();
+  return cfg;
 }
 
 export async function saveConfig(patch) {

@@ -814,6 +814,28 @@ function tunnelGateActive() {
     return tunnelProcess !== null || tunnelStarting;
 }
 
+// THE ALWAYS-ON GATE (Kyle 2026-12-02, lib/gate.js alwaysGatePassword): with remoteAccess.passwordFile set, the password
+// is required on every interface whether or not the tunnel runs -- armed before the server listens, and again whenever
+// the tunnel stops (stopTunnel drops the tunnel's own copy). Local scripts send it as a Bearer (they read the same file).
+let alwaysGate = false;
+function armAlwaysGate() {
+    const ra = { ...(dashboardConfig.remoteAccess || {}), passwordFile: getRemoteAccessConfig().passwordFile };
+    const r = gateModel.alwaysGatePassword(ra, (f) => fsSync.readFileSync(f, 'utf-8'));
+    if (!r.password) {
+        if (ra.passwordFile) console.error(`[gate] NOT armed: ${r.why}`);
+        alwaysGate = false;
+        return false;
+    }
+    tunnelSalt = crypto.randomBytes(32);
+    tunnelPasswordHash = hashTunnelPassword(r.password, tunnelSalt);
+    tunnelPasswordTag = crypto.createHmac('sha256', sessionSecret().key).update('tunnel-password:' + String(r.password)).digest('hex');
+    alwaysGate = true;
+    return true;
+}
+function gateActive() {
+    return tunnelGateActive() || alwaysGate;
+}
+
 function hashTunnelPassword(password, salt) {
     return crypto.pbkdf2Sync(String(password), salt, 200000, 64, 'sha256');
 }
@@ -939,7 +961,7 @@ const TUNNEL_GATE_PAGE = `<!doctype html>
 <body>
 <div class="card">
   <h1>LL-Dash</h1>
-  <p class="sub">Remote access is password-protected. This dashboard is exposed through a Cloudflare tunnel.</p>
+  <p class="sub">This dashboard is password-protected.</p>
   <form id="f" autocomplete="off">
     <input type="password" id="pw" placeholder="password" autofocus>
     <button id="go" type="submit">Unlock</button>
@@ -967,7 +989,7 @@ function tunnelGateResponse(req, res) {
         return res.end(TUNNEL_GATE_PAGE);
     }
     res.writeHead(401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    return res.end(JSON.stringify({ error: 'authentication required (tunnel gate active)' }));
+    return res.end(JSON.stringify({ error: 'authentication required (the dashboard password)' }));
 }
 
 function getRemoteAccessConfig() {
@@ -996,6 +1018,7 @@ function stopTunnel() {
     tunnelSessions.clear();
     bumpSessionEpoch();   // signed sessions too: cycling the tunnel still logs everyone out
     tunnelStarting = false;
+    if (alwaysGate) armAlwaysGate();   // the always-on gate stays (2026-12-02): stopping the tunnel never opens the dashboard
 }
 
 // Start a trycloudflare quick tunnel to this dashboard and wait (up to 30 s)
@@ -1036,6 +1059,7 @@ function startTunnel(password) {
             tunnelSalt = null;
             tunnelPasswordHash = null;
             tunnelPasswordTag = null;
+            if (alwaysGate) armAlwaysGate();   // the always-on gate is the file's: a failed tunnel never disarms it
             reject(new Error(msg));
         };
         // A quick tunnel is up once it prints its random URL; a named tunnel
@@ -3033,10 +3057,10 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     if (req.method === 'OPTIONS') { res.writeHead(200); return res.end(); }
 
-    // --- TUNNEL GATE (when a tunnel is up, nothing else is reachable) ---
+    // --- THE GATE (a tunnel up, or always with remoteAccess.passwordFile since 2026-12-02: nothing else is reachable) ---
     // Login is the single unauthenticated entry point; everything else must
     // already carry a valid Bearer password or session cookie.
-    if (tunnelGateActive()) {
+    if (gateActive()) {
         if (req.url === '/api/tunnel/login' && req.method === 'POST') {
             let body;
             try { body = JSON.parse(await parseBody(req)); } catch { body = {}; }
@@ -4618,6 +4642,8 @@ process.on('unhandledRejection', (reason) => {
         const rec = require('./lib/codestamp').writeStamp(undefined, { dirs: pluginLibs });
         console.log(`[codestamp] lib ${rec.stamp}` + (rec.dirs ? `, plugins ${Object.values(rec.dirs).join(' ')}` : ''));
     } catch (e) { console.error('[codestamp] could not write the stamp:', e.message); }
+    armAlwaysGate();   // before the first request (2026-12-02): no unguarded minute before the tunnel's autostart
+    if (alwaysGate) console.log('[gate] the password is required on every interface (remoteAccess.passwordFile)');
     server.listen(PORT, LISTEN.host, () => {
         console.log(`\n🚀 LL-Dash running at: http://localhost:${PORT}` + (LISTEN.host ? ` (listening on ${LISTEN.host} only)` : ''));
         plugins.startTimers();

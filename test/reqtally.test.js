@@ -83,7 +83,7 @@ test('server4.js counts every request before the gate and serves the tally behin
     const src = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
     const top = src.indexOf('const server = http.createServer(');
     const counted = src.indexOf('reqTally.count(req, res)', top);
-    const gate = src.indexOf('if (tunnelGateActive())', top);
+    const gate = src.indexOf('if (gateActive())', top);   // the gate: a tunnel up, or always with a password file (2026-12-02)
     assert.ok(top > 0 && counted > top && counted < gate, 'counted at the top of the handler, before OPTIONS and the gate');
     const route = src.indexOf("req.url === '/api/debug/requests'");
     assert.ok(route > gate, 'the tally route is after the gate');

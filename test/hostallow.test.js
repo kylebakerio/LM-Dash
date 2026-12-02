@@ -48,7 +48,7 @@ test('server4.js: every request is checked for its Host, and a state-changing on
     const iHost = top.indexOf('hostAllow.ok(req.headers.host)');
     const iCross = top.indexOf('ocRoutesModel.crossOrigin(req)');
     const iOptions = top.indexOf("if (req.method === 'OPTIONS') { res.writeHead(200)");
-    const iGate = top.indexOf('if (tunnelGateActive()) {');
+    const iGate = top.indexOf('if (gateActive()) {');
     assert.ok(iHost > 0 && iHost < iOptions && iHost < iGate, 'Host first');
     assert.ok(iCross > 0 && iCross < iGate, 'cross-site state changes before the gate and every route');
     assert.match(top.slice(iCross - 200, iCross + 50), /req\.method !== 'GET' && req\.method !== 'HEAD' && req\.method !== 'OPTIONS'/);

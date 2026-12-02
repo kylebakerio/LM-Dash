@@ -35,7 +35,7 @@ node cli.js profile list           # runnable on this machine first; placement, 
 node cli.js profile save <name> -m <model.gguf> [-a "--ctx 8192 --ngl 99"]
 node cli.js profile delete <name>
 node cli.js tunnel status          # is the remote tunnel up? what's the URL?
-node cli.js tunnel stop            # tear it down (also drops the password gate)
+node cli.js tunnel stop            # tear it down (with remoteAccess.passwordFile the password stays required)
 node cli.js watch-run              # stream the running benchmark's agent/model
                                    # conversation (codebench record-proxy tap):
                                    # the bench plugin's command, so only where it is installed
@@ -46,7 +46,11 @@ lists the ones installed on this machine.
 
 All subcommands accept `--server <url>` (or `-s`) and `--token <password>`
 (or `MC_TOKEN` env var) for reaching a gated dashboard through a tunnel
-(see **Remote use** below).
+(see **Remote use** below). A dashboard with `remoteAccess.passwordFile` asks
+for its password on every interface (2026-12-02); against a dashboard on this
+machine dash-cli sends that file's password itself
+(`~/.config/ai-dashboard/tunnel-password`, or `MC_TOKEN_FILE`), never to
+another host.
 
 ### TUI
 

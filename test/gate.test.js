@@ -58,3 +58,29 @@ test('server4.js serves this script on its gate page and answers a wrong passwor
     assert.match(login, /gateModel\.loginFailure\(dashboardConfig\.remoteAccess\)/);
     assert.doesNotMatch(login, /writeHead\(30[12378]/, 'never an HTTP redirect: API clients get JSON');
 });
+
+// THE ALWAYS-ON GATE (Kyle 2026-12-02: "ALWAYS require the dashboard password, on every interface, whether or not the
+// tunnel is up"): the password comes from remoteAccess.passwordFile at boot; requirePassword: false opts out; no file
+// configured (an install without remote access: the 8 GB kit's) changes nothing.
+test('alwaysGatePassword: the password file arms the gate with or without a tunnel; opt-out and absent config leave it off', () => {
+    const read = (files) => (f) => { if (!(f in files)) throw new Error('ENOENT'); return files[f]; };
+    assert.deepEqual(G.alwaysGatePassword({ passwordFile: '/p' }, read({ '/p': ' hunter22 \n' })), { password: 'hunter22', why: null });
+    assert.equal(G.alwaysGatePassword({ passwordFile: '/p', requirePassword: false }, read({ '/p': 'hunter22' })).password, null);
+    assert.equal(G.alwaysGatePassword({}, read({})).password, null);
+    assert.equal(G.alwaysGatePassword(undefined, read({})).password, null);
+    assert.match(G.alwaysGatePassword({ passwordFile: '/missing' }, read({})).why, /cannot read/);
+    assert.match(G.alwaysGatePassword({ passwordFile: '/p' }, read({ '/p': 'ab' })).why, /no password/);
+});
+
+test('server4.js: every request goes through the gate when it is armed from the file (tunnel or not); stopping the tunnel re-arms it', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
+    const handler = src.slice(src.indexOf('const server = http.createServer(async (req, res) => {'));
+    assert.match(handler.slice(0, 4000), /if \(gateActive\(\)\) \{/, 'the request gate asks gateActive(), not tunnelGateActive()');
+    assert.match(src, /function gateActive\(\) \{\s*return tunnelGateActive\(\) \|\| alwaysGate;/);
+    assert.match(src.slice(src.indexOf('function stopTunnel()'), src.indexOf('function stopTunnel()') + 900), /armAlwaysGate\(\)/);
+    const st = src.slice(src.indexOf('function startTunnel('), src.indexOf('function startTunnel(') + 3000);
+    assert.match(st, /tunnelPasswordTag = null;\s*if \(alwaysGate\) armAlwaysGate\(\);/, 'a failed tunnel start re-arms it too');
+    const listen = src.indexOf('server.listen(PORT, LISTEN.host');
+    const arm = src.lastIndexOf('armAlwaysGate();', listen);
+    assert.ok(arm > 0 && arm < listen, 'armed before the server listens: no unguarded first minute');
+});

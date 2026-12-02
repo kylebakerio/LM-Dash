@@ -3,7 +3,7 @@ import { Command } from 'commander';
 import React from 'react';
 import { render } from 'ink';
 import readline from 'node:readline';
-import { loadConfig } from './src/config.js';
+import { loadConfig, defaultToken } from './src/config.js';
 import { McClient } from './src/client.js';
 import { createAppStore } from './src/state.js';
 import App from './src/app.js';
@@ -109,7 +109,7 @@ program
   .action(async (opts) => {
     const cfg = await loadConfig();
     const client = new McClient(opts.server || cfg.server, {
-      token: opts.token || tokenFrom(process.argv) || cfg.token || null,
+      token: opts.token || tokenFrom(process.argv) || defaultToken(opts.server || cfg.server, cfg),
     });
     try {
       const all = await client.getJson('/api/models');
@@ -127,7 +127,7 @@ const profileCmd = program.command('profile').description('Manage launch profile
 async function profileClient(opts) {
   const cfg = await loadConfig();
   return new McClient(opts.server || process.env.MC_SERVER || cfg.server, {
-    token: opts.token || tokenFrom(process.argv) || cfg.token || null,
+    token: opts.token || tokenFrom(process.argv) || defaultToken(opts.server || process.env.MC_SERVER || cfg.server, cfg),
   });
 }
 
@@ -227,7 +227,7 @@ for (const c of PLUGIN_COMMANDS) {
     .action(async (opts) => {
       const cfg = await loadConfig();
       try {
-        await runCommand(c, { server: opts.server || process.env.MC_SERVER || cfg.server, token: opts.token || tokenFrom(process.argv) || cfg.token || null,
+        await runCommand(c, { server: opts.server || process.env.MC_SERVER || cfg.server, token: opts.token || tokenFrom(process.argv) || defaultToken(opts.server || process.env.MC_SERVER || cfg.server, cfg),
           out: process.stdout, err: process.stderr, fetch: globalThis.fetch, chalk });
       } catch (err) {
         console.error(`Failed: ${err.message}`);
@@ -239,7 +239,8 @@ for (const c of PLUGIN_COMMANDS) {
 // tunnel -- inspect/stop the Cloudflare quick tunnel from a REMOTE machine.
 // This is the escape hatch: if you start the tunnel and then can't reach the
 // dashboard locally, `llama-cli tunnel stop -s <url> --token <pw>` from here
-// drops the tunnel AND the password gate.
+// drops the tunnel (and, on a dashboard without remoteAccess.passwordFile, the password gate: with one, the password is
+// asked on every interface whether or not the tunnel runs -- 2026-12-02).
 const tunnelCmd = program.command('tunnel').description('Inspect or stop the Cloudflare quick tunnel (remote-safe)');
 
 tunnelCmd
@@ -250,7 +251,7 @@ tunnelCmd
   .action(async (opts) => {
     const cfg = await loadConfig();
     const client = new McClient(opts.server || process.env.MC_SERVER || cfg.server, {
-      token: opts.token || tokenFrom(process.argv) || cfg.token || null,
+      token: opts.token || tokenFrom(process.argv) || defaultToken(opts.server || process.env.MC_SERVER || cfg.server, cfg),
     });
     try {
       const st = await client.getJson('/api/tunnel');
@@ -265,17 +266,17 @@ tunnelCmd
 
 tunnelCmd
   .command('stop')
-  .description('Stop the tunnel and drop the password gate')
+  .description('Stop the tunnel (the password stays required where a password file is set)')
   .option('-s, --server <url>', 'Dashboard URL (or the tunnel URL)', null)
   .option('--token <pw>', 'Tunnel-gate password', null)
   .action(async (opts) => {
     const cfg = await loadConfig();
     const client = new McClient(opts.server || process.env.MC_SERVER || cfg.server, {
-      token: opts.token || tokenFrom(process.argv) || cfg.token || null,
+      token: opts.token || tokenFrom(process.argv) || defaultToken(opts.server || process.env.MC_SERVER || cfg.server, cfg),
     });
     try {
       await client.postJson('/api/tunnel', { action: 'stop' });
-      console.log('tunnel stopped -- password gate dropped, local access restored');
+      console.log('tunnel stopped (with a password file the dashboard still asks for the password, on every interface)');
     } catch (err) {
       console.error(`Failed: ${err.message}`);
       process.exit(1);
@@ -396,7 +397,7 @@ if (!KNOWN_SUBCOMMANDS.has(sub)) {
   const cfg = await loadConfig();
   const serverUrl = flagServer() || process.env.MC_SERVER || cfg.server;
   const appStore = createAppStore();
-  let token = tokenFrom(process.argv) || cfg.token || null;
+  let token = tokenFrom(process.argv) || defaultToken(serverUrl, cfg);
   const client = new McClient(serverUrl, {
     onEvent: (e) => appStore.onSSEEvent(e),
     onConnState: (c) => appStore.onConnState(c),
