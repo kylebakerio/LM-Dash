@@ -16,7 +16,7 @@ function allow(over = {}) {
 test('this machine\'s own names and addresses, any port', () => {
     const a = allow();
     for (const h of ['localhost:3000', '127.0.0.1:3000', '[::1]:3000', 'localhost', '192.168.1.20:3000', '100.101.102.103:3000', '[fd7a:115c:a1e0::1]:3000',
-        'desktop:3000', 'desktop.local:3000', 'desktop.tail1234.ts.net', 'ai.example.dev', 'AI.Example.Dev:443']) assert.strictEqual(a.ok(h), true, h);
+        'desktop:3000', 'desktop.local:3000', 'desktop.tail1234.ts.net', 'ai.example.dev', 'AI.Example.Dev:443', '0.0.0.0:3000']) assert.strictEqual(a.ok(h), true, h);
 });
 
 test('another name is refused (a rebinding page), and so is another tailnet machine\'s', () => {
@@ -52,4 +52,12 @@ test('server4.js: every request is checked for its Host, and a state-changing on
     assert.ok(iHost > 0 && iHost < iOptions && iHost < iGate, 'Host first');
     assert.ok(iCross > 0 && iCross < iGate, 'cross-site state changes before the gate and every route');
     assert.match(top.slice(iCross - 200, iCross + 50), /req\.method !== 'GET' && req\.method !== 'HEAD' && req\.method !== 'OPTIONS'/);
+});
+
+test('the named tunnel\'s own config: every hostname it routes to this port passes, and its httpHostHeader', () => {
+    const yml = `tunnel: x\ningress:\n  - hostname: lab.example.dev\n    service: http://127.0.0.1:3100\n  - hostname: ai2.example.dev\n    service: http://127.0.0.1:3000\n    originRequest:\n      httpHostHeader: dash.internal\n  - hostname: live.example.dev\n    service: http://localhost:3000\n  - service: http_status:404\n`;
+    assert.deepStrictEqual(H.tunnelHostnames(yml, 3000).sort(), ['ai2.example.dev', 'dash.internal', 'live.example.dev']);
+    const a = H.createHostAllow({ hostname: () => 'desktop', interfaces: () => ({}), config: () => ({}), tunnelHosts: () => H.tunnelHostnames(yml, 3000) });
+    assert.strictEqual(a.ok('ai2.example.dev'), true);
+    assert.strictEqual(a.ok('lab.example.dev'), false, 'routed to another port: not this server');
 });

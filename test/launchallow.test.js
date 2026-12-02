@@ -30,7 +30,9 @@ function machine() {
 
 test('the configured engines start; the same file through a link too (realpath)', () => {
     const m = machine();
-    for (const c of [m.build, m.wrapper, m.strata, m.maya, m.extra, path.join(m.root, 'link-to-build')]) assert.strictEqual(m.allow.check(c, ['-m', '/m/x.gguf']), null, c);
+    for (const c of [m.build, m.wrapper, m.extra, path.join(m.root, 'link-to-build')]) assert.strictEqual(m.allow.check(c, ['-m', '/m/x.gguf']), null, c);
+    // the Strata / Maya launchers are on the list too; what their config may be is the next tests'
+    assert.match(String(m.allow.check(m.strata, ['/m/x.gguf'])), /config/);
     assert.strictEqual(m.allow.check(m.shim, ['-m', '/w', '--bin', m.hipBin]), null);
 });
 
@@ -52,6 +54,8 @@ test('flags that write files where the command says are refused (--log-file ~/.b
     assert.match(m.allow.check(m.build, ['-m', '/m/x.gguf', '--log-file', '/home/u/.bashrc']), /--log-file/);
     assert.match(m.allow.check(m.build, ['--log-file=/x']), /--log-file/);
     assert.match(m.allow.check(m.build, ['--slot-save-path', '/home/u']), /--slot-save-path/);
+    assert.match(m.allow.check(m.build, ['--path', '/home/u/.ssh']), /--path/, 'serves a directory over the model port');
+    assert.match(m.allow.check(m.build, ['--media-path', '/home/u']), /--media-path/, 'lets a request read local files');
     assert.strictEqual(m.allow.check(m.build, ['-m', '/m/x.gguf', '--port', '8123', '-c', '4096']), null);
 });
 
@@ -82,5 +86,42 @@ test('server4.js /api/start: the check runs on the final command (after every po
     assert.ok(iCheck > seg.lastIndexOf("args = [...args, '--port'"), 'after the last change to the command');
     for (const later of ['if (!body.allowUnavailable)', 'if (!body.force)', 'spawnLlamaProcess(']) assert.ok(iCheck < seg.indexOf(later), later);
     assert.match(seg.slice(iCheck, iCheck + 400), /writeHead\(403/);
-    assert.match(src, /allowLaunchBinary: \(binary\) => launchAllow\.allowRuntime\(binary\)/, 'the take-over registers the lane\'s binary');
+    assert.match(src, /allowLaunchBinary: \(binary, config\) => launchAllow\.allowRuntime\(binary, config\)/, 'the take-over registers the lane\'s binary (and config)');
+    // a Strata / Maya base must be an install's own, wherever it is resolved (the start's structured path, the preview)
+    assert.strictEqual((src.match(/const baseWhy = strataBaseOk\(/g) || []).length, 2);
+    assert.strictEqual((src.match(/strataModel\.resolveLaunch\(/g) || []).length, 2);
+});
+
+// A Strata / Maya launcher runs whatever its config names (`exe`, `env`, `log`): the config is a second way to pick the
+// program. Its config must sit in an install's own directory or the dashboard's derived-config dirs (written only from
+// such bases), name an engine inside an install, and set no loader variable.
+function strataWorld() {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'launchallow-strata-'));
+    const inst = path.join(root, 'Strata-1'); const derived = path.join(root, 'derived'); const elsewhere = path.join(root, 'elsewhere');
+    for (const d of [inst, derived, elsewhere, path.join(inst, 'terminal', 'engine')]) fs.mkdirSync(d, { recursive: true });
+    const script = path.join(inst, 'queue-serve.sh'); fs.writeFileSync(script, '#!/bin/sh\n', { mode: 0o755 });
+    const exe = path.join(inst, 'terminal', 'engine', 'strata'); fs.writeFileSync(exe, '', { mode: 0o755 });
+    const cfg = (dir, name, o) => { const f = path.join(dir, name); fs.writeFileSync(f, JSON.stringify({ exe, args: [], cwd: path.join(inst, 'terminal'), ...o })); return f; };
+    const allow = A.createLaunchAllow({ sources: () => ({ strata: [script], configDirs: [inst, derived], engineDirs: [inst] }) });
+    return { root, inst, derived, elsewhere, script, exe, cfg, allow };
+}
+
+test('a Strata launch: its config in the install or the derived dir, naming the install\'s engine', () => {
+    const w = strataWorld();
+    assert.strictEqual(w.allow.check(w.script, [w.cfg(w.inst, 'strata-a.json'), '--port', '8095']), null);
+    assert.strictEqual(w.allow.check(w.script, [w.cfg(w.derived, 'strata-a.derived.json')]), null);
+    assert.match(String(w.allow.check(w.script, [w.cfg(w.elsewhere, 'strata-x.json')])), /config/);
+    assert.match(String(w.allow.check(w.script, [w.cfg(w.inst, 'strata-evil.json', { exe: '/bin/sh' })])), /engine/);
+    assert.match(String(w.allow.check(w.script, [w.cfg(w.derived, 'strata-env.json', { env: { LD_PRELOAD: '/tmp/x.so' } })])), /LD_PRELOAD/);
+    assert.match(String(w.allow.check(w.script, [])), /config/);
+    assert.strictEqual(w.allow.configOk(path.join(w.inst, 'strata-a.json')), null);
+    assert.match(String(w.allow.configOk(w.cfg(w.elsewhere, 'strata-y.json'))), /config/);
+});
+
+test('a lane\'s Strata config registered at take-over is allowed with its launcher', () => {
+    const w = strataWorld();
+    const lane = w.cfg(w.elsewhere, 'strata-lane.json');
+    assert.match(String(w.allow.check(w.script, [lane])), /config/);
+    w.allow.allowRuntime(w.script, lane);
+    assert.strictEqual(w.allow.check(w.script, [lane, '--port', '8190']), null);
 });

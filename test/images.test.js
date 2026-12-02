@@ -243,6 +243,7 @@ test('server4.js resolveLaunchCommand: a Strata config\'s `images` reaches resol
         imagesModel: images, strataPlanDevices: () => [], buildSupportsFlag: () => true,
         mayaModel: require('../lib/maya'),   // 2026-11-21: launchImages answers a Maya config itself (lib/maya.js)
         tokenizeCommand: require('../lib/cmdline').tokenizeCommand,
+        strataBaseOk: () => null,   // 2026-12-02: the install-base guard (test/launchallow.test.js); this fixture's base is a temp dir
     };
     const code = [sliceFn(server, 'resolveLaunchCommand'), sliceFn(server, 'launchImages'), 'return { resolveLaunchCommand, launchImages };'].join('\n');
     const fns = new Function('S', `with (S) { return (function () { ${code} })(); }`)(S);

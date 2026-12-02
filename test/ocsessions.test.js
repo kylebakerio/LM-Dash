@@ -228,7 +228,12 @@ test('backends: opencode is built; another agent is refused by name, before anyt
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ocbk-'));
     fs.mkdirSync(path.join(home, 'bin'));
     fs.writeFileSync(path.join(home, 'bin', 'claude'), '#!/bin/sh\necho "9.9.9 (Claude Code)"\n', { mode: 0o755 });
-    const list = S.detectBackends({ PATH: path.join(home, 'bin') }, home, (f, args) => require('child_process').execFileSync(f, args, { encoding: 'utf8' }));
+    const run = (f, args, o, cb) => require('child_process').execFile(f, args, o, cb);
+    const det = S.createBackendDetector({ env: { PATH: path.join(home, 'bin') }, home, execFile: run });
+    const first = det.list();
+    assert.ok(first.every((b) => b.version == null) && first.find((b) => b.id === 'opencode'), 'answered at once, before the versions are in (never a sync call in a request)');
+    await det.ready();
+    const list = det.list();
     assert.deepStrictEqual(list.map((b) => [b.id, b.installed, b.available]), [['opencode', false, false], ['claude', true, false], ['gemini', false, false]]);
     assert.strictEqual(list[1].version, '9.9.9 (Claude Code)');
 });

@@ -82,7 +82,7 @@ test('first message: the passphrase opens a chat and binds it to this browser (H
     const sc = right.headers.get('set-cookie');
     assert.match(sc, /^oc_owner=[A-Za-z0-9_-]{40,};/);
     assert.match(sc, /HttpOnly/); assert.match(sc, /SameSite=Strict/); assert.match(sc, /Path=\/api\/oc\//); assert.match(sc, /Max-Age=43200/);
-    assert.match(sc, /Secure/, 'loopback (and https): Secure');
+    assert.doesNotMatch(sc, /Secure/, 'plain http: a browser may drop a Secure cookie there, and the chat would 404 at once');
     assert.strictEqual(m.chats.get(ID).owner.length, 64, 'the chat keeps a hash of the cookie, not the cookie');
     assert.ok(!JSON.stringify(j).includes('sesame'), 'never echoed');
     const bad = await (await post(`${base}/api/oc/first`, { text: FAKE, settings: { dir: '/bad' } })).json();
@@ -209,4 +209,27 @@ test('the client a miss is counted against: the tunnel\'s visitor (CF-Connecting
     assert.strictEqual(R.clientOf({ socket: { remoteAddress: '127.0.0.1' }, headers: { 'cf-connecting-ip': '203.0.113.9' } }), '203.0.113.9');
     assert.strictEqual(R.clientOf({ socket: { remoteAddress: '192.168.1.5' }, headers: { 'cf-connecting-ip': '203.0.113.9' } }), '192.168.1.5', 'not from loopback: the header is not trusted');
     assert.strictEqual(R.clientOf({ socket: { remoteAddress: '::ffff:127.0.0.1' }, headers: {} }), '127.0.0.1');
+});
+
+test('over https (the tunnel: X-Forwarded-Proto / CF-Visitor) the owner cookie is Secure', async (t) => {
+    const m = fakeManager();
+    const { srv, base } = await serverWith(m, gateFile());
+    t.after(() => srv.close());
+    for (const h of [{ 'X-Forwarded-Proto': 'https' }, { 'CF-Visitor': '{"scheme":"https"}' }]) {
+        const r = await post(`${base}/api/oc/first`, { text: FAKE, settings: { dir: '/home/u/code/p' } }, h);
+        assert.match(r.headers.get('set-cookie'), /; Secure/);
+    }
+});
+
+test('the gate file removed: every agent chat route answers 404 at once, cookie or not (a kill switch)', async (t) => {
+    const m = fakeManager();
+    const f = gateFile();
+    const { srv, base } = await serverWith(m, f);
+    t.after(() => srv.close());
+    const { cookie } = await opened(base);
+    fs.rmSync(f);
+    assert.strictEqual((await post(`${base}/api/oc/chats/${ID}/prompt`, { text: 'x' }, { Cookie: cookie })).status, 404);
+    assert.strictEqual((await fetch(`${base}/api/oc/chats/${ID}/events`, { headers: { Cookie: cookie } })).status, 404);
+    assert.deepStrictEqual(await (await post(`${base}/api/oc/chats/status`, { ids: [ID] }, { Cookie: cookie })).json(), { error: 'not found' });
+    assert.deepStrictEqual(await (await post(`${base}/api/oc/first`, { text: FAKE, settings: {} })).json(), { plain: true });
 });

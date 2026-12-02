@@ -479,7 +479,7 @@ function createTakeover(deps) {
         const r = relaunchCommand(snap.argv, snap.env, { port });
         // /api/start runs only the engines LL-Dash launches (lib/launchallow.js): the binary this lane was running, read
         // from /proc when it was stopped, is one -- whether or not it is a configured build
-        if (r.ok && deps.allowLaunch) deps.allowLaunch(String(snap.argv[0]));
+        if (r.ok && deps.allowLaunch) deps.allowLaunch(String(snap.argv[0]), r.engine === 'Strata' ? String(snap.argv[1] || '') || null : null);
         return { ...r, loopback: false, devices: t.devices, model: (t.describe || {}).model || null };
     }
 

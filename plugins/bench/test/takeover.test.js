@@ -422,12 +422,12 @@ test('the launcher sees a kept engine: its held card is busy until "Stop its eng
 
 test('takeover: "load" lets /api/start run the binary the lane was running (its /proc snapshot), and nothing else', async () => {
     const allowed = [];
-    const { q, tk, item } = world({ extra: { allowLaunch: (b) => allowed.push(b) } });
+    const { q, tk, item } = world({ extra: { allowLaunch: (b, c) => allowed.push(b, c) } });
     await tk.plan('local-rocm1');
     await tk.start('local-rocm1');
     q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(item.id);
     assert.ok(await until(() => tk.state().lanes['local-rocm1'].phase === 'free'));
     const l = await tk.launch('local-rocm1');
     assert.strictEqual(l.ok, true);
-    assert.deepStrictEqual(allowed, [AVALON[0]]);
+    assert.deepStrictEqual(allowed, [AVALON[0], null], 'a llama-server lane: its binary; a Strata lane would add its config');
 });

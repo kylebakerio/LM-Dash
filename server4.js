@@ -147,7 +147,19 @@ const ocSessions = require('./lib/ocsessions');
 const ocGate = require('./lib/ocgate');
 const ocRoutesModel = require('./lib/ocroutes');
 // 2026-12-02: the names this dashboard answers to (DNS rebinding); dashboard.config.json allowedHosts adds names
-const hostAllow = require('./lib/hostallow').createHostAllow({ config: () => dashboardFile, tunnelUrl: () => (typeof tunnelUrl === 'string' && /^https?:/.test(tunnelUrl) ? tunnelUrl : null) });
+const hostAllowModel = require('./lib/hostallow');
+let tunnelHostsCache = { sig: null, hosts: [] };
+function tunnelConfigHosts() {   // every hostname the named tunnel's own config routes to this port (re-read when the file changes)
+    const f = dashboardFile && dashboardFile.remoteAccess && dashboardFile.remoteAccess.tunnelConfig ? expandPath(String(dashboardFile.remoteAccess.tunnelConfig)) : null;
+    if (!f) return [];
+    try {
+        const st = require('fs').statSync(f);
+        const sig = `${f}:${st.mtimeMs}:${PORT}`;
+        if (tunnelHostsCache.sig !== sig) tunnelHostsCache = { sig, hosts: hostAllowModel.tunnelHostnames(require('fs').readFileSync(f, 'utf8'), PORT) };
+    } catch { return tunnelHostsCache.hosts; }
+    return tunnelHostsCache.hosts;
+}
+const hostAllow = hostAllowModel.createHostAllow({ config: () => dashboardFile, tunnelHosts: tunnelConfigHosts, tunnelUrl: () => (typeof tunnelUrl === 'string' && /^https?:/.test(tunnelUrl) ? tunnelUrl : null) });
 // 2026-12-02 (security review): what /api/start may run -- the engines LL-Dash launches, by exact path (lib/launchallow.js)
 const launchAllow = require('./lib/launchallow').createLaunchAllow({ sources: () => ({
     builds: (dashboardConfig.llamaServerBuilds || []).map((b) => b && b.path),
@@ -155,7 +167,24 @@ const launchAllow = require('./lib/launchallow').createLaunchAllow({ sources: ()
     maya: (() => { try { return mayaModel.installs().map((i) => path.join(i.dir, 'queue-serve.sh')); } catch { return []; } })(),
     hipfire: (() => { try { return hipfireModel.installs(dashboardFile, expandPath).map((i) => ({ shim: i.shim, bin: i.bin })); } catch { return []; } })(),
     extra: Array.isArray(dashboardFile && dashboardFile.launchBinaries) ? dashboardFile.launchBinaries.map((p) => expandPath(String(p))) : [],
-}) });     // 2026-11-21: Project Maya configs (dashboard.config.json mayaInstalls), launched on the Strata engine path
+    // a Strata / Maya launcher runs what its config names: configs from the installs and the dashboard's derived dirs only
+    configDirs: [...engineInstallDirs(), strataModel.DERIVED_DIR, mayaModel.DERIVED_DIR],
+    engineDirs: engineInstallDirs(),
+}) });
+function engineInstallDirs() {
+    const out = [];
+    try { for (const i of strataModel.installs()) out.push(i.dir); } catch { /* none */ }
+    try { for (const i of mayaModel.installs()) out.push(i.dir); } catch { /* none */ }
+    return out;
+}
+// A Strata / Maya base config the launcher may start from or derive a config from: one of an install's own (2026-12-02).
+// The derived config is written from the base, so an outside base would put its `exe` / `env` / `log` in the derived dir.
+function strataBaseOk(base) {
+    let r;
+    try { r = require('fs').realpathSync(String(base || '')); } catch { return `${base || '(no base)'} is not a config file`; }
+    const dirs = engineInstallDirs().map((d) => { try { return require('fs').realpathSync(d); } catch { return null; } }).filter(Boolean);
+    return dirs.includes(path.dirname(r)) ? null : `${base} is not a config of a Strata / Maya install`;
+}     // 2026-11-21: Project Maya configs (dashboard.config.json mayaInstalls), launched on the Strata engine path
 const DASHBOARD_CONFIG_FILE = path.join(__dirname, 'dashboard.config.json');
 let dashboardConfig = { llamaServerBuilds: DEFAULT_LLAMA_SERVER_BUILDS, rpcWorkers: {} };
 // The file as written (2026-11-26): `plugins` and each plugin's own keys are read from it, not from dashboardConfig,
@@ -1390,6 +1419,8 @@ function buildLlamaArgs(config, { mapModelPath, deviceArgs }) {
 function resolveLaunchCommand(config) {
     if (config.engine === 'strata') {
         // `images: true` (the launcher's Images switch) is passed as the option, never read from the overrides (lib/strata.js)
+        const baseWhy = strataBaseOk(config.strataBase);
+        if (baseWhy) throw new Error(baseWhy);
         const r = strataModel.resolveLaunch(config.strataBase, config, { images: config.images === true });
         const tokens = tokenizeCommand(r.command);
         const command = tokens[0];
@@ -4076,6 +4107,8 @@ const server = http.createServer(async (req, res) => {
                 }
             } catch { maya = null; }
             try {
+                const baseWhy = strataBaseOk(body && body.base);
+                if (baseWhy) throw new Error(baseWhy);
                 const r = strataModel.resolveLaunch(body && body.base, (body && body.overrides) || {}, { images: !!body && body.images === true });
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify(Object.assign({ command: r.command, configPath: r.path, base: body.base, changed: r.path !== body.base, maxContext: r.maxContext, images, projection }, maya ? { maya } : {})));
@@ -4471,7 +4504,7 @@ async function initServer() {
             // is unknown; throws with none configured)
             serverBinary: (build) => getLlamaServerBinary(build),
             // a binary a queue lane was running (read from /proc when its card was taken over) may be started by /api/start
-            allowLaunchBinary: (binary) => launchAllow.allowRuntime(binary),
+            allowLaunchBinary: (binary, config) => launchAllow.allowRuntime(binary, config),
             // the telemetry sampler held on until stop(): {samples() (the series so far), stop() (the series, once)}
             recordSamples: () => recordSamples(),
         },

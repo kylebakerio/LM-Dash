@@ -129,7 +129,7 @@ exports.register = (ctx) => {
         stateFile: ctx.logsDir ? path.join(ctx.logsDir, 'takeover.json') : null, log: (m) => console.warn(m),
         launchState: () => (ctx.launchState ? ctx.launchState() : {}), stopEngine: () => ctx.stopEngine && ctx.stopEngine(),
         attachEngine: (info) => ctx.attachEngine(info), detachEngine: (o) => (ctx.detachEngine ? ctx.detachEngine(o) : false),
-        allowLaunch: (binary) => { if (ctx.allowLaunchBinary) ctx.allowLaunchBinary(binary); },
+        allowLaunch: (binary, config) => { if (ctx.allowLaunchBinary) ctx.allowLaunchBinary(binary, config); },
         idleMs: () => (Number(settings().takeoverIdleMinutes) > 0 ? Number(settings().takeoverIdleMinutes) : 30) * 60 * 1000,
     });
     ctx.onShutdown(() => takeover.stop());

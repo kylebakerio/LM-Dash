@@ -16,3 +16,9 @@ test('launchExtra: engine variables only; the port and host, card pickers and an
     assert.strictEqual(env.LLAMA_ARG_CTX_CHECKPOINTS, '8', 'the launch\'s own value wins over the default');
     assert.strictEqual(env.HOME, '/h');
 });
+
+test('the launch env cannot set what the command may not: LLAMA_ARG_LOG_FILE, LLAMA_ARG_STATIC_PATH (2026-12-02)', () => {
+    const r = require('../lib/launchenv.js').launchExtra({ LLAMA_ARG_LOG_FILE: '/home/u/.bashrc', LLAMA_ARG_STATIC_PATH: '/home/u', LLAMA_ARG_MEDIA_PATH: '/', GGML_X: '1' });
+    assert.deepStrictEqual(r.env, { GGML_X: '1' });
+    assert.deepStrictEqual(r.dropped.sort(), ['LLAMA_ARG_LOG_FILE', 'LLAMA_ARG_MEDIA_PATH', 'LLAMA_ARG_STATIC_PATH']);
+});
