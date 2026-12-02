@@ -312,3 +312,12 @@ test('without a task driver or prompt configured, a chat is plain opencode (the 
     assert.deepStrictEqual(cfg.permission, { '*': 'allow' }, 'yolo by default');
     assert.strictEqual(c.settings.driver, false);
 });
+
+test('the owner\'s default permissions (dashboard.config.json opencode.permissions, set by the setup): "ask" makes new chats ask', async () => {
+    FakeServe.all = [];
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ocsessions-ask-'));
+    const dir = path.join(home, 'work'); fs.mkdirSync(dir);
+    const m = S.createManager({ home, paths: C.agentPaths(home, {}), allowRoots: [dir], permissions: 'ask', ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0 });
+    await m.open({ dir, settings: {} });
+    assert.deepStrictEqual(JSON.parse(FakeServe.all[0].o.env.OPENCODE_CONFIG_CONTENT).permission, { edit: 'ask', bash: 'ask', external_directory: 'ask' });
+});

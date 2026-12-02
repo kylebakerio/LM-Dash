@@ -146,6 +146,17 @@ const ocConfig = require('./lib/occonfig');
 const ocSessions = require('./lib/ocsessions');
 const ocGate = require('./lib/ocgate');
 const ocRoutesModel = require('./lib/ocroutes');
+// 2026-12-02: the first-run setup page (GET /setup, /api/setup/*: this machine only -- lib/setup/routes.js localOnly)
+const setupRoutesModel = require('./lib/setup/routes');
+let setupRoutesInst = null;
+function setupRoutes() {
+    if (setupRoutesInst) return setupRoutesInst;
+    setupRoutesInst = setupRoutesModel.createSetupRoutes({ dashDir: __dirname, port: PORT, parseBody,
+        // a password set on the page: the gate armed at once, and the browser that set it logged in
+        onPasswordSet: async () => { await loadDashboardConfig(); armAlwaysGate(); return { 'Set-Cookie': `mc_session=${mintSession()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_MAX_AGE_S}` }; },
+        onConfigChanged: async () => { await loadDashboardConfig(); } });
+    return setupRoutesInst;
+}
 // 2026-12-02: the names this dashboard answers to (DNS rebinding); dashboard.config.json allowedHosts adds names
 const hostAllowModel = require('./lib/hostallow');
 let tunnelHostsCache = { sig: null, hosts: [] };
@@ -2835,7 +2846,7 @@ function ocRoutes() {
     const o = (dashboardFile && dashboardFile.opencode) || {};   // the file's own key: dashboardConfig keeps only the keys it knows
     // the folders agents may work in (dashboard.config.json agentDirs; none = agent chats off) and the agent's optional
     // files (dashboard.config.json "opencode": driver, systemPromptPlugin, prompt, sidebar, docsPlugin, driverVersion, bin)
-    ocManager = ocSessions.createManager({ paths: ocConfig.agentPaths(os.homedir(), o), allowRoots: ocSessions.agentDirs(dashboardFile), target: ocTarget, log: (m) => console.log(`[opencode] ${m}`) });
+    ocManager = ocSessions.createManager({ paths: ocConfig.agentPaths(os.homedir(), o), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`) });
     ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget });
     return ocRoutesInst;
 }
@@ -3085,6 +3096,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     try {
+        // --- FIRST-RUN SETUP (this machine only, behind the gate when a password is set; lib/setup/routes.js) ---
+        if (req.url === '/setup' || String(req.url || '').startsWith('/setup?') || String(req.url || '').startsWith('/api/setup/')) { if (await setupRoutes().handle(req, res)) return; }
+
         // --- OPENCODE CHATS (behind the tunnel gate above; lib/ocroutes.js) ---
         if (String(req.url || '').startsWith('/api/oc/')) { if (await ocRoutes().handle(req, res)) return; }
 
