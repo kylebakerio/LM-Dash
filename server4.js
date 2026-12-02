@@ -2963,7 +2963,9 @@ function launchStopped() {
 
 // starting -> ready: the engine's "model loaded" line, or (an engine that prints none: hipfire's shim) its /health
 function becomeReady() {
-    if (serverState !== 'starting') return;
+    // from 'starting', or 'loading': a llama-server logs `load_model: loading model` before its "model loaded" line (only
+    // 'starting' was accepted from 11-27 to 12-02, and a real llama-server launch then never became ready)
+    if (serverState !== 'starting' && serverState !== 'loading') return;
     serverState = 'ready';
     if (loadStartTime > 0) {
         finalLoadTime = ((Date.now() - loadStartTime) / 1000).toFixed(1);
@@ -2978,7 +2980,7 @@ function becomeReady() {
 let llamaProcessGeneration = 0;
 function watchHealthUntilReady(generation) {
     const tick = () => {
-        if (generation !== llamaProcessGeneration || serverState !== 'starting' || !llamaProcess) return;
+        if (generation !== llamaProcessGeneration || (serverState !== 'starting' && serverState !== 'loading') || !llamaProcess) return;
         const req = http.get({ host: '127.0.0.1', port: portFromLaunchCommand(), path: '/health', timeout: 1500 }, (res) => {
             res.resume();
             if (res.statusCode === 200 && generation === llamaProcessGeneration) { console.log('[start] /health 200: ready'); becomeReady(); }
