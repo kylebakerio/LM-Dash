@@ -104,7 +104,8 @@ test('the Bench tab\'s old links open their new homes in Lab, Speed and Results'
         '#bench/codebench/runs': '#lab/runs',                                  // codebench › batteries -> Lab › Runs
         ['#bench/codebench/runs/' + encodeURIComponent('a b')]: '#lab/runs/a%20b',
         '#bench/codebench/board': '#results/by-config',                        // codebench › Leaderboard -> Results › Leaderboard, by config
-        '#bench/codebench/experiments': '#results/experiments',                // codebench › Experiments -> Results › Experiments
+        '#bench/codebench/experiments': '#lab/experiments',                    // codebench › Experiments -> Lab › Experiments (2026-12-03)
+        '#results/experiments': '#lab/experiments',                            // Results › Experiments (11-29 to 12-03) -> Lab › Experiments
         '#bench/suites': '#lab/new',                                           // quality · public suites -> Lab › New run
         '#bench/llama-bench': '#speed/card-test',                              // speed · llama-bench -> Speed › Card test
         '#bench/hw': '#speed/card-test',
@@ -148,7 +149,7 @@ test('resolve fills a short link from what was last used, and falls back when th
 
 test('a panel opens over the view behind it: the one last shown, else Live', () => {
     const route = R;   // ui/routes.js adds its words to the core's Route
-    assert.deepEqual(R.LAB_BASE, ['live', 'queue', 'runs']);
+    assert.deepEqual(R.LAB_BASE, ['live', 'queue', 'runs', 'experiments']);   // Experiments: a Lab view since 2026-12-03
     assert.deepEqual(R.LAB_PANELS, ['new', 'autoqueue']);
     assert.ok(R.LAB_PANELS.every((v) => R.LAB_VIEWS.includes(v)) && R.LAB_BASE.every((v) => R.LAB_VIEWS.includes(v)));
     assert.equal(route.labBehind().view, 'live', 'nothing shown yet, nothing stored: Live');

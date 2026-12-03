@@ -23,8 +23,9 @@
 //                                                        address bar is rewritten to the #results spelling (sync).
 //                                                        Inside the app the tab is still `models` (route.tab, the #tab-models
 //                                                        and #models-view elements): only what a reader sees was renamed.
-//   #results/by-config  #results/experiments  #results/public-suites  #results/official-grid
-//                                                        Results' own pages (2026-11-29); #official (its own tab 11-28) opens the grid
+//   #results/by-config  #results/public-suites  #results/official-grid
+//                                                        Results' own pages (2026-11-29); #official (its own tab 11-28) opens the grid.
+//                                                        #results/experiments (11-29 to 12-03) opens #lab/experiments
 (function (root) {
     'use strict';
     const Route = root.Route;
@@ -37,19 +38,21 @@
 
     // ---- THE REDESIGN (2026-11-29, Kyle: "overall I like the redesign. let's implement it"; the mockup's board 0): the Bench
     // tab's four speed / quality buttons became two tabs, one per job, and nothing is deeper than two levels.
-    //   #lab/<view>                   Lab: live | queue | runs | new (New run: codebench's kick-off and the public suites) |
-    //                                 autoqueue (Auto-queue rules); Lab opens on Live
+    //   #lab/<view>                   Lab: live | queue | runs | experiments | new (New run: codebench's kick-off and the public
+    //                                 suites) | autoqueue (Auto-queue rules); Lab opens on Live. Experiments moved here from Results
+    //                                 2026-12-03 (Kyle: "i thought the experiments tab was in the lab...?")
     //   #lab/runs/<battery>           one run's task rows (a battery: "runs", so public suites fit the same list)
     //   #lab/live/<battery>[/<task>]  Live following that battery / showing a finished task
     //   #speed/<view>                 Speed: card-test (llama-bench) | sweep (the launch sweep) | measured (measured in use)
     // Every old link still opens (the router rewrites the address to the new spelling):
     //   #bench/llama-bench -> #speed/card-test   #bench/sweep -> #speed/sweep   #bench/suites -> #lab/new
     //   #bench/codebench/<view>[/...] -> #lab/<view>[/...] (kickoff -> new), except board -> #results/by-config and
-    //   experiments -> #results/experiments; #bench, #bench/codebench -> #lab; #livechat -> #lab/live with the chat on
+    //   experiments -> #lab/experiments (and #results/experiments too, since 12-03); #bench, #bench/codebench -> #lab; #livechat ->
+    //   #lab/live with the chat on
     // New run and Auto-queue rules are PANELS (2026-12-02, the mockup's board 2: its two buttons open beside the queue): their
     // addresses stay, and the Lab keeps the view it was showing behind them (labBehind). #lab never opens on a panel.
-    const LAB_VIEWS = ['live', 'queue', 'runs', 'new', 'autoqueue'];
-    const LAB_BASE = ['live', 'queue', 'runs'];
+    const LAB_VIEWS = ['live', 'queue', 'runs', 'experiments', 'new', 'autoqueue'];
+    const LAB_BASE = ['live', 'queue', 'runs', 'experiments'];
     const LAB_PANELS = ['new', 'autoqueue'];
     const SPEED_VIEWS = ['card-test', 'sweep', 'measured'];
     const lastLab = () => { try { return root.localStorage.getItem('lab_view'); } catch { return null; } };
@@ -57,7 +60,6 @@
     /** codebench's old view words -> a route (dir and task carried) */
     function fromCodebench(view, dir, task) {
         if (view === 'board') return { tab: 'models', page: 'by-config' };
-        if (view === 'experiments') return { tab: 'models', page: 'experiments' };
         const v = view === 'kickoff' ? 'new' : (LAB_VIEWS.includes(view) ? view : null);
         const r = { tab: 'lab', view: v };
         if ((v === 'runs' || v === 'live') && dir) r.dir = dir;
@@ -113,9 +115,10 @@
     Route.labUnder = (r) => (r && r.tab === 'lab' && LAB_PANELS.includes(r.view) ? Route.labBehind() : r);
 
     // The Results tab
-    // Results' own pages beside the Solve map and the Leaderboard (the redesign): Experiments, Public suites (experimental),
-    // the Leaderboard "by config" (codebench's config board) and the official grid (the Official tab, 2026-11-28, folded in)
-    const RESULT_PAGES = ['by-config', 'experiments', 'public-suites', 'official-grid'];
+    // Results' own pages beside the Solve map and the Leaderboard (the redesign): Public suites (experimental), the Leaderboard
+    // "by config" (codebench's config board) and the official grid (the Official tab, 2026-11-28, folded in). Experiments was one
+    // until 2026-12-03: it is a Lab view now, and its old address opens there (the address bar rewritten to #lab/experiments)
+    const RESULT_PAGES = ['by-config', 'public-suites', 'official-grid'];
     Route.addTab('models', {
         words: ['results', 'official'],     // and the tab's id, the old spelling; #official was its own tab for a day
         parse(seg) {
@@ -128,6 +131,7 @@
                 if (of) ids.pop();
                 return ids.length ? { tab: 'models', page: 'grid', rows: ids, ...(of ? { of: Number(of[1]) } : {}) } : { tab: 'models', page: 'grid' };
             }
+            if (seg[1] === 'experiments' && seg.slice(2).every((x) => x === '')) return { tab: 'lab', view: 'experiments' };   // moved to the Lab (12-03)
             if (RESULT_PAGES.includes(seg[1]) && seg.slice(2).every((x) => x === '')) return { tab: 'models', page: seg[1] };
             // #results/task/<id> is a task page; any other #results/<key> is a model (a key's own "/" is encoded,
             // and an old link with it unencoded still reads as one key). #models/... reads the same.

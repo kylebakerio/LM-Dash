@@ -476,4 +476,96 @@ async function answer(query, { catalog = null, L = null, db, board = OB.load(), 
     return { code: 200, body: JSON.stringify({ v: 1, generatedAt: now, errors: reg.errors, experiments }) };
 }
 
-module.exports = { FILE, STATUSES, ARMS_MAX, normalise, load, checkEntries, ordered, likeRe, armMatcher, entryMatcher, universe, context, buildGrid, summary, listed, signature, answer };
+// ---- THE UPDATE LOG (2026-12-03; Kyle 12-03: "your stream of updates on experiments--you should write them there in a scrollable log with
+// timestamps"). An append-only lab file beside the registry, logs/experiments-log.jsonl (EXPERIMENTS_LOG_FILE overrides), one JSON object per
+// line: { "at": "<ISO UTC>", "id": "<experiment id>", "text": "<plain text, line breaks allowed>", "by": "claude" | "kyle" | "<helper>" }.
+// Written only by appendLog (tools/experiments-log.js: one O_APPEND write per line, safe beside other writers) or by hand; read here, never
+// rewritten. A malformed line is skipped and counted; an id the registry lacks is kept apart ("other"), never dropped. Newest first (a tie:
+// the later line first). GET /api/experiments carries each experiment's newest LOG_CAP entries and its count (routes/experiments.js, on the
+// server's thread: a log line never makes the worker count the arms again).
+const LOG_FILE = process.env.EXPERIMENTS_LOG_FILE || path.join(require('./core').ROOT_DIR, 'logs', 'experiments-log.jsonl');
+const LOG_CAP = 200, TEXT_MAX = 20000;
+const BY = /^[A-Za-z0-9][A-Za-z0-9 _.@+-]{0,63}$/;
+const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/;
+
+/** The log's text -> { entries: [{ at (ISO), id, text, by }] newest first, skipped (malformed lines) }. */
+function parseLog(text) {
+    const out = [];
+    let skipped = 0, n = 0;
+    for (const raw of String(text || '').split('\n')) {
+        const l = raw.trim();
+        if (!l) continue;
+        n++;
+        let o;
+        try { o = JSON.parse(l); } catch { skipped++; continue; }
+        if (!isObj(o)) { skipped++; continue; }
+        const t = typeof o.at === 'string' && ISO.test(o.at.trim()) ? Date.parse(o.at.trim()) : NaN;
+        const id = typeof o.id === 'string' ? o.id.trim() : '';
+        const body = typeof o.text === 'string' ? o.text.replace(/\r\n?/g, '\n').trim() : '';
+        if (!Number.isFinite(t) || !id || id.length > 64 || CTRL.test(id) || !body || (o.by != null && typeof o.by !== 'string')) { skipped++; continue; }
+        out.push({ at: new Date(t).toISOString(), id, text: body.slice(0, TEXT_MAX), by: o.by && o.by.trim() ? o.by.trim().slice(0, 64) : null, n });
+    }
+    out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.n - a.n));
+    return { entries: out.map(({ n: _n, ...e }) => e), skipped };
+}
+let logMemo = { key: null, value: null };
+/** The log file, parsed (kept until its mtime / size change); none yet: empty. */
+function loadLog(file = LOG_FILE) {
+    let st;
+    try { st = fs.statSync(file); } catch { return { entries: [], skipped: 0, missing: true }; }
+    const key = `${file}:${st.mtimeMs}:${st.size}`;
+    if (logMemo.key === key) return logMemo.value;
+    let value;
+    try { value = parseLog(fs.readFileSync(file, 'utf8')); } catch { value = { entries: [], skipped: 0, unreadable: true }; }
+    logMemo = { key, value };
+    return value;
+}
+/** What changes the log's answer: the file's mtime and size. */
+function logKey(file = LOG_FILE) { try { const s = fs.statSync(file); return `${s.mtimeMs}:${s.size}`; } catch { return '-'; } }
+/** The log by experiment: { byId: { <id>: { count, entries (newest `cap`) } } (every registered id), other: { count, entries } (ids the
+ *  registry lacks), skipped, count (every well-formed entry) }. */
+function logView(L, reg, { cap = LOG_CAP } = {}) {
+    const ids = new Set(reg.experiments.map((e) => e.id));
+    const byId = Object.fromEntries([...ids].map((id) => [id, { count: 0, entries: [] }])), other = { count: 0, entries: [] };
+    for (const e of L.entries) {
+        const box = ids.has(e.id) ? byId[e.id] : other;
+        box.count++;
+        if (box.entries.length < cap) box.entries.push(e);
+    }
+    return { byId, other, skipped: L.skipped || 0, count: L.entries.length };
+}
+/**
+ * Append one entry -> the entry written. The id must be in the registry; text: plain text (line breaks kept); by: a short name; at: an ISO
+ * time (default now, to the second, UTC). One write on a file opened O_APPEND, so lines from writers at the same time never interleave;
+ * a last line someone left without its newline gets one first. Throws (nothing written) when anything is wrong.
+ */
+function appendLog({ id, text, by = 'claude', at = null, file = LOG_FILE, now = Date.now(), registry = null } = {}) {
+    const reg = registry || load();
+    const known = reg.experiments.map((e) => e.id);
+    if (typeof id !== 'string' || !known.includes(id)) throw new Error(`no experiment ${id} in the registry (known: ${known.join(', ') || 'none'})`);
+    const body = typeof text === 'string' ? text.replace(/\r\n?/g, '\n').trim() : '';
+    if (!body) throw new Error('the text is empty');
+    if (body.length > TEXT_MAX) throw new Error(`the text is longer than ${TEXT_MAX} characters`);
+    if (typeof by !== 'string' || !BY.test(by)) throw new Error('by must be a short name (letters, digits, space, _ . @ + -)');
+    let when;
+    if (at != null) {
+        if (typeof at !== 'string' || !ISO.test(at.trim()) || !Number.isFinite(Date.parse(at.trim()))) throw new Error('at must be an ISO time, e.g. 2026-12-03T09:40:00Z');
+        when = new Date(Date.parse(at.trim())).toISOString().replace(/\.000Z$/, 'Z');
+    } else when = new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const entry = { at: when, id, text: body, by };
+    let lead = '';
+    try {
+        const st = fs.statSync(file);
+        if (st.size > 0) {
+            const r = fs.openSync(file, 'r'), b = Buffer.alloc(1);
+            try { fs.readSync(r, b, 0, 1, st.size - 1); } finally { fs.closeSync(r); }
+            if (b[0] !== 0x0a) lead = '\n';
+        }
+    } catch { /* no file yet */ }
+    const fd = fs.openSync(file, 'a');
+    try { fs.writeSync(fd, `${lead}${JSON.stringify(entry)}\n`); } finally { fs.closeSync(fd); }
+    return entry;
+}
+
+module.exports = { FILE, LOG_FILE, LOG_CAP, STATUSES, ARMS_MAX, normalise, load, checkEntries, ordered, likeRe, armMatcher, entryMatcher, universe, context, buildGrid, summary, listed, signature, answer,
+    parseLog, loadLog, logKey, logView, appendLog };

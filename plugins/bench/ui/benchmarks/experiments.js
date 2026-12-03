@@ -121,12 +121,55 @@ const VERIFY_CARD = { id: 'verify-on-fail', title: 'verify-on-fail', status: 'ru
 const defaultOpen = (e) => e.status === 'running' || e.status === 'queued';
 const attrSel = (id) => String(id).replace(/["\\]/g, '\\$&');   // inside a quoted attribute selector (ids are [a-z0-9_.-] anyway)
 
+// ---------- the update log (2026-12-03) ----------
+// Kyle 12-03: "your stream of updates on experiments--you should write them there in a scrollable log with timestamps." Each card has
+// its log above its grid (GET /api/experiments: `log` { count, entries newest first }; lib/experiments.js, the lab's experiments-log.jsonl,
+// written with tools/experiments-log.js): a fixed height that scrolls, newest at the top, each entry its local time, its age and who
+// wrote it, the text as plain text. The top of the page holds every experiment's log together, each entry tagged with its experiment (a
+// click scrolls to its card); ids the registry lacks are kept under "other", with a card of their own. Logs and counts are asked again
+// each minute while the page can be seen, and redrawn in place (the grids are left as they are).
+/** "just now", "5 min ago", "3 h ago", "2 d ago". */
+export function ageText(ms) {
+    const s = Math.max(0, Number(ms) || 0) / 1000;
+    if (s < 60) return 'just now';
+    if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+    return `${Math.floor(s / 86400)} d ago`;
+}
+const localTime = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : String(iso || ''); };
+const OTHER = 'other';
+/** One entry's line: when (local time, age), who, then the text (plain, wrapped). tag: the experiment's title and id (the combined log). */
+function entryHtml(x, now, tag = null) {
+    const when = `<span class="text-gray-400" title="${esc(x.at)}">${esc(localTime(x.at))}</span> <span class="text-gray-500">· ${esc(ageText(now - Date.parse(x.at)))}</span>${x.by ? ` <span class="text-gray-500">· ${esc(x.by)}</span>` : ''}`;
+    const goto = tag ? ` <button type="button" class="text-indigo-300 hover:underline" data-goto="${esc(tag.id)}" title="go to its card">${esc(tag.title)}</button>` : '';
+    return `<li class="py-1"><div class="text-[10px]">${when}${goto}</div><div class="text-xs text-gray-200 whitespace-pre-wrap break-words">${esc(x.text)}</div></li>`;
+}
+/** A scrolling log panel: newest first, a line under it when only the newest are shown. */
+export function logPanelHtml(log, now = Date.now(), { tags = null, empty = 'No updates logged yet.' } = {}) {
+    const entries = (log && log.entries) || [], count = (log && log.count) || entries.length;
+    if (!entries.length) return `<div class="text-[11px] text-gray-500">${esc(empty)}</div>`;
+    return `<ul class="divide-y divide-gray-800 overflow-y-auto pr-1" style="max-height:14rem">${entries.map((x) => entryHtml(x, now, tags ? tags(x) : null)).join('')}</ul>`
+        + (count > entries.length ? `<div class="text-[10px] text-gray-500 mt-0.5">${entries.length} of ${count} shown (the newest)</div>` : '');
+}
+/** Every experiment's log in one list, newest first, each entry with its experiment's title (the ids the registry lacks: other). */
+function combinedLog(list, other) {
+    const all = [];
+    for (const e of list) for (const x of (e.log && e.log.entries) || []) all.push({ x, tag: { id: e.id, title: e.title } });
+    for (const x of (other && other.entries) || []) all.push({ x, tag: { id: OTHER, title: `other: ${x.id}` } });
+    all.sort((a, b) => (a.x.at < b.x.at ? 1 : a.x.at > b.x.at ? -1 : 0));
+    return { entries: all.map((a) => a.x), tags: new Map(all.map((a) => [a.x, a.tag])), count: all.length };
+}
+
+/** A card's per-arm counts line ('' with none). */
+function cardCountsHtml(e) {
+    const arms = e.counts && e.counts.arms ? e.counts.arms : [];
+    return arms.length ? `<div class="text-[11px] text-gray-400 flex flex-wrap gap-x-3 gap-y-0.5 mt-1" title="per arm: attempts passed / counted, problems run, upcoming and running runs">${arms.map((a) => `<span class="font-mono">${esc(armCountsText(a))}</span>`).join('')}</div>` : '';
+}
 function cardHtml(e, isOpen) {
     const chip = `<span class="text-[10px] px-1.5 py-0.5 rounded ${STATUS_CHIP[e.status] || STATUS_CHIP.stopped}">${esc(e.status)}</span>`;
     const para = (k, v, cls = 'text-gray-200') => (v ? `<div class="text-xs"><span class="text-[10px] uppercase tracking-wider text-gray-500">${k}</span> <span class="${cls} whitespace-pre-line">${esc(v)}</span></div>` : '');
     const links = (e.links || []).map((l) => { const u = safeUrl(l.url); return u ? `<a class="text-indigo-300 underline" href="${esc(u)}"${u.startsWith('#') ? '' : ' target="_blank" rel="noopener"'}>${esc(l.label)}</a>` : ''; }).filter(Boolean);
-    const arms = e.counts && e.counts.arms ? e.counts.arms : [];
-    const armsHtml = arms.length ? `<div class="text-[11px] text-gray-400 flex flex-wrap gap-x-3 gap-y-0.5 mt-1" title="per arm: attempts passed / counted, problems run, upcoming and running runs">${arms.map((a) => `<span class="font-mono">${esc(armCountsText(a))}</span>`).join('')}</div>` : '';
+    const armsHtml = cardCountsHtml(e);
     const errs = [...(e.errors || []), ...(e.countsError ? [e.countsError] : [])];
     const errHtml = errs.length ? `<div class="text-[11px] text-amber-300 mt-1">${errs.map((x) => `<div>⚠ ${esc(x)}</div>`).join('')}</div>` : '';
     const what = e.view === 'verify-on-fail' ? 'runs' : 'grid';
@@ -139,7 +182,9 @@ function cardHtml(e, isOpen) {
         </div>
         <div class="space-y-1 mt-1">${para('Question', e.question)}${para('Method', e.method, 'text-gray-300')}${para('Findings', e.findings, 'text-emerald-200')}</div>
         ${links.length ? `<div class="text-xs mt-1 flex flex-wrap gap-x-3">${links.join('')}</div>` : ''}
-        ${armsHtml}${errHtml}
+        <div data-counts>${armsHtml}</div>${errHtml}
+        <div class="mt-2"><div class="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">Update log${e.log && e.log.count ? ` <span class="normal-case tracking-normal">(${e.log.count})</span>` : ''}</div>
+            <div data-log class="overflow-y-auto" style="max-height:14rem">${logPanelHtml(e.log)}</div></div>
         ${has ? `<div class="mt-2"><button type="button" class="${btn}" data-grid-toggle="${esc(e.id)}" aria-expanded="${isOpen}">${isOpen ? '▾' : '▸'} ${what}${e.counts ? ` (${e.counts.problems} problem${e.counts.problems === 1 ? '' : 's'}${cols})` : ''}</button></div>
             <div class="${isOpen ? '' : 'hidden '}mt-2 min-w-0" ${e.view === 'verify-on-fail' ? 'data-verify-host' : 'data-grid-host'}></div>` : ''}
     </div>`;
@@ -229,7 +274,7 @@ function renderVerify(state) {
 export function createExperimentsView(root, opts) {
     const o = opts || {};
     const vstate = { rows: [], loading: true, error: null, filter: null, limit: PAGE, asked: false };
-    const state = { list: null, errors: [], loading: true, error: null };
+    const state = { list: null, errors: [], loading: true, error: null, log: null };
     let open = {};
     try { const f = localStorage.getItem('codebench_exp_filter'); if (f) vstate.filter = f; } catch { /* private mode */ }
     try { open = JSON.parse(localStorage.getItem(OPEN_KEY) || '{}') || {}; } catch { open = {}; }
@@ -302,18 +347,35 @@ export function createExperimentsView(root, opts) {
         if (e.view === 'verify-on-fail') { if (open[id] && !vstate.asked) loadVerify(); else paintVerify(); return; }
         if (open[id]) { host.className = 'mt-2 min-w-0'; mount(id); } else unmount(id);
     }
+    const otherCard = () => (state.log && state.log.other && state.log.other.count ? `<div class="border border-gray-800 rounded-xl p-3 min-w-0" data-exp="${OTHER}">
+            <div class="text-sm font-semibold text-gray-300">Other log entries</div>
+            <div class="text-[11px] text-gray-500">Entries whose experiment id is not in the registry (a typo, or an experiment not registered yet).</div>
+            <div data-log class="mt-1 overflow-y-auto" style="max-height:14rem">${logPanelHtml(state.log.other)}</div></div>` : '');
+    function allLogHtml() {
+        const c = combinedLog(cards(), state.log && state.log.other);
+        const skipped = state.log && state.log.skipped ? `<div class="text-[10px] text-amber-300 mt-0.5">${state.log.skipped} malformed log line${state.log.skipped === 1 ? '' : 's'} skipped</div>` : '';
+        return logPanelHtml(c, Date.now(), { tags: (x) => c.tags.get(x), empty: 'No updates logged yet.' }) + skipped;
+    }
+    function wireLog(scope) {
+        scope.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => {
+            const card = root.querySelector(`[data-exp="${attrSel(b.dataset.goto)}"]`);
+            if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }));
+    }
     function paint() {
         stopAll();
         const list = cards();
         const head = `<div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="text-xs text-gray-400">Each experiment: the question it asks, how it is run, what it has found so far, and its grid (one row per arm, filling in as runs finish; gray boxes are its queued runs). Running first.</div>
+                <div class="text-xs text-gray-400">Each experiment: the question it asks, how it is run, what it has found so far, its update log, and its grid (one row per arm, filling in as runs finish; gray boxes are its queued runs). Running first.</div>
                 <button type="button" class="${btn}" data-act="reload">Reload</button>
             </div>`;
         const notes = [...(state.error ? [state.error] : []), ...(state.errors || []).map((x) => x.error)];
         setHtml(root, `${head}${state.loading && !state.list ? '<div class="text-xs text-gray-500 mt-2">loading…</div>' : ''}
             ${notes.length ? `<div class="text-[11px] text-amber-300 mt-2">${notes.map((x) => `<div>⚠ ${esc(x)}</div>`).join('')}</div>` : ''}
-            <div class="space-y-2 mt-2">${list.map((e) => cardHtml(e, isOpen(e))).join('')}</div>`);
+            ${state.list ? `<div class="border border-gray-800 rounded-xl p-3 mt-2 min-w-0"><div class="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">All experiments' updates, newest first</div><div data-all-log>${allLogHtml()}</div></div>` : ''}
+            <div class="space-y-2 mt-2">${list.map((e) => cardHtml(e, isOpen(e))).join('')}${otherCard()}</div>`);
         root.querySelector('[data-act=reload]')?.addEventListener('click', load);
+        wireLog(root);
         root.querySelectorAll('[data-grid-toggle]').forEach((b) => b.addEventListener('click', () => toggle(b.dataset.gridToggle)));
         for (const e of list) {
             if (!isOpen(e)) continue;
@@ -321,13 +383,37 @@ export function createExperimentsView(root, opts) {
             else if (e.grid) mount(e.id);
         }
     }
+    const take = (j) => { state.error = null; state.list = Array.isArray(j.experiments) ? j.experiments : []; state.errors = Array.isArray(j.errors) ? j.errors : []; state.log = j.log || null; };
     async function load() {
         state.loading = true; if (!state.list) paint();
         const j = await api('/api/experiments');
         state.loading = false;
         if (j.error) state.error = `The experiments could not be loaded: ${j.error}`;
-        else { state.error = null; state.list = Array.isArray(j.experiments) ? j.experiments : []; state.errors = Array.isArray(j.errors) ? j.errors : []; }
+        else take(j);
         paint();
+        startPoll();
     }
-    return { load, refresh: load, stop: stopAll };
+    // each minute while the page can be seen: the logs and the counts again, redrawn in place; a new or removed experiment: the whole page
+    const sig = (list) => JSON.stringify((list || []).map((e) => [e.id, e.status, e.title, !!e.grid, e.view]));
+    async function poll() {
+        if (!state.list || (typeof document !== 'undefined' && document.hidden) || !root.isConnected || root.offsetParent == null) return;
+        const j = await api('/api/experiments');
+        if (j.error || !Array.isArray(j.experiments)) return;
+        const same = sig(j.experiments) === sig(state.list) && !!(j.log && j.log.other && j.log.other.count) === !!(state.log && state.log.other && state.log.other.count);
+        take(j);
+        if (!same) { paint(); return; }
+        const now = Date.now();
+        for (const e of state.list) {
+            const card = root.querySelector(`[data-exp="${attrSel(e.id)}"]`);
+            if (!card) continue;
+            const lg = card.querySelector('[data-log]'); if (lg) lg.innerHTML = logPanelHtml(e.log, now);
+            const ct = card.querySelector('[data-counts]'); if (ct) ct.innerHTML = cardCountsHtml(e);
+        }
+        const oc = root.querySelector(`[data-exp="${OTHER}"] [data-log]`); if (oc) oc.innerHTML = logPanelHtml(state.log && state.log.other, now);
+        const all = root.querySelector('[data-all-log]'); if (all) { all.innerHTML = allLogHtml(); wireLog(all); }
+    }
+    let timer = null;
+    function startPoll() { if (!timer) timer = setInterval(() => { poll().catch(() => {}); }, 60000); }
+    function stop() { if (timer) { clearInterval(timer); timer = null; } stopAll(); }
+    return { load, refresh: load, stop };
 }

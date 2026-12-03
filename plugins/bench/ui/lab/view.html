@@ -1,4 +1,4 @@
-<!-- Lab (2026-11-29, the redesign: the Bench tab's quality half). Quality runs: Live · Queue · Runs, with New run and
+<!-- Lab (2026-11-29, the redesign: the Bench tab's quality half). Quality runs: Live · Queue · Runs · Experiments (12-03), with New run and
      Auto-queue rules as buttons. ui/benchmarks/index.js draws codebench's views into #bench-card-codebench (Live, Queue, Runs)
      and, since 2026-12-02 (the mockup's board 2), New run's kick-off and Auto-queue rules into #lab-panel, a panel beside the
      view they were opened from; New run also shows the public suites (ui/bench/bench.js drives that form).
@@ -7,13 +7,14 @@
     <div class="flex flex-wrap items-end gap-3 shrink-0 pt-1">
         <div>
             <h2 class="text-[20px] font-semibold tracking-tight text-white">Lab</h2>
-            <div class="text-[12px] text-gray-500 mt-0.5">Quality runs: what is running, what is queued, and every run so far</div>
+            <div class="text-[12px] text-gray-500 mt-0.5">Quality runs: what is running, what is queued, every run so far, and the experiments they belong to</div>
             <div id="lab-counts" class="text-[12px] text-gray-400 font-mono mt-0.5"></div>
         </div>
         <nav id="lab-nav" class="seg-row ml-auto p-1 rounded-lg bg-gray-900 border border-gray-800" aria-label="Lab">
             <button type="button" data-lab-view="live" class="seg-btn">Live <span id="lab-live-count" class="text-gray-500 font-normal"></span></button>
             <button type="button" data-lab-view="queue" class="seg-btn">Queue <span id="lab-queue-count" class="text-gray-500 font-normal"></span></button>
             <button type="button" data-lab-view="runs" class="seg-btn">Runs</button>
+            <button type="button" data-lab-view="experiments" class="seg-btn">Experiments</button>
         </nav>
         <div class="flex gap-2">
             <button type="button" data-lab-view="autoqueue" class="btn btn-sm">Auto-queue rules</button>

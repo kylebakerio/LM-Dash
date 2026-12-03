@@ -1,10 +1,10 @@
 // The Lab tab's codebench views (2026-11-29, the redesign; until then the "quality · codebench" sub-tab of the Bench tab).
-// ui/lab/view.html carries the card #bench-card-codebench and the Lab's nav (Live · Queue · Runs, Auto-queue rules, New
-// run: data-lab-view buttons); this module draws Live, Queue and Runs into the card, New run's kick-off and Auto-queue rules
-// into the panel #lab-panel (2026-12-02, the mockup's board 2: they open beside the view they were opened from, which keeps
-// running behind them), and two views that moved to Results into Results' own pages (ui/models/view.html): the config board
-// (#results/by-config, "Leaderboard, by config") and Experiments (#results/experiments). The view last used (Live, Queue or
-// Runs; never a panel) is localStorage 'lab_view'.
+// ui/lab/view.html carries the card #bench-card-codebench and the Lab's nav (Live · Queue · Runs · Experiments, Auto-queue rules,
+// New run: data-lab-view buttons); this module draws Live, Queue, Runs and Experiments (#lab/experiments: back in the Lab 2026-12-03,
+// Kyle: "i thought the experiments tab was in the lab...?") into the card, New run's kick-off and Auto-queue rules into the panel
+// #lab-panel (2026-12-02, the mockup's board 2: they open beside the view they were opened from, which keeps running behind them),
+// and the config board into a Results page (ui/models/view.html: #results/by-config, "Leaderboard, by config"). The view last used
+// (Live, Queue, Runs or Experiments; never a panel) is localStorage 'lab_view'.
 // The card IS the battery list: there is no "Runs" button to click, because the run list is
 // not somewhere you navigate to. Clicking a battery drills into its task rows; the breadcrumb comes
 // back. Leaderboard, Live and Kick off are alternate views of the same card, reached by their own buttons.
@@ -85,7 +85,7 @@ function init() {
     const ON = 'seg-btn is-on';   // .seg-btn: tailwind.src.css
     const OFF = 'seg-btn';
     // the Lab's own views, in the card; New run's kick-off is 'new' in the URL ('kickoff' inside, as its module is named)
-    const VIEWS = ['runs', 'live', 'queue'];
+    const VIEWS = ['runs', 'live', 'queue', 'experiments'];
     // the panels, beside the card's view (#lab-panel): New run and Auto-queue rules
     const PANELS = ['kickoff', 'autoqueue'];
     const toView = (v) => (v === 'new' ? 'kickoff' : v);
@@ -98,9 +98,10 @@ function init() {
         </div>
         <div id="cb-view-runs" class="space-y-2"></div>
         <div id="cb-view-live" class="hidden space-y-2"></div>
-        <div id="cb-view-queue" class="hidden space-y-2"></div>`;
+        <div id="cb-view-queue" class="hidden space-y-2"></div>
+        <div id="cb-view-experiments" class="hidden space-y-2"></div>`;
     const TITLE = { runs: 'Runs <span class="text-gray-600 normal-case font-normal">— every codebench run (~/code/codebench)</span>',
-        live: 'Live', queue: 'Queue' };
+        live: 'Live', queue: 'Queue', experiments: 'Experiments <span class="text-gray-600 normal-case font-normal">— what each asks, how, what it found, its update log and its runs</span>' };
     const PANEL_TITLE = { kickoff: 'New run <span class="text-gray-500 font-normal text-[12px]">· codebench</span>', autoqueue: 'Auto-queue rules' };
     const labNav = [...document.querySelectorAll('[data-lab-view]')];
     const suitesEl = document.getElementById('lab-suites');
@@ -111,9 +112,9 @@ function init() {
         <div id="cb-view-kickoff" class="hidden space-y-2"></div>
         <div id="cb-view-autoqueue" class="hidden space-y-2"></div>`);
     if (panelEl) injectPanelCss();
-    // the two views that moved to Results (their containers are Results' pages)
+    // the config board moved to Results (its container is a Results page); Experiments is the card's own view (12-03)
     const boardEl = document.getElementById('cb-view-board');
-    const expEl = document.getElementById('cb-view-experiments');
+    const expEl = card.querySelector('#cb-view-experiments');
 
     const nav = window.Nav;
     const here = (o) => window.Route.format({ tab: 'lab', ...o, view: toRoute(o.view) });
@@ -183,6 +184,7 @@ function init() {
         if (v === 'runs') runs.refresh();
         if (v === 'live') live.show(); else live.hide();
         if (v === 'queue') loadQueue(); else if (queueView) queueView.hide();
+        if (v === 'experiments') loadExperiments();
         try { localStorage.setItem('lab_view', toRoute(v)); } catch { /* private mode */ }
     }
     // the panel: New run, Auto-queue rules, or none
@@ -274,13 +276,12 @@ function init() {
     }).observe(labView, { attributes: true, attributeFilter: ['class'] });
     // The route handler: the one place a view, run or task comes on show (the Lab's nav asks the router; the view the
     // Lab opens on when the route names none -- the last used, localStorage 'lab_view' -- is filled in by the router).
-    // Results › by config and Experiments: drawn when their page opens.
+    // Results › by config: drawn when its page opens.
     let shownPage = null;
     nav.on((r, info) => {
         if (r.tab === 'models') {
             if (r.page !== shownPage || info.again) {
                 if (r.page === 'by-config') board.load();
-                if (r.page === 'experiments') loadExperiments();
             }
             shownPage = r.page || null;
             return;

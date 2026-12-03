@@ -2,7 +2,9 @@
 // THE EXPERIMENTS PAGE'S DATA (2026-12-03, lib/experiments.js; Kyle 12-03: "we should be registering them in the experiments page, with grids
 // i can look at as they fill in"):
 //   GET /api/experiments             the registry (logs/experiments.json), running first, each experiment with its arms' counts (done,
-//                                    passed, upcoming, running) -- no pattern, no path
+//                                    passed, upcoming, running) -- no pattern, no path -- and its update log (logs/experiments-log.jsonl:
+//                                    `log` { count, entries newest first }; the top-level `log` holds the ids the registry lacks and the
+//                                    malformed lines' count)
 //   GET /api/experiments/grid?id=<id> one experiment's grid, in the shape ui/official/grid.js draws, with its running boxes' tokens so far
 // The id is checked against the registry; nothing else the client sends is read (a pattern, a path or another parameter is a 400).
 // The counting runs on the catalog's worker thread (state.experiments, lib/catalogworker.js `ask: 'experiments'`), never on this one;
@@ -42,12 +44,26 @@ module.exports = function experimentRoutes(ctx, state) {
     }
     const send = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(body); };
 
+    // THE UPDATE LOG (2026-12-03): merged into the list here, on this thread (lib/experiments.js loadLog, kept per mtime / size), so a new
+    // log line is seen at once and never makes the worker count the arms again; the merged answer is kept per (counts, log) pair
+    let merged = { key: null, body: null };
+    function withLog(out) {
+        const key = `${out.sig}|${X.logKey()}`;   // out.sig moves with the registry too
+        if (merged.key === key) return merged.body;
+        const list = JSON.parse(out.body), v = X.logView(X.loadLog(), X.load());
+        const none = { count: 0, entries: [] };
+        const body = JSON.stringify({ ...list, experiments: (list.experiments || []).map((e) => ({ ...e, log: v.byId[e.id] || none })),
+            log: { other: v.other, skipped: v.skipped, count: v.count, cap: X.LOG_CAP } });
+        merged = { key, body };
+        return body;
+    }
     ctx.route({ method: 'GET', path: '/api/experiments', handle: async (req, res) => {
         try {
             const sp = new URL(String(req.url), 'http://x').searchParams;
             if ([...sp.keys()].length) return json(res, 400, { error: 'the list takes no parameters' });
             const out = await ask('list', {});
-            return send(res, out.code, out.body);
+            if (out.code !== 200) return send(res, out.code, out.body);
+            return send(res, 200, withLog(out));
         } catch (err) { console.error('/api/experiments failed:', err); return json(res, 500, { error: err.message }); }
     } });
 
