@@ -344,6 +344,14 @@ test('compact row headers: one line (label, ref, strength with its range or why 
         const html = G.gridHtml(data), text = html.replace(/<[^>]+>/g, '');
         assert.match(text, /61 \[52–70\]/); assert.match(text, /n too small/); assert.match(text, /pass 2\/3/);
         assert.doesNotMatch(html, /long setup text/, 'the details are hidden'); assert.doesNotMatch(html, /og-times/);
+        // two lines: the name alone on the first (its full text on hover), the tags, strength and passes on the second
+        const holder = document.createElement('div'); holder.innerHTML = html;
+        const th = holder.querySelector('tbody th'), l1 = th.querySelector('.og-cl1'), l2 = th.querySelector('.og-cl2');
+        assert.ok(l1 && l2 && l1.nextElementSibling === l2, 'two lines, the name first');
+        assert.equal(l1.querySelector('.og-model').textContent, 'Strong'); assert.equal(l1.querySelector('.og-model').getAttribute('title'), 'Strong');
+        assert.ok(!l1.querySelector('.og-sc, .og-pk, .og-i, .og-arm'), 'nothing but the name (and its chevron) on the first line');
+        assert.ok(l2.querySelector('.og-sc') && l2.querySelector('.og-pk') && l2.querySelector('.og-i'), 'the strength, the passes and (i) on the second');
+        assert.ok(holder.querySelectorAll('tbody th')[1].querySelector('.og-cl2 .og-reftag'), 'the ref tag too');
         const el = document.createElement('div'); document.body.append(el);
         const m = G.mountGrid(el, { load: async () => structuredClone(data), intervalMs: 0 });
         await until(() => el.querySelector('.og-chev'));

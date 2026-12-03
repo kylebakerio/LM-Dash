@@ -395,11 +395,14 @@ html[data-theme="light"] .og-q { background: rgba(100,116,139,.18); border-color
 .og-t tbody tr.og-ref > th { background: var(--og-s2); color: var(--og-t2); } .og-t tbody tr.og-ref > th .og-model { color: var(--og-t2); }
 .og-arm.og-reftag { color: var(--og-t2); background: var(--og-s1); }
 .og-t.og-compact tbody th { padding: .2rem .5rem; vertical-align: middle; }
-.og-cline { display: flex; align-items: center; gap: .3rem; white-space: nowrap; min-width: 0; cursor: pointer; }
-.og-cline .og-model { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-.og-cline .og-tags { flex: none; } .og-cline .og-arm { margin-left: 0; }
+.og-cline { display: block; min-width: 0; cursor: pointer; }
+.og-cl1 { display: flex; align-items: center; gap: .25rem; white-space: nowrap; min-width: 0; }
+.og-cl1 .og-model { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
+.og-cl2 { display: flex; align-items: center; gap: .45rem; white-space: nowrap; min-width: 0; overflow: hidden; padding-left: 1.05rem; margin-top: .1rem; color: var(--og-t2); font-size: 10.5px; }
+.og-cl2 .og-tags { flex: none; display: inline-flex; gap: .2rem; align-items: center; } .og-cl2 .og-arm { margin-left: 0; }
 .og-chev { flex: none; background: none; border: 0; padding: 0 .1rem; color: var(--og-t3); font-size: 10px; cursor: pointer; }
-.og-sc { flex: none; margin-left: auto; font: 600 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; cursor: help; }
+.og-sc { flex: none; font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; cursor: help; }
+@media (max-width: 640px) { .og-t.og-compact tbody th { min-width: 11rem; max-width: 13rem; } }
 .og-sc span { color: var(--og-t2); font-weight: 400; font-size: 10.5px; } .og-sc b.og-hue { color: hsl(var(--og-h) 88% 60%); }
 .og-pk { flex: none; color: var(--og-t3); font: 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .og-toggle { display: inline-flex; align-items: center; gap: .45rem; margin-left: auto; padding: .15rem 0; background: none; border: 0; color: var(--og-t2); font: inherit; font-size: 12px; cursor: pointer; }
@@ -536,8 +539,10 @@ export function rowHeaderHtml(r, set, i = 0, { compact = false, open = false } =
         const lo = s ? (s.loW ?? s.lo) : null, hi = s ? (s.hiW ?? s.hi) : null;
         const sc = s ? `<b${hueAttr}>${esc(String(Math.round(s.strength)))}</b> <span>[${esc(lo == null ? '?' : String(Math.round(lo)))}–${esc(hi == null ? '?' : String(Math.round(hi)))}]</span>` : `<span>${esc(r.strengthNote || '—')}</span>`;
         const why = s ? st.title : r.strengthNote === 'n too small' ? 'Too few problems with attempts for a strength and its range.' : 'No strength for this row.';
-        const line = `<div class="og-cline" data-line="${i}"><button type="button" class="og-chev" data-expand="${i}" aria-expanded="${open}" aria-label="${open ? 'hide' : 'show'} this row's details">${open ? '▾' : '▸'}</button><span class="og-model">${esc(r.model)}</span><span class="og-tags">${ref}${arm}${info}</span>`
-            + `<span class="og-sc" title="${esc(why)}">${sc}</span><span class="og-pk" title="attempts passed / attempts shown">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)}</span></div>`;
+        // two lines (Kyle 12-03: "The row title should be one line, those details should be the second line"): the name alone, full width
+        // (an ellipsis only when it cannot fit; the whole name on hover); under it, small and muted, ref / arm / (i), strength [range], pass k/n
+        const line = `<div class="og-cline" data-line="${i}"><div class="og-cl1"><button type="button" class="og-chev" data-expand="${i}" aria-expanded="${open}" aria-label="${open ? 'hide' : 'show'} this row's details">${open ? '▾' : '▸'}</button><span class="og-model" title="${esc(r.model)}">${esc(r.model)}</span></div>`
+            + `<div class="og-cl2"><span class="og-tags">${ref}${arm}${info}</span><span class="og-sc" title="${esc(why)}">${sc}</span><span class="og-pk" title="attempts passed / attempts shown">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)}</span></div></div>`;
         if (r.error) return `${line}<div class="og-err">${esc(r.error)}</div>`;
         return open ? `${line}${detail2}${body}` : line;
     }
