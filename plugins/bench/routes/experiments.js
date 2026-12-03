@@ -4,7 +4,9 @@
 //   GET /api/experiments             the registry (logs/experiments.json), running first, each experiment with its arms' counts (done,
 //                                    passed, upcoming, running) -- no pattern, no path -- and its update log (logs/experiments-log.jsonl:
 //                                    `log` { count, entries newest first }; the top-level `log` holds the ids the registry lacks and the
-//                                    malformed lines' count)
+//                                    malformed lines' count); per experiment `progress` (percent complete in problem attempts) and
+//                                    `eta` (time remaining from the queue's own lane clocks). Answered at once from the last count while
+//                                    a newer one is made (`stale: true`)
 //   GET /api/experiments/grid?id=<id> one experiment's grid, in the shape ui/official/grid.js draws, with its running boxes' tokens so far
 // The id is checked against the registry; nothing else the client sends is read (a pattern, a path or another parameter is a 400).
 // The counting runs on the catalog's worker thread (state.experiments, lib/catalogworker.js `ask: 'experiments'`), never on this one;
@@ -27,7 +29,9 @@ module.exports = function experimentRoutes(ctx, state) {
         const db = new Database(require('../lib/core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
         try { return X.signature({ db, catalogTag: tag }); } finally { try { db.close(); } catch { /* closed */ } }
     }
-    async function ask(key, query) {
+    // `stale` (the list, 2026-12-03: its counts and times over every experiment take the worker a few seconds): a kept answer of an earlier
+    // signature is answered at once, marked stale, while the new one is counted behind it; the first ask waits
+    async function ask(key, query, { stale = false } = {}) {
         const { entry } = await state.catalog().get();
         const sig = signature(entry.etag);
         const hit = kept.get(key);
@@ -40,6 +44,7 @@ module.exports = function experimentRoutes(ctx, state) {
                 return out;
             }).finally(() => busy.delete(bk)));
         }
+        if (stale && hit) { busy.get(bk).catch(() => {}); return { ...hit, stale: true }; }
         return busy.get(bk);
     }
     const send = (res, code, body) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(body); };
@@ -48,11 +53,11 @@ module.exports = function experimentRoutes(ctx, state) {
     // log line is seen at once and never makes the worker count the arms again; the merged answer is kept per (counts, log) pair
     let merged = { key: null, body: null };
     function withLog(out) {
-        const key = `${out.sig}|${X.logKey()}`;   // out.sig moves with the registry too
+        const key = `${out.sig}|${X.logKey()}|${out.stale ? 'stale' : ''}`;   // out.sig moves with the registry too
         if (merged.key === key) return merged.body;
         const list = JSON.parse(out.body), v = X.logView(X.loadLog(), X.load());
         const none = { count: 0, entries: [] };
-        const body = JSON.stringify({ ...list, experiments: (list.experiments || []).map((e) => ({ ...e, log: v.byId[e.id] || none })),
+        const body = JSON.stringify({ ...list, ...(out.stale ? { stale: true } : {}), experiments: (list.experiments || []).map((e) => ({ ...e, log: v.byId[e.id] || none })),
             log: { other: v.other, skipped: v.skipped, count: v.count, cap: X.LOG_CAP } });
         merged = { key, body };
         return body;
@@ -61,7 +66,7 @@ module.exports = function experimentRoutes(ctx, state) {
         try {
             const sp = new URL(String(req.url), 'http://x').searchParams;
             if ([...sp.keys()].length) return json(res, 400, { error: 'the list takes no parameters' });
-            const out = await ask('list', {});
+            const out = await ask('list', {}, { stale: true });
             if (out.code !== 200) return send(res, out.code, out.body);
             return send(res, 200, withLog(out));
         } catch (err) { console.error('/api/experiments failed:', err); return json(res, 500, { error: err.message }); }

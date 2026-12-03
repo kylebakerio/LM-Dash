@@ -161,11 +161,12 @@ function init() {
     }
     // Experiments (ui/benchmarks/experiments.js): side experiments kept out of mainline results. Lazy, like Auto queue.
     let experiments = null;
-    function loadExperiments() {
+    // exp: one experiment's id (#lab/experiments/<id>), or null for the summary cards; reload: ask the server again (a fresh visit, the nav again)
+    function loadExperiments(exp = null, reload = false) {
         const el = expEl;
         if (!el) return;
         (experiments ? Promise.resolve(experiments) : import('./experiments.js').then((m) => (experiments = m.createExperimentsView(el, { onOpenTask: (dir, task, v) => openTaskInLive(dir, task, v) }))))
-            .then((v) => v.load())
+            .then((v) => v.show(exp, { reload }))
             .catch((e) => { el.innerHTML = `<div class="text-xs text-red-300">Experiments failed to load: ${String(e && e.message).replace(/</g, '&lt;')}</div>`; });
     }
     const badge = card.querySelector('#cb-live-badge');
@@ -184,7 +185,6 @@ function init() {
         if (v === 'runs') runs.refresh();
         if (v === 'live') live.show(); else live.hide();
         if (v === 'queue') loadQueue(); else if (queueView) queueView.hide();
-        if (v === 'experiments') loadExperiments();
         try { localStorage.setItem('lab_view', toRoute(v)); } catch { /* private mode */ }
     }
     // the panel: New run, Auto-queue rules, or none
@@ -307,8 +307,10 @@ function init() {
     // the card's view for a route (Live, Queue or Runs), with its run or task
     function showView(r, info, fresh) {
         if (r.chat) live.setTextMode('chat');   // an old /#livechat link (the live chat was a top-level tab until 2026-09-25): Live, with the chat on
-        if (r.view !== view || fresh || info.again) setView(r.view);
+        const again = r.view !== view || fresh || info.again;
+        if (again) setView(r.view);
         if (r.view === 'runs') runs.show(r.dir || null);
+        if (r.view === 'experiments') loadExperiments(r.exp || null, again);   // the cards, or one experiment
         if (r.view === 'live') {
             if (r.task) { if (!(live.viewing && live.viewing.dir === r.dir && live.viewing.task === r.task)) live.viewTask(r.dir, r.task, { open: openAcc }); }
             else {

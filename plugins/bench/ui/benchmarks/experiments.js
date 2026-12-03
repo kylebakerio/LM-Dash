@@ -1,6 +1,5 @@
-// Experiments view (Results › Experiments): one card per experiment of the lab's registry (2026-12-03: the question, the method,
-// the findings, the links, the arms' counts and the grid; see "the registry" below). verify-on-fail, the first side experiment,
-// keeps its own view inside its card:
+// Experiments view (Lab › Experiments, #lab/experiments): the lab's registry of experiments as summary cards, each opening its own page
+// with its log and grid (2026-12-03; see "the registry" below). verify-on-fail, the first side experiment, keeps its own view on its page:
 //
 // verify-on-fail (codebench harness/run.py verify_followup, from 2026-09-25): when a run scores
 // `fail`, the harness resumes the agent's own session with one more user turn ("Can you verify your
@@ -95,15 +94,20 @@ export function verifyNoteText(v) {
 // ---------- the registry (2026-12-03) ----------
 // Kyle 12-03: "there are various experiments we are running here. we should be registering them in the experiments page, with grids
 // i can look at as they fill in. the 'official grid' should also have been one such experiment. they should include the question
-// they attempt to answer, and method." The cards come from GET /api/experiments (lib/experiments.js over the lab's registry file):
-// running first, then queued, then done and stopped; each with its question, method, findings, links and its arms' counts, and its
-// grid below (ui/official/grid.js over GET /api/experiments/grid?id=, polled each minute while it can be seen; a click on a box opens
-// the run's details, as on the official grid). A grid is open by default while its experiment runs or is queued, closed once it is
-// done or stopped; what this browser opened or closed is remembered (localStorage, a convenience only). verify-on-fail keeps its own
-// view inside its card (the registry's entry with view "verify-on-fail"; the card is shown even when the registry lacks one).
+// they attempt to answer, and method." Then: "the experiment grids all being expanded on one giant page is unwieldy. summary cards with
+// percent complete and estimated time remaining are necessary, clicking in opens the grid."
+//   #lab/experiments        SUMMARY CARDS (GET /api/experiments, lib/experiments.js): a responsive grid of compact cards, running first,
+//                           then queued, done, stopped; each its title, status, question (two lines), percent complete with a bar (in
+//                           problem attempts: finished / finished + queued and running), time remaining (the queue's own lane clocks:
+//                           "~5 h 20 m (lane-bound: local-gpu)"), runs done / total and passes, what is held, its start, its latest log
+//                           line. No grid here. Above them every experiment's update log together, the newest five until "show all".
+//   #lab/experiments/<id>   ONE EXPERIMENT: back to the cards; question, method, findings, links, its arms' counts, its whole log, and
+//                           its grid (ui/official/grid.js over GET /api/experiments/grid?id=, polled each minute while seen; a click on a
+//                           box: the run's details). verify-on-fail keeps its own view there. #lab/experiments/other: log lines whose
+//                           id the registry lacks.
+// Logs, counts and times are asked again each minute while the page can be seen (a grid is never remounted for it).
 export const STATUS_ORDER = ['running', 'queued', 'done', 'stopped'];
 const STATUS_CHIP = { running: 'bg-indigo-600/20 text-indigo-300', queued: 'bg-amber-900/40 text-amber-300', done: 'bg-emerald-900/40 text-emerald-300', stopped: 'bg-gray-800 text-gray-400' };
-const OPEN_KEY = 'codebench_exp_open';
 /** Experiments in the page's order: running, queued, done, stopped; the registry's order within each. */
 export function orderExperiments(list) {
     const rank = (e) => { const i = STATUS_ORDER.indexOf(e && e.status); return i < 0 ? STATUS_ORDER.length : i; };
@@ -118,16 +122,13 @@ export function armCountsText(a) {
     return `${a.label}: pass ${a.passed}/${a.done} · ran ${a.problems}${a.upcoming ? ` · queued ${a.upcoming}` : ''}${a.running ? ` · running ${a.running}` : ''}`;
 }
 const VERIFY_CARD = { id: 'verify-on-fail', title: 'verify-on-fail', status: 'running', started: '2026-09-25', question: '', method: '', findings: '', links: [], errors: [], grid: null, view: 'verify-on-fail', counts: null };
-const defaultOpen = (e) => e.status === 'running' || e.status === 'queued';
-const attrSel = (id) => String(id).replace(/["\\]/g, '\\$&');   // inside a quoted attribute selector (ids are [a-z0-9_.-] anyway)
+const OTHER = 'other';
+const expHref = (id) => `#lab/experiments/${encodeURIComponent(id)}`;
 
 // ---------- the update log (2026-12-03) ----------
-// Kyle 12-03: "your stream of updates on experiments--you should write them there in a scrollable log with timestamps." Each card has
-// its log above its grid (GET /api/experiments: `log` { count, entries newest first }; lib/experiments.js, the lab's experiments-log.jsonl,
-// written with tools/experiments-log.js): a fixed height that scrolls, newest at the top, each entry its local time, its age and who
-// wrote it, the text as plain text. The top of the page holds every experiment's log together, each entry tagged with its experiment (a
-// click scrolls to its card); ids the registry lacks are kept under "other", with a card of their own. Logs and counts are asked again
-// each minute while the page can be seen, and redrawn in place (the grids are left as they are).
+// Kyle 12-03: "your stream of updates on experiments--you should write them there in a scrollable log with timestamps." (GET
+// /api/experiments: `log` { count, entries newest first }; lib/experiments.js, the lab's experiments-log.jsonl, written with
+// tools/experiments-log.js.) Each entry: its local time, its age, who wrote it, the text as plain text.
 /** "just now", "5 min ago", "3 h ago", "2 d ago". */
 export function ageText(ms) {
     const s = Math.max(0, Number(ms) || 0) / 1000;
@@ -137,19 +138,19 @@ export function ageText(ms) {
     return `${Math.floor(s / 86400)} d ago`;
 }
 const localTime = (iso) => { const d = new Date(iso); return Number.isFinite(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : String(iso || ''); };
-const OTHER = 'other';
-/** One entry's line: when (local time, age), who, then the text (plain, wrapped). tag: the experiment's title and id (the combined log). */
+/** One entry's line: when (local time, age), who, then the text (plain, wrapped). tag: { id, title } of its experiment (the combined log). */
 function entryHtml(x, now, tag = null) {
     const when = `<span class="text-gray-400" title="${esc(x.at)}">${esc(localTime(x.at))}</span> <span class="text-gray-500">· ${esc(ageText(now - Date.parse(x.at)))}</span>${x.by ? ` <span class="text-gray-500">· ${esc(x.by)}</span>` : ''}`;
-    const goto = tag ? ` <button type="button" class="text-indigo-300 hover:underline" data-goto="${esc(tag.id)}" title="go to its card">${esc(tag.title)}</button>` : '';
+    const goto = tag ? ` <a class="text-indigo-300 hover:underline" href="${esc(expHref(tag.id))}" data-goto="${esc(tag.id)}" title="open this experiment">${esc(tag.title)}</a>` : '';
     return `<li class="py-1"><div class="text-[10px]">${when}${goto}</div><div class="text-xs text-gray-200 whitespace-pre-wrap break-words">${esc(x.text)}</div></li>`;
 }
-/** A scrolling log panel: newest first, a line under it when only the newest are shown. */
-export function logPanelHtml(log, now = Date.now(), { tags = null, empty = 'No updates logged yet.' } = {}) {
-    const entries = (log && log.entries) || [], count = (log && log.count) || entries.length;
+/** A scrolling log panel (14rem): newest first, a line under it when only the newest are shown. */
+export function logPanelHtml(log, now = Date.now(), { tags = null, empty = 'No updates logged yet.', limit = null } = {}) {
+    const all = (log && log.entries) || [], count = (log && log.count) || all.length;
+    const entries = limit ? all.slice(0, limit) : all;
     if (!entries.length) return `<div class="text-[11px] text-gray-500">${esc(empty)}</div>`;
     return `<ul class="divide-y divide-gray-800 overflow-y-auto pr-1" style="max-height:14rem">${entries.map((x) => entryHtml(x, now, tags ? tags(x) : null)).join('')}</ul>`
-        + (count > entries.length ? `<div class="text-[10px] text-gray-500 mt-0.5">${entries.length} of ${count} shown (the newest)</div>` : '');
+        + (!limit && count > entries.length ? `<div class="text-[10px] text-gray-500 mt-0.5">${entries.length} of ${count} shown (the newest)</div>` : '');
 }
 /** Every experiment's log in one list, newest first, each entry with its experiment's title (the ids the registry lacks: other). */
 function combinedLog(list, other) {
@@ -160,33 +161,111 @@ function combinedLog(list, other) {
     return { entries: all.map((a) => a.x), tags: new Map(all.map((a) => [a.x, a.tag])), count: all.length };
 }
 
+// ---------- percent complete and time remaining (2026-12-03) ----------
+/** Seconds -> "5 h 20 m", "40 m", "<1 m". */
+export function durText(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    if (s < 60) return '<1 m';
+    const mins = Math.round(s / 60), h = Math.floor(mins / 60), m = mins % 60;
+    return h ? `${h} h ${m} m` : `${m} m`;
+}
+/** An experiment's time remaining (lib/experiments.js etaFor) as of `now`: "~5 h 20 m (lane-bound: local-gpu)", "no queued runs". */
+export function etaText(eta, now = Date.now()) {
+    const unk = eta && eta.unknown ? `${eta.unknown} run${eta.unknown === 1 ? '' : 's'} without an estimate` : '';
+    if (!eta || !eta.at) return unk ? `queued, ${unk}` : 'no queued runs';
+    return `${eta.lower ? 'at least ' : ''}~${durText((Date.parse(eta.at) - now) / 1000)} (lane-bound: ${eta.lane})${unk ? `, ${unk}` : ''}`;
+}
+const chipHtml = (status) => `<span class="text-[10px] px-1.5 py-0.5 rounded ${STATUS_CHIP[status] || STATUS_CHIP.stopped}">${esc(status)}</span>`;
+/** The percent, its bar and the line under it (runs, passes, time remaining, held), for a card and for the experiment's page. */
+function progressHtml(e, now) {
+    const p = e.progress;
+    if (!p) return e.view === 'verify-on-fail' ? '<div class="text-[11px] text-gray-500">a side experiment on failed runs (no grid)</div>' : '';
+    const done = e.status === 'done', stopped = e.status === 'stopped';
+    const pctNum = done ? 100 : p.pct;
+    const label = stopped ? 'stopped' : pctNum == null ? '—' : `${pctNum}%`;
+    const width = Math.max(0, Math.min(100, pctNum == null ? 0 : pctNum));
+    const when = done ? 'done' : stopped ? 'stopped' : etaText(e.eta, now);
+    const bits = [`${p.done}/${p.total} runs`, `${p.passed} passed`, ...(p.running ? [`${p.running} running`] : []), ...(p.held ? [`${p.held} held (not in the estimate)`] : [])];
+    return `<div class="mt-1.5"><div class="flex items-baseline gap-2"><span class="text-sm font-semibold ${stopped ? 'text-gray-400' : 'text-gray-100'}">${esc(label)}</span>
+            <span class="text-[11px] text-gray-400 truncate" title="time remaining: the queue's own estimates, lane by lane">${esc(when)}</span></div>
+        <div class="rounded bg-gray-800 overflow-hidden mt-0.5" style="height:6px"><div data-bar class="h-full ${stopped ? 'bg-gray-500' : done ? 'bg-emerald-500' : 'bg-indigo-500'}" style="width:${width}%"></div></div>
+        <div class="text-[11px] text-gray-400 mt-0.5" title="problem attempts, as the grid counts them: finished / finished + queued and running">${esc(bits.join(' · '))}</div></div>`;
+}
+// THE CARD'S STATE (2026-12-03; Kyle 12-03: "experiments that are active should be obviously visibly different than ones that are waiting,
+// with an estimated wait time before start"): from the queue (lib/experiments.js stateOf, sent as `state`): active (one of its runs is running
+// now: an accent, a live dot, what is running where), waiting (muted, when its first queued run should start: the queue's own estimates),
+// held (only held runs left), and as registered (done, stopped; a running one with nothing queued says so). Sections in that order; waiting
+// ones soonest start first.
+export const SECTIONS = [['active', 'Active'], ['waiting', 'Waiting'], ['held', 'Held'], ['rest', 'Done, stopped and not queued']];
+/** The state a card shows: the server's, else the same rules over what the card carries. */
+export function cardState(e) {
+    if (e && e.state) return e.state;
+    if (e.status === 'done' || e.status === 'stopped') return e.status;
+    if (!e.grid) return 'side';
+    const p = e.progress;
+    return p && p.running > 0 ? 'active' : p && p.upcoming > 0 ? 'waiting' : p && p.held > 0 ? 'held' : 'idle';
+}
+const sectionOf = (st) => (st === 'active' || st === 'waiting' || st === 'held' ? st : 'rest');
+const STATE_CHIP = { active: ['active', 'bg-indigo-600/30 text-indigo-200'], waiting: ['waiting', 'bg-gray-800 text-gray-400'], held: ['held', 'bg-amber-900/40 text-amber-300'],
+    idle: ['nothing queued', 'bg-gray-800 text-gray-400'], side: ['not on the queue', 'bg-gray-800 text-gray-400'] };
+const stateChip = (st, e) => (STATE_CHIP[st] ? `<span class="text-[10px] px-1.5 py-0.5 rounded ${STATE_CHIP[st][1]}">${esc(st === 'side' ? (e.status === 'running' ? 'ongoing, not queued' : e.status) : STATE_CHIP[st][0])}</span>` : chipHtml(st));
+/** "starts in ~1 h 30 m (next on local-gpu after 2 items)". */
+export function startText(start, now = Date.now()) {
+    if (!start || !start.at) return '';
+    const secs = (Date.parse(start.at) - now) / 1000;
+    return `starts ${secs < 60 ? 'next' : `in ${start.lower ? 'at least ' : ''}~${durText(secs)}`} (next on ${start.lane} after ${start.ahead} item${start.ahead === 1 ? '' : 's'})`;
+}
+/** The cards in the page's order: active, waiting (soonest start first), held, then done / stopped / not queued; registry order within. */
+export function orderCards(list) {
+    const rank = (e) => SECTIONS.findIndex(([k]) => k === sectionOf(cardState(e)));
+    const REST = ['idle', 'done', 'stopped', 'side'];   // in the last section: nothing queued yet, then done, stopped, and those not on the queue
+    const sub = (e) => Math.max(0, REST.indexOf(cardState(e)));
+    const startAt = (e) => (cardState(e) === 'waiting' && e.eta && e.eta.start && e.eta.start.at ? Date.parse(e.eta.start.at) : Infinity);
+    return (list || []).map((e, i) => [e, i]).sort((a, b) => (rank(a[0]) - rank(b[0])) || (sub(a[0]) - sub(b[0])) || (startAt(a[0]) - startAt(b[0])) || (a[1] - b[1])).map(([e]) => e);
+}
+/** A summary card (#lab/experiments): the whole card opens the experiment. */
+function summaryCardHtml(e, now) {
+    const last = e.log && e.log.entries && e.log.entries[0];
+    const st = cardState(e);
+    const clamp = 'display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden';
+    const style = st === 'active' ? 'text-decoration:none;border-left:4px solid #818cf8;background:rgba(99,102,241,.08)' : st === 'waiting' ? 'text-decoration:none;opacity:.78' : 'text-decoration:none';
+    const live = st === 'active' ? '<span data-live class="inline-block w-2 h-2 rounded-full bg-indigo-400 animate-pulse" title="running now"></span>' : '';
+    const runs = st === 'active' ? (e.running || []).slice(0, 3).map((r) => `<div class="text-[11px] text-indigo-200 truncate">running now: ${esc(r.lane || '?')} — ${esc(r.task || r.dir || '')}${r.since ? ` (started ${esc(ageText(now - Date.parse(r.since)))})` : ''}</div>`).join('')
+        + ((e.running || []).length > 3 ? `<div class="text-[10px] text-indigo-300">and ${(e.running || []).length - 3} more running</div>` : '') : '';
+    const waits = st === 'waiting' && e.eta && e.eta.start ? `<div class="text-[11px] text-gray-300">${esc(startText(e.eta.start, now))}</div>` : '';
+    const held = st === 'held' && e.progress ? `<div class="text-[11px] text-amber-300">${e.progress.held} held — waiting for a release</div>` : '';
+    return `<a href="${esc(expHref(e.id))}" data-exp="${esc(e.id)}" data-state="${esc(st)}" class="block border border-gray-800 hover:border-indigo-500 rounded-xl p-3 min-w-0" style="${style}">
+        <div class="flex items-center gap-2 min-w-0">${live}<span class="text-sm font-semibold text-gray-100 truncate">${esc(e.title)}</span>${stateChip(st, e)}</div>
+        ${e.question ? `<div class="text-xs text-gray-300 mt-1" style="${clamp}" title="${esc(e.question)}">${esc(e.question)}</div>` : ''}
+        ${runs}${waits}${held}
+        ${progressHtml(e, now)}
+        <div class="text-[10px] text-gray-500 mt-1">${e.started ? `started ${esc(e.started)}` : ''}${(e.errors || []).length || e.countsError ? ' · <span class="text-amber-300">⚠ see its page</span>' : ''}</div>
+        ${last ? `<div class="text-[11px] text-gray-400 mt-1 truncate" title="${esc(last.text)}"><span class="text-gray-500">${esc(ageText(now - Date.parse(last.at)))}:</span> ${esc(last.text.split('\n')[0])}</div>` : ''}
+    </a>`;
+}
 /** A card's per-arm counts line ('' with none). */
 function cardCountsHtml(e) {
     const arms = e.counts && e.counts.arms ? e.counts.arms : [];
     return arms.length ? `<div class="text-[11px] text-gray-400 flex flex-wrap gap-x-3 gap-y-0.5 mt-1" title="per arm: attempts passed / counted, problems run, upcoming and running runs">${arms.map((a) => `<span class="font-mono">${esc(armCountsText(a))}</span>`).join('')}</div>` : '';
 }
-function cardHtml(e, isOpen) {
-    const chip = `<span class="text-[10px] px-1.5 py-0.5 rounded ${STATUS_CHIP[e.status] || STATUS_CHIP.stopped}">${esc(e.status)}</span>`;
+/** One experiment's page (#lab/experiments/<id>): everything, its log, and a host for its grid (or verify-on-fail's own view). */
+function detailHtml(e, now) {
     const para = (k, v, cls = 'text-gray-200') => (v ? `<div class="text-xs"><span class="text-[10px] uppercase tracking-wider text-gray-500">${k}</span> <span class="${cls} whitespace-pre-line">${esc(v)}</span></div>` : '');
     const links = (e.links || []).map((l) => { const u = safeUrl(l.url); return u ? `<a class="text-indigo-300 underline" href="${esc(u)}"${u.startsWith('#') ? '' : ' target="_blank" rel="noopener"'}>${esc(l.label)}</a>` : ''; }).filter(Boolean);
-    const armsHtml = cardCountsHtml(e);
     const errs = [...(e.errors || []), ...(e.countsError ? [e.countsError] : [])];
-    const errHtml = errs.length ? `<div class="text-[11px] text-amber-300 mt-1">${errs.map((x) => `<div>⚠ ${esc(x)}</div>`).join('')}</div>` : '';
-    const what = e.view === 'verify-on-fail' ? 'runs' : 'grid';
-    const has = e.view === 'verify-on-fail' || !!e.grid;
-    const cols = e.grid && e.grid.columns ? ` · columns: ${esc(e.grid.columns)}` : '';
     return `<div class="border border-gray-800 rounded-xl p-3 min-w-0" data-exp="${esc(e.id)}">
         <div class="flex flex-wrap items-baseline gap-2">
-            <span class="text-sm font-semibold text-gray-100">${esc(e.title)}</span>${chip}
+            <span class="text-sm font-semibold text-gray-100">${esc(e.title)}</span>${stateChip(cardState(e), e)}
             <span class="text-[10px] text-gray-500">${e.started ? `started ${esc(e.started)} · ` : ''}<span class="font-mono">${esc(e.id)}</span>${e.view === 'verify-on-fail' ? ' · <span class="text-yellow-300">not counted in mainline</span>' : ''}</span>
         </div>
-        <div class="space-y-1 mt-1">${para('Question', e.question)}${para('Method', e.method, 'text-gray-300')}${para('Findings', e.findings, 'text-emerald-200')}</div>
+        <div data-progress>${progressHtml(e, now)}</div>
+        <div class="space-y-1 mt-2">${para('Question', e.question)}${para('Method', e.method, 'text-gray-300')}${para('Findings', e.findings, 'text-emerald-200')}</div>
         ${links.length ? `<div class="text-xs mt-1 flex flex-wrap gap-x-3">${links.join('')}</div>` : ''}
-        <div data-counts>${armsHtml}</div>${errHtml}
+        <div data-counts>${cardCountsHtml(e)}</div>
+        ${errs.length ? `<div class="text-[11px] text-amber-300 mt-1">${errs.map((x) => `<div>⚠ ${esc(x)}</div>`).join('')}</div>` : ''}
         <div class="mt-2"><div class="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">Update log${e.log && e.log.count ? ` <span class="normal-case tracking-normal">(${e.log.count})</span>` : ''}</div>
-            <div data-log class="overflow-y-auto" style="max-height:14rem">${logPanelHtml(e.log)}</div></div>
-        ${has ? `<div class="mt-2"><button type="button" class="${btn}" data-grid-toggle="${esc(e.id)}" aria-expanded="${isOpen}">${isOpen ? '▾' : '▸'} ${what}${e.counts ? ` (${e.counts.problems} problem${e.counts.problems === 1 ? '' : 's'}${cols})` : ''}</button></div>
-            <div class="${isOpen ? '' : 'hidden '}mt-2 min-w-0" ${e.view === 'verify-on-fail' ? 'data-verify-host' : 'data-grid-host'}></div>` : ''}
+            <div data-log class="overflow-y-auto" style="max-height:14rem">${logPanelHtml(e.log, now)}</div></div>
+        ${e.view === 'verify-on-fail' ? '<div class="mt-2 min-w-0" data-verify-host></div>' : e.grid ? '<div class="mt-3 min-w-0" data-grid-host></div>' : ''}
     </div>`;
 }
 
@@ -274,14 +353,11 @@ function renderVerify(state) {
 export function createExperimentsView(root, opts) {
     const o = opts || {};
     const vstate = { rows: [], loading: true, error: null, filter: null, limit: PAGE, asked: false };
-    const state = { list: null, errors: [], loading: true, error: null, log: null };
-    let open = {};
+    const state = { list: null, errors: [], loading: true, error: null, log: null, exp: null, allOpen: false };
     try { const f = localStorage.getItem('codebench_exp_filter'); if (f) vstate.filter = f; } catch { /* private mode */ }
-    try { open = JSON.parse(localStorage.getItem(OPEN_KEY) || '{}') || {}; } catch { open = {}; }
-    const grids = new Map();   // experiment id -> its mounted grid
+    let grid = null, gridFor = null;   // the one mounted grid (an experiment's page) and whose
     let gridMod = null;
     const mods = () => (gridMod = gridMod || Promise.all([import('../official/grid.js'), import('../official/sources.js')]).then(([G, S]) => ({ G, S })));
-    const isOpen = (e) => (Object.prototype.hasOwnProperty.call(open, e.id) ? !!open[e.id] : defaultOpen(e));
     const cards = () => {
         const list = orderExperiments(state.list || []);
         return list.some((e) => e.view === 'verify-on-fail') ? list : orderExperiments([...list, VERIFY_CARD]);
@@ -293,24 +369,17 @@ export function createExperimentsView(root, opts) {
         if (!j || !Array.isArray(j.rows) || j.error) throw new Error((j && j.error) || 'no grid');
         return j;
     };
+    function stopGrid() { const g = grid; grid = null; gridFor = null; if (g) g.stop(); }
     async function mount(id) {
-        const host = root.querySelector(`[data-exp="${attrSel(id)}"] [data-grid-host]`);
-        if (!host || grids.has(id)) return;
-        grids.set(id, null);   // a place held while the module loads
+        const host = root.querySelector('[data-grid-host]');
+        if (!host || gridFor === id) return;
+        stopGrid(); gridFor = id;
         try {
             const { G, S } = await mods();
-            if (!grids.has(id) || !host.isConnected) return;
-            grids.set(id, G.mountGrid(host, { ...S.labLinks, load: loader(id), intervalMs: 60000 }));
-        } catch (err) { grids.delete(id); host.innerHTML = `<div class="text-xs text-red-300">The grid could not be loaded: ${esc((err && err.message) || err)}</div>`; }
+            if (gridFor !== id || !host.isConnected) return;
+            grid = G.mountGrid(host, { ...S.labLinks, load: loader(id), intervalMs: 60000 });
+        } catch (err) { gridFor = null; host.innerHTML = `<div class="text-xs text-red-300">The grid could not be loaded: ${esc((err && err.message) || err)}</div>`; }
     }
-    function unmount(id) {
-        const g = grids.get(id);
-        grids.delete(id);
-        if (g) g.stop();
-        const host = root.querySelector(`[data-exp="${attrSel(id)}"] [data-grid-host]`);
-        if (host) { host.innerHTML = ''; host.className = 'hidden mt-2 min-w-0'; }
-    }
-    const stopAll = () => { for (const id of [...grids.keys()]) { const g = grids.get(id); grids.delete(id); if (g) g.stop(); } };
 
     async function loadVerify() {
         vstate.asked = true; vstate.loading = !vstate.rows.length; paintVerify();
@@ -334,54 +403,68 @@ export function createExperimentsView(root, opts) {
         host.querySelector('[data-act=more]')?.addEventListener('click', () => { vstate.limit += PAGE; paintVerify(); });
         host.querySelectorAll('button[data-open]').forEach((b) => b.addEventListener('click', () => { if (o.onOpenTask) o.onOpenTask(b.dataset.dir, b.dataset.task, b.dataset.open); }));
     }
-    function toggle(id) {
-        const e = cards().find((x) => x.id === id);
-        if (!e) return;
-        open[id] = !isOpen(e);
-        try { localStorage.setItem(OPEN_KEY, JSON.stringify(open)); } catch { /* private mode */ }
-        const card = root.querySelector(`[data-exp="${attrSel(id)}"]`);
-        const b = card && card.querySelector('[data-grid-toggle]');
-        if (b) { b.setAttribute('aria-expanded', String(open[id])); b.textContent = b.textContent.replace(/^[▾▸]/, open[id] ? '▾' : '▸'); }
-        const host = card && card.querySelector('[data-grid-host], [data-verify-host]');
-        if (host) host.classList.toggle('hidden', !open[id]);
-        if (e.view === 'verify-on-fail') { if (open[id] && !vstate.asked) loadVerify(); else paintVerify(); return; }
-        if (open[id]) { host.className = 'mt-2 min-w-0'; mount(id); } else unmount(id);
-    }
-    const otherCard = () => (state.log && state.log.other && state.log.other.count ? `<div class="border border-gray-800 rounded-xl p-3 min-w-0" data-exp="${OTHER}">
-            <div class="text-sm font-semibold text-gray-300">Other log entries</div>
-            <div class="text-[11px] text-gray-500">Entries whose experiment id is not in the registry (a typo, or an experiment not registered yet).</div>
-            <div data-log class="mt-1 overflow-y-auto" style="max-height:14rem">${logPanelHtml(state.log.other)}</div></div>` : '');
-    function allLogHtml() {
+
+    // the all-experiments log: the newest five, or all of them in a scrolling panel
+    const ALL_SHORT = 5;
+    function allLogHtml(now = Date.now()) {
         const c = combinedLog(cards(), state.log && state.log.other);
+        const tags = (x) => c.tags.get(x);
+        const body = logPanelHtml(c, now, { tags, limit: state.allOpen ? null : ALL_SHORT });
+        const more = c.count > ALL_SHORT ? `<button type="button" class="text-[11px] text-indigo-300 hover:underline mt-0.5" data-more>${state.allOpen ? 'show the newest five' : `show all ${c.count}`}</button>` : '';
         const skipped = state.log && state.log.skipped ? `<div class="text-[10px] text-amber-300 mt-0.5">${state.log.skipped} malformed log line${state.log.skipped === 1 ? '' : 's'} skipped</div>` : '';
-        return logPanelHtml(c, Date.now(), { tags: (x) => c.tags.get(x), empty: 'No updates logged yet.' }) + skipped;
+        return body + more + skipped;
     }
-    function wireLog(scope) {
-        scope.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => {
-            const card = root.querySelector(`[data-exp="${attrSel(b.dataset.goto)}"]`);
-            if (card && card.scrollIntoView) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }));
+    function paintAllLog() {
+        const all = root.querySelector('[data-all-log]');
+        if (!all) return;
+        all.innerHTML = allLogHtml();
+        all.querySelector('[data-more]')?.addEventListener('click', () => { state.allOpen = !state.allOpen; paintAllLog(); });
+    }
+    const notesHtml = () => {
+        const notes = [...(state.error ? [state.error] : []), ...(state.errors || []).map((x) => x.error)];
+        return notes.length ? `<div class="text-[11px] text-amber-300 mt-2">${notes.map((x) => `<div>⚠ ${esc(x)}</div>`).join('')}</div>` : '';
+    };
+    const back = '<a href="#lab/experiments" data-back class="text-xs text-indigo-300 hover:underline">← all experiments</a>';
+    const GRID = 'grid-template-columns:repeat(auto-fill,minmax(18rem,1fr))';
+    function sectionsHtml(now) {
+        const list = orderCards(cards());
+        return SECTIONS.map(([k, title]) => {
+            const mine = list.filter((e) => sectionOf(cardState(e)) === k);
+            if (!mine.length) return '';
+            return `<div class="mt-3" data-section="${k}"><div class="text-[10px] uppercase tracking-wider text-gray-500 mb-1">${esc(title)} <span class="normal-case tracking-normal">(${mine.length})</span></div>
+                <div class="grid gap-2" style="${GRID}">${mine.map((e) => summaryCardHtml(e, now)).join('')}</div></div>`;
+        }).join('');
+    }
+    function paintList(now) {
+        const other = state.log && state.log.other && state.log.other.count ? `<a href="${esc(expHref(OTHER))}" data-exp="${OTHER}" class="block border border-gray-800 hover:border-indigo-500 rounded-xl p-3 min-w-0">
+            <div class="text-sm font-semibold text-gray-300">Other log entries (${state.log.other.count})</div><div class="text-[11px] text-gray-500 mt-1">Log lines whose experiment id is not in the registry.</div></a>` : '';
+        setHtml(root, `<div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-xs text-gray-400">One card per experiment, running first: how far along it is, how long its queued runs should still take, and its latest update. A card opens the experiment: its question, method, findings, log and grid.</div>
+                <button type="button" class="${btn}" data-act="reload">Reload</button></div>
+            ${state.loading && !state.list ? '<div class="text-xs text-gray-500 mt-2">loading…</div>' : ''}${notesHtml()}
+            ${state.list ? `<div class="border border-gray-800 rounded-xl p-3 mt-2 min-w-0"><div class="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">All experiments' updates, newest first</div><div data-all-log></div></div>
+            ${sectionsHtml(now)}${other ? `<div class="grid gap-2 mt-2" style="${GRID}">${other}</div>` : ''}` : ''}`);
+        paintAllLog();
+    }
+    function paintDetail(now) {
+        const id = state.exp;
+        if (id === OTHER) {
+            setHtml(root, `${back}<div class="border border-gray-800 rounded-xl p-3 mt-2 min-w-0" data-exp="${OTHER}"><div class="text-sm font-semibold text-gray-300">Other log entries</div>
+                <div class="text-[11px] text-gray-500">Entries whose experiment id is not in the registry (a typo, or an experiment not registered yet).</div>
+                <div data-log class="mt-1 overflow-y-auto" style="max-height:14rem">${logPanelHtml(state.log && state.log.other, now)}</div></div>`);
+            return;
+        }
+        const e = cards().find((x) => x.id === id);
+        if (!e) { setHtml(root, `${back}${notesHtml()}<div class="text-sm text-gray-400 mt-3">${state.list ? `No experiment ${esc(id)} in the registry.` : 'loading…'}</div>`); return; }
+        setHtml(root, `<div class="flex flex-wrap items-center justify-between gap-2">${back}<button type="button" class="${btn}" data-act="reload">Reload</button></div>${notesHtml()}<div class="mt-2">${detailHtml(e, now)}</div>`);
+        if (e.view === 'verify-on-fail') { if (!vstate.asked) loadVerify(); else paintVerify(); }
+        else if (e.grid) mount(e.id);
     }
     function paint() {
-        stopAll();
-        const list = cards();
-        const head = `<div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="text-xs text-gray-400">Each experiment: the question it asks, how it is run, what it has found so far, its update log, and its grid (one row per arm, filling in as runs finish; gray boxes are its queued runs). Running first.</div>
-                <button type="button" class="${btn}" data-act="reload">Reload</button>
-            </div>`;
-        const notes = [...(state.error ? [state.error] : []), ...(state.errors || []).map((x) => x.error)];
-        setHtml(root, `${head}${state.loading && !state.list ? '<div class="text-xs text-gray-500 mt-2">loading…</div>' : ''}
-            ${notes.length ? `<div class="text-[11px] text-amber-300 mt-2">${notes.map((x) => `<div>⚠ ${esc(x)}</div>`).join('')}</div>` : ''}
-            ${state.list ? `<div class="border border-gray-800 rounded-xl p-3 mt-2 min-w-0"><div class="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">All experiments' updates, newest first</div><div data-all-log>${allLogHtml()}</div></div>` : ''}
-            <div class="space-y-2 mt-2">${list.map((e) => cardHtml(e, isOpen(e))).join('')}${otherCard()}</div>`);
+        stopGrid();
+        const now = Date.now();
+        if (state.exp) paintDetail(now); else paintList(now);
         root.querySelector('[data-act=reload]')?.addEventListener('click', load);
-        wireLog(root);
-        root.querySelectorAll('[data-grid-toggle]').forEach((b) => b.addEventListener('click', () => toggle(b.dataset.gridToggle)));
-        for (const e of list) {
-            if (!isOpen(e)) continue;
-            if (e.view === 'verify-on-fail') { if (!vstate.asked) loadVerify(); else paintVerify(); }
-            else if (e.grid) mount(e.id);
-        }
     }
     const take = (j) => { state.error = null; state.list = Array.isArray(j.experiments) ? j.experiments : []; state.errors = Array.isArray(j.errors) ? j.errors : []; state.log = j.log || null; };
     async function load() {
@@ -393,27 +476,35 @@ export function createExperimentsView(root, opts) {
         paint();
         startPoll();
     }
-    // each minute while the page can be seen: the logs and the counts again, redrawn in place; a new or removed experiment: the whole page
+    /** The cards (exp null) or one experiment (its id, or "other"); reload: ask the server again first. */
+    async function show(exp = null, { reload = false } = {}) {
+        const was = state.exp;
+        state.exp = exp || null;
+        if (reload || !state.list) return load();
+        if (was !== state.exp || !root.querySelector('[data-exp], [data-back]')) paint();
+        return undefined;
+    }
+    // each minute while the page can be seen: the cards again (no grid there), or on an experiment's page its log, counts and progress in
+    // place (its grid keeps polling itself); a new or removed experiment draws the page again
     const sig = (list) => JSON.stringify((list || []).map((e) => [e.id, e.status, e.title, !!e.grid, e.view]));
     async function poll() {
         if (!state.list || (typeof document !== 'undefined' && document.hidden) || !root.isConnected || root.offsetParent == null) return;
         const j = await api('/api/experiments');
         if (j.error || !Array.isArray(j.experiments)) return;
-        const same = sig(j.experiments) === sig(state.list) && !!(j.log && j.log.other && j.log.other.count) === !!(state.log && state.log.other && state.log.other.count);
+        const same = sig(j.experiments) === sig(state.list);
         take(j);
-        if (!same) { paint(); return; }
         const now = Date.now();
-        for (const e of state.list) {
-            const card = root.querySelector(`[data-exp="${attrSel(e.id)}"]`);
-            if (!card) continue;
-            const lg = card.querySelector('[data-log]'); if (lg) lg.innerHTML = logPanelHtml(e.log, now);
-            const ct = card.querySelector('[data-counts]'); if (ct) ct.innerHTML = cardCountsHtml(e);
-        }
-        const oc = root.querySelector(`[data-exp="${OTHER}"] [data-log]`); if (oc) oc.innerHTML = logPanelHtml(state.log && state.log.other, now);
-        const all = root.querySelector('[data-all-log]'); if (all) { all.innerHTML = allLogHtml(); wireLog(all); }
+        if (!state.exp) { paint(); return; }
+        if (!same) { paint(); return; }
+        const e = cards().find((x) => x.id === state.exp);
+        if (state.exp === OTHER) { const lg = root.querySelector('[data-log]'); if (lg) lg.innerHTML = logPanelHtml(state.log && state.log.other, now); return; }
+        if (!e) return;
+        const lg = root.querySelector('[data-log]'); if (lg) lg.innerHTML = logPanelHtml(e.log, now);
+        const ct = root.querySelector('[data-counts]'); if (ct) ct.innerHTML = cardCountsHtml(e);
+        const pr = root.querySelector('[data-progress]'); if (pr) pr.innerHTML = progressHtml(e, now);
     }
     let timer = null;
     function startPoll() { if (!timer) timer = setInterval(() => { poll().catch(() => {}); }, 60000); }
-    function stop() { if (timer) { clearInterval(timer); timer = null; } stopAll(); }
-    return { load, refresh: load, stop };
+    function stop() { if (timer) { clearInterval(timer); timer = null; } stopGrid(); }
+    return { load, refresh: load, show, stop };
 }

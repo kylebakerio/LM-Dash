@@ -147,7 +147,7 @@ async function ui(rel) {
     return import(require('url').pathToFileURL(path.join(uiDir, rel)).href);
 }
 
-test('the page: an "all experiments" log at the top (each entry with its experiment, a click goes to the card), a log panel in each card above its grid (newest first, local time and age, escaped), the other ids apart', async () => {
+test('the page: an "all experiments" log above the cards (each entry tagged with its experiment, a link to it); each experiment\'s page its own log (newest first, local time and age, escaped, scrolling); the other ids on a page of their own', async () => {
     const { parseHTML } = require('linkedom');
     const { window, document } = parseHTML('<!doctype html><html><head></head><body><div id="r"></div></body></html>');
     globalThis.window = window; globalThis.document = document;
@@ -159,25 +159,28 @@ test('the page: an "all experiments" log at the top (each entry with its experim
         { id: 'e-done', title: 'Done one', status: 'done', question: 'Q2', method: 'M2', findings: '', links: [], errors: [], grid: null, counts: null, log: { count: 0, entries: [] } },
     ], errors: [], log: { other: { count: 1, entries: [{ at: iso(60e3), id: 'gone', text: 'lost', by: 'claude' }] }, skipped: 2 } };
     globalThis.fetch = async (u) => ({ ok: true, status: 200, json: async () => structuredClone(String(u).startsWith('/api/experiments') ? list : { rows: [] }), headers: { get: () => null } });
+    let v = null;
     try {
         const V = await ui('benchmarks/experiments.js');
         assert.equal(V.ageText(5 * 60e3), '5 min ago'); assert.equal(V.ageText(3 * 3600e3), '3 h ago'); assert.equal(V.ageText(30e3), 'just now'); assert.equal(V.ageText(50 * 3600e3), '2 d ago');
         const root = document.getElementById('r');
-        const v = V.createExperimentsView(root, {});
-        await v.load(); await new Promise((r) => setTimeout(r, 20));
+        v = V.createExperimentsView(root, {});
+        await v.show(null); await new Promise((r) => setTimeout(r, 20));
         const all = root.querySelector('[data-all-log]');
-        assert.ok(all, 'the combined log');
-        const tags = [...all.querySelectorAll('[data-goto]')].map((x) => x.dataset.goto);
-        assert.deepEqual(tags, ['gone', 'e-run', 'e-run'].map((x) => (x === 'gone' ? 'other' : x)), 'newest first over every experiment; the unknown id under other');
+        const tags = [...all.querySelectorAll('a[data-goto]')];
+        assert.deepEqual(tags.map((x) => x.dataset.goto), ['other', 'e-run', 'e-run'], 'newest first over every experiment; the unknown id under other');
+        assert.deepEqual(tags.map((x) => x.getAttribute('href')), ['#lab/experiments/other', '#lab/experiments/e-run', '#lab/experiments/e-run']);
         assert.match(all.textContent, /Running one/); assert.match(all.textContent, /5 min ago/);
-        const card = root.querySelector('[data-exp="e-run"]');
-        const panel = card.querySelector('[data-log]');
+        assert.match(root.textContent, /2 malformed log lines skipped/);
+        assert.equal(root.querySelector('[data-exp="other"]').getAttribute('href'), '#lab/experiments/other');
+        await v.show('e-run');
+        const panel = root.querySelector('[data-log]');
         assert.ok(/max-height:\s*14rem/.test(panel.getAttribute('style') || '') && panel.getAttribute('class').includes('overflow-y-auto'), 'a fixed height that scrolls (inline: the vendored CSS has no max-h-56)');
         assert.match(panel.innerHTML, /newest &lt;b&gt;x&lt;\/b&gt;/); assert.match(panel.textContent, /older/); assert.ok(panel.textContent.indexOf('newest') < panel.textContent.indexOf('older'));
         assert.match(panel.textContent, /2 of 3 shown/);
-        assert.match(root.querySelector('[data-exp="e-done"] [data-log]').textContent, /No updates logged yet/);
-        assert.ok(root.querySelector('[data-exp="other"] [data-log]'), 'the other ids have a card of their own');
-        assert.match(root.textContent, /2 malformed log lines skipped/);
-        v.stop();
-    } finally { delete globalThis.window; delete globalThis.document; delete globalThis.localStorage; delete globalThis.fetch; }
+        await v.show('e-done');
+        assert.match(root.querySelector('[data-log]').textContent, /No updates logged yet/);
+        await v.show('other');
+        assert.match(root.querySelector('[data-log]').textContent, /lost/);
+    } finally { if (v) v.stop(); delete globalThis.window; delete globalThis.document; delete globalThis.localStorage; delete globalThis.fetch; }
 });

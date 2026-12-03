@@ -256,6 +256,9 @@ function createQueue(opts = {}) {
     function open() {
         if (db) return db;
         const Database = require('better-sqlite3');
+        // opts.readonly (2026-12-03, lib/experiments.js on the catalog's worker thread: the estimates and lane clocks of list(), never a
+        // write): the database read-only, no schema, no lane rows; any write throws
+        if (opts.readonly) { db = new Database(dbPath, { readonly: true, fileMustExist: true }); db.pragma('busy_timeout = 10000'); return db; }
         db = new Database(dbPath);
         db.pragma('journal_mode = WAL');
         db.pragma('busy_timeout = 10000');

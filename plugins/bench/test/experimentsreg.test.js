@@ -338,39 +338,69 @@ async function ui(rel) {
     return import(require('url').pathToFileURL(path.join(uiDir, rel)).href);
 }
 
-test('the page: one card per experiment (question, method, findings, links, counts), running first; the grid of an open card is mounted, a done card\'s stays closed; verify-on-fail keeps its own view', async () => {
+test('the page: the cards link to one experiment each, running first; a grid is asked only on its experiment\'s page; verify-on-fail keeps its own view there', async () => {
     const { parseHTML } = require('linkedom');
     const { window, document } = parseHTML('<!doctype html><html><head></head><body><div id="r"></div></body></html>');
     globalThis.window = window; globalThis.document = document;
-    const store = {}; globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
     const asked = [];
     const list = { experiments: [
-        { id: 'e-run', title: 'Run <b>', status: 'running', started: '2026-12-01', question: 'Does it?', method: 'Like so.', findings: '3/4', links: [{ label: 'post', url: 'https://example.org/p' }], errors: [], grid: { columns: 'from-arms', arms: [{ label: 'A' }] },
-            counts: { problems: 2, arms: [{ label: 'A', done: 3, passed: 2, upcoming: 1, running: 0, problems: 2 }] } },
-        { id: 'e-done', title: 'Done', status: 'done', started: '2026-11-01', question: 'Q2', method: 'M2', findings: '', links: [], errors: ['an arm was left out'], grid: { columns: 'from-arms', arms: [{ label: 'B' }] }, counts: { problems: 1, arms: [{ label: 'B', done: 1, passed: 0, upcoming: 0, running: 0, problems: 1 }] } },
-        { id: 'vof', title: 'verify-on-fail', status: 'running', started: '2026-09-25', question: 'Q3', method: 'M3', findings: '', links: [], errors: [], grid: null, view: 'verify-on-fail', counts: null },
+        { id: 'e-run', title: 'Run <b>', status: 'running', state: 'active', started: '2026-12-01', question: 'Does it?', method: 'Like so.', findings: '3/4', links: [], errors: [], grid: { arms: [{ label: 'A' }] },
+            progress: { done: 3, passed: 2, upcoming: 2, running: 1, held: 0, total: 5, pct: 60 }, running: [], eta: null, counts: { problems: 2, arms: [] } },
+        { id: 'e-done', title: 'Done', status: 'done', state: 'done', question: 'Q2', method: 'M2', findings: '', links: [], errors: [], grid: { arms: [{ label: 'B' }] }, progress: null, eta: null, counts: null },
+        { id: 'vof', title: 'verify-on-fail', status: 'running', state: 'side', question: 'Q3', method: 'M3', findings: '', links: [], errors: [], grid: null, view: 'verify-on-fail', counts: null },
     ], errors: [] };
-    const grid = { v: 1, kind: 'rows', title: 'Run', generatedAt: 1, set: { id: 'rows', attempts: 3, points: null, order: 'completed', problems: [{ id: 'p1', task: 'p1', level: 'L2' }] },
-        rows: [{ entry: 'e-run:0', model: 'A', free: true, noFit: true, counted: 1, passes: 1, problemsRun: 1, problemsPassed: 1, strength: null, cells: { p1: [{ n: 1, status: 'pass', solved: true, wall_s: 60, tokens_in: 1, tokens_out: 2, dir: 'd' }] }, running: {}, pending: {} }] };
+    const grid = { v: 1, kind: 'rows', title: 'Done', generatedAt: 1, set: { id: 'rows', attempts: 3, points: null, order: 'completed', problems: [{ id: 'p1', task: 'p1', level: 'L2' }] }, rows: [] };
     globalThis.fetch = async (u) => { asked.push(String(u)); const body = String(u).startsWith('/api/experiments/grid') ? grid : String(u).startsWith('/api/experiments') ? list : { rows: [] }; return { ok: true, status: 200, json: async () => structuredClone(body), headers: { get: () => null } }; };
+    let v = null;
     try {
         const V = await ui('benchmarks/experiments.js');
         const root = document.getElementById('r');
-        const v = V.createExperimentsView(root, {});
-        await v.load(); await new Promise((r) => setTimeout(r, 30));
-        const cards = [...root.querySelectorAll('[data-exp]')].map((c) => c.dataset.exp);
-        assert.deepEqual(cards, ['e-run', 'vof', 'e-done']);
-        assert.match(root.innerHTML, /Run &lt;b&gt;/); assert.match(root.textContent, /Does it\?/); assert.match(root.textContent, /Like so\./); assert.match(root.textContent, /3\/4/);
-        assert.match(root.innerHTML, /href="https:\/\/example.org\/p"/);
-        assert.match(root.textContent, /an arm was left out/);
-        assert.match(root.textContent, /A: pass 2\/3/);
-        assert.ok(asked.includes('/api/experiments/grid?id=e-run'), 'the running card\'s grid is asked');
-        assert.ok(!asked.some((u) => u.includes('id=e-done')), 'the done card\'s is not, until it is opened');
-        assert.ok(asked.includes('/api/codebench/experiments/verify'), 'verify-on-fail loads its own rows');
-        root.querySelector('[data-grid-toggle="e-done"]').click(); await new Promise((r) => setTimeout(r, 30));
+        v = V.createExperimentsView(root, {});
+        await v.show(null); await new Promise((r) => setTimeout(r, 30));
+        assert.deepEqual([...root.querySelectorAll('[data-exp]')].map((c) => c.dataset.exp), ['e-run', 'e-done', 'vof']);
+        assert.match(root.innerHTML, /Run &lt;b&gt;/); assert.match(root.textContent, /Does it\?/);
+        assert.ok(!asked.some((u) => u.startsWith('/api/experiments/grid')), 'no grid on the cards page');
+        await v.show('vof'); await new Promise((r) => setTimeout(r, 30));
+        assert.ok(asked.includes('/api/codebench/experiments/verify'), 'verify-on-fail loads its own rows on its page');
+        await v.show('e-done'); await new Promise((r) => setTimeout(r, 30));
         assert.ok(asked.includes('/api/experiments/grid?id=e-done'));
-        assert.equal(JSON.parse(store.codebench_exp_open)['e-done'], true, 'remembered in this browser');
-        assert.match(root.querySelector('[data-exp="e-run"] [data-grid-host]').textContent, /pass 1\/1/);
-        v.stop && v.stop();
-    } finally { delete globalThis.window; delete globalThis.document; delete globalThis.localStorage; delete globalThis.fetch; }
+    } finally { if (v) v.stop(); delete globalThis.window; delete globalThis.document; delete globalThis.localStorage; delete globalThis.fetch; }
+});
+
+test('groups: an arm\'s optional group is kept (a bad one ignored and said); rows carry it in the registry\'s order; the grid draws one header where a group starts and its stronger border where it ends', async () => {
+    const r = X.normalise({ experiments: [exp({ grid: { arms: [{ label: 'a1', group: 'Alpha', battery_like: ['a1-%'] }, { label: 'b1', group: 'Beta', battery_like: ['b1-%'] }, { label: 'a2', group: 'Alpha', battery_like: ['a2-%'] }, { label: 'n', group: 7, battery_like: ['n-%'] }] } })] });
+    const e = r.experiments[0];
+    assert.deepEqual(e.grid.arms.map((a) => [a.label, a.group || null]), [['a1', 'Alpha'], ['b1', 'Beta'], ['a2', 'Alpha'], ['n', null]], 'never re-sorted');
+    assert.match(e.errors.join(), /arm "n": group/);
+    const { db } = fixture();
+    try {
+        const g = X.buildGrid(e, { db, readers: READ, order: null, exists: () => false });
+        assert.deepEqual(g.rows.map((x) => x.group), ['Alpha', 'Beta', 'Alpha', null]);
+    } finally { db.close(); }
+    const G = await ui('official/grid.js');
+    const row = (model, group) => ({ entry: model, model, group, free: true, noFit: true, counted: 0, passes: 0, problemsRun: 0, problemsPassed: 0, strength: null, cells: {}, running: {}, pending: {} });
+    const set = { id: 'rows', attempts: 3, problems: [{ id: 'p1', task: 'p1', level: 'L2' }] };
+    const html = G.gridHtml({ kind: 'rows', set, rows: [row('a1', 'Alpha'), row('a2', 'Alpha'), row('b1', 'Beta')] });
+    assert.equal((html.match(/og-grp/g) || []).length, 2, 'a header per group');
+    assert.ok(html.indexOf('>Alpha<') < html.indexOf('>a1') && html.indexOf('>Beta<') < html.indexOf('>b1'));
+    const trs = html.split('<tr').filter((t) => /og-pair/.test(t.split('>')[0])).length;
+    assert.equal(trs, 2, 'the stronger border at each group\'s end, not under every row');
+    assert.equal((G.gridHtml({ kind: 'rows', set, rows: [row('a1'), row('a2')] }).match(/og-grp/g) || []).length, 0, 'no groups: as before');
+});
+
+test('the official grid as an experiment is clustered by model (its board row\'s family and quant), headed by each group\'s first name; an extra entry\'s group names it', () => {
+    const { db, run } = fixture();
+    const board = OB.normalise({ current: 'set-a', sets: { 'set-a': { status: 'current', problems: ['p1'], attempts: 3, cap_s: 7200 } }, entries: [
+        { set: 'set-a', id: 'q3-up', label: 'Q3 up', row: 'local|Mini|UD-Q3_K_XL-131k~sp', fresh_prefix: 'o-q3up-', filter: { model_path_like: ['%q3%'] } },
+        { set: 'set-a', id: 'q4-up', label: 'Q4 up', row: 'local|Mini|UD-IQ4_XS-pilot-r0.4', fresh_prefix: 'o-q4up-', filter: { model_path_like: ['%q4%'] } },
+        { set: 'set-a', id: 'q3-262k', label: 'Q3 262k', row: 'local|Mini|UD-Q3_K_XL~sp', fresh_prefix: 'o-q3big-', filter: { model_path_like: ['%q3big%'] } },
+        { set: 'set-a', id: 'cloud', label: 'Cloud', row: 'cloud|Gem|effort:medium', fresh_prefix: 'o-cloud-', filter: { runner: 'agy', runner_model_like: ['gem%'] } },
+    ] });
+    const cfg = OG.normaliseConfig({ set: 'set-a', rows: [{ entry: 'q3-up', model: 'Mini Q3 (reasoning effort 0.4)' }, { entry: 'q4-up', model: 'Mini Q4' }, { entry: 'q3-262k', model: 'Mini Q3 262K' }] });
+    try {
+        const reg = X.normalise({ experiments: [exp({ grid: { official_grid_rows: true, columns: 'set:set-a', arms: [{ label: 'Gem', group: 'Gemini (cloud)', official_entry: 'cloud' }] } })] });
+        const g = X.buildGrid(reg.experiments[0], { db, board, cfg, readers: READ, order: null, exists: () => false });
+        assert.deepEqual(g.rows.map((r) => [r.entry, r.group]), [['q3-up', 'Mini Q3'], ['q3-262k', 'Mini Q3'], ['q4-up', 'Mini Q4'], ['cloud', 'Gemini (cloud)']]);
+    } finally { db.close(); }
 });

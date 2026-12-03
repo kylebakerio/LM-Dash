@@ -38,6 +38,7 @@
 
     // ---- THE REDESIGN (2026-11-29, Kyle: "overall I like the redesign. let's implement it"; the mockup's board 0): the Bench
     // tab's four speed / quality buttons became two tabs, one per job, and nothing is deeper than two levels.
+    //   #lab/experiments[/<id>]       the experiments' summary cards, or one experiment (its log and grid), 2026-12-03
     //   #lab/<view>                   Lab: live | queue | runs | experiments | new (New run: codebench's kick-off and the public
     //                                 suites) | autoqueue (Auto-queue rules); Lab opens on Live. Experiments moved here from Results
     //                                 2026-12-03 (Kyle: "i thought the experiments tab was in the lab...?")
@@ -60,6 +61,7 @@
     /** codebench's old view words -> a route (dir and task carried) */
     function fromCodebench(view, dir, task) {
         if (view === 'board') return { tab: 'models', page: 'by-config' };
+        if (view === 'experiments') return { tab: 'lab', view: 'experiments' };   // the cards (#lab/experiments/<id> is the Lab's own parse)
         const v = view === 'kickoff' ? 'new' : (LAB_VIEWS.includes(view) ? view : null);
         const r = { tab: 'lab', view: v };
         if ((v === 'runs' || v === 'live') && dir) r.dir = dir;
@@ -78,12 +80,15 @@
                 if (w === 'codebench') return fromCodebench(seg[2], seg[3] ? dec(seg[3]) : null, seg[4] ? dec(seg.slice(4).join('/')) : null);
                 return { tab: 'lab', view: null };
             }
+            // #lab/experiments/<id>: one experiment (2026-12-03, Kyle: "summary cards ... clicking in opens the grid"); #lab/experiments: the cards
+            if (seg[1] === 'experiments') return seg[2] ? { tab: 'lab', view: 'experiments', exp: dec(seg[2]) } : { tab: 'lab', view: 'experiments' };
             return fromCodebench(seg[1], seg[2] ? dec(seg[2]) : null, seg[3] ? dec(seg.slice(3).join('/')) : null);
         },
         format(r) {
             if (!LAB_VIEWS.includes(r.view)) return '#lab';
             let h = '#lab/' + r.view;
             if ((r.view === 'runs' || r.view === 'live') && r.dir) h += '/' + enc(r.dir) + (r.view === 'live' && r.task ? '/' + enc(r.task) : '');
+            if (r.view === 'experiments' && r.exp) h += '/' + enc(r.exp);
             return h;
         },
         // #lab -> the view last used (Live the first time); a panel is never one (a key stored before 12-02 may say so)
@@ -131,7 +136,7 @@
                 if (of) ids.pop();
                 return ids.length ? { tab: 'models', page: 'grid', rows: ids, ...(of ? { of: Number(of[1]) } : {}) } : { tab: 'models', page: 'grid' };
             }
-            if (seg[1] === 'experiments' && seg.slice(2).every((x) => x === '')) return { tab: 'lab', view: 'experiments' };   // moved to the Lab (12-03)
+            if (seg[1] === 'experiments') return { tab: 'lab', view: 'experiments' };   // moved to the Lab (12-03); any deeper old link: the cards
             if (RESULT_PAGES.includes(seg[1]) && seg.slice(2).every((x) => x === '')) return { tab: 'models', page: seg[1] };
             // #results/task/<id> is a task page; any other #results/<key> is a model (a key's own "/" is encoded,
             // and an old link with it unencoded still reads as one key). #models/... reads the same.

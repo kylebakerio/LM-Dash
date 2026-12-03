@@ -389,6 +389,7 @@ html[data-theme="light"] .og-q { background: rgba(100,116,139,.18); border-color
 .og-t tbody tr.og-cmp th { box-shadow: inset 3px 0 0 #38bdf8; }
 .og-t tbody tr.og-sep th { position: static; max-width: none; padding: .3rem .6rem; font-size: 11px; color: var(--og-t2); background: var(--og-s2); border-bottom: 2px solid #3a3f4d; }
 .og-t tbody tr.og-sep th > span { position: sticky; left: .6rem; display: inline-block; max-width: calc(100vw - 4rem); }
+.og-t tbody tr.og-grp th { font-weight: 600; color: var(--og-t1, inherit); border-top: 2px solid #3a3f4d; }
 .og-toggle { display: inline-flex; align-items: center; gap: .45rem; margin-left: auto; padding: .15rem 0; background: none; border: 0; color: var(--og-t2); font: inherit; font-size: 12px; cursor: pointer; }
 .og-toggle i { position: relative; flex: none; width: 28px; height: 16px; border-radius: 999px; background: var(--og-b); transition: background .15s; }
 .og-toggle i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 999px; background: var(--og-t2); transition: transform .15s; }
@@ -554,9 +555,13 @@ export function gridHtml(data, { running = null, now = Date.now() } = {}) {
         const under = pts || ipm ? `<span class="og-pts">${pts ? `<span>${esc(pts)}</span>` : ''}${ipm ? `<span class="og-ipm">${esc(ipm)}</span>` : ''}</span>` : '';
         return `<th class="og-ph${p.level !== 'L2' ? ' og-l3' : ''}" title="${esc(headTitle(p, set))}"><div>${p.composite ? `<span class="og-comp" title="${esc(`composite: ${p.composite} bugs in one session; the cell shows bugs fixed/${p.composite}`)}">◆ </span>` : ''}${esc(p.level !== 'L2' ? p.task : p.id)}${p.level !== 'L2' ? ` <span class="og-dim">${esc(p.level)}</span>` : ''}</div>${under}${colTimesHtml(data.rows, p.id)}</th>`;
     }).join('');
+    // GROUPS (2026-12-03, an experiment's arms by model, lib/experiments.js `group`): a header row where a group starts, and the stronger
+    // border at a group's end instead of at each model's; a grid without groups (the official grid's own page) is drawn as before
+    const grouped = (data.rows || []).some((r) => r && r.group);
     const rows = (data.rows || []).map((r, i) => {
-        const next = data.rows[i + 1];
-        const pairEnd = !next || next.model !== r.model;
+        const next = data.rows[i + 1], prev = data.rows[i - 1];
+        const pairEnd = !next || (grouped ? next.group !== r.group : next.model !== r.model);
+        const grp = grouped && r.group && (!prev || prev.group !== r.group) ? `<tr class="og-sep og-grp"><th colspan="${set.problems.length + 1}"><span>${esc(r.group)}</span></th></tr>` : '';
         const run = (running && running[i]) || r.running || {};
         const cells = set.problems.map((p) => {
             const list = (r.cells && r.cells[p.id]) || [];
@@ -566,7 +571,7 @@ export function gridHtml(data, { running = null, now = Date.now() } = {}) {
             return `<td class="og-c" data-row="${i}" data-pid="${esc(p.id)}" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}${now_ ? ': running now' : ''}${next ? ': queued' : ''}: click for the run details`)}">${list.map(attemptHtml).join('')}${now_}${next}</td>`;
         }).join('');
         const sep = r.compare && !(data.rows[i - 1] && data.rows[i - 1].compare) ? `<tr class="og-sep"><th colspan="${set.problems.length + 1}"><span>${esc(data.compareNote || 'Non-local, for comparison')}</span></th></tr>` : '';
-        return `${sep}<tr class="${r.compare ? 'og-cmp' : r.arm === 'upgraded' ? 'og-up' : ''}${pairEnd ? ' og-pair' : ''}"><th>${rowHeaderHtml(r, set, i)}</th>${cells}</tr>`;
+        return `${sep}${grp}<tr class="${r.compare ? 'og-cmp' : r.arm === 'upgraded' ? 'og-up' : ''}${pairEnd ? ' og-pair' : ''}"><th>${rowHeaderHtml(r, set, i)}</th>${cells}</tr>`;
     }).join('');
     return `<div class="og-wrap"><table class="og-t"><thead><tr><th class="og-corner">${data.kind === 'queue' ? 'row · time per problem · counts' : 'row · strength /100 (95%) · time per problem · counts'}</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }

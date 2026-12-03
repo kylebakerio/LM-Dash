@@ -1,0 +1,294 @@
+'use strict';
+// THE EXPERIMENTS' SUMMARY CARDS (2026-12-03). Kyle 12-03: "the experiment grids all being expanded on one giant page is unwieldy. summary
+// cards with percent complete and estimated time remaining are necessary, clicking in opens the grid." lib/experiments.js (progress: done,
+// upcoming, held, percent; etaFor over lib/queue.js's own estimates and lane clocks), routes/experiments.js, ui/benchmarks/experiments.js
+// (#lab/experiments: the cards; #lab/experiments/<id>: one experiment), ui/routes.js. Synthetic names only.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'expprog-'));
+process.env.OFFICIAL_ORDER_FILE = path.join(TMP, 'no-order.json');
+process.env.BENCH_DB = path.join(TMP, 'bench.sqlite');
+process.env.OFFICIAL_BOARD_FILE = path.join(TMP, 'official-board.json');
+process.env.OFFICIAL_GRID_FILE = path.join(TMP, 'official-grid.json');
+process.env.EXPERIMENTS_FILE = path.join(TMP, 'experiments.json');
+process.env.EXPERIMENTS_LOG_FILE = path.join(TMP, 'experiments-log.jsonl');
+test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
+const X = require('../lib/experiments');
+
+const H = 3600000, NOW = Date.parse('2026-12-03T10:00:00Z');
+const row = (id, lane, status, hours, o = {}) => ({ id, lane, status, label: o.label || `x-${id}`, started_at: o.started_at || null, est: hours == null ? null : { hours } });
+
+test('time remaining: per lane, the last of the experiment\'s items done after everything ahead of it (the running one\'s remainder first); lanes in parallel, the slowest bounds it', () => {
+    const rows = [
+        row(1, 'gpu', 'running', 0.5),                 // someone else's, 30 min left
+        row(2, 'gpu', 'pending', 1),                   // someone else's, ahead of ours
+        row(3, 'gpu', 'pending', 2, { label: 'mine-a' }),
+        row(4, 'gpu', 'pending', 5),                   // after ours: not ours to wait for
+        row(5, '4090', 'running', 1, { label: 'mine-b' }),
+        row(6, '4090', 'pending', 1.5, { label: 'mine-c' }),
+    ];
+    const mine = (r) => /^mine-/.test(r.label);
+    const e = X.etaFor(rows, mine, { now: NOW });
+    assert.equal(e.lane, 'gpu'); assert.equal(e.seconds, 3.5 * 3600); assert.equal(e.at, '2026-12-03T13:30:00Z');
+    assert.deepEqual(e.lanes, { gpu: '2026-12-03T13:30:00Z', 4090: '2026-12-03T12:30:00Z' });
+    assert.deepEqual([e.items, e.unknown, e.lower], [3, 0, false]);
+});
+
+test('time remaining: held items and a paused lane\'s are left out (no clock), an item ahead without an estimate makes it a lower bound, one of ours without an estimate is counted apart', () => {
+    const rows = [
+        row(1, 'gpu', 'paused', 9, { label: 'mine-held' }),
+        row(2, 'gpu', 'pending', null),                 // no estimate, ahead of ours
+        row(3, 'gpu', 'pending', 1, { label: 'mine-a' }),
+        row(4, 'rocm1', 'pending', 4, { label: 'mine-paused-lane' }),
+        row(5, '3060', 'pending', null, { label: 'mine-unknown' }),
+    ];
+    const e = X.etaFor(rows, (r) => /^mine-/.test(r.label), { now: NOW, pausedLanes: new Set(['rocm1']) });
+    assert.equal(e.lane, 'gpu'); assert.equal(e.seconds, 3600); assert.equal(e.lower, true, 'something ahead of it has no estimate: at least');
+    assert.equal(e.unknown, 1); assert.equal(e.items, 2, 'the held one and the paused lane\'s are not upcoming');
+    assert.deepEqual(Object.keys(e.lanes), ['gpu']);
+    assert.equal(X.etaFor([row(1, 'gpu', 'paused', 1, { label: 'mine' })], () => true, { now: NOW }).at, null, 'nothing upcoming: no time');
+});
+
+test('the start estimate: per lane, our first queued item starts when everything ahead of it is done (the running one\'s remainder first); over lanes, the earliest; how many items are ahead', () => {
+    const rows = [
+        row(1, 'gpu', 'running', 0.5),                       // 30 min left
+        row(2, 'gpu', 'pending', 1),
+        row(3, 'gpu', 'pending', 2, { label: 'mine-a' }),    // starts at +1.5 h, 2 ahead
+        row(4, '4090', 'pending', 3),
+        row(5, '4090', 'pending', 1, { label: 'mine-b' }),   // starts at +3 h, 1 ahead
+        row(6, '3060', 'pending', null),
+        row(7, '3060', 'pending', 1, { label: 'mine-c' }),   // starts after an item with no estimate: no earlier than now
+    ];
+    const e = X.etaFor(rows.slice(0, 5), (r) => /^mine-/.test(r.label), { now: NOW });
+    assert.deepEqual(e.start, { at: '2026-12-03T11:30:00Z', seconds: 5400, lane: 'gpu', ahead: 2, lower: false });
+    const f = X.etaFor(rows, (r) => /^mine-/.test(r.label), { now: NOW });
+    assert.deepEqual([f.start.lane, f.start.seconds, f.start.ahead, f.start.lower], ['3060', 0, 1, true], 'the earliest, marked as a lower bound');
+    assert.equal(X.etaFor([row(1, 'gpu', 'running', 1, { label: 'mine' })], () => true, { now: NOW }).start, null, 'nothing of ours waiting: no start');
+});
+
+test('an experiment\'s state comes from the queue: active (one of its runs is running), waiting (queued, none running), held (only held ones left), else as registered; nothing queued for a running one says so', () => {
+    const p = (o) => ({ done: 1, passed: 1, upcoming: 0, running: 0, held: 0, total: 1, pct: 100, ...o });
+    const grid = { arms: [] };
+    assert.equal(X.stateOf({ status: 'running', grid }, p({ upcoming: 3, running: 1 })), 'active');
+    assert.equal(X.stateOf({ status: 'queued', grid }, p({ upcoming: 2 })), 'waiting');
+    assert.equal(X.stateOf({ status: 'running', grid }, p({ held: 4 })), 'held');
+    assert.equal(X.stateOf({ status: 'running', grid }, p({})), 'idle');
+    assert.equal(X.stateOf({ status: 'done', grid }, p({ upcoming: 2, running: 1 })), 'done', 'the registry\'s done and stopped stand');
+    assert.equal(X.stateOf({ status: 'stopped', grid }, p({ upcoming: 2 })), 'stopped');
+    assert.equal(X.stateOf({ status: 'running', grid: null }, null), 'side', 'no grid: not on the queue');
+});
+
+// ------------------------------------------------------------------------------------------------ percent complete
+function fixture(file = process.env.BENCH_DB) {
+    fs.rmSync(file, { force: true });
+    const Database = require('better-sqlite3');
+    const db = new Database(file);
+    db.exec(`CREATE TABLE runs (result_path TEXT, battery TEXT, task TEXT, prompt_level TEXT, status TEXT, wall_s REAL, timeout_s REAL, started_at TEXT, launch_command TEXT, model_path TEXT, n_ctx INTEGER, excluded INTEGER, build_info TEXT, runner TEXT, runner_model TEXT,
+        tokens_in INTEGER, tokens_out INTEGER, tool_calls INTEGER, assertions_passed INTEGER, assertions_total INTEGER, indexed_at TEXT);
+        CREATE TABLE queue_items (id INTEGER PRIMARY KEY, lane TEXT, position REAL, status TEXT, kind TEXT DEFAULT 'run', label TEXT, runner TEXT, model TEXT, launch_cmd TEXT, env_json TEXT, tasks_json TEXT, resolved_tasks_json TEXT, task_source_json TEXT, started_at TEXT, result_dir TEXT, updated_at TEXT);
+        CREATE TABLE queue_lanes (lane TEXT PRIMARY KEY, paused INTEGER NOT NULL DEFAULT 0);
+        INSERT INTO queue_lanes VALUES ('local-gpu', 0), ('local-rocm1', 1);`);
+    const run = (bat, task, status = 'pass') => db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').run(`results/${bat}/${task}.json`, bat, task, 'L2', status, 600, 7200, '2026-12-01T00:00:00Z', 'x', '/m/a.gguf', 4096, 0, 'b', 'opencode', null, 1, 1, 1, 1, 1, 'i');
+    let q = 0;
+    const item = (label, tasks, status = 'pending', lane = 'local-gpu') => db.prepare('INSERT INTO queue_items (id, lane, position, status, kind, label, runner, model, launch_cmd, env_json, tasks_json, started_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run(++q, lane, q, status, 'run', label, 'opencode', 'm', '/o/e/build/bin/llama-server -m /m/a.gguf -c 4096', '{}', JSON.stringify(tasks), status === 'running' ? '2026-12-03T09:00:00Z' : null, 'u');
+    return { db, run, item };
+}
+const READ = { readResult: () => null, members: () => null };
+
+test('percent complete counts problem attempts, the grid\'s units: finished / (finished + queued and running); held items and a paused lane\'s are "held", not upcoming', () => {
+    const { db, run, item } = fixture();
+    try {
+        run('arm-a-1', 'p1'); run('arm-a-2', 'p2', 'fail');
+        item('arm-a-run', ['p3'], 'running');                 // 1 running
+        item('arm-a-next', ['p4', 'p5']);                     // 2 upcoming
+        item('arm-a-held', ['p6', 'p7'], 'paused');           // 2 held
+        item('arm-a-off', ['p8'], 'pending', 'local-rocm1');  // 1 on a paused lane: held
+        item('other-1', ['p1']);
+        const reg = X.normalise({ experiments: [{ id: 'e', title: 'E', status: 'running', grid: { arms: [{ label: 'A', battery_like: ['arm-a-%'] }] } }] });
+        const g = X.buildGrid(reg.experiments[0], { db, readers: READ, order: null, exists: () => false });
+        const p = X.progressOf(g);
+        assert.deepEqual(p, { done: 2, passed: 1, upcoming: 3, running: 1, held: 3, total: 5, pct: 40 });
+        assert.equal(X.progressOf({ rows: [] }).pct, null, 'nothing done or queued: no percent');
+    } finally { db.close(); }
+});
+
+test('the queue can be read without a writer: createQueue({ readonly }) makes no table and refuses writes', () => {
+    const f = path.join(TMP, 'ro.sqlite');
+    const W = require('../lib/queue').createQueue({ dbPath: f, envFiles: [] });   // the schema, as the server's writer makes it
+    W.open().exec("DROP TABLE IF EXISTS queue_meta"); W.open().close();
+    const Q = require('../lib/queue').createQueue({ dbPath: f, readonly: true, envFiles: [] });
+    const before = new (require('better-sqlite3'))(f, { readonly: true }).prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table'").get().n;
+    const l = Q.list({ history: 1 });
+    assert.ok(Array.isArray(l.running) && Array.isArray(l.pending));
+    const after = new (require('better-sqlite3'))(f, { readonly: true }).prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table'").get().n;
+    assert.equal(after, before, 'no schema written');
+    assert.throws(() => Q.open().prepare("INSERT INTO queue_lanes (lane, paused) VALUES ('x', 0)").run(), /readonly/i);
+});
+
+// ------------------------------------------------------------------------------------------------ the route
+test('GET /api/experiments: each experiment\'s progress and time remaining; a kept list is answered at once while a newer one is counted', async () => {
+    const { db, run, item } = fixture();
+    run('arm-a-1', 'p1'); item('arm-a-next', ['p2']); db.close();
+    fs.writeFileSync(process.env.OFFICIAL_BOARD_FILE, JSON.stringify({ current: 's', sets: { s: { problems: ['p1'] } }, entries: [] }));
+    fs.writeFileSync(process.env.EXPERIMENTS_FILE, JSON.stringify({ experiments: [{ id: 'e', title: 'E', status: 'running', grid: { arms: [{ label: 'A', battery_like: ['arm-a-%'] }] } }] }));
+    const handlers = {}, ctx = { route: ({ method, path: p, handle }) => { handlers[`${method} ${p}`] = handle; } };
+    const entry = { etag: '"e1"', body: Buffer.from('{}') };
+    let asks = 0, gate = null;
+    const etaRows = () => ({ rows: [{ id: 1, lane: 'local-gpu', status: 'pending', label: 'arm-a-next', est: { hours: 2 } }], pausedLanes: new Set() });
+    const state = { catalog: () => ({ get: async () => ({ entry }) }), experiments: async (query) => {
+        asks++; if (gate) await gate;
+        const Database = require('better-sqlite3');
+        const d = new Database(process.env.BENCH_DB, { readonly: true });
+        try { return await X.answer(query, { db: d, readers: READ, order: null, etaRows, now: NOW }); } finally { d.close(); }
+    } };
+    require('../routes/experiments')(ctx, state);
+    const get = (url) => new Promise((resolve) => { const res = { writeHead(c) { this.code = c; }, end(b) { resolve({ code: this.code, json: JSON.parse(String(b)) }); } }; handlers[`GET ${url.split('?')[0]}`]({ url, headers: {} }, res); });
+    const a = (await get('/api/experiments')).json.experiments[0];
+    assert.deepEqual(a.progress, { done: 1, passed: 1, upcoming: 1, running: 0, held: 0, total: 2, pct: 50 });
+    assert.deepEqual([a.eta.at, a.eta.lane, a.eta.items], ['2026-12-03T12:00:00Z', 'local-gpu', 1]);
+    assert.equal(a.state, 'waiting'); assert.deepEqual(a.running, []); assert.equal(a.eta.start.at, '2026-12-03T10:00:00Z');
+    // the queue moves: the kept list is answered at once, and the new one is counted behind it
+    let open; gate = new Promise((r) => { open = r; });
+    const d2 = new (require('better-sqlite3'))(process.env.BENCH_DB); d2.prepare("UPDATE queue_items SET position = 5, updated_at = 'v' WHERE id = 1").run(); d2.close();
+    const t0 = Date.now(); const b = await get('/api/experiments');
+    assert.ok(Date.now() - t0 < 500, 'not waiting for the count'); assert.equal(b.code, 200); assert.equal(b.json.stale, true);
+    open(); gate = null; await new Promise((r) => setTimeout(r, 50));
+    const c = await get('/api/experiments');
+    assert.equal(c.json.stale, undefined, 'the new count has replaced it'); assert.equal(asks, 2);
+});
+
+// ------------------------------------------------------------------------------------------------ the address
+test('the address: #lab/experiments/<id> is one experiment, #lab/experiments the cards; old Results links land on the cards', () => {
+    const { need } = require('./dash');
+    const R = need('ui/shared/route.js');
+    require('../ui/routes.js');
+    assert.deepEqual(R.parse('#lab/experiments/e-1'), { tab: 'lab', view: 'experiments', exp: 'e-1' });
+    assert.equal(R.format({ tab: 'lab', view: 'experiments', exp: 'e.1' }), '#lab/experiments/e.1');
+    assert.equal(R.format(R.parse('#lab/experiments')), '#lab/experiments');
+    assert.equal(R.format(R.resolve(R.parse('#results/experiments/e-1'), null)), '#lab/experiments');
+    assert.equal(R.format(R.resolve(R.parse('#bench/codebench/experiments'), null)), '#lab/experiments');
+});
+
+// ------------------------------------------------------------------------------------------------ the pages
+let uiDir = null;
+async function ui(rel) {
+    if (!uiDir) {
+        uiDir = fs.mkdtempSync(path.join(TMP, 'ui-'));
+        fs.cpSync(path.join(__dirname, '..', 'ui'), uiDir, { recursive: true });
+        fs.writeFileSync(path.join(uiDir, 'package.json'), '{"type":"module"}');
+    }
+    return import(require('url').pathToFileURL(path.join(uiDir, rel)).href);
+}
+function page() {
+    const { parseHTML } = require('linkedom');
+    const { window, document } = parseHTML('<!doctype html><html><head></head><body><div id="r"></div></body></html>');
+    globalThis.window = window; globalThis.document = document;
+    globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    return document;
+}
+let cleanup = null;   // the view's own stop (its minute timer), also when an assertion failed
+const done = () => { if (cleanup) cleanup(); cleanup = null; delete globalThis.window; delete globalThis.document; delete globalThis.localStorage; delete globalThis.fetch; };
+
+test('the cards page: one compact card per experiment (running first) with its percent and bar, time remaining, runs done / total, held, started, its latest log line; no grid; the all-experiments log collapsed to the newest five', async () => {
+    const document = page();
+    const now = Date.now(), iso = (ms) => new Date(now - ms).toISOString();
+    const logs = Array.from({ length: 7 }, (_, i) => ({ at: iso((i + 1) * 60e3), id: 'e-run', text: `update ${i + 1}`, by: 'claude' }));
+    const list = { experiments: [
+        { id: 'e-done', title: 'Done', status: 'done', started: '2026-11-01', question: 'Q2', method: 'M', findings: '', links: [], errors: [], grid: { arms: [] }, counts: null, progress: { done: 4, passed: 3, upcoming: 0, running: 0, held: 0, total: 4, pct: 100 }, eta: null, log: { count: 0, entries: [] } },
+        { id: 'e-stop', title: 'Stopped', status: 'stopped', question: 'Q3', method: 'M', findings: '', links: [], errors: [], grid: { arms: [] }, progress: { done: 1, passed: 0, upcoming: 0, running: 0, held: 2, total: 1, pct: 100 }, eta: null, log: { count: 0, entries: [] } },
+        { id: 'e-run', title: 'Run <b>', status: 'running', started: '2026-12-01', question: 'A long question that goes on', method: 'M', findings: 'F', links: [], errors: [], grid: { arms: [] },
+            progress: { done: 30, passed: 20, upcoming: 10, running: 1, held: 4, total: 40, pct: 75 }, eta: { at: new Date(now + (5 * 60 + 20) * 60e3).toISOString(), lane: 'local-gpu', items: 3, unknown: 0, lower: false }, log: { count: 7, entries: logs } },
+    ], errors: [], log: { other: { count: 0, entries: [] }, skipped: 0 } };
+    const asked = [];
+    globalThis.fetch = async (u) => { asked.push(String(u)); return { ok: true, status: 200, json: async () => structuredClone(list), headers: { get: () => null } }; };
+    try {
+        const V = await ui('benchmarks/experiments.js');
+        assert.equal(V.etaText({ at: new Date(now + (5 * 60 + 20) * 60e3).toISOString(), lane: 'local-gpu' }, now), '~5 h 20 m (lane-bound: local-gpu)');
+        assert.equal(V.etaText(null, now), 'no queued runs');
+        assert.equal(V.etaText({ at: new Date(now + 40 * 60e3).toISOString(), lane: 'laptop-4090', lower: true, unknown: 2 }, now), 'at least ~40 m (lane-bound: laptop-4090), 2 runs without an estimate');
+        const root = document.getElementById('r');
+        const v = V.createExperimentsView(root, {});
+        cleanup = () => v.stop();
+        await v.show(null); await new Promise((r) => setTimeout(r, 20));
+        const cards = [...root.querySelectorAll('[data-exp]')];
+        assert.deepEqual(cards.map((c) => c.dataset.exp), ['e-run', 'e-done', 'e-stop', 'verify-on-fail'], 'running first; verify-on-fail is always a card');
+        assert.deepEqual(cards.slice(0, 3).map((c) => c.getAttribute('href')), ['#lab/experiments/e-run', '#lab/experiments/e-done', '#lab/experiments/e-stop'], 'a card opens its experiment');
+        const run = cards[0].textContent;
+        assert.match(cards[0].innerHTML, /Run &lt;b&gt;/); assert.match(run, /75%/); assert.match(run, /~5 h 20 m \(lane-bound: local-gpu\)/); assert.match(run, /30\/40 runs/); assert.match(run, /20 passed/);
+        assert.match(run, /4 held/); assert.match(run, /update 1/); assert.match(run, /1 min ago/); assert.match(run, /2026-12-01/);
+        assert.ok(/width:\s*75%/.test(cards[0].querySelector('[data-bar]').getAttribute('style')));
+        assert.match(cards[1].textContent, /100%/); assert.match(cards[2].textContent, /stopped/); assert.doesNotMatch(cards[2].textContent, /no queued runs/);
+        assert.equal(root.querySelectorAll('[data-grid-host]').length, 0); assert.ok(!asked.some((u) => u.includes('/grid')), 'no grid on the cards page');
+        const all = root.querySelector('[data-all-log]');
+        assert.equal(all.querySelectorAll('li').length, 5, 'the newest five');
+        all.querySelector('[data-more]').click();
+        assert.equal(root.querySelector('[data-all-log]').querySelectorAll('li').length, 7, 'show more: all of them');
+        v.stop();
+    } finally { done(); }
+});
+
+test('the cards\' states: active first (an accent, a live dot, what runs where), then waiting by soonest start (muted, when it starts), then held, then the rest', async () => {
+    const document = page();
+    const now = Date.now(), at = (ms) => new Date(now + ms).toISOString();
+    const P = (o) => ({ done: 1, passed: 1, upcoming: 0, running: 0, held: 0, total: 1, pct: 100, ...o });
+    const base = { question: 'Q', method: 'M', findings: '', links: [], errors: [], grid: { arms: [] }, log: { count: 0, entries: [] } };
+    const list = { experiments: [
+        { ...base, id: 'w-late', title: 'Waits long', status: 'queued', state: 'waiting', progress: P({ upcoming: 4, total: 5, pct: 20 }), eta: { at: at(9 * 3600e3), lane: 'laptop-4090', items: 4, unknown: 0, lower: false, start: { at: at(3 * 3600e3), lane: 'laptop-4090', ahead: 5, lower: false } } },
+        { ...base, id: 'h', title: 'Held one', status: 'running', state: 'held', progress: P({ held: 3 }), eta: null },
+        { ...base, id: 'w-soon', title: 'Waits short', status: 'running', state: 'waiting', progress: P({ upcoming: 2, total: 3, pct: 33 }), eta: { at: at(4 * 3600e3), lane: 'local-gpu', items: 2, unknown: 0, lower: false, start: { at: at(90 * 60e3), lane: 'local-gpu', ahead: 2, lower: false } } },
+        { ...base, id: 'a', title: 'Active one', status: 'running', state: 'active', progress: P({ upcoming: 5, running: 1, total: 6, pct: 17 }), running: [{ lane: 'local-gpu', task: 'task-one', since: new Date(now - 23 * 60e3).toISOString(), dir: 'b-1' }],
+            eta: { at: at(2 * 3600e3), lane: 'local-gpu', items: 5, unknown: 0, lower: false, start: null } },
+        { ...base, id: 'i', title: 'Nothing queued', status: 'running', state: 'idle', progress: P({}), eta: null },
+        { ...base, id: 'verify-on-fail', title: 'verify-on-fail', status: 'running', state: 'side', grid: null, view: 'verify-on-fail', progress: null, eta: null },
+    ], errors: [], log: { other: { count: 0, entries: [] }, skipped: 0 } };
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => structuredClone(list), headers: { get: () => null } });
+    try {
+        const V = await ui('benchmarks/experiments.js');
+        const root = document.getElementById('r');
+        const v = V.createExperimentsView(root, {});
+        cleanup = () => v.stop();
+        await v.show(null); await new Promise((r) => setTimeout(r, 20));
+        assert.deepEqual([...root.querySelectorAll('[data-section]')].map((x) => x.dataset.section), ['active', 'waiting', 'held', 'rest']);
+        assert.deepEqual([...root.querySelectorAll('[data-exp]')].map((c) => c.dataset.exp), ['a', 'w-soon', 'w-late', 'h', 'i', 'verify-on-fail']);
+        const card = (id) => root.querySelector(`[data-exp="${id}"]`);
+        assert.match(card('a').getAttribute('style'), /border-left/); assert.ok(card('a').querySelector('[data-live]'));
+        assert.match(card('a').textContent, /running now: local-gpu — task-one \(started 23 min ago\)/);
+        assert.ok(!card('w-soon').querySelector('[data-live]')); assert.match(card('w-soon').getAttribute('style'), /opacity/); assert.doesNotMatch(card('w-soon').getAttribute('style'), /border-left/);
+        assert.match(card('w-soon').textContent, /starts in ~1 h 30 m \(next on local-gpu after 2 items\)/); assert.match(card('w-soon').textContent, /~4 h 0 m \(lane-bound: local-gpu\)/);
+        assert.match(card('h').textContent, /3 held — waiting for a release/);
+        assert.match(card('i').textContent, /nothing queued/);
+        assert.equal(V.startText({ at: new Date(now + 30e3).toISOString(), lane: 'gpu', ahead: 0 }, now), 'starts next (next on gpu after 0 items)');
+    } finally { done(); }
+});
+
+test('one experiment\'s page: back to the cards, question, method, findings, links, counts, its log and its grid; an unknown id says so', async () => {
+    const document = page();
+    const now = Date.now();
+    const list = { experiments: [{ id: 'e-run', title: 'Run', status: 'running', question: 'Does it?', method: 'Like so.', findings: '3/4', links: [{ label: 'post', url: 'https://example.org/p' }], errors: ['an arm left out'],
+        grid: { arms: [{ label: 'A' }] }, counts: { problems: 1, arms: [{ label: 'A', done: 3, passed: 2, upcoming: 1, running: 0, problems: 2 }] }, progress: { done: 3, passed: 2, upcoming: 1, running: 0, held: 0, total: 4, pct: 75 }, eta: null,
+        log: { count: 1, entries: [{ at: new Date(now - 120e3).toISOString(), id: 'e-run', text: 'hello <i>', by: 'kyle' }] } }], errors: [], log: { other: { count: 0, entries: [] }, skipped: 0 } };
+    const grid = { v: 1, kind: 'rows', title: 'Run', generatedAt: 1, set: { id: 'rows', attempts: 3, points: null, order: 'completed', problems: [{ id: 'p1', task: 'p1', level: 'L2' }] },
+        rows: [{ entry: 'e-run:0', model: 'A', free: true, noFit: true, counted: 1, passes: 1, problemsRun: 1, problemsPassed: 1, strength: null, cells: { p1: [{ n: 1, status: 'pass', solved: true, wall_s: 60, tokens_in: 1, tokens_out: 2, dir: 'd' }] }, running: {}, pending: {} }] };
+    const asked = [];
+    globalThis.fetch = async (u) => { asked.push(String(u)); const body = String(u).startsWith('/api/experiments/grid') ? grid : list; return { ok: true, status: 200, json: async () => structuredClone(body), headers: { get: () => null } }; };
+    try {
+        const V = await ui('benchmarks/experiments.js');
+        const root = document.getElementById('r');
+        const v = V.createExperimentsView(root, {});
+        cleanup = () => v.stop();
+        await v.show('e-run'); await new Promise((r) => setTimeout(r, 30));
+        assert.equal(root.querySelector('a[data-back]').getAttribute('href'), '#lab/experiments');
+        for (const t of [/Does it\?/, /Like so\./, /3\/4/, /an arm left out/, /A: pass 2\/3/, /2 min ago/]) assert.match(root.textContent, t);
+        assert.match(root.innerHTML, /href="https:\/\/example.org\/p"/); assert.match(root.querySelector('[data-log]').innerHTML, /hello &lt;i&gt;/);
+        assert.ok(asked.includes('/api/experiments/grid?id=e-run'));
+        assert.match(root.querySelector('[data-grid-host]').textContent, /pass 1\/1/);
+        await v.show('no-such'); await new Promise((r) => setTimeout(r, 10));
+        assert.match(root.textContent, /No experiment no-such/); assert.ok(root.querySelector('a[data-back]'));
+        v.stop();
+    } finally { done(); }
+});

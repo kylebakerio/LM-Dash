@@ -96,7 +96,11 @@ function normaliseArm(a, errors, officialRows) {
     if (Number.isNaN(attempt) || Number.isNaN(attempts)) return bad(`attempt and attempts are whole numbers from 1 to ${ATTEMPTS_MAX}`);
     if (attempt && attempts) return bad('attempt (only the n-th) or attempts (the earliest n), not both');
     if (officialRows && (!entry || attempt || attempts)) return bad('an official-grid experiment takes only whole official entries');
-    return { label, note: text(a.note, 600), ...(entry ? { official_entry: entry } : {}), ...(likes.list.length ? { battery_like: likes.list } : {}),
+    // `group` (2026-12-03, Kyle: "all the same model rows should be clustered"): the model the arm belongs to; consecutive arms with the same
+    // group get one header in the grid. Optional; never reorders the arms (the registry's order is the grid's)
+    let group = null;
+    if (a.group != null) { group = typeof a.group === 'string' && a.group.trim() && a.group.length <= 80 && !CTRL.test(a.group) ? a.group.trim() : null; if (!group) errors.push(`arm "${label}": group must be a short text; ignored`); }
+    return { label, note: text(a.note, 600), ...(group ? { group } : {}), ...(entry ? { official_entry: entry } : {}), ...(likes.list.length ? { battery_like: likes.list } : {}),
         ...(regex ? { battery_regex: regex } : {}), ...(excl.list.length ? { exclude_like: excl.list } : {}), ...(attempt ? { attempt } : {}), ...(attempts ? { attempts } : {}) };
 }
 
@@ -269,6 +273,20 @@ function boxesFor(boxes, have, arm) {
 }
 const haveOf = (c) => Object.fromEntries(Object.entries(c._per || {}).map(([pid, l]) => [pid, l.length]));
 
+/** Problem attempts the queue holds back for the items `match` takes: held items (paused) and those waiting on a paused lane; each item's
+ *  tasks within the columns (`want`). A set of item ids already counted (`seen`) is shared between an experiment's arms. */
+function heldCount(cx, match, want, seen) {
+    const { problemId } = require('./models');
+    let n = 0;
+    for (const it of [...(cx.queue.heldItems || []), ...(cx.queue.offItems || [])]) {
+        if (it.kind !== 'run' || seen.has(it.id) || !match(it.label)) continue;
+        seen.add(it.id);
+        const lvl = (it.env && it.env.CODEBENCH_PROMPT_LEVEL) || 'L2';
+        n += (it.tasks || []).filter((t) => typeof t === 'string' && (!want || want(problemId(t, lvl)))).length;
+    }
+    return n;
+}
+
 /** The strengths an answer reads: fit(ids, setId) -> { strengths, points, held } | null, kept per question inside one build. */
 function fitKeeper(fit) {
     const kept = new Map();
@@ -297,12 +315,28 @@ function officialRowsGrid(exp, cx, { catalog, fit, order, now }) {
     for (const a of extras) strengths[a.official_entry] = (more && more.strengths && more.strengths[a.official_entry]) || null;
     const grid = OG.buildGrid({ board, db: cx.db, cfg: cfg2, readers: cx.rd, catalog, strengths, points: base && base.points, held: base && base.held, order, now });
     if (!grid) return { v: 1, error: 'the official grid could not be built', rows: [] };
-    const want = new Set(board.sets[setId].problems);
+    // the rows clustered by model (2026-12-03): each row's group is its model + quant (its board row key's family and base quant), headed
+    // by its first row's name; groups in the order they first appear, rows within one in the grid file's order. An extra entry's own
+    // `group` names it. The official grid page itself is not changed.
+    const armGroup = new Map(extras.map((a) => [a.official_entry, a.group || a.label]));
+    const keyOf = (r) => {
+        const e = board.entries.find((x) => x.id === r.entry);
+        const parts = String((e && e.row) || r.entry).split('|');
+        const quant = /^(?:UD-)?[A-Za-z0-9_]+/.exec(String(parts[2] || '').split('~')[0]);
+        return `${parts[0]}|${parts[1] || ''}|${quant ? quant[0] : ''}`;
+    };
+    const label = new Map();
+    for (const r of grid.rows) { const k = keyOf(r); if (!label.has(k)) label.set(k, armGroup.get(r.entry) || String(r.model || r.entry).replace(/\s*\(reasoning effort[^)]*\)\s*$/, '')); }
+    const groupOrder = [...label.keys()];
+    grid.rows = grid.rows.map((r, i) => ({ r, i, k: keyOf(r) })).sort((a, b) => (groupOrder.indexOf(a.k) - groupOrder.indexOf(b.k)) || (a.i - b.i)).map(({ r, k }) => ({ ...r, group: label.get(k) }));
+    const want = new Set(board.sets[setId].problems), seen = new Set();
+    let held = 0;
     for (const r of grid.rows) {
         const e = board.entries.find((x) => x.id === r.entry);
         r.pending = e ? queueBoxes(cx, entryMatcher(e), (pid) => want.has(pid)).pending : {};
+        if (e) held += heldCount(cx, entryMatcher(e), (pid) => want.has(pid), seen);
     }
-    return { ...grid, experiment: exp.id };
+    return { ...grid, experiment: exp.id, held };
 }
 
 /**
@@ -329,7 +363,7 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
     const base = whole.length || setCol ? fitOf(baseIds, setCol || gridSet) : null;
     const more = extraIds.length ? fitOf([...baseIds, ...extraIds], setCol || gridSet) : null;
     const arms = g.arms.map((arm, i) => {
-        const head = { entry: `${exp.id}:${i}`, model: arm.label, detail: arm.note || null, arm: null, armLabel: null, free: true, modelKey: null, configs: 0 };
+        const head = { entry: `${exp.id}:${i}`, model: arm.label, detail: arm.note || null, arm: null, armLabel: null, free: true, modelKey: null, configs: 0, group: arm.group || null };
         if (arm.official_entry) {
             const e = board && board.entries.find((x) => x.id === arm.official_entry);
             if (!e || !board.sets[e.set]) return { head, error: `no board entry ${arm.official_entry}` };
@@ -342,7 +376,7 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
             return { head: { ...head, kind: 'official', official: { label: e.label, set: e.set }, prefixes: (e.fresh_prefixes || [e.fresh_prefix]).slice(),
                 countedAs: arm.attempt ? `attempt ${arm.attempt} of the official entry "${e.label}" on ${e.set} (its counted attempts, as the official grid counts them)`
                     : arm.attempts ? `the first ${arm.attempts} counted attempt${arm.attempts === 1 ? '' : 's'} of the official entry "${e.label}" on ${e.set}` : null },
-            c, strength, nth: arm.attempt || null, boxes: boxesFor(queueBoxes(cx, entryMatcher(e), want), have, arm) };
+            c, strength, nth: arm.attempt || null, boxes: boxesFor(queueBoxes(cx, entryMatcher(e), want), have, arm), match: entryMatcher(e) };
         }
         const match = armMatcher(arm), dirs = cx.names().filter(match);
         const n = arm.attempt || arm.attempts || attempts;
@@ -354,7 +388,7 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
         const own = (arm.battery_like || []).some((p) => INVALID.test(p));
         return { head: { ...head, kind: 'arm', prefixes: [...(arm.battery_like || []).map((p) => p.replace(/%$/, '')), ...(arm.battery_regex ? [`/${arm.battery_regex}/`] : [])],
             countedAs: `${arm.attempt ? `attempt ${arm.attempt}` : `the earliest ${n}`} scored run${n === 1 || arm.attempt ? '' : 's'} per problem of the batteries this arm names, at whatever prompt setup they ran (bonus tests out${own ? '; its INVALID- batteries are this experiment\'s own attempts' : ', INVALID- follow-ups out'})` },
-        c, strength: null, nth: arm.attempt || null, boxes: boxesFor(queueBoxes(cx, match, want), have, arm), batteries: dirs.length };
+        c, strength: null, nth: arm.attempt || null, boxes: boxesFor(queueBoxes(cx, match, want), have, arm), batteries: dirs.length, match };
     });
     // the columns
     const ids = new Set(fixed ? [...fixed] : []), firstDone = new Map();
@@ -392,7 +426,8 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
             ...(a.batteries != null ? { batteries: a.batteries } : {}) };
     });
     const setPoints = pts ? roundTo(problems.reduce((s, p) => s + (p.points || 0), 0), 2) : null;
-    return { v: 1, kind: 'rows', experiment: exp.id, title: exp.title, note: null,
+    const seen = new Set(), heldRuns = arms.reduce((n, a) => n + (a.match ? heldCount(cx, a.match, want, seen) : 0), 0);
+    return { v: 1, kind: 'rows', experiment: exp.id, title: exp.title, note: null, held: heldRuns,
         foot: `One row per arm of this experiment. A box is the arm's earliest ${attempts} scored runs on the problem (an official entry's row: its counted attempts, as the official grid counts them; an arm marked with one attempt shows only that one). Gray boxes: its upcoming runs, by lane and place in that lane's queue. Strength /100 only for a whole official entry (the official grid's fit).`,
         set: { id: 'rows', attempts, cap_s: cap, points: setPoints, order: list ? 'list' : rank ? 'info' : 'completed', problems }, rows, officialSet: null, scope: 'all', generatedAt: now, catalogAt: (catalog && catalog.generatedAt) || null };
 }
@@ -403,6 +438,91 @@ function summary(g) {
     const n = (o) => Object.values(o || {}).reduce((s, l) => s + (Array.isArray(l) ? l.length : 1), 0);
     return { problems: (g.set && g.set.problems.length) || 0, arms: g.rows.map((r) => ({ label: g.kind === 'rows' ? r.model : `${r.model}${r.arm ? ` (${r.arm})` : ''}`, done: r.counted || 0, passed: r.passes || 0,
         problems: r.problemsRun || 0, solved: r.problemsPassed || 0, upcoming: n(r.pending), running: Object.keys(r.running || {}).length, ...(r.error ? { error: r.error } : {}) })) };
+}
+
+/**
+ * PERCENT COMPLETE (2026-12-03; Kyle 12-03: "summary cards with percent complete and estimated time remaining are necessary"): in the grid's
+ * own units, problem attempts -- finished = every row's counted attempts, upcoming = its gray boxes and running boxes (pending + running
+ * items, never a held one or one on a paused lane: those are `held`). -> { done, passed, upcoming, running, held, total, pct (0-100, null
+ * with nothing done or queued) }. An attempt two arms both show counts for both, as the grid draws it twice.
+ */
+function progressOf(g) {
+    const rows = (g && g.rows) || [];
+    const n = (o) => Object.values(o || {}).reduce((s, l) => s + (Array.isArray(l) ? l.length : 1), 0);
+    const done = rows.reduce((s, r) => s + (r.counted || 0), 0), passed = rows.reduce((s, r) => s + (r.passes || 0), 0);
+    const running = rows.reduce((s, r) => s + n(r.running), 0), upcoming = rows.reduce((s, r) => s + n(r.pending), 0) + running;
+    const total = done + upcoming;
+    return { done, passed, upcoming, running, held: (g && g.held) || 0, total, pct: total ? Math.round((100 * done) / total) : null };
+}
+const isoS = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
+/**
+ * TIME REMAINING: the queue's own clock (lib/queue.js laneClocks over list()'s estimates: estimateItem's measured / scaled / config / guess
+ * tiers, a running item's remaining time first). Per lane, the experiment's last upcoming item is done after everything ahead of it on
+ * that lane and its own items; the lanes run in parallel, so the experiment's time is the latest lane's. Held items and a paused lane's
+ * pending ones get no clock (they are the card's "held"). rows: the active items (running first, then pending in lane order) with `est`;
+ * mine(row): is it one of the experiment's items. -> { at (ISO), seconds, lane (the one that bounds it), lanes: { lane: ISO }, items (ours
+ * with a clock or none), unknown (ours with no estimate), lower (something ahead of ours had no estimate: no earlier than) }.
+ */
+function etaFor(rows, mine, { now = Date.now(), pausedLanes = new Set() } = {}) {
+    const Q = require('./queue');
+    const live = (rows || []).filter((r) => r && (r.status === 'running' || (r.status === 'pending' && !pausedLanes.has(r.lane))));
+    const ordered = [...live.filter((r) => r.status === 'running'), ...live.filter((r) => r.status !== 'running')];
+    const { clocks } = Q.laneClocks(ordered, now);
+    const lanes = {}, firsts = {}, seen = {};
+    let items = 0, unknown = 0, lower = false;
+    for (const r of ordered) {
+        const ahead = seen[r.lane] || 0;
+        seen[r.lane] = ahead + 1;
+        if (!mine(r)) continue;
+        items++;
+        const c = clocks.get(r.id);
+        // its start: our first waiting item on each lane starts when what is ahead of it there is done
+        if (r.status === 'pending' && !firsts[r.lane] && c && c.starts_at) firsts[r.lane] = { t: Date.parse(c.starts_at), ahead, lower: !!c.after_unknown };
+        if (!c || !c.done_at) { unknown++; continue; }
+        if (c.after_unknown) lower = true;
+        const t = Date.parse(c.done_at);
+        if (!(lanes[r.lane] >= t)) lanes[r.lane] = t;
+    }
+    const top = Object.entries(lanes).sort((a, b) => b[1] - a[1])[0];
+    const first = Object.entries(firsts).sort((a, b) => a[1].t - b[1].t)[0];
+    return { at: top ? isoS(top[1]) : null, seconds: top ? Math.max(0, Math.round((top[1] - now) / 1000)) : null, lane: top ? top[0] : null,
+        lanes: Object.fromEntries(Object.entries(lanes).map(([l, t]) => [l, isoS(t)])), items, unknown, lower,
+        start: first ? { at: isoS(first[1].t), seconds: Math.max(0, Math.round((first[1].t - now) / 1000)), lane: first[0], ahead: first[1].ahead, lower: first[1].lower } : null };
+}
+/**
+ * AN EXPERIMENT'S STATE, from the queue (2026-12-03; Kyle 12-03: "experiments that are active should be obviously visibly different than ones
+ * that are waiting, with an estimated wait time before start"): the registry's done and stopped stand; otherwise active (one of its runs is
+ * running now), waiting (runs queued, none running), held (only held runs left), idle (nothing queued); side: no grid, not on the queue.
+ */
+function stateOf(e, p) {
+    if (e.status === 'done' || e.status === 'stopped') return e.status;
+    if (!e.grid) return 'side';
+    if (p && p.running > 0) return 'active';
+    if (p && p.upcoming > 0) return 'waiting';
+    if (p && p.held > 0) return 'held';
+    return 'idle';
+}
+/** A grid's running boxes as the card's "running now" lines: [{ lane, task, since, dir }], one per battery and task. */
+function runningOf(g) {
+    const out = new Map();
+    for (const r of (g && g.rows) || []) for (const b of Object.values(r.running || {})) if (b && b.dir) out.set(`${b.dir}\u0000${b.task || ''}`, { lane: b.lane || null, task: b.task || null, since: b.since || null, dir: b.dir });
+    return [...out.values()];
+}
+/** The items of a grid's boxes: its pending boxes' item ids and its running boxes' batteries -> mine(row). */
+function itemsOf(g) {
+    const ids = new Set(), dirs = new Set();
+    for (const r of (g && g.rows) || []) {
+        for (const l of Object.values(r.pending || {})) for (const b of l) if (b && b.item != null) ids.add(b.item);
+        for (const b of Object.values(r.running || {})) if (b && b.dir) dirs.add(b.dir);
+    }
+    return (r) => ids.has(r.id) || (r.status === 'running' && dirs.has(r.label));
+}
+let roQueue = null;
+/** The queue's active items with their estimates, read-only (lib/queue.js list(); its history read is kept a minute). */
+function queueEtaRows() {
+    roQueue = roQueue || require('./queue').createQueue({ readonly: true });
+    const l = roQueue.list({ history: 1 });
+    return { rows: [...(l.running || []), ...(l.pending || [])], pausedLanes: new Set((l.lanes || []).filter((x) => x.paused).map((x) => x.lane)) };
 }
 
 /** An experiment as the list shows it: no pattern, no path. */
@@ -449,7 +569,7 @@ let kept = { sig: null, grids: new Map() };   // the last signature's grids: the
  * A question -> { code, body (JSON text) }. query: { id } (one grid) or {} (the list with every arm's counts); `sig` (the route's
  * signature) keeps the built grids until it moves, `tag` names the catalog for the fit. L: ui/shared/leaderboard.js (the corpus' problems).
  */
-async function answer(query, { catalog = null, L = null, db, board = OB.load(), cfg = OG.loadConfig(), readers = null, order = undefined, exists = null, fit = undefined, now = Date.now() } = {}) {
+async function answer(query, { catalog = null, L = null, db, board = OB.load(), cfg = OG.loadConfig(), readers = null, order = undefined, exists = null, fit = undefined, etaRows = null, now = Date.now() } = {}) {
     const q = query || {};
     const reg = checkEntries(load(), board);
     if (!(q.sig && kept.sig === q.sig)) kept = { sig: q.sig || null, grids: new Map() };
@@ -468,10 +588,18 @@ async function answer(query, { catalog = null, L = null, db, board = OB.load(), 
         if (!e || !e.grid) return { code: 404, body: JSON.stringify({ error: e ? 'this experiment has no grid' : 'no such experiment' }) };
         return { code: 200, body: JSON.stringify(gridOf(e)) };
     }
+    let er = null;   // the queue's items with their estimates, once per answer (none readable: no time remaining)
+    try { er = etaRows ? etaRows() : queueEtaRows(); } catch { er = null; }
     const experiments = ordered(reg.experiments).map((e) => {
-        if (!e.grid) return { ...listed(e), counts: null };
-        try { const g = gridOf(e); return { ...listed(e), counts: g.error ? null : summary(g), countsError: g.error || null }; }
-        catch (err) { return { ...listed(e), counts: null, countsError: String((err && err.message) || err) }; }
+        if (!e.grid) return { ...listed(e), counts: null, progress: null, eta: null, running: [], state: stateOf(e, null) };
+        try {
+            const g = gridOf(e);
+            if (g.error) return { ...listed(e), counts: null, countsError: g.error, progress: null, eta: null, running: [], state: stateOf(e, null) };
+            let eta = null;
+            try { eta = er ? etaFor(er.rows, itemsOf(g), { now, pausedLanes: er.pausedLanes }) : null; } catch { eta = null; }
+            const progress = progressOf(g);
+            return { ...listed(e), counts: summary(g), countsError: null, progress, eta, running: runningOf(g), state: stateOf(e, progress) };
+        } catch (err) { return { ...listed(e), counts: null, countsError: String((err && err.message) || err), progress: null, eta: null, running: [], state: stateOf(e, null) }; }
     });
     return { code: 200, body: JSON.stringify({ v: 1, generatedAt: now, errors: reg.errors, experiments }) };
 }
@@ -568,4 +696,4 @@ function appendLog({ id, text, by = 'claude', at = null, file = LOG_FILE, now = 
 }
 
 module.exports = { FILE, LOG_FILE, LOG_CAP, STATUSES, ARMS_MAX, normalise, load, checkEntries, ordered, likeRe, armMatcher, entryMatcher, universe, context, buildGrid, summary, listed, signature, answer,
-    parseLog, loadLog, logKey, logView, appendLog };
+    parseLog, loadLog, logKey, logView, appendLog, progressOf, etaFor, itemsOf, stateOf, runningOf };
