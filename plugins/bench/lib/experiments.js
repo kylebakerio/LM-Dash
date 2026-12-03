@@ -30,7 +30,9 @@
 //     source's pass, as on the official grid -- UNLESS a battery_like pattern of the arm itself starts with "INVALID-": then the
 //     batteries it names are this experiment's own attempts (a last-step test's runs).
 // THE QUEUE: pending items (not held, not on a paused lane) whose label the arm matches are its gray "<lane> <n>" boxes, n the
-// place in that lane's queue, and a running one its running box (lib/queuegrid.js placeQueue, the queue grid's own placement).
+// place in that lane's queue, and a running one its running box (lib/queuegrid.js placeQueue, the queue grid's own placement). An
+// arm that shows only attempt n (or the first n) gets only the queued runs that would become those attempts: a pass-2 item is a box
+// on the "attempt 2" row, not on the "attempt 1" row.
 // COLUMNS: a board set's problems (run or not), an explicit list in its order, or every problem an arm has a run, a queued or a
 // running item on (the corpus' active problems only, as the grid of any rows).
 //
@@ -251,6 +253,22 @@ function onlyAttempt(c, n) {
     return { ...c, _per: per };
 }
 
+/** A restricted arm's queued boxes: only the runs that would become the attempts it shows. have: pid -> counted attempts so far
+ *  (up to the arm's n); a running run is the next attempt, the pending ones follow it in queue order. */
+function boxesFor(boxes, have, arm) {
+    if (!arm.attempt && !arm.attempts) return boxes;
+    const ok = (k) => (arm.attempt ? k === arm.attempt : k <= arm.attempts);   // k: the attempt the box would be
+    const running = {}, pending = {};
+    for (const [pid, box] of Object.entries(boxes.running)) if (ok((have[pid] || 0) + 1)) running[pid] = box;
+    for (const [pid, list] of Object.entries(boxes.pending)) {
+        const base = (have[pid] || 0) + (boxes.running[pid] ? 1 : 0);
+        const kept = list.filter((_, i) => ok(base + 1 + i));
+        if (kept.length) pending[pid] = kept;
+    }
+    return { running, pending };
+}
+const haveOf = (c) => Object.fromEntries(Object.entries(c._per || {}).map(([pid, l]) => [pid, l.length]));
+
 /** The strengths an answer reads: fit(ids, setId) -> { strengths, points, held } | null, kept per question inside one build. */
 function fitKeeper(fit) {
     const kept = new Map();
@@ -317,24 +335,26 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
             if (!e || !board.sets[e.set]) return { head, error: `no board entry ${arm.official_entry}` };
             const es = board.sets[e.set], n = arm.attempt || arm.attempts || es.attempts;
             let c = OB.countEntry(cx.db, { ...es, attempts: Math.min(n, es.attempts) }, e, cx.ql, cx.rd, cx.qe, { detail: true });
+            const have = haveOf(c);
             if (arm.attempt) c = onlyAttempt(c, arm.attempt);
             const fitted = arm.attempt || arm.attempts ? null : baseIds.includes(e.id) ? base : more;
             const strength = (fitted && fitted.strengths && fitted.strengths[e.id]) || null;
             return { head: { ...head, kind: 'official', official: { label: e.label, set: e.set }, prefixes: (e.fresh_prefixes || [e.fresh_prefix]).slice(),
                 countedAs: arm.attempt ? `attempt ${arm.attempt} of the official entry "${e.label}" on ${e.set} (its counted attempts, as the official grid counts them)`
                     : arm.attempts ? `the first ${arm.attempts} counted attempt${arm.attempts === 1 ? '' : 's'} of the official entry "${e.label}" on ${e.set}` : null },
-            c, strength, nth: arm.attempt || null, boxes: queueBoxes(cx, entryMatcher(e), want) };
+            c, strength, nth: arm.attempt || null, boxes: boxesFor(queueBoxes(cx, entryMatcher(e), want), have, arm) };
         }
         const match = armMatcher(arm), dirs = cx.names().filter(match);
         const n = arm.attempt || arm.attempts || attempts;
         let c = OB.countEntry(cx.db, { problems: [], attempts: n, cap_s: cap },
             { id: head.entry, fresh_prefixes: [], fresh_prefix: null, filter: { model_path_like: [], battery_like: [], batteries: dirs, n_ctx: null, kv: null, engine: null, any: true, invalid_ok: dirs.some((d) => INVALID.test(d)) } },
             new Map(), cx.rd, cx.qe, { detail: true });
+        const have = haveOf(c);
         if (arm.attempt) c = onlyAttempt(c, arm.attempt);
         const own = (arm.battery_like || []).some((p) => INVALID.test(p));
         return { head: { ...head, kind: 'arm', prefixes: [...(arm.battery_like || []).map((p) => p.replace(/%$/, '')), ...(arm.battery_regex ? [`/${arm.battery_regex}/`] : [])],
             countedAs: `${arm.attempt ? `attempt ${arm.attempt}` : `the earliest ${n}`} scored run${n === 1 || arm.attempt ? '' : 's'} per problem of the batteries this arm names, at whatever prompt setup they ran (bonus tests out${own ? '; its INVALID- batteries are this experiment\'s own attempts' : ', INVALID- follow-ups out'})` },
-        c, strength: null, nth: arm.attempt || null, boxes: queueBoxes(cx, match, want), batteries: dirs.length };
+        c, strength: null, nth: arm.attempt || null, boxes: boxesFor(queueBoxes(cx, match, want), have, arm), batteries: dirs.length };
     });
     // the columns
     const ids = new Set(fixed ? [...fixed] : []), firstDone = new Map();

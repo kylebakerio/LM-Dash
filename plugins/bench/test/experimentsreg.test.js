@@ -229,15 +229,18 @@ test('an official arm counts exactly the board entry\'s attempts (the official g
         run('official-alpha-plain-1', 'p1', { at: '2026-11-29T01:00:00Z' }); run('official-alpha-plain-2', 'p1', { status: 'fail', at: '2026-11-29T02:00:00Z' });
         run('official-alpha-up-1', 'p1', { lvl: 'L2+docs+sp-x' });
         run('random-alpha-run', 'p2', { at: '2026-11-29T03:00:00Z' });   // the same config: leveraged into the plain entry
-        item({ label: 'official-alpha-plain-3', tasks: ['p2'] });
-        const reg = X.normalise({ experiments: [exp({ grid: { columns: 'set:set-a', arms: [{ label: 'plain', official_entry: 'ent-plain' }, { label: 'plain, 2nd', official_entry: 'ent-plain', attempt: 2 }, { label: 'other', battery_like: ['official-alpha-plain-%'] }] } })] });
+        item({ label: 'official-alpha-plain-3', tasks: ['p2'] });   // p2 has one attempt: this one would be its second
+        item({ label: 'official-alpha-plain-4', tasks: ['p1'] });   // p1 has two: this one would be its third
+        const reg = X.normalise({ experiments: [exp({ grid: { columns: 'set:set-a', arms: [{ label: 'plain', official_entry: 'ent-plain' }, { label: 'plain, 2nd', official_entry: 'ent-plain', attempt: 2 }, { label: 'other', battery_like: ['official-alpha-plain-%'] }, { label: 'plain, 1st', official_entry: 'ent-plain', attempts: 1 }] } })] });
         const fit = (ids, setId) => ({ strengths: Object.fromEntries(ids.map((id) => [id, { strength: 50, lo: 40, hi: 60, loW: 40, hiW: 60, widen: 1, source: 'fit' }])), points: { p1: 1.5 }, held: [], setId });
         const g = X.buildGrid(reg.experiments[0], { db, board, cfg, readers: READ, order: null, exists: () => false, fit });
         const og = OG.buildGrid({ board, db, cfg, readers: READ, order: null });
         const plain = g.rows[0], ref = og.rows.find((r) => r.entry === 'ent-plain');
         assert.deepEqual(plain.cells, ref.cells, 'the official grid\'s own cells');
         assert.deepEqual(plain.official, { label: 'Alpha plain', set: 'set-a' }); assert.equal(plain.strength.strength, 50); assert.equal(plain.noFit, false);
-        assert.deepEqual(plain.pending.p2.map((x) => `${x.short} ${x.n}`), ['gpu 1']);
+        assert.deepEqual(plain.pending.p2.map((x) => `${x.short} ${x.n}`), ['gpu 1']); assert.deepEqual(plain.pending.p1.map((x) => `${x.short} ${x.n}`), ['gpu 2']);
+        assert.deepEqual(Object.keys(g.rows[1].pending), ['p2'], 'an attempt-2 row: only the queued run that would be a second attempt');
+        assert.deepEqual(g.rows[3].pending, {}, 'a first-attempts row: no queued run would be a first attempt');
         assert.deepEqual(g.rows[1].cells.p1.map((x) => [x.dir, x.n]), [['official-alpha-plain-2', 2]]); assert.equal(g.rows[1].strength, null);
         assert.equal(g.set.problems.find((p) => p.id === 'p1').points, 1.5);
         assert.deepEqual(Object.keys(g.rows[2].cells), ['p1'], 'a pattern arm sees only its own batteries');
