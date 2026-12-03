@@ -99,11 +99,14 @@ const problemsOf = (item) => {
 };
 
 /**
- * The queue's grid (see above): { v, kind: 'queue', title, set, rows, lanes, notes, generatedAt }. board / cfg: the official board and
- * the official grid's file; N: the run-name module; keepProblem: the corpus' problems; exists: a result file's test (a several-task item);
- * breathe(): between two rows, on the server's own thread.
+ * The queue's run items placed, as every grid of upcoming runs reads them (this file's, lib/experiments.js): { active (running and pending
+ * items, lane order), heldItems (paused), pausedLane (Set), allLanes, short (lane -> its short name), place (lane -> its pending items),
+ * offLane (lane -> pending items of a paused lane), unplaced (pending items whose tasks are chosen at start), slots }. A slot is one run item
+ * with tasks: { item, n (its place in its lane, 1 = next; 0 running), running: { pid, box } | null (box: since, lane, dir, task, result_dir),
+ * pending: [[pid, box]] (box: lane, short, n, item, label) }. A running several-task item's current task is its first with no result file yet
+ * (`exists`); a running item with none left has a slot and no box. Nothing of a paused lane is upcoming; a held item is not either.
  */
-async function buildQueueGrid({ db, board = null, cfg = null, N, readers = null, catalog = null, keepProblem = null, order = undefined, exists = null, breathe = null, now = Date.now() }) {
+function placeQueue(db, { exists = null } = {}) {
     const fs = require('fs'), has = exists || ((f) => fs.existsSync(f));
     const active = items(db, ['running', 'pending']);
     let heldItems = [], lanesDb = [];
@@ -115,6 +118,35 @@ async function buildQueueGrid({ db, board = null, cfg = null, N, readers = null,
     // and an idle lane whose short name is a shown one's keeps its full name, so the lanes line and the boxes say the same
     const short = laneShorts(active.filter((i) => i.status === 'running' || !pausedLane.has(i.lane)).map((i) => i.lane)), taken = new Set(short.values());
     for (const l of allLanes) if (!short.has(l)) short.set(l, taken.has(shortOf(l)) ? l : shortOf(l));
+    const place = new Map(), offLane = new Map(), slots = [];   // lane -> pending items seen so far
+    let unplaced = 0;
+    for (const item of active) {
+        if (item.status === 'pending') {
+            if (pausedLane.has(item.lane)) { offLane.set(item.lane, (offLane.get(item.lane) || 0) + 1); continue; }   // nothing of a paused lane is upcoming
+            place.set(item.lane, (place.get(item.lane) || 0) + 1);
+        }
+        if (item.kind !== 'run') continue;
+        const n = item.status === 'pending' ? place.get(item.lane) : 0;
+        if (!item.tasks.length) { if (item.status === 'pending' && item.source) unplaced++; continue; }
+        const slot = { item, n, running: null, pending: [] };
+        slots.push(slot);
+        if (item.status === 'running') {
+            const cur = item.tasks.length > 1 && item.result_dir ? item.tasks.find((t) => !has(path.join(item.result_dir, `${t}.json`))) : item.tasks[0];
+            if (cur) slot.running = { pid: problemsOf({ ...item, tasks: [cur] })[0][0], box: { since: item.started_at || null, lane: item.lane, dir: String(item.label), task: cur, result_dir: item.result_dir || null } };
+            continue;
+        }
+        for (const [pid] of problemsOf(item)) slot.pending.push([pid, { lane: item.lane, short: short.get(item.lane) || item.lane, n, item: item.id, label: String(item.label) }]);
+    }
+    return { active, heldItems, pausedLane, allLanes, short, place, offLane, unplaced, slots };
+}
+
+/**
+ * The queue's grid (see above): { v, kind: 'queue', title, set, rows, lanes, notes, generatedAt }. board / cfg: the official board and
+ * the official grid's file; N: the run-name module; keepProblem: the corpus' problems; exists: a result file's test (a several-task item);
+ * breathe(): between two rows, on the server's own thread.
+ */
+async function buildQueueGrid({ db, board = null, cfg = null, N, readers = null, catalog = null, keepProblem = null, order = undefined, exists = null, breathe = null, now = Date.now() }) {
+    const { active, heldItems, pausedLane, allLanes, short, place, offLane, unplaced, slots } = placeQueue(db, { exists });
     const entries = (board && board.entries) || [];
     const rowsMap = new Map();   // key -> { key, kind, head, entry, batteries: Set, pending, running }
     const cfgRow = new Map(((cfg && cfg.rows) || []).map((r) => [r.entry, r]));
@@ -131,27 +163,13 @@ async function buildQueueGrid({ db, board = null, cfg = null, N, readers = null,
         if (!rowsMap.has(k)) rowsMap.set(k, { key: k, entry: e || null, head, parts, batteries: new Set(), pending: {}, running: {}, first: Infinity });
         return rowsMap.get(k);
     };
-    const place = new Map(), notes = [];   // lane -> pending items seen so far
-    let unplaced = 0, offLane = new Map();
-    for (const item of active) {
-        if (item.status === 'pending') {
-            if (pausedLane.has(item.lane)) { offLane.set(item.lane, (offLane.get(item.lane) || 0) + 1); continue; }   // nothing of a paused lane is upcoming
-            place.set(item.lane, (place.get(item.lane) || 0) + 1);
-        }
-        if (item.kind !== 'run') continue;
-        const n = item.status === 'pending' ? place.get(item.lane) : 0;
-        if (!item.tasks.length) { if (item.status === 'pending' && item.source) unplaced++; continue; }
-        const row = rowOf(item);
-        row.batteries.add(String(item.label));
-        row.first = Math.min(row.first, n);
-        if (item.status === 'running') {
-            const cur = item.tasks.length > 1 && item.result_dir ? item.tasks.find((t) => !has(path.join(item.result_dir, `${t}.json`))) : item.tasks[0];
-            if (!cur) continue;
-            const pid = problemsOf({ ...item, tasks: [cur] })[0][0];
-            row.running[pid] = { since: item.started_at || null, lane: item.lane, dir: String(item.label), task: cur, result_dir: item.result_dir || null };
-            continue;
-        }
-        for (const [pid] of problemsOf(item)) (row.pending[pid] = row.pending[pid] || []).push({ lane: item.lane, short: short.get(item.lane) || item.lane, n, item: item.id, label: String(item.label) });
+    const notes = [];
+    for (const s of slots) {
+        const row = rowOf(s.item);
+        row.batteries.add(String(s.item.label));
+        row.first = Math.min(row.first, s.n);
+        if (s.running) row.running[s.running.pid] = s.running.box;
+        for (const [pid, box] of s.pending) (row.pending[pid] = row.pending[pid] || []).push(box);
     }
     // what the queue already ran for a row: the batteries of its finished items (an official row counts its entry's own)
     const rd = { ...OB.defaultReaders(), ...(readers || {}) }, cx = RG.rowsContext({ board, cfg, db, readers });
@@ -224,4 +242,4 @@ async function answer({ catalog, L, N, db, breathe = null, now = Date.now() }) {
     const g = await buildQueueGrid({ db, board, cfg, N, catalog, keepProblem: RG.problemFilter(catalog, L), breathe, now });
     return { code: 200, body: JSON.stringify(g), etag: null };
 }
-module.exports = { buildQueueGrid, configOf, laneShorts, shortOf, signature, answer, QUEUE_ROWS_MAX };
+module.exports = { buildQueueGrid, placeQueue, configOf, laneShorts, shortOf, signature, answer, QUEUE_ROWS_MAX };

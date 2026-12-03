@@ -1,0 +1,459 @@
+'use strict';
+// THE EXPERIMENTS REGISTRY (2026-12-03). Kyle 12-03: "there are various experiments we are running here. we should be registering
+// them in the experiments page, with grids i can look at as they fill in. the 'official grid' should also have been one such
+// experiment. they should include the question they attempt to answer, and method."
+//
+// THE REGISTRY is a lab file beside the official board, logs/experiments.json (EXPERIMENTS_FILE overrides; never in the repo: its
+// text names the lab's batteries and experiments). The lab session writes it; this file only reads it:
+//   { "experiments": [ { "id": "<lowercase, - _ .>", "title", "status": "running" | "queued" | "done" | "stopped", "started": "<date>",
+//       "question", "method", "findings" (short, may be ""), "links": [ { "label", "url": "https://..." | "#<lab route>" } ],
+//       "view": "verify-on-fail" (a card that keeps its own view; optional),
+//       "grid": null | { "columns": "set:<official set>" | [ "task", "task@L3", ... ] | "from-arms", "attempts": <boxes per problem, default the
+//                 set's or 3>, "official_grid_rows": true (the official grid's own rows first: logs/official-grid.json, read, never written),
+//                 "arms": [ { "label", "note", "official_entry": "<board entry id>" | "battery_like": [ "<SQL LIKE>", ... ],
+//                             "battery_regex": "<JS regex>", "exclude_like": [ ... ], "attempt": <only the n-th>, "attempts": <the earliest n> } ] } } ] }
+// normalise() checks every field and says what is wrong PER EXPERIMENT (`errors`): a bad arm or link is left out, a bad experiment
+// (no id, a repeated id, no title) is left out with a registry-level error; one bad entry never blanks the page. Links are http(s)
+// or a #route only (a javascript: link is dropped). An L2 problem id is the bare task ("task@L2" is read as "task").
+//
+// AN ARM is either
+//   an OFFICIAL ENTRY: exactly its counted attempts as the official grid counts them (lib/officialboard.js countEntry, `detail`), queued
+//     items by its fresh prefixes (as lib/queuegrid.js). `attempt: 2` keeps only each problem's second counted attempt (an official
+//     row's pass 2), `attempts: 1` its first. A whole entry carries the official grid's strength (ui/shared/officialfit.js gridFit, the
+//     grid's own fit; an entry not on the grid: a second fit with it added, for its row only); a restricted one none (the fit counts
+//     every attempt).
+//   a SET OF BATTERIES by name: battery_like (SQL LIKE as SQLite reads it: % and _, ASCII case-insensitive), AND battery_regex, minus
+//     exclude_like -- matched by ONE matcher over the runs' batteries and the queue's labels together, so its counted runs and its gray
+//     boxes can never disagree. Its runs are counted as the grid of any rows counts a row (countEntry `any`: the earliest `attempts`
+//     scored runs per problem at whatever prompt setup, bonus tests out, a TIMEOUT a later -cont run continues counted once). An
+//     INVALID- battery (a follow-up, a probe) is never an attempt of its own -- a conditional pass stamped on its source shows as the
+//     source's pass, as on the official grid -- UNLESS a battery_like pattern of the arm itself starts with "INVALID-": then the
+//     batteries it names are this experiment's own attempts (a last-step test's runs).
+// THE QUEUE: pending items (not held, not on a paused lane) whose label the arm matches are its gray "<lane> <n>" boxes, n the
+// place in that lane's queue, and a running one its running box (lib/queuegrid.js placeQueue, the queue grid's own placement).
+// COLUMNS: a board set's problems (run or not), an explicit list in its order, or every problem an arm has a run, a queued or a
+// running item on (the corpus' active problems only, as the grid of any rows).
+//
+// THE GRID is the grid of any rows' shape (lib/rowsgrid.js, kind 'rows'; ui/official/grid.js draws it, a click on a box the run's
+// details): one row per arm, `free`, `noFit` when it has no strength. An experiment with `official_grid_rows` is the official grid's
+// own (lib/officialgrid.js buildGrid over its rows + the experiment's extra entries, in memory), so its headers, strengths and column
+// points are exactly the official grid's. LAB ONLY: battery names, lanes and patterns never reach the public site (publicGrid is not
+// used here), and the list answer carries no pattern.
+const fs = require('fs');
+const path = require('path');
+const OB = require('./officialboard');
+const OG = require('./officialgrid');
+const RG = require('./rowsgrid');
+const QG = require('./queuegrid');
+
+const FILE = process.env.EXPERIMENTS_FILE || path.join(require('./core').ROOT_DIR, 'logs', 'experiments.json');
+const STATUSES = ['running', 'queued', 'done', 'stopped'];
+const VIEWS = new Set(['verify-on-fail']);
+const ID = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
+const ARMS_MAX = 24, PATTERNS_MAX = 16, COLUMNS_MAX = 400, ATTEMPTS_MAX = 10;
+const CTRL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const text = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const LINK = /^(?:https?:\/\/[^\s"'<>]+|#[A-Za-z0-9/_.~%:=&?-]*)$/i;
+
+/** A list of strings (or one) -> { list } or { error }: each non-empty, at most `max` characters, no control characters. */
+function strList(v, what, max = 200) {
+    const raw = v == null ? [] : Array.isArray(v) ? v : [v];
+    const list = [];
+    for (const x of raw) {
+        if (typeof x !== 'string' || !x.trim() || x.length > max || CTRL.test(x)) return { error: `${what} must be strings of 1 to ${max} characters` };
+        if (!list.includes(x.trim())) list.push(x.trim());
+    }
+    if (list.length > PATTERNS_MAX) return { error: `at most ${PATTERNS_MAX} ${what}` };
+    return { list };
+}
+const count = (v) => (v == null ? null : Number.isInteger(v) && v >= 1 && v <= ATTEMPTS_MAX ? v : NaN);
+
+/** One arm -> the arm, or null (what is wrong pushed onto `errors`). officialRows: the experiment is the official grid's own. */
+function normaliseArm(a, errors, officialRows) {
+    if (!isObj(a)) { errors.push('an arm that is not an object was left out'); return null; }
+    const label = text(a.label, 120);
+    if (!label) { errors.push('an arm without a label was left out'); return null; }
+    const bad = (why) => { errors.push(`arm "${label}": ${why}; left out`); return null; };
+    const entry = a.official_entry == null ? null : text(a.official_entry, 80);
+    if (a.official_entry != null && !entry) return bad('official_entry must be a board entry id');
+    const likes = strList(a.battery_like, 'battery_like patterns'), excl = strList(a.exclude_like, 'exclude_like patterns');
+    if (likes.error) return bad(likes.error);
+    if (excl.error) return bad(excl.error);
+    let regex = null;
+    if (a.battery_regex != null) {
+        if (typeof a.battery_regex !== 'string' || !a.battery_regex || a.battery_regex.length > 300) return bad('battery_regex must be a string of 1 to 300 characters');
+        try { new RegExp(a.battery_regex); } catch { return bad('battery_regex does not compile'); }
+        regex = a.battery_regex;
+    }
+    const pattern = likes.list.length > 0 || !!regex;
+    if (entry && pattern) return bad('an arm is an official entry or a set of batteries, not both');
+    if (!entry && !pattern) return bad('neither an official_entry nor battery_like / battery_regex');
+    if (entry && excl.list.length) return bad('exclude_like is for battery patterns, not an official entry');
+    const attempt = count(a.attempt), attempts = count(a.attempts);
+    if (Number.isNaN(attempt) || Number.isNaN(attempts)) return bad(`attempt and attempts are whole numbers from 1 to ${ATTEMPTS_MAX}`);
+    if (attempt && attempts) return bad('attempt (only the n-th) or attempts (the earliest n), not both');
+    if (officialRows && (!entry || attempt || attempts)) return bad('an official-grid experiment takes only whole official entries');
+    return { label, note: text(a.note, 600), ...(entry ? { official_entry: entry } : {}), ...(likes.list.length ? { battery_like: likes.list } : {}),
+        ...(regex ? { battery_regex: regex } : {}), ...(excl.list.length ? { exclude_like: excl.list } : {}), ...(attempt ? { attempt } : {}), ...(attempts ? { attempts } : {}) };
+}
+
+/** An experiment's grid -> the grid, or null (what is wrong pushed onto `errors`). */
+function normaliseGrid(g, errors) {
+    if (!isObj(g)) { errors.push('grid must be an object or null; no grid'); return null; }
+    const officialRows = g.official_grid_rows === true;
+    let columns = 'from-arms';
+    if (g.columns === 'from-arms' || g.columns == null) columns = 'from-arms';
+    else if (typeof g.columns === 'string' && /^set:[a-z0-9][a-z0-9_.-]{0,31}$/i.test(g.columns)) columns = g.columns;
+    else if (Array.isArray(g.columns)) {
+        const ids = [];
+        for (const c of g.columns) {
+            const s = typeof c === 'string' ? c.trim() : '';
+            if (!s || s.length > 200 || CTRL.test(s)) { errors.push(`column ${JSON.stringify(c)} is not a problem id; left out`); continue; }
+            const id = s.replace(/@L2$/, '');   // an L2 problem is its bare task (lib/models.js problemId)
+            if (!ids.includes(id)) ids.push(id);
+        }
+        if (ids.length > COLUMNS_MAX) { errors.push(`at most ${COLUMNS_MAX} columns: the rest were left out`); ids.length = COLUMNS_MAX; }
+        if (ids.length) columns = ids; else errors.push('the column list is empty; shown from the arms');
+    } else errors.push('columns must be "set:<official set>", a list of problems or "from-arms"; shown from the arms');
+    const attempts = count(g.attempts);
+    if (Number.isNaN(attempts)) errors.push(`attempts must be a whole number from 1 to ${ATTEMPTS_MAX}; the default is used`);
+    const arms = [];
+    for (const a of Array.isArray(g.arms) ? g.arms : []) {
+        if (arms.length >= ARMS_MAX) { errors.push(`at most ${ARMS_MAX} arms: the rest were left out`); break; }
+        const arm = normaliseArm(a, errors, officialRows);
+        if (arm) arms.push(arm);
+    }
+    if (!arms.length && !officialRows) errors.push('the grid has no arm');
+    return { columns, attempts: Number.isNaN(attempts) ? null : attempts, official_grid_rows: officialRows, arms };
+}
+
+/** A parsed registry -> { experiments: [...], errors: [{ id, error }] } (see above). */
+function normalise(raw) {
+    const out = { experiments: [], errors: [] };
+    const list = isObj(raw) && Array.isArray(raw.experiments) ? raw.experiments : null;
+    if (!list) { if (raw != null) out.errors.push({ id: null, error: 'the registry has no "experiments" list' }); return out; }
+    const seen = new Set();
+    list.forEach((x, i) => {
+        if (!isObj(x)) return out.errors.push({ id: null, error: `entry ${i + 1} is not an object; left out` });
+        const id = typeof x.id === 'string' ? x.id.trim() : '';
+        if (!ID.test(id)) return out.errors.push({ id: null, error: `entry ${i + 1}: its id must be 1 to 64 lowercase letters, digits, "-", "_" or "."; left out` });
+        if (seen.has(id)) return out.errors.push({ id, error: `duplicate id ${id}: only the first is shown` });
+        const title = text(x.title, 200);
+        if (!title) return out.errors.push({ id, error: `${id} has no title; left out` });
+        seen.add(id);
+        const errors = [];
+        let status = x.status;
+        if (!STATUSES.includes(status)) { errors.push(`status must be one of ${STATUSES.join(', ')} (it is ${JSON.stringify(x.status ?? null)}); shown as stopped`); status = 'stopped'; }
+        const links = [];
+        for (const l of Array.isArray(x.links) ? x.links : []) {
+            const label = isObj(l) ? text(l.label, 120) : null, url = isObj(l) ? text(l.url, 1000) : null;
+            if (!label) { errors.push('a link without a label was left out'); continue; }
+            if (!url || !LINK.test(url)) { errors.push(`link "${label}": only http(s) addresses and #routes (it is ${JSON.stringify(String(url ?? '').slice(0, 60))}); left out`); continue; }
+            links.push({ label, url });
+        }
+        const view = VIEWS.has(x.view) ? x.view : null;
+        if (x.view != null && !view) errors.push(`view ${JSON.stringify(x.view)} is not one this page has`);
+        const grid = x.grid == null ? null : normaliseGrid(x.grid, errors);
+        out.experiments.push({ id, title, status, started: text(x.started, 40), question: text(x.question, 4000) || '', method: text(x.method, 8000) || '',
+            findings: text(x.findings, 4000) || '', links, view, grid, errors });
+    });
+    return out;
+}
+
+let memo = { key: null, value: null };
+/** The registry file, normalised (kept until its mtime / size change); a missing or unreadable file is an empty registry that says why. */
+function load(file = FILE) {
+    let st;
+    try { st = fs.statSync(file); } catch { return { experiments: [], errors: [{ id: null, error: `no registry yet (${path.basename(file)} is missing)` }] }; }
+    const key = `${file}:${st.mtimeMs}:${st.size}`;
+    if (memo.key === key) return memo.value;
+    let value;
+    try { value = normalise(JSON.parse(fs.readFileSync(file, 'utf8'))); }
+    catch (err) { value = { experiments: [], errors: [{ id: null, error: `the registry is unreadable (${String((err && err.message) || err).slice(0, 160)})` }] }; }
+    memo = { key, value };
+    return value;
+}
+
+/** The registry with every arm whose official entry the board lacks left out, and said (a copy: the kept registry is unchanged). */
+function checkEntries(reg, board) {
+    const has = (id) => !!(board && board.entries.some((e) => e.id === id));
+    return { ...reg, experiments: reg.experiments.map((e) => {
+        if (!e.grid) return e;
+        const errors = [...e.errors];
+        const arms = e.grid.arms.filter((a) => { if (!a.official_entry || has(a.official_entry)) return true; errors.push(`arm "${a.label}": no board entry ${a.official_entry}; left out`); return false; });
+        return arms.length === e.grid.arms.length ? e : { ...e, errors, grid: { ...e.grid, arms } };
+    }) };
+}
+
+/** Experiments in the page's order: running, queued, done, stopped; the registry's order within each. */
+const ordered = (list) => list.map((e, i) => [e, i]).sort((a, b) => (STATUSES.indexOf(a[0].status) - STATUSES.indexOf(b[0].status)) || (a[1] - b[1])).map(([e]) => e);
+
+/** SQL LIKE as SQLite reads it (no ESCAPE): % any run, _ one character, ASCII case-insensitive; every other character itself. */
+function likeRe(p) {
+    let s = '';
+    for (const ch of String(p)) s += ch === '%' ? '[\\s\\S]*' : ch === '_' ? '[\\s\\S]' : ch.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+    return new RegExp(`^${s}$`, 'i');
+}
+const INVALID = /^INVALID-/i;
+/** A battery-set arm -> (battery or label) => does it belong to the arm (see above: INVALID- only through an INVALID- pattern). */
+function armMatcher(arm) {
+    const likes = (arm.battery_like || []).map((p) => ({ re: likeRe(p), inv: INVALID.test(p) }));
+    const rx = arm.battery_regex ? new RegExp(arm.battery_regex) : null;
+    const ex = (arm.exclude_like || []).map(likeRe);
+    return (name) => {
+        const b = String(name ?? ''), inv = INVALID.test(b);
+        if (likes.length) {
+            const hit = likes.filter((l) => l.re.test(b));
+            if (!hit.length || (inv && !hit.some((l) => l.inv))) return false;
+        } else if (inv) return false;
+        if (rx && !rx.test(b)) return false;
+        return !ex.some((r) => r.test(b));
+    };
+}
+/** An official entry -> (queue label) => is it one of the entry's own items (its fresh prefixes, as lib/queuegrid.js). */
+const entryMatcher = (e) => (label) => (e.fresh_prefixes || [e.fresh_prefix]).some((p) => p && String(label ?? '').startsWith(p));
+
+/** Every name an arm may match: the runs' batteries and the queue's labels. */
+function universe(db) {
+    const out = new Set();
+    try { for (const r of db.prepare('SELECT DISTINCT battery AS b FROM runs').all()) if (r.b) out.add(r.b); } catch { /* no table */ }
+    try { for (const r of db.prepare('SELECT DISTINCT label AS b FROM queue_items WHERE label IS NOT NULL').all()) out.add(r.b); } catch { /* no table */ }
+    return [...out];
+}
+
+/**
+ * What every grid of one answer reads once: { board, cfg, rd (readers), ql, qe (lib/officialboard.js), queue (QG.placeQueue), names (the
+ * universe, read when first needed), modelOf (battery -> its catalog model key) }.
+ */
+function context({ db, board = null, cfg = null, readers = null, catalog = null, exists = null }) {
+    let names = null;
+    return { db, board, cfg, rd: { ...OB.defaultReaders(), ...(readers || {}) }, ql: OB.queueLaunches(db), qe: OB.queueEnvs(db), queue: QG.placeQueue(db, { exists }),
+        names: () => (names = names || universe(db)), modelOf: OG.batteryModels(catalog) };
+}
+
+/** The queue's boxes of the slots `match` takes -> { pending: { pid: [box] }, running: { pid: box } } (next to start first). */
+function queueBoxes(cx, match, want = null) {
+    const pending = {}, running = {};
+    for (const s of cx.queue.slots) {
+        if (!match(s.item.label)) continue;
+        if (s.running && (!want || want(s.running.pid))) running[s.running.pid] = { ...s.running.box, prior: OG.priorLegs(cx.db, s.running.box.dir, s.running.box.task, cx.qe) };
+        for (const [pid, box] of s.pending) if (!want || want(pid)) (pending[pid] = pending[pid] || []).push(box);
+    }
+    for (const list of Object.values(pending)) list.sort((a, b) => (a.n - b.n) || (a.lane < b.lane ? -1 : 1));
+    return { pending, running };
+}
+
+/** Keep only each problem's n-th counted attempt (an `attempt` arm). */
+function onlyAttempt(c, n) {
+    const per = {};
+    for (const [pid, list] of Object.entries(c._per || {})) per[pid] = list.length >= n ? [list[n - 1]] : [];
+    return { ...c, _per: per };
+}
+
+/** The strengths an answer reads: fit(ids, setId) -> { strengths, points, held } | null, kept per question inside one build. */
+function fitKeeper(fit) {
+    const kept = new Map();
+    return (ids, setId) => {
+        if (!fit || !ids.length) return null;
+        const k = `${setId}|${ids.join(',')}`;
+        if (!kept.has(k)) { let v = null; try { v = fit(ids, setId); } catch { v = null; } kept.set(k, v); }
+        return kept.get(k);
+    };
+}
+
+const roundTo = (x, d) => (x == null || !Number.isFinite(Number(x)) ? null : Math.round(Number(x) * 10 ** d) / 10 ** d);
+
+/** The official grid as an experiment (official_grid_rows): its own builder over its rows + the experiment's extra entries, queued boxes added. */
+function officialRowsGrid(exp, cx, { catalog, fit, order, now }) {
+    const g = exp.grid, { board, cfg } = cx;
+    const setId = typeof g.columns === 'string' && g.columns.startsWith('set:') ? g.columns.slice(4) : OG.gridSetId(board, cfg);
+    if (!board || !setId || !board.sets[setId]) return { v: 1, error: `no official set ${setId || '(none)'} on the board`, rows: [] };
+    const baseRows = cfg ? cfg.rows : [], baseIds = baseRows.map((r) => r.entry);
+    const extras = g.arms.filter((a) => !baseIds.includes(a.official_entry));
+    const cfg2 = { set: setId, title: exp.title, note: (cfg && cfg.note) || null,
+        rows: [...baseRows, ...extras.map((a) => ({ entry: a.official_entry, model: a.label, detail: a.note || null, arm: null, armLabel: null }))] };
+    const base = fit(baseIds, setId);                                                  // the official grid's own fit: its numbers exactly
+    const more = extras.length ? fit([...baseIds, ...extras.map((a) => a.official_entry)], setId) : null;   // for the extra rows only
+    const strengths = { ...((base && base.strengths) || {}) };
+    for (const a of extras) strengths[a.official_entry] = (more && more.strengths && more.strengths[a.official_entry]) || null;
+    const grid = OG.buildGrid({ board, db: cx.db, cfg: cfg2, readers: cx.rd, catalog, strengths, points: base && base.points, held: base && base.held, order, now });
+    if (!grid) return { v: 1, error: 'the official grid could not be built', rows: [] };
+    const want = new Set(board.sets[setId].problems);
+    for (const r of grid.rows) {
+        const e = board.entries.find((x) => x.id === r.entry);
+        r.pending = e ? queueBoxes(cx, entryMatcher(e), (pid) => want.has(pid)).pending : {};
+    }
+    return { ...grid, experiment: exp.id };
+}
+
+/**
+ * One experiment's grid (see above). cx: context(); fit(ids, setId): ui/shared/officialfit.js gridFit over the catalog (null: no
+ * strengths); keepProblem: the corpus' problems (from-arms columns); order: the live ranking (undefined: read it; null: none).
+ */
+function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, readers = null, catalog = null, fit = null, keepProblem = null, order = undefined, exists = null, now = Date.now() } = {}) {
+    const g = exp && exp.grid;
+    if (!g) return null;
+    cx = cx || context({ db, board, cfg, readers, catalog, exists });
+    const fitOf = typeof fit === 'function' && fit.kept ? fit : fitKeeper(fit);
+    if (g.official_grid_rows) return officialRowsGrid(exp, cx, { catalog, fit: fitOf, order, now });
+    board = cx.board;
+    const setCol = typeof g.columns === 'string' && g.columns.startsWith('set:') ? g.columns.slice(4) : null;
+    if (setCol && !(board && board.sets[setCol])) return { v: 1, kind: 'rows', experiment: exp.id, title: exp.title, error: `the columns name set ${setCol}, which the board does not have`, rows: [] };
+    const set = setCol ? board.sets[setCol] : null;
+    const attempts = g.attempts || (set && set.attempts) || RG.ATTEMPTS, cap = (set && set.cap_s) || 7200;
+    const list = Array.isArray(g.columns) ? g.columns : null, fixed = set ? new Set(set.problems) : list ? new Set(list) : null;
+    const want = fixed ? (pid) => fixed.has(pid) : null;
+    const gridSet = OG.gridSetId(board, cx.cfg), baseIds = OG.entryIds(cx.cfg);
+    // the arms: their counted attempts, their boxes in the queue
+    const whole = g.arms.filter((a) => a.official_entry && !a.attempt && !a.attempts).map((a) => a.official_entry);
+    const extraIds = whole.filter((id) => !baseIds.includes(id));
+    const base = whole.length || setCol ? fitOf(baseIds, setCol || gridSet) : null;
+    const more = extraIds.length ? fitOf([...baseIds, ...extraIds], setCol || gridSet) : null;
+    const arms = g.arms.map((arm, i) => {
+        const head = { entry: `${exp.id}:${i}`, model: arm.label, detail: arm.note || null, arm: null, armLabel: null, free: true, modelKey: null, configs: 0 };
+        if (arm.official_entry) {
+            const e = board && board.entries.find((x) => x.id === arm.official_entry);
+            if (!e || !board.sets[e.set]) return { head, error: `no board entry ${arm.official_entry}` };
+            const es = board.sets[e.set], n = arm.attempt || arm.attempts || es.attempts;
+            let c = OB.countEntry(cx.db, { ...es, attempts: Math.min(n, es.attempts) }, e, cx.ql, cx.rd, cx.qe, { detail: true });
+            if (arm.attempt) c = onlyAttempt(c, arm.attempt);
+            const fitted = arm.attempt || arm.attempts ? null : baseIds.includes(e.id) ? base : more;
+            const strength = (fitted && fitted.strengths && fitted.strengths[e.id]) || null;
+            return { head: { ...head, kind: 'official', official: { label: e.label, set: e.set }, prefixes: (e.fresh_prefixes || [e.fresh_prefix]).slice(),
+                countedAs: arm.attempt ? `attempt ${arm.attempt} of the official entry "${e.label}" on ${e.set} (its counted attempts, as the official grid counts them)`
+                    : arm.attempts ? `the first ${arm.attempts} counted attempt${arm.attempts === 1 ? '' : 's'} of the official entry "${e.label}" on ${e.set}` : null },
+            c, strength, nth: arm.attempt || null, boxes: queueBoxes(cx, entryMatcher(e), want) };
+        }
+        const match = armMatcher(arm), dirs = cx.names().filter(match);
+        const n = arm.attempt || arm.attempts || attempts;
+        let c = OB.countEntry(cx.db, { problems: [], attempts: n, cap_s: cap },
+            { id: head.entry, fresh_prefixes: [], fresh_prefix: null, filter: { model_path_like: [], battery_like: [], batteries: dirs, n_ctx: null, kv: null, engine: null, any: true, invalid_ok: dirs.some((d) => INVALID.test(d)) } },
+            new Map(), cx.rd, cx.qe, { detail: true });
+        if (arm.attempt) c = onlyAttempt(c, arm.attempt);
+        const own = (arm.battery_like || []).some((p) => INVALID.test(p));
+        return { head: { ...head, kind: 'arm', prefixes: [...(arm.battery_like || []).map((p) => p.replace(/%$/, '')), ...(arm.battery_regex ? [`/${arm.battery_regex}/`] : [])],
+            countedAs: `${arm.attempt ? `attempt ${arm.attempt}` : `the earliest ${n}`} scored run${n === 1 || arm.attempt ? '' : 's'} per problem of the batteries this arm names, at whatever prompt setup they ran (bonus tests out${own ? '; its INVALID- batteries are this experiment\'s own attempts' : ', INVALID- follow-ups out'})` },
+        c, strength: null, nth: arm.attempt || null, boxes: queueBoxes(cx, match, want), batteries: dirs.length };
+    });
+    // the columns
+    const ids = new Set(fixed ? [...fixed] : []), firstDone = new Map();
+    for (const a of arms) {
+        if (a.error) continue;
+        for (const [pid, l] of Object.entries(a.c._per || {})) {
+            if (!l.length || (want && !want(pid))) continue;
+            if (!fixed && keepProblem && !keepProblem(pid)) continue;
+            ids.add(pid);
+            for (const x of l) { const t = Date.parse(x.started_at) + (Number(x.wall_s) || 0) * 1000; if (Number.isFinite(t) && !(firstDone.get(pid) <= t)) firstDone.set(pid, t); }
+        }
+        if (!fixed) for (const pid of [...Object.keys(a.boxes.pending), ...Object.keys(a.boxes.running)]) if (!keepProblem || keepProblem(pid)) ids.add(pid);
+    }
+    const byLevel = OG.orderProblems([...ids], cx.rd.members);
+    let problemsOrdered;
+    if (list) { const at = new Map(byLevel.map((p) => [p.id, p])); problemsOrdered = list.map((pid) => at.get(pid)).filter(Boolean); }
+    else {
+        const rank = order === undefined ? OG.loadOrder() : order;
+        problemsOrdered = rank ? OG.infoOrder(byLevel, rank) : OG.completionOrder(byLevel, firstDone, new Set(arms.flatMap((a) => (a.boxes ? Object.keys(a.boxes.running) : []))), new Map());
+    }
+    const rank = list ? null : order === undefined ? OG.loadOrder() : order;
+    const pts = setCol && base && base.points ? base.points : null, held = new Set((setCol && base && base.held) || []);
+    const problems = problemsOrdered.map((p) => ({ ...p, firstDone: firstDone.has(p.id) ? new Date(firstDone.get(p.id)).toISOString() : null,
+        points: pts && Number.isFinite(Number(pts[p.id])) ? roundTo(pts[p.id], 3) : null, held: held.has(p.id),
+        infoPerMin: rank && rank.has(p.id) && rank.get(p.id).infoPerMin != null ? roundTo(rank.get(p.id).infoPerMin, 6) : null, infoRank: rank && rank.has(p.id) ? rank.get(p.id).rank : null }));
+    const shown = new Set(problems.map((p) => p.id));
+    const rows = arms.map((a) => {
+        if (a.error) return { ...a.head, error: a.error, strength: null, noFit: true, cells: {}, running: {}, pending: {} };
+        const t = OG.rowCells(a.c, problems, cx.db, cx.qe, cx.modelOf);
+        if (a.nth) for (const l of Object.values(t.cells)) for (const x of l) x.n = a.nth;
+        const all = Object.values(t.cells).flat(), times = all.map((x) => x.started_at).filter(Boolean).sort();
+        const keep = (o) => Object.fromEntries(Object.entries(o).filter(([pid]) => shown.has(pid)));
+        return { ...a.head, counted: all.length, needed: null, passes: t.passes, credit: roundTo(t.credit, 3), problemsRun: t.problemsRun, problemsPassed: t.problemsPassed,
+            from: times[0] || null, to: times[times.length - 1] || null, strength: a.strength, noFit: !a.strength, cells: t.cells, running: keep(a.boxes.running), pending: keep(a.boxes.pending),
+            ...(a.batteries != null ? { batteries: a.batteries } : {}) };
+    });
+    const setPoints = pts ? roundTo(problems.reduce((s, p) => s + (p.points || 0), 0), 2) : null;
+    return { v: 1, kind: 'rows', experiment: exp.id, title: exp.title, note: null,
+        foot: `One row per arm of this experiment. A box is the arm's earliest ${attempts} scored runs on the problem (an official entry's row: its counted attempts, as the official grid counts them; an arm marked with one attempt shows only that one). Gray boxes: its upcoming runs, by lane and place in that lane's queue. Strength /100 only for a whole official entry (the official grid's fit).`,
+        set: { id: 'rows', attempts, cap_s: cap, points: setPoints, order: list ? 'list' : rank ? 'info' : 'completed', problems }, rows, officialSet: null, scope: 'all', generatedAt: now, catalogAt: (catalog && catalog.generatedAt) || null };
+}
+
+/** A grid's counts per arm, for the list: { problems, arms: [{ label, done, passed, problems, solved, upcoming, running }] }. */
+function summary(g) {
+    if (!g || !Array.isArray(g.rows)) return null;
+    const n = (o) => Object.values(o || {}).reduce((s, l) => s + (Array.isArray(l) ? l.length : 1), 0);
+    return { problems: (g.set && g.set.problems.length) || 0, arms: g.rows.map((r) => ({ label: g.kind === 'rows' ? r.model : `${r.model}${r.arm ? ` (${r.arm})` : ''}`, done: r.counted || 0, passed: r.passes || 0,
+        problems: r.problemsRun || 0, solved: r.problemsPassed || 0, upcoming: n(r.pending), running: Object.keys(r.running || {}).length, ...(r.error ? { error: r.error } : {}) })) };
+}
+
+/** An experiment as the list shows it: no pattern, no path. */
+function listed(e) {
+    const cols = !e.grid ? null : Array.isArray(e.grid.columns) ? `${e.grid.columns.length} listed problems` : e.grid.columns === 'from-arms' ? 'the arms\' problems' : `set ${e.grid.columns.slice(4)}`;
+    return { id: e.id, title: e.title, status: e.status, started: e.started, question: e.question, method: e.method, findings: e.findings, links: e.links, view: e.view, errors: e.errors,
+        grid: e.grid ? { columns: cols, official: !!e.grid.official_grid_rows, arms: e.grid.arms.map((a) => ({ label: a.label, note: a.note || null })) } : null };
+}
+
+/** What an answer is a function of, cheaply: the queue grid's signature (runs, queue, lanes, board, grid and ranking files, catalog) + the registry file. */
+function signature({ db, catalogTag = '', file = FILE }) {
+    let reg = '-';
+    try { const s = fs.statSync(file); reg = `${s.mtimeMs}:${s.size}`; } catch { /* none */ }
+    return `${QG.signature({ db, catalogTag })}|${reg}`;
+}
+
+let fitMod = null;
+const fitModule = () => {
+    if (!fitMod) fitMod = import(require('url').pathToFileURL(path.join(__dirname, '..', 'ui', 'shared', 'officialfit.js')).href).catch((err) => { fitMod = null; throw err; });
+    return fitMod;
+};
+const fitsKept = new Map();   // `${catalog tag}|${set}|${ids}` -> gridFit's answer (one catalog's; at most FITS_KEPT)
+const FITS_KEPT = 24;
+/** The catalog's fit, as the official grid's route asks it (gridFit(catalog, ids, { setId })), kept per catalog. */
+async function fitFor(catalog, tag) {
+    if (!catalog) return null;
+    let mod;
+    try { mod = await fitModule(); } catch { return null; }
+    const f = (ids, setId) => {
+        const k = `${tag}|${setId}|${ids.join(',')}`;
+        if (!fitsKept.has(k)) {
+            let v = null;
+            try { v = mod.gridFit(catalog, ids, { setId }); } catch { v = null; }
+            fitsKept.set(k, v);
+            if (fitsKept.size > FITS_KEPT) fitsKept.delete(fitsKept.keys().next().value);
+        }
+        return fitsKept.get(k);
+    };
+    return f;
+}
+
+let kept = { sig: null, grids: new Map() };   // the last signature's grids: the list builds them all, a grid then is free
+/**
+ * A question -> { code, body (JSON text) }. query: { id } (one grid) or {} (the list with every arm's counts); `sig` (the route's
+ * signature) keeps the built grids until it moves, `tag` names the catalog for the fit. L: ui/shared/leaderboard.js (the corpus' problems).
+ */
+async function answer(query, { catalog = null, L = null, db, board = OB.load(), cfg = OG.loadConfig(), readers = null, order = undefined, exists = null, fit = undefined, now = Date.now() } = {}) {
+    const q = query || {};
+    const reg = checkEntries(load(), board);
+    if (!(q.sig && kept.sig === q.sig)) kept = { sig: q.sig || null, grids: new Map() };
+    const fitFn = fit === undefined ? await fitFor(catalog, q.tag || (catalog && catalog.generatedAt) || '') : fit;
+    const keepProblem = catalog && L ? RG.problemFilter(catalog, L) : null;
+    let cx = null;
+    const gridOf = (e) => {
+        if (kept.sig && kept.grids.has(e.id)) return kept.grids.get(e.id);
+        cx = cx || context({ db, board, cfg, readers, catalog, exists });
+        const g = buildGrid(e, { cx, catalog, fit: fitFn, keepProblem, order, now });
+        if (kept.sig) kept.grids.set(e.id, g);
+        return g;
+    };
+    if (q.id) {
+        const e = reg.experiments.find((x) => x.id === q.id);
+        if (!e || !e.grid) return { code: 404, body: JSON.stringify({ error: e ? 'this experiment has no grid' : 'no such experiment' }) };
+        return { code: 200, body: JSON.stringify(gridOf(e)) };
+    }
+    const experiments = ordered(reg.experiments).map((e) => {
+        if (!e.grid) return { ...listed(e), counts: null };
+        try { const g = gridOf(e); return { ...listed(e), counts: g.error ? null : summary(g), countsError: g.error || null }; }
+        catch (err) { return { ...listed(e), counts: null, countsError: String((err && err.message) || err) }; }
+    });
+    return { code: 200, body: JSON.stringify({ v: 1, generatedAt: now, errors: reg.errors, experiments }) };
+}
+
+module.exports = { FILE, STATUSES, ARMS_MAX, normalise, load, checkEntries, ordered, likeRe, armMatcher, entryMatcher, universe, context, buildGrid, summary, listed, signature, answer };

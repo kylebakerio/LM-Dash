@@ -312,14 +312,14 @@ export function infoItems(r, set, { publicSite = false, rows = [] } = {}) {
         ['time, tried', t.tried && `${line(t.tried)} (${t.tried.n} problems, fails included)`],
         ['time, whole set', whole && `about ${line(whole)} (${whole.estimated} of ${nProb} problems estimated: this row's pace on the rows' usual times)`],
         ['runs from', all.length && (r.from || r.to) ? `${fmtWhen(r.from)} to ${fmtWhen(r.to)}` : null],
-        ['counted as', r.compare ? 'not official runs: the earliest runs of this model and effort on these problems, counted by the board\'s rules' : r.free && r.official ? (all.length ? `official attempts of "${r.official.label}" on ${r.official.set}: ${fresh} fresh, ${all.length - fresh} leveraged (earlier runs of the same config)` : null)
+        ['counted as', r.countedAs ? r.countedAs : r.compare ? 'not official runs: the earliest runs of this model and effort on these problems, counted by the board\'s rules' : r.free && r.official ? (all.length ? `official attempts of "${r.official.label}" on ${r.official.set}: ${fresh} fresh, ${all.length - fresh} leveraged (earlier runs of the same config)` : null)
             : r.free ? (all.length ? `this row's earliest ${(set && set.attempts) || 3} scored runs per problem, at whatever prompt setup, harness and cap it ran them (bonus tests, and INVALID batteries, left out)` : null)
             : all.length ? `${fresh} fresh, ${all.length - fresh} leveraged (earlier runs of the same config)` : null],
         ...(publicSite ? [] : [
             ['running now', run.length ? run.join(', ') : null],
             ['board entry', r.label ? `${r.label} (${r.entry})` : null],
             ['configs', r.free && r.configs > 1 ? `${r.configs} pooled` : null],
-            ['queued', r.queue && queuedCount(r) ? `${queuedCount(r)} upcoming runs: ${Object.entries(r.pending).slice(0, 12).map(([pid, l]) => `${pid} (${l.slice(0, 2).map((x) => `${x.short} ${x.n}`).join(', ')})`).join('; ')}` : null],
+            ['queued', queuedCount(r) ? `${queuedCount(r)} upcoming runs: ${Object.entries(r.pending).slice(0, 12).map(([pid, l]) => `${pid} (${l.slice(0, 2).map((x) => `${x.short} ${x.n}`).join(', ')})`).join('; ')}` : null],
             ['batteries', (r.prefixes || []).filter(Boolean).map((p) => `${p}…`).join('\n')],
         ]),
     ].filter(([, v]) => v);
@@ -511,9 +511,9 @@ export function rowHeaderHtml(r, set, i = 0) {
     const name = `<div class="og-model">${esc(r.model)} <span class="og-tags">${arm}${info}</span></div>${r.free && r.detail ? `<div class="og-detail2">${esc(r.detail)}</div>` : ''}`;
     if (r.error) return `${name}<div class="og-err">${esc(r.error)}</div>`;
     return `${name}
-        ${r.queue && !r.strength ? '' : `<div class="og-str" title="${esc(st.title)}"><b${hue == null ? '' : ` class="og-hue" style="--og-h:${hue};--og-ef:${einkStrength(hue).fill};--og-ei:${einkStrength(hue).ink}"`}>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>`}
+        ${(r.queue || r.noFit) && !r.strength ? '' : `<div class="og-str" title="${esc(st.title)}"><b${hue == null ? '' : ` class="og-hue" style="--og-h:${hue};--og-ef:${einkStrength(hue).fill};--og-ei:${einkStrength(hue).ink}"`}>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>`}
         ${timesHtml(r, set)}
-        <div class="og-counts" title="attempts passed / attempts counted so far · problems with a counted attempt / problems in the ${r.free ? 'grid' : 'set'}${r.compare ? '' : r.queue ? ' · upcoming runs of this row' : r.free ? ' · attempts shown' : ' · attempts counted / attempts the set needs'}">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)} · ran ${fmtNum(r.problemsRun)}${r.queue ? '' : `/${nProb}`}${r.queue ? ` · queued ${fmtNum(queuedCount(r))}` : r.compare ? '' : r.free ? ` · ${fmtNum(r.counted)} attempt${r.counted === 1 ? '' : 's'}` : ` · ${fmtNum(r.counted)}/${fmtNum(need)}`}</div>`;
+        <div class="og-counts" title="attempts passed / attempts counted so far · problems with a counted attempt / problems in the ${r.free ? 'grid' : 'set'}${r.compare ? '' : r.queue ? ' · upcoming runs of this row' : r.free ? ' · attempts shown' : ' · attempts counted / attempts the set needs'}">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)} · ran ${fmtNum(r.problemsRun)}${r.queue ? '' : `/${nProb}`}${r.queue ? ` · queued ${fmtNum(queuedCount(r))}` : r.compare ? '' : r.free ? ` · ${fmtNum(r.counted)} attempt${r.counted === 1 ? '' : 's'}` : ` · ${fmtNum(r.counted)}/${fmtNum(need)}`}${!r.queue && queuedCount(r) ? ` · queued ${fmtNum(queuedCount(r))}` : ''}</div>`;
 }
 
 const queuedCount = (r) => Object.values((r && r.pending) || {}).reduce((n, l) => n + l.length, 0);
@@ -737,7 +737,7 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
             <details class="og-help"${helpOpen ? ' open' : ''}><summary>How to read this grid</summary>
             ${data.note ? `<p class="og-note">${esc(data.note)}</p>` : ''}
             <div class="og-legend" role="note"><span class="og-key"><i style="background:#10b981"></i>pass</span><span class="og-key"><i style="background:#ef4444"></i>fail</span>
-              <span class="og-key"><i style="background:#f59e0b"></i>TIMEOUT</span><span class="og-key"><span class="og-runswatch"></span>running now (tokens in/out so far)</span>${queue ? '<span class="og-key"><span class="og-qswatch"></span>upcoming run: its lane and its place in that lane\'s queue (1 = next to start)</span>' : ''}
+              <span class="og-key"><i style="background:#f59e0b"></i>TIMEOUT</span><span class="og-key"><span class="og-runswatch"></span>running now (tokens in/out so far)</span>${queue || (data.rows || []).some((r) => queuedCount(r)) ? '<span class="og-key"><span class="og-qswatch"></span>upcoming run: its lane and its place in that lane\'s queue (1 = next to start)</span>' : ''}
               <span class="og-key"><b class="og-comp">◆</b> composite: several bugs in one session; its box shows bugs fixed / bugs</span>
               <span class="og-key"><i style="background:#a3a635"></i>composite, some bugs fixed</span>
               <span class="og-key"><i class="og-ramp"></i>strength's colour: orange 30 and under, lime 80 and over, the same scale for every row</span>
@@ -749,7 +749,7 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
               <span class="og-key">${esc(orderNote(data.set))} · <span class="og-l3t">violet</span> = the L3 prompt</span>
               ${worthNote(data.set) ? `<span class="og-key">${esc(worthNote(data.set))}</span>` : ''}</div></details>
             ${gridHtml(shown, { running: runningRows() })}
-            <div class="og-foot">${queue ? `Upcoming runs are numbered by their place in their own lane's queue (1 = next to start); held items and paused lanes are not shown as upcoming. An official row's boxes are its entry's counted attempts; any other row's are the earliest runs the queue made for it, per problem.`
+            <div class="og-foot">${data.foot ? esc(data.foot) : queue ? `Upcoming runs are numbered by their place in their own lane's queue (1 = next to start); held items and paused lanes are not shown as upcoming. An official row's boxes are its entry's counted attempts; any other row's are the earliest runs the queue made for it, per problem.`
                 : free ? `Strength /100 is the row's own in the Solve map's fit, with its 95% range as on the map (hover a row for where it comes from): it counts the row's whole record. A box is the row's earliest ${data.set.attempts} scored runs on the problem at whatever prompt setup, harness and cap they ran (a single-bug problem's cap is judged at 2 h); an official entry's row is its counted attempts.`
                 : `Strength /100 is an estimate from the Leaderboard's fit, with its 95% range as on the Leaderboard (hover a row for where it comes from). Attempts are the ones the official board counts: the earliest ${data.set.attempts} scored runs of each row's exact config per problem.`}</div>`;
         const tg = el.querySelector('.og-toggle'); if (tg) tg.addEventListener('click', free ? setOfficial : setCompare);

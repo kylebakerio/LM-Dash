@@ -12,6 +12,7 @@
 //                  never a build); a new answer is cached and the catalog rebuilt so it carries it
 //   aqCatalog()    the catalog as the Auto queue's planner reads it (parsed once per ETag)
 //   rowsGrid(), queueGrid()   the grid of any rows' answer (lib/rowsgrid.js, 2026-11-30) and the queue's (lib/queuegrid.js), from the catalog's worker thread
+//   experiments()  the Experiments page's registry with its arms' counts, or one experiment's grid (lib/experiments.js, 2026-12-03), the same way
 //   refillTimer()  the Auto queue's continuous refill and lane floor (lib/autoqueue.js, 2026-10-15 / 10-21): OFF unless
 //                  logs/autoqueue.json enables them; the timer only looks at the settings once a minute
 // configure() hands over the core services these read: topology() (this machine's cards) and modelRoots() (where
@@ -104,6 +105,16 @@ function rowsGrid(ask, entry) {
         } finally { try { db.close(); } catch { /* closed */ } }
     } });
 }
+// GET /api/experiments, /api/experiments/grid: lib/experiments.js answer(), on the catalog's worker; on this thread only when it fails
+function experiments(query, entry) {
+    catalog();   // the worker
+    const RG = require('./rowsgrid');
+    return RG.answerVia(query, entry, { worker: worker && { rowsGrid: (q, e) => worker.experiments(q, e) }, warn: (m) => console.warn(m.replace('/api/rows-grid', '/api/experiments')), local: async () => {
+        const Database = require('better-sqlite3');
+        const db = new Database(core.lib('db').DB_PATH, { readonly: true, fileMustExist: true });
+        try { const { L } = await RG.uiModules(); return await require('./experiments').answer(query, { catalog: await aqCatalog(), L, db }); } finally { try { db.close(); } catch { /* closed */ } }
+    } });
+}
 function refillTimer() {
     if (!refill) refill = require('./autoqueue').startRefillTimer({ catalog: aqCatalog });
     return refill;
@@ -112,4 +123,4 @@ function stop() {
     if (refill) refill.stop();
     if (boot) boot.stop();
 }
-module.exports = { configure, queue, catalog, tasksText, rowsGrid, queueGrid, strengthBoot, aqCatalog, aqCatalogEtag, refillTimer, stop };
+module.exports = { configure, queue, catalog, tasksText, rowsGrid, queueGrid, experiments, strengthBoot, aqCatalog, aqCatalogEtag, refillTimer, stop };

@@ -19,6 +19,7 @@
 // runs, over a second of them. `ask: 'rows-grid'` carries the ETag of the catalog the server serves; this thread keeps the bytes of its
 // last build and parses them when first asked, and is handed the bytes ({ need: 'catalog' }, then `catalog`) when the ETag is not its
 // own (it has just been replaced, or the server built the catalog itself). One thread for all of it: a question behind a build waits.
+// THE EXPERIMENTS TOO (2026-12-03, lib/experiments.js): `ask: 'experiments'` -- the registry's counts or one experiment's grid, on the same catalog.
 
 const { Worker, isMainThread, parentPort, workerData } = require('worker_threads');
 
@@ -38,13 +39,18 @@ if (!isMainThread && workerData && workerData.role === ROLE) {
         const RG = require('./rowsgrid'), { L, C, N } = await RG.uiModules();
         const Database = require('better-sqlite3');
         const db = new Database(require('./core').lib('db').DB_PATH, { readonly: true, fileMustExist: true });
-        try { const a = kind === 'queue-grid' ? await require('./queuegrid').answer({ catalog: held.obj, L, N, db }) : await RG.answer(query, { catalog: held.obj, L, C, db }); return { grid: { code: a.code, etag: a.etag, body: Buffer.from(a.body) } }; }
+        try {
+            const a = kind === 'queue-grid' ? await require('./queuegrid').answer({ catalog: held.obj, L, N, db })
+                : kind === 'experiments' ? await require('./experiments').answer(query, { catalog: held.obj, L, db })
+                    : await RG.answer(query, { catalog: held.obj, L, C, db });
+            return { grid: { code: a.code, etag: a.etag || null, body: Buffer.from(a.body) } };
+        }
         finally { try { db.close(); } catch { /* closed */ } }
     }
     parentPort.on('message', async ({ id, roots, ask, etag, query, catalog }) => {
         const t0 = Date.now();
         try {
-            if (ask === 'rows-grid' || ask === 'queue-grid') return parentPort.postMessage({ id, ok: true, ...(await grid(ask, { etag, query, catalog })), ms: Date.now() - t0 });
+            if (ask === 'rows-grid' || ask === 'queue-grid' || ask === 'experiments') return parentPort.postMessage({ id, ok: true, ...(await grid(ask, { etag, query, catalog })), ms: Date.now() - t0 });
             if (ask === 'tasks') return parentPort.postMessage({ id, ok: true, text: JSON.stringify(modelsModel.taskHistory()), ms: Date.now() - t0 });
             let out = modelsModel.listModels({ fresh: true });
             // diskBytes for local models whose runs never recorded a model_path (lib/modelscan.js)
@@ -111,6 +117,7 @@ function createCatalogWorker({ roots = [], timeoutMs = 180000, file = __filename
     const tasks = () => send({ ask: 'tasks' });
     const queueGrid = (entry) => ask('queue-grid', null, entry);
     const rowsGrid = (query, entry) => ask('rows-grid', query, entry);
+    const experiments = (query, entry) => ask('experiments', query, entry);   // lib/experiments.js answer() (2026-12-03)
     async function ask(kind, query, { etag, body }) {
         const first = await send({ ask: kind, etag, query });
         const out = first.need ? await send({ ask: kind, etag, query, catalog: body }) : first;
@@ -118,7 +125,7 @@ function createCatalogWorker({ roots = [], timeoutMs = 180000, file = __filename
         return out;
     }
     function stop() { const me = w; w = null; failAll(new Error('catalog worker stopped')); return me ? me.terminate() : Promise.resolve(); }
-    return { build, tasks, rowsGrid, queueGrid, stop };
+    return { build, tasks, rowsGrid, queueGrid, experiments, stop };
 }
 
 module.exports = { createCatalogWorker, ROLE };

@@ -181,6 +181,7 @@ exports.register = (ctx) => {
     require('./routes/queue')(ctx, state);
     require('./routes/models')(ctx, state);
     require('./routes/official')(ctx, state);
+    require('./routes/experiments')(ctx, state);   // the Experiments page's registry and grids (2026-12-03)
     require('./routes/codebench')(ctx, state, lanes);
     require('./routes/lanes')(ctx, lanes);
     require('./routes/takeover')(ctx, takeover);

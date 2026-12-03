@@ -298,10 +298,11 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
     const runner = hasRunnerColumn(db) ? 'runner' : 'NULL';
     const rows = db.prepare(`SELECT battery, task, coalesce(prompt_level, 'L2') AS lvl, status, wall_s, timeout_s, started_at,
             coalesce(launch_command, '') || ' ' || coalesce(build_info, '') AS lc, result_path, ${runner} AS runner${detail ? ', ' + detailColumns(db) : ''} FROM runs
-        WHERE ${where.join(' AND ')} AND excluded = 0 AND battery NOT LIKE 'INVALID-%' AND task NOT LIKE '%+bonus'
+        WHERE ${where.join(' AND ')} AND excluded = 0${e.filter.invalid_ok === true ? '' : " AND battery NOT LIKE 'INVALID-%'"} AND task NOT LIKE '%+bonus'
           AND status IN ('pass', 'pass*', 'fail', 'TIMEOUT') ORDER BY started_at, result_path`).all(...args);
     // a row of the grid of any rows (2026-11-30, lib/rowsgrid.js): its own runs at any prompt setup, harness and cap, on any problem.
-    // Never from the board's file (normalise drops it), so a board entry counts as before
+    // Never from the board's file (normalise drops it), so a board entry counts as before. `invalid_ok` (2026-12-03, lib/experiments.js):
+    // an experiment's arm that names INVALID- batteries as its own attempts (a last-step test's runs); code-only too, as `any`
     const any = e.filter.any === true;
     const want = any ? null : new Set(set.problems), cap = set.cap_s;
     // a variant entry (2026-11-27): its suffix after L2 / L3, its own env keys exempt from the plain-row check, its values exact

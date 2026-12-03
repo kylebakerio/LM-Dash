@@ -1,5 +1,6 @@
-// Experiments view (Bench -> quality — codebench -> Experiments): side experiments that must NOT
-// affect mainline results. Each experiment is one card in EXPERIMENTS; the first is verify-on-fail.
+// Experiments view (Results › Experiments): one card per experiment of the lab's registry (2026-12-03: the question, the method,
+// the findings, the links, the arms' counts and the grid; see "the registry" below). verify-on-fail, the first side experiment,
+// keeps its own view inside its card:
 //
 // verify-on-fail (codebench harness/run.py verify_followup, from 2026-09-25): when a run scores
 // `fail`, the harness resumes the agent's own session with one more user turn ("Can you verify your
@@ -91,13 +92,58 @@ export function verifyNoteText(v) {
     return `after verify: ${v.status || '?'}${a}${t ? `, ${t}` : ''}`;
 }
 
-// ---------- the experiments registry ----------
-// Future side experiments get an entry here (and their own render); `planned` ones show as a stub.
-const EXPERIMENTS = [
-    { id: 'verify-on-fail', code: 'E1', title: 'verify-on-fail', since: '2026-09-25', render: renderVerify },
-    { id: 'caution-nudge', code: 'J1', title: 'caution nudge', planned: true,
-        blurb: 'Planned: a nudge toward caution before the agent declares done. Not running yet; it will get its own card here.' },
-];
+// ---------- the registry (2026-12-03) ----------
+// Kyle 12-03: "there are various experiments we are running here. we should be registering them in the experiments page, with grids
+// i can look at as they fill in. the 'official grid' should also have been one such experiment. they should include the question
+// they attempt to answer, and method." The cards come from GET /api/experiments (lib/experiments.js over the lab's registry file):
+// running first, then queued, then done and stopped; each with its question, method, findings, links and its arms' counts, and its
+// grid below (ui/official/grid.js over GET /api/experiments/grid?id=, polled each minute while it can be seen; a click on a box opens
+// the run's details, as on the official grid). A grid is open by default while its experiment runs or is queued, closed once it is
+// done or stopped; what this browser opened or closed is remembered (localStorage, a convenience only). verify-on-fail keeps its own
+// view inside its card (the registry's entry with view "verify-on-fail"; the card is shown even when the registry lacks one).
+export const STATUS_ORDER = ['running', 'queued', 'done', 'stopped'];
+const STATUS_CHIP = { running: 'bg-indigo-600/20 text-indigo-300', queued: 'bg-amber-900/40 text-amber-300', done: 'bg-emerald-900/40 text-emerald-300', stopped: 'bg-gray-800 text-gray-400' };
+const OPEN_KEY = 'codebench_exp_open';
+/** Experiments in the page's order: running, queued, done, stopped; the registry's order within each. */
+export function orderExperiments(list) {
+    const rank = (e) => { const i = STATUS_ORDER.indexOf(e && e.status); return i < 0 ? STATUS_ORDER.length : i; };
+    return (list || []).map((e, i) => [e, i]).sort((a, b) => (rank(a[0]) - rank(b[0])) || (a[1] - b[1])).map(([e]) => e);
+}
+/** A link the page may draw: http(s) or a #route (the server checks the same; a javascript: link never gets here). */
+export const safeUrl = (u) => (typeof u === 'string' && /^(?:https?:\/\/|#)/i.test(u) ? u : null);
+/** One arm's counts: "A: pass 2/3 · ran 2 · queued 1". */
+export function armCountsText(a) {
+    if (!a) return '';
+    if (a.error) return `${a.label}: ${a.error}`;
+    return `${a.label}: pass ${a.passed}/${a.done} · ran ${a.problems}${a.upcoming ? ` · queued ${a.upcoming}` : ''}${a.running ? ` · running ${a.running}` : ''}`;
+}
+const VERIFY_CARD = { id: 'verify-on-fail', title: 'verify-on-fail', status: 'running', started: '2026-09-25', question: '', method: '', findings: '', links: [], errors: [], grid: null, view: 'verify-on-fail', counts: null };
+const defaultOpen = (e) => e.status === 'running' || e.status === 'queued';
+const attrSel = (id) => String(id).replace(/["\\]/g, '\\$&');   // inside a quoted attribute selector (ids are [a-z0-9_.-] anyway)
+
+function cardHtml(e, isOpen) {
+    const chip = `<span class="text-[10px] px-1.5 py-0.5 rounded ${STATUS_CHIP[e.status] || STATUS_CHIP.stopped}">${esc(e.status)}</span>`;
+    const para = (k, v, cls = 'text-gray-200') => (v ? `<div class="text-xs"><span class="text-[10px] uppercase tracking-wider text-gray-500">${k}</span> <span class="${cls} whitespace-pre-line">${esc(v)}</span></div>` : '');
+    const links = (e.links || []).map((l) => { const u = safeUrl(l.url); return u ? `<a class="text-indigo-300 underline" href="${esc(u)}"${u.startsWith('#') ? '' : ' target="_blank" rel="noopener"'}>${esc(l.label)}</a>` : ''; }).filter(Boolean);
+    const arms = e.counts && e.counts.arms ? e.counts.arms : [];
+    const armsHtml = arms.length ? `<div class="text-[11px] text-gray-400 flex flex-wrap gap-x-3 gap-y-0.5 mt-1" title="per arm: attempts passed / counted, problems run, upcoming and running runs">${arms.map((a) => `<span class="font-mono">${esc(armCountsText(a))}</span>`).join('')}</div>` : '';
+    const errs = [...(e.errors || []), ...(e.countsError ? [e.countsError] : [])];
+    const errHtml = errs.length ? `<div class="text-[11px] text-amber-300 mt-1">${errs.map((x) => `<div>⚠ ${esc(x)}</div>`).join('')}</div>` : '';
+    const what = e.view === 'verify-on-fail' ? 'runs' : 'grid';
+    const has = e.view === 'verify-on-fail' || !!e.grid;
+    const cols = e.grid && e.grid.columns ? ` · columns: ${esc(e.grid.columns)}` : '';
+    return `<div class="border border-gray-800 rounded-xl p-3 min-w-0" data-exp="${esc(e.id)}">
+        <div class="flex flex-wrap items-baseline gap-2">
+            <span class="text-sm font-semibold text-gray-100">${esc(e.title)}</span>${chip}
+            <span class="text-[10px] text-gray-500">${e.started ? `started ${esc(e.started)} · ` : ''}<span class="font-mono">${esc(e.id)}</span>${e.view === 'verify-on-fail' ? ' · <span class="text-yellow-300">not counted in mainline</span>' : ''}</span>
+        </div>
+        <div class="space-y-1 mt-1">${para('Question', e.question)}${para('Method', e.method, 'text-gray-300')}${para('Findings', e.findings, 'text-emerald-200')}</div>
+        ${links.length ? `<div class="text-xs mt-1 flex flex-wrap gap-x-3">${links.join('')}</div>` : ''}
+        ${armsHtml}${errHtml}
+        ${has ? `<div class="mt-2"><button type="button" class="${btn}" data-grid-toggle="${esc(e.id)}" aria-expanded="${isOpen}">${isOpen ? '▾' : '▸'} ${what}${e.counts ? ` (${e.counts.problems} problem${e.counts.problems === 1 ? '' : 's'}${cols})` : ''}</button></div>
+            <div class="${isOpen ? '' : 'hidden '}mt-2 min-w-0" ${e.view === 'verify-on-fail' ? 'data-verify-host' : 'data-grid-host'}></div>` : ''}
+    </div>`;
+}
 
 function afterChip(v) {
     if (!v) return '<span class="text-gray-600">—</span>';
@@ -182,53 +228,106 @@ function renderVerify(state) {
 
 export function createExperimentsView(root, opts) {
     const o = opts || {};
-    const state = { rows: [], loading: true, error: null, filter: null, limit: PAGE, open: { 'verify-on-fail': true } };
-    try { const f = localStorage.getItem('codebench_exp_filter'); if (f) state.filter = f; } catch { /* private mode */ }
+    const vstate = { rows: [], loading: true, error: null, filter: null, limit: PAGE, asked: false };
+    const state = { list: null, errors: [], loading: true, error: null };
+    let open = {};
+    try { const f = localStorage.getItem('codebench_exp_filter'); if (f) vstate.filter = f; } catch { /* private mode */ }
+    try { open = JSON.parse(localStorage.getItem(OPEN_KEY) || '{}') || {}; } catch { open = {}; }
+    const grids = new Map();   // experiment id -> its mounted grid
+    let gridMod = null;
+    const mods = () => (gridMod = gridMod || Promise.all([import('../official/grid.js'), import('../official/sources.js')]).then(([G, S]) => ({ G, S })));
+    const isOpen = (e) => (Object.prototype.hasOwnProperty.call(open, e.id) ? !!open[e.id] : defaultOpen(e));
+    const cards = () => {
+        const list = orderExperiments(state.list || []);
+        return list.some((e) => e.view === 'verify-on-fail') ? list : orderExperiments([...list, VERIFY_CARD]);
+    };
+    const loader = (id) => async () => {
+        const r = await fetch(`/api/experiments/grid?id=${encodeURIComponent(id)}`, { cache: 'no-store' });
+        const j = await r.json().catch(() => null);
+        if (!r.ok) throw new Error((j && j.error) || (r.status === 404 ? 'no grid for this experiment (the dashboard may need a restart)' : `HTTP ${r.status}`));
+        if (!j || !Array.isArray(j.rows) || j.error) throw new Error((j && j.error) || 'no grid');
+        return j;
+    };
+    async function mount(id) {
+        const host = root.querySelector(`[data-exp="${attrSel(id)}"] [data-grid-host]`);
+        if (!host || grids.has(id)) return;
+        grids.set(id, null);   // a place held while the module loads
+        try {
+            const { G, S } = await mods();
+            if (!grids.has(id) || !host.isConnected) return;
+            grids.set(id, G.mountGrid(host, { ...S.labLinks, load: loader(id), intervalMs: 60000 }));
+        } catch (err) { grids.delete(id); host.innerHTML = `<div class="text-xs text-red-300">The grid could not be loaded: ${esc((err && err.message) || err)}</div>`; }
+    }
+    function unmount(id) {
+        const g = grids.get(id);
+        grids.delete(id);
+        if (g) g.stop();
+        const host = root.querySelector(`[data-exp="${attrSel(id)}"] [data-grid-host]`);
+        if (host) { host.innerHTML = ''; host.className = 'hidden mt-2 min-w-0'; }
+    }
+    const stopAll = () => { for (const id of [...grids.keys()]) { const g = grids.get(id); grids.delete(id); if (g) g.stop(); } };
 
-    async function load() {
-        state.loading = !state.rows.length; render();
+    async function loadVerify() {
+        vstate.asked = true; vstate.loading = !vstate.rows.length; paintVerify();
         const j = await api('/api/codebench/experiments/verify');
-        state.loading = false;
-        if (j.error) state.error = j.error; else { state.error = null; state.rows = j.rows || []; }
-        if (state.filter && !state.rows.some((r) => modelKey(r) === state.filter)) state.filter = null;
-        render();
+        vstate.loading = false;
+        if (j.error) vstate.error = j.error; else { vstate.error = null; vstate.rows = j.rows || []; }
+        if (vstate.filter && !vstate.rows.some((r) => modelKey(r) === vstate.filter)) vstate.filter = null;
+        paintVerify();
     }
     function setFilter(k) {
-        state.filter = k; state.limit = PAGE;
+        vstate.filter = k; vstate.limit = PAGE;
         try { if (k) localStorage.setItem('codebench_exp_filter', k); else localStorage.removeItem('codebench_exp_filter'); } catch { /* ignore */ }
-        render();
+        paintVerify();
     }
-    function render() {
-        const cards = EXPERIMENTS.map((e) => {
-            if (e.planned) {
-                return `<div class="border border-gray-800 rounded-xl p-3 bg-gray-900/40">
-                    <div class="flex flex-wrap items-baseline gap-2"><span class="font-mono text-[10px] text-gray-500">${esc(e.code)}</span><span class="text-sm font-semibold text-gray-400">${esc(e.title)}</span><span class="text-[10px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-500">planned</span></div>
-                    <div class="text-xs text-gray-500 mt-1">${esc(e.blurb)}</div></div>`;
-            }
-            const openNow = state.open[e.id] !== false;
-            return `<div class="border border-gray-800 rounded-xl p-3 min-w-0" data-exp="${esc(e.id)}">
-                <button type="button" class="w-full flex flex-wrap items-baseline gap-2 text-left" data-toggle="${esc(e.id)}">
-                    <span class="font-mono text-[10px] text-gray-500">${esc(e.code)}</span>
-                    <span class="text-sm font-semibold text-gray-100">${esc(e.title)}</span>
-                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-indigo-600/20 text-indigo-300">running since ${esc(e.since)}</span>
-                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-yellow-900/40 text-yellow-300">not counted in mainline</span>
-                    <span class="ml-auto text-[10px] text-gray-500">${openNow ? '▾' : '▸'}</span>
-                </button>
-                ${openNow ? `<div class="mt-2">${e.render(state)}</div>` : ''}
-            </div>`;
-        }).join('');
-        setHtml(root, `
-            <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="text-xs text-gray-400">Side experiments on codebench runs. Their outcomes live beside the mainline results and never change a run's status, score or any leaderboard.</div>
+    function paintVerify() {
+        const host = root.querySelector('[data-verify-host]');
+        if (!host) return;
+        host.innerHTML = renderVerify(vstate);
+        host.querySelectorAll('tr[data-model]').forEach((tr) => tr.addEventListener('click', () => setFilter(vstate.filter === tr.dataset.model ? null : tr.dataset.model)));
+        host.querySelector('[data-act=clear-filter]')?.addEventListener('click', () => setFilter(null));
+        host.querySelector('[data-act=more]')?.addEventListener('click', () => { vstate.limit += PAGE; paintVerify(); });
+        host.querySelectorAll('button[data-open]').forEach((b) => b.addEventListener('click', () => { if (o.onOpenTask) o.onOpenTask(b.dataset.dir, b.dataset.task, b.dataset.open); }));
+    }
+    function toggle(id) {
+        const e = cards().find((x) => x.id === id);
+        if (!e) return;
+        open[id] = !isOpen(e);
+        try { localStorage.setItem(OPEN_KEY, JSON.stringify(open)); } catch { /* private mode */ }
+        const card = root.querySelector(`[data-exp="${attrSel(id)}"]`);
+        const b = card && card.querySelector('[data-grid-toggle]');
+        if (b) { b.setAttribute('aria-expanded', String(open[id])); b.textContent = b.textContent.replace(/^[▾▸]/, open[id] ? '▾' : '▸'); }
+        const host = card && card.querySelector('[data-grid-host], [data-verify-host]');
+        if (host) host.classList.toggle('hidden', !open[id]);
+        if (e.view === 'verify-on-fail') { if (open[id] && !vstate.asked) loadVerify(); else paintVerify(); return; }
+        if (open[id]) { host.className = 'mt-2 min-w-0'; mount(id); } else unmount(id);
+    }
+    function paint() {
+        stopAll();
+        const list = cards();
+        const head = `<div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-xs text-gray-400">Each experiment: the question it asks, how it is run, what it has found so far, and its grid (one row per arm, filling in as runs finish; gray boxes are its queued runs). Running first.</div>
                 <button type="button" class="${btn}" data-act="reload">Reload</button>
-            </div>
-            <div class="space-y-2 mt-2">${cards}</div>`);
+            </div>`;
+        const notes = [...(state.error ? [state.error] : []), ...(state.errors || []).map((x) => x.error)];
+        setHtml(root, `${head}${state.loading && !state.list ? '<div class="text-xs text-gray-500 mt-2">loading…</div>' : ''}
+            ${notes.length ? `<div class="text-[11px] text-amber-300 mt-2">${notes.map((x) => `<div>⚠ ${esc(x)}</div>`).join('')}</div>` : ''}
+            <div class="space-y-2 mt-2">${list.map((e) => cardHtml(e, isOpen(e))).join('')}</div>`);
         root.querySelector('[data-act=reload]')?.addEventListener('click', load);
-        root.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', () => { const id = b.dataset.toggle; state.open[id] = state.open[id] === false; render(); }));
-        root.querySelectorAll('tr[data-model]').forEach((tr) => tr.addEventListener('click', () => setFilter(state.filter === tr.dataset.model ? null : tr.dataset.model)));
-        root.querySelector('[data-act=clear-filter]')?.addEventListener('click', () => setFilter(null));
-        root.querySelector('[data-act=more]')?.addEventListener('click', () => { state.limit += PAGE; render(); });
-        root.querySelectorAll('button[data-open]').forEach((b) => b.addEventListener('click', () => { if (o.onOpenTask) o.onOpenTask(b.dataset.dir, b.dataset.task, b.dataset.open); }));
+        root.querySelectorAll('[data-grid-toggle]').forEach((b) => b.addEventListener('click', () => toggle(b.dataset.gridToggle)));
+        for (const e of list) {
+            if (!isOpen(e)) continue;
+            if (e.view === 'verify-on-fail') { if (!vstate.asked) loadVerify(); else paintVerify(); }
+            else if (e.grid) mount(e.id);
+        }
     }
-    return { load, refresh: load };
+    async function load() {
+        state.loading = true; if (!state.list) paint();
+        const j = await api('/api/experiments');
+        state.loading = false;
+        if (j.error) state.error = `The experiments could not be loaded: ${j.error}`;
+        else { state.error = null; state.list = Array.isArray(j.experiments) ? j.experiments : []; state.errors = Array.isArray(j.errors) ? j.errors : []; }
+        paint();
+    }
+    return { load, refresh: load, stop: stopAll };
 }
