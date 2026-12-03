@@ -390,6 +390,7 @@ html[data-theme="light"] .og-q { background: rgba(100,116,139,.18); border-color
 .og-t tbody tr.og-sep th { position: static; max-width: none; padding: .3rem .6rem; font-size: 11px; color: var(--og-t2); background: var(--og-s2); border-bottom: 2px solid #3a3f4d; }
 .og-t tbody tr.og-sep th > span { position: sticky; left: .6rem; display: inline-block; max-width: calc(100vw - 4rem); }
 .og-t tbody tr.og-grp th { font-weight: 600; color: var(--og-t1, inherit); border-top: 2px solid #3a3f4d; }
+.og-t tbody tr.og-ref > th { opacity: .68; } .og-arm.og-reftag { color: var(--og-t2); background: var(--og-s2); }
 .og-toggle { display: inline-flex; align-items: center; gap: .45rem; margin-left: auto; padding: .15rem 0; background: none; border: 0; color: var(--og-t2); font: inherit; font-size: 12px; cursor: pointer; }
 .og-toggle i { position: relative; flex: none; width: 28px; height: 16px; border-radius: 999px; background: var(--og-b); transition: background .15s; }
 .og-toggle i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 999px; background: var(--og-t2); transition: transform .15s; }
@@ -509,7 +510,9 @@ export function rowHeaderHtml(r, set, i = 0) {
     const hue = strengthHue(r.strength && r.strength.strength);
     const arm = r.compare ? `<span class="og-arm is-cloud" title="a cloud model, for comparison: not an official run">cloud${r.effort ? ` · ${esc(r.effort)}` : ''}</span>` : r.arm ? `<span class="og-arm${r.arm === 'upgraded' ? ' is-up' : ''}" title="${esc(r.armLabel || '')}">${esc(ARM_WORD[r.arm] || r.arm)}</span>` : '';
     const info = `<button type="button" class="og-i" data-info="${i}" aria-label="${esc(`details of ${r.model}`)}" aria-expanded="false">i</button>`;
-    const name = `<div class="og-model">${esc(r.model)} <span class="og-tags">${arm}${info}</span></div>${r.free && r.detail ? `<div class="og-detail2">${esc(r.detail)}</div>` : ''}`;
+    // a reference row (2026-12-03, an experiment's comparison arm, lib/experiments.js `reference`): tagged, its header muted
+    const ref = r.reference ? '<span class="og-arm og-reftag" title="a reference arm: shown for comparison; not counted in the experiment\'s progress or time">ref</span>' : '';
+    const name = `<div class="og-model">${esc(r.model)} <span class="og-tags">${ref}${arm}${info}</span></div>${r.free && r.detail ? `<div class="og-detail2">${esc(r.detail)}</div>` : ''}`;
     if (r.error) return `${name}<div class="og-err">${esc(r.error)}</div>`;
     return `${name}
         ${(r.queue || r.noFit) && !r.strength ? '' : `<div class="og-str" title="${esc(st.title)}"><b${hue == null ? '' : ` class="og-hue" style="--og-h:${hue};--og-ef:${einkStrength(hue).fill};--og-ei:${einkStrength(hue).ink}"`}>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>`}
@@ -571,7 +574,7 @@ export function gridHtml(data, { running = null, now = Date.now() } = {}) {
             return `<td class="og-c" data-row="${i}" data-pid="${esc(p.id)}" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}${now_ ? ': running now' : ''}${next ? ': queued' : ''}: click for the run details`)}">${list.map(attemptHtml).join('')}${now_}${next}</td>`;
         }).join('');
         const sep = r.compare && !(data.rows[i - 1] && data.rows[i - 1].compare) ? `<tr class="og-sep"><th colspan="${set.problems.length + 1}"><span>${esc(data.compareNote || 'Non-local, for comparison')}</span></th></tr>` : '';
-        return `${sep}${grp}<tr class="${r.compare ? 'og-cmp' : r.arm === 'upgraded' ? 'og-up' : ''}${pairEnd ? ' og-pair' : ''}"><th>${rowHeaderHtml(r, set, i)}</th>${cells}</tr>`;
+        return `${sep}${grp}<tr class="${r.compare ? 'og-cmp' : r.arm === 'upgraded' ? 'og-up' : ''}${pairEnd ? ' og-pair' : ''}${r.reference ? ' og-ref' : ''}"><th>${rowHeaderHtml(r, set, i)}</th>${cells}</tr>`;
     }).join('');
     return `<div class="og-wrap"><table class="og-t"><thead><tr><th class="og-corner">${data.kind === 'queue' ? 'row · time per problem · counts' : 'row · strength /100 (95%) · time per problem · counts'}</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }

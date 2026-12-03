@@ -100,7 +100,11 @@ function normaliseArm(a, errors, officialRows) {
     // group get one header in the grid. Optional; never reorders the arms (the registry's order is the grid's)
     let group = null;
     if (a.group != null) { group = typeof a.group === 'string' && a.group.trim() && a.group.length <= 80 && !CTRL.test(a.group) ? a.group.trim() : null; if (!group) errors.push(`arm "${label}": group must be a short text; ignored`); }
-    return { label, note: text(a.note, 600), ...(group ? { group } : {}), ...(entry ? { official_entry: entry } : {}), ...(likes.list.length ? { battery_like: likes.list } : {}),
+    // `reference` (2026-12-03): an arm shown for comparison (finished official or earlier-candidate runs): drawn in the grid, marked, but not
+    // counted in the experiment's progress, held runs, time remaining or state -- unless every arm is one
+    let reference = false;
+    if (a.reference != null) { if (typeof a.reference === 'boolean') reference = a.reference; else errors.push(`arm "${label}": reference must be true or false; ignored`); }
+    return { label, note: text(a.note, 600), ...(group ? { group } : {}), ...(reference ? { reference: true } : {}), ...(entry ? { official_entry: entry } : {}), ...(likes.list.length ? { battery_like: likes.list } : {}),
         ...(regex ? { battery_regex: regex } : {}), ...(excl.list.length ? { exclude_like: excl.list } : {}), ...(attempt ? { attempt } : {}), ...(attempts ? { attempts } : {}) };
 }
 
@@ -309,6 +313,7 @@ function officialRowsGrid(exp, cx, { catalog, fit, order, now }) {
     const extras = g.arms.filter((a) => !baseIds.includes(a.official_entry));
     const cfg2 = { set: setId, title: exp.title, note: (cfg && cfg.note) || null,
         rows: [...baseRows, ...extras.map((a) => ({ entry: a.official_entry, model: a.label, detail: a.note || null, arm: null, armLabel: null }))] };
+    const refs = new Set(extras.filter((a) => a.reference).map((a) => a.official_entry));
     const base = fit(baseIds, setId);                                                  // the official grid's own fit: its numbers exactly
     const more = extras.length ? fit([...baseIds, ...extras.map((a) => a.official_entry)], setId) : null;   // for the extra rows only
     const strengths = { ...((base && base.strengths) || {}) };
@@ -329,12 +334,13 @@ function officialRowsGrid(exp, cx, { catalog, fit, order, now }) {
     for (const r of grid.rows) { const k = keyOf(r); if (!label.has(k)) label.set(k, armGroup.get(r.entry) || String(r.model || r.entry).replace(/\s*\(reasoning effort[^)]*\)\s*$/, '')); }
     const groupOrder = [...label.keys()];
     grid.rows = grid.rows.map((r, i) => ({ r, i, k: keyOf(r) })).sort((a, b) => (groupOrder.indexOf(a.k) - groupOrder.indexOf(b.k)) || (a.i - b.i)).map(({ r, k }) => ({ ...r, group: label.get(k) }));
-    const want = new Set(board.sets[setId].problems), seen = new Set();
+    const want = new Set(board.sets[setId].problems), seen = new Set(), anyOwn = grid.rows.some((r) => !refs.has(r.entry));
     let held = 0;
     for (const r of grid.rows) {
         const e = board.entries.find((x) => x.id === r.entry);
+        if (refs.has(r.entry)) r.reference = true;
         r.pending = e ? queueBoxes(cx, entryMatcher(e), (pid) => want.has(pid)).pending : {};
-        if (e) held += heldCount(cx, entryMatcher(e), (pid) => want.has(pid), seen);
+        if (e && (!anyOwn || !r.reference)) held += heldCount(cx, entryMatcher(e), (pid) => want.has(pid), seen);
     }
     return { ...grid, experiment: exp.id, held };
 }
@@ -363,7 +369,7 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
     const base = whole.length || setCol ? fitOf(baseIds, setCol || gridSet) : null;
     const more = extraIds.length ? fitOf([...baseIds, ...extraIds], setCol || gridSet) : null;
     const arms = g.arms.map((arm, i) => {
-        const head = { entry: `${exp.id}:${i}`, model: arm.label, detail: arm.note || null, arm: null, armLabel: null, free: true, modelKey: null, configs: 0, group: arm.group || null };
+        const head = { entry: `${exp.id}:${i}`, model: arm.label, detail: arm.note || null, arm: null, armLabel: null, free: true, modelKey: null, configs: 0, group: arm.group || null, ...(arm.reference ? { reference: true } : {}) };
         if (arm.official_entry) {
             const e = board && board.entries.find((x) => x.id === arm.official_entry);
             if (!e || !board.sets[e.set]) return { head, error: `no board entry ${arm.official_entry}` };
@@ -426,7 +432,9 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
             ...(a.batteries != null ? { batteries: a.batteries } : {}) };
     });
     const setPoints = pts ? roundTo(problems.reduce((s, p) => s + (p.points || 0), 0), 2) : null;
-    const seen = new Set(), heldRuns = arms.reduce((n, a) => n + (a.match ? heldCount(cx, a.match, want, seen) : 0), 0);
+    // held runs: the experiment's own arms' (references left out, unless every arm is one)
+    const own = arms.some((a) => !a.head.reference), seen = new Set();
+    const heldRuns = arms.reduce((n, a) => n + (a.match && (!own || !a.head.reference) ? heldCount(cx, a.match, want, seen) : 0), 0);
     return { v: 1, kind: 'rows', experiment: exp.id, title: exp.title, note: null, held: heldRuns,
         foot: `One row per arm of this experiment. A box is the arm's earliest ${attempts} scored runs on the problem (an official entry's row: its counted attempts, as the official grid counts them; an arm marked with one attempt shows only that one). Gray boxes: its upcoming runs, by lane and place in that lane's queue. Strength /100 only for a whole official entry (the official grid's fit).`,
         set: { id: 'rows', attempts, cap_s: cap, points: setPoints, order: list ? 'list' : rank ? 'info' : 'completed', problems }, rows, officialSet: null, scope: 'all', generatedAt: now, catalogAt: (catalog && catalog.generatedAt) || null };
@@ -441,18 +449,25 @@ function summary(g) {
 }
 
 /**
- * PERCENT COMPLETE (2026-12-03; Kyle 12-03: "summary cards with percent complete and estimated time remaining are necessary"): in the grid's
+ * PERCENT COMPLETE (2026-12-03; Kyle 12-03: "summary cards with percent complete and estimated time remaining are necessary"): over the
+ * experiment's OWN arms (a `reference` arm, shown for comparison, is left out unless every arm is one; `refs` says how many were), in the grid's
  * own units, problem attempts -- finished = every row's counted attempts, upcoming = its gray boxes and running boxes (pending + running
  * items, never a held one or one on a paused lane: those are `held`). -> { done, passed, upcoming, running, held, total, pct (0-100, null
  * with nothing done or queued) }. An attempt two arms both show counts for both, as the grid draws it twice.
  */
-function progressOf(g) {
+/** The rows an experiment's progress, time and state count: its own (reference rows left out), or all of them when every row is a reference. */
+function ownRows(g) {
     const rows = (g && g.rows) || [];
+    const own = rows.filter((r) => !r.reference);
+    return own.length ? own : rows;
+}
+function progressOf(g) {
+    const all = (g && g.rows) || [], rows = ownRows(g);
     const n = (o) => Object.values(o || {}).reduce((s, l) => s + (Array.isArray(l) ? l.length : 1), 0);
     const done = rows.reduce((s, r) => s + (r.counted || 0), 0), passed = rows.reduce((s, r) => s + (r.passes || 0), 0);
     const running = rows.reduce((s, r) => s + n(r.running), 0), upcoming = rows.reduce((s, r) => s + n(r.pending), 0) + running;
     const total = done + upcoming;
-    return { done, passed, upcoming, running, held: (g && g.held) || 0, total, pct: total ? Math.round((100 * done) / total) : null };
+    return { done, passed, upcoming, running, held: (g && g.held) || 0, total, pct: total ? Math.round((100 * done) / total) : null, refs: all.length - rows.length };
 }
 const isoS = (t) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z');
 /**
@@ -505,13 +520,13 @@ function stateOf(e, p) {
 /** A grid's running boxes as the card's "running now" lines: [{ lane, task, since, dir }], one per battery and task. */
 function runningOf(g) {
     const out = new Map();
-    for (const r of (g && g.rows) || []) for (const b of Object.values(r.running || {})) if (b && b.dir) out.set(`${b.dir}\u0000${b.task || ''}`, { lane: b.lane || null, task: b.task || null, since: b.since || null, dir: b.dir });
+    for (const r of ownRows(g)) for (const b of Object.values(r.running || {})) if (b && b.dir) out.set(`${b.dir}\u0000${b.task || ''}`, { lane: b.lane || null, task: b.task || null, since: b.since || null, dir: b.dir });
     return [...out.values()];
 }
 /** The items of a grid's boxes: its pending boxes' item ids and its running boxes' batteries -> mine(row). */
 function itemsOf(g) {
     const ids = new Set(), dirs = new Set();
-    for (const r of (g && g.rows) || []) {
+    for (const r of ownRows(g)) {
         for (const l of Object.values(r.pending || {})) for (const b of l) if (b && b.item != null) ids.add(b.item);
         for (const b of Object.values(r.running || {})) if (b && b.dir) dirs.add(b.dir);
     }

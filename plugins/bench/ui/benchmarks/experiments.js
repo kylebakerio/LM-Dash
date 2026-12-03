@@ -185,7 +185,7 @@ function progressHtml(e, now) {
     const label = stopped ? 'stopped' : pctNum == null ? '—' : `${pctNum}%`;
     const width = Math.max(0, Math.min(100, pctNum == null ? 0 : pctNum));
     const when = done ? 'done' : stopped ? 'stopped' : etaText(e.eta, now);
-    const bits = [`${p.done}/${p.total} runs`, `${p.passed} passed`, ...(p.running ? [`${p.running} running`] : []), ...(p.held ? [`${p.held} held (not in the estimate)`] : [])];
+    const bits = [`${p.done} of ${p.total} runs${p.refs ? ' (excl. references)' : ''}`, `${p.passed} passed`, ...(p.running ? [`${p.running} running`] : []), ...(p.held ? [`${p.held} held (not in the estimate)`] : [])];
     return `<div class="mt-1.5"><div class="flex items-baseline gap-2"><span class="text-sm font-semibold ${stopped ? 'text-gray-400' : 'text-gray-100'}">${esc(label)}</span>
             <span class="text-[11px] text-gray-400 truncate" title="time remaining: the queue's own estimates, lane by lane">${esc(when)}</span></div>
         <div class="rounded bg-gray-800 overflow-hidden mt-0.5" style="height:6px"><div data-bar class="h-full ${stopped ? 'bg-gray-500' : done ? 'bg-emerald-500' : 'bg-indigo-500'}" style="width:${width}%"></div></div>

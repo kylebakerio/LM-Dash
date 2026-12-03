@@ -112,8 +112,38 @@ test('percent complete counts problem attempts, the grid\'s units: finished / (f
         const reg = X.normalise({ experiments: [{ id: 'e', title: 'E', status: 'running', grid: { arms: [{ label: 'A', battery_like: ['arm-a-%'] }] } }] });
         const g = X.buildGrid(reg.experiments[0], { db, readers: READ, order: null, exists: () => false });
         const p = X.progressOf(g);
-        assert.deepEqual(p, { done: 2, passed: 1, upcoming: 3, running: 1, held: 3, total: 5, pct: 40 });
+        assert.deepEqual(p, { done: 2, passed: 1, upcoming: 3, running: 1, held: 3, total: 5, pct: 40, refs: 0 });
         assert.equal(X.progressOf({ rows: [] }).pct, null, 'nothing done or queued: no percent');
+    } finally { db.close(); }
+});
+
+test('reference arms (shown for comparison) count in no progress, no held, no time and no state: the experiment\'s own arms do; all of them references: as before', () => {
+    const { db, run, item } = fixture();
+    try {
+        run('ref-1', 'p1'); run('ref-2', 'p2'); run('own-1', 'p1', 'fail');
+        item('ref-run', ['p3'], 'running');                 // a reference's running item: not "active"
+        item('own-next', ['p4', 'p5']);                     // the experiment's own: 2 upcoming
+        item('ref-next', ['p6']);
+        item('ref-held', ['p7'], 'paused'); item('own-held', ['p8'], 'paused');
+        const reg = X.normalise({ experiments: [{ id: 'e', title: 'E', status: 'running', grid: { arms: [{ label: 'Own', battery_like: ['own-%'] }, { label: 'Ref', reference: true, battery_like: ['ref-%'] }, { label: 'Bad', reference: 'yes', battery_like: ['x-%'] }] } }] });
+        const e = reg.experiments[0];
+        assert.deepEqual(e.grid.arms.map((a) => [a.label, !!a.reference]), [['Own', false], ['Ref', true], ['Bad', false]]);
+        assert.match(e.errors.join(), /arm "Bad": reference/);
+        const g = X.buildGrid(e, { db, readers: READ, order: null, exists: () => false });
+        assert.deepEqual(g.rows.map((r) => !!r.reference), [false, true, false], 'the grid still shows it, marked');
+        const p = X.progressOf(g);
+        assert.deepEqual(p, { done: 1, passed: 0, upcoming: 2, running: 0, held: 1, total: 3, pct: 33, refs: 1 });
+        assert.equal(X.stateOf(e, p), 'waiting', 'the reference\'s running item does not make it active');
+        assert.deepEqual(X.runningOf(g), [], 'nor is it a "running now" line');
+        const rows = [{ id: 1, lane: 'local-gpu', status: 'running', label: 'ref-run', est: { hours: 1 } }, { id: 2, lane: 'local-gpu', status: 'pending', label: 'own-next', est: { hours: 1 } },
+            { id: 3, lane: 'local-gpu', status: 'pending', label: 'ref-next', est: { hours: 5 } }];
+        const eta = X.etaFor(rows, X.itemsOf(g), { now: NOW });
+        assert.deepEqual([eta.items, eta.seconds, eta.start.ahead], [1, 7200, 1], 'only its own item is waited for (the reference ahead of it still takes its lane time)');
+        const all = X.normalise({ experiments: [{ id: 'r', title: 'R', status: 'running', grid: { arms: [{ label: 'Ref', reference: true, battery_like: ['ref-%'] }] } }] }).experiments[0];
+        const ga = X.buildGrid(all, { db, readers: READ, order: null, exists: () => false });
+        const pa = X.progressOf(ga);
+        assert.deepEqual([pa.done, pa.upcoming, pa.running, pa.refs], [2, 2, 1, 0], 'every arm a reference: counted as before');
+        assert.equal(X.stateOf(all, pa), 'active');
     } finally { db.close(); }
 });
 
@@ -149,7 +179,7 @@ test('GET /api/experiments: each experiment\'s progress and time remaining; a ke
     require('../routes/experiments')(ctx, state);
     const get = (url) => new Promise((resolve) => { const res = { writeHead(c) { this.code = c; }, end(b) { resolve({ code: this.code, json: JSON.parse(String(b)) }); } }; handlers[`GET ${url.split('?')[0]}`]({ url, headers: {} }, res); });
     const a = (await get('/api/experiments')).json.experiments[0];
-    assert.deepEqual(a.progress, { done: 1, passed: 1, upcoming: 1, running: 0, held: 0, total: 2, pct: 50 });
+    assert.deepEqual(a.progress, { done: 1, passed: 1, upcoming: 1, running: 0, held: 0, total: 2, pct: 50, refs: 0 });
     assert.deepEqual([a.eta.at, a.eta.lane, a.eta.items], ['2026-12-03T12:00:00Z', 'local-gpu', 1]);
     assert.equal(a.state, 'waiting'); assert.deepEqual(a.running, []); assert.equal(a.eta.start.at, '2026-12-03T10:00:00Z');
     // the queue moves: the kept list is answered at once, and the new one is counted behind it
@@ -202,7 +232,7 @@ test('the cards page: one compact card per experiment (running first) with its p
         { id: 'e-done', title: 'Done', status: 'done', started: '2026-11-01', question: 'Q2', method: 'M', findings: '', links: [], errors: [], grid: { arms: [] }, counts: null, progress: { done: 4, passed: 3, upcoming: 0, running: 0, held: 0, total: 4, pct: 100 }, eta: null, log: { count: 0, entries: [] } },
         { id: 'e-stop', title: 'Stopped', status: 'stopped', question: 'Q3', method: 'M', findings: '', links: [], errors: [], grid: { arms: [] }, progress: { done: 1, passed: 0, upcoming: 0, running: 0, held: 2, total: 1, pct: 100 }, eta: null, log: { count: 0, entries: [] } },
         { id: 'e-run', title: 'Run <b>', status: 'running', started: '2026-12-01', question: 'A long question that goes on', method: 'M', findings: 'F', links: [], errors: [], grid: { arms: [] },
-            progress: { done: 30, passed: 20, upcoming: 10, running: 1, held: 4, total: 40, pct: 75 }, eta: { at: new Date(now + (5 * 60 + 20) * 60e3).toISOString(), lane: 'local-gpu', items: 3, unknown: 0, lower: false }, log: { count: 7, entries: logs } },
+            progress: { done: 30, passed: 20, upcoming: 10, running: 1, held: 4, total: 40, pct: 75, refs: 2 }, eta: { at: new Date(now + (5 * 60 + 20) * 60e3).toISOString(), lane: 'local-gpu', items: 3, unknown: 0, lower: false }, log: { count: 7, entries: logs } },
     ], errors: [], log: { other: { count: 0, entries: [] }, skipped: 0 } };
     const asked = [];
     globalThis.fetch = async (u) => { asked.push(String(u)); return { ok: true, status: 200, json: async () => structuredClone(list), headers: { get: () => null } }; };
@@ -219,7 +249,7 @@ test('the cards page: one compact card per experiment (running first) with its p
         assert.deepEqual(cards.map((c) => c.dataset.exp), ['e-run', 'e-done', 'e-stop', 'verify-on-fail'], 'running first; verify-on-fail is always a card');
         assert.deepEqual(cards.slice(0, 3).map((c) => c.getAttribute('href')), ['#lab/experiments/e-run', '#lab/experiments/e-done', '#lab/experiments/e-stop'], 'a card opens its experiment');
         const run = cards[0].textContent;
-        assert.match(cards[0].innerHTML, /Run &lt;b&gt;/); assert.match(run, /75%/); assert.match(run, /~5 h 20 m \(lane-bound: local-gpu\)/); assert.match(run, /30\/40 runs/); assert.match(run, /20 passed/);
+        assert.match(cards[0].innerHTML, /Run &lt;b&gt;/); assert.match(run, /75%/); assert.match(run, /~5 h 20 m \(lane-bound: local-gpu\)/); assert.match(run, /30 of 40 runs \(excl\. references\)/); assert.match(run, /20 passed/);
         assert.match(run, /4 held/); assert.match(run, /update 1/); assert.match(run, /1 min ago/); assert.match(run, /2026-12-01/);
         assert.ok(/width:\s*75%/.test(cards[0].querySelector('[data-bar]').getAttribute('style')));
         assert.match(cards[1].textContent, /100%/); assert.match(cards[2].textContent, /stopped/); assert.doesNotMatch(cards[2].textContent, /no queued runs/);
@@ -264,6 +294,14 @@ test('the cards\' states: active first (an accent, a live dot, what runs where),
         assert.match(card('i').textContent, /nothing queued/);
         assert.equal(V.startText({ at: new Date(now + 30e3).toISOString(), lane: 'gpu', ahead: 0 }, now), 'starts next (next on gpu after 0 items)');
     } finally { done(); }
+});
+
+test('the grid marks a reference row: a small "ref" tag, its header muted', async () => {
+    const G = await ui('official/grid.js');
+    const row = (model, reference) => ({ entry: model, model, reference, free: true, noFit: true, counted: 0, passes: 0, problemsRun: 0, problemsPassed: 0, strength: null, cells: {}, running: {}, pending: {} });
+    const html = G.gridHtml({ kind: 'rows', set: { id: 'rows', attempts: 3, problems: [{ id: 'p1', task: 'p1', level: 'L2' }] }, rows: [row('own', false), row('base', true)] });
+    const [own, base] = html.split('<tr').filter((t) => /og-model/.test(t));
+    assert.doesNotMatch(own, /og-ref/); assert.match(base, /class="[^"]*og-ref/); assert.match(base, />ref</);
 });
 
 test('one experiment\'s page: back to the cards, question, method, findings, links, counts, its log and its grid; an unknown id says so', async () => {
