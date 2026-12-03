@@ -147,6 +147,27 @@ test('reference arms (shown for comparison) count in no progress, no held, no ti
     } finally { db.close(); }
 });
 
+test('strength for every arm: a battery arm and an attempt-restricted arm are fitted as groups of their own on the grid\'s problems (an attempt-n arm from that attempt only); too few problems: "n too small"; the cards\' list fits none', () => {
+    const { db, run } = fixture();
+    try {
+        for (let i = 1; i <= 6; i++) { run(`big-a-${i}`, `p${i}`, i % 2 ? 'pass' : 'fail'); run(`big-b-${i}`, `p${i}`, 'pass'); }
+        run('small-1', 'p1'); run('small-2', 'p2');
+        const reg = X.normalise({ experiments: [{ id: 'e', title: 'E', status: 'running', grid: { arms: [
+            { label: 'Big', battery_like: ['big-a-%', 'big-b-%'] }, { label: 'Big, 2nd', battery_like: ['big-a-%', 'big-b-%'], attempt: 2 }, { label: 'Small', reference: true, battery_like: ['small-%'] }] } }] });
+        const calls = [];
+        const fit = (ids, setId, extra = []) => { calls.push(extra.map((x) => [x.id, x.problems])); return { strengths: Object.fromEntries(extra.map((x) => [x.id, { strength: 61.2, lo: 52, hi: 70, loW: 51.6, hiW: 70.4, widen: 1, source: 'fit' }])), points: null, held: [] }; };
+        const g = X.buildGrid(reg.experiments[0], { db, readers: READ, order: null, exists: () => false, fit, armFits: true });
+        assert.deepEqual([g.rows[0].strength.strength, g.rows[0].strength.source, g.rows[0].noFit], [61.2, 'arm', false]);
+        const sent = Object.fromEntries(calls.flat());
+        assert.deepEqual(sent['e:0'].p1, { attempts: 2, passes: 2, credit: 2 }, 'every counted attempt of the arm on the problem');
+        assert.deepEqual(sent['e:1'].p2, { attempts: 1, passes: 1, credit: 1 }, 'the attempt-2 arm: its second attempt only (p2: big-a failed, big-b passed)');
+        assert.equal(g.rows[2].strength, null); assert.equal(g.rows[2].strengthNote, 'n too small', 'two problems: no range worth showing');
+        assert.equal(g.compact, true, 'an experiment grid draws compact headers');
+        const list = X.buildGrid(reg.experiments[0], { db, readers: READ, order: null, exists: () => false, fit });
+        assert.equal(list.rows[0].strength, null, 'without armFits (the cards\' counts): no fit is run');
+    } finally { db.close(); }
+});
+
 test('the queue can be read without a writer: createQueue({ readonly }) makes no table and refuses writes', () => {
     const f = path.join(TMP, 'ro.sqlite');
     const W = require('../lib/queue').createQueue({ dbPath: f, envFiles: [] });   // the schema, as the server's writer makes it
@@ -222,6 +243,8 @@ function page() {
     return document;
 }
 let cleanup = null;   // the view's own stop (its minute timer), also when an assertion failed
+/** Wait until `ok()` (polled every 10 ms, at most `ms`). */
+async function until(ok, ms = 3000) { const t0 = Date.now(); while (!ok() && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 10)); }
 const done = () => { if (cleanup) cleanup(); cleanup = null; delete globalThis.window; delete globalThis.document; delete globalThis.localStorage; delete globalThis.fetch; };
 
 test('the cards page: one compact card per experiment (running first) with its percent and bar, time remaining, runs done / total, held, started, its latest log line; no grid; the all-experiments log collapsed to the newest five', async () => {
@@ -302,6 +325,41 @@ test('the grid marks a reference row: a small "ref" tag, its header muted', asyn
     const html = G.gridHtml({ kind: 'rows', set: { id: 'rows', attempts: 3, problems: [{ id: 'p1', task: 'p1', level: 'L2' }] }, rows: [row('own', false), row('base', true)] });
     const [own, base] = html.split('<tr').filter((t) => /og-model/.test(t));
     assert.doesNotMatch(own, /og-ref/); assert.match(base, /class="[^"]*og-ref/); assert.match(base, />ref</);
+    // muted by colour, never by opacity: the header cell is sticky, and cells scrolled under a see-through one show through it (Kyle's phone)
+    assert.doesNotMatch(base, /opacity/);
+    const css = fs.readFileSync(path.join(__dirname, '..', 'ui', 'official', 'grid.js'), 'utf8');
+    const rules = css.match(/[^{}]*og-ref[^{}]*\{[^}]*\}/g) || [];
+    assert.ok(rules.length, 'a rule for reference rows'); for (const r of rules) assert.doesNotMatch(r, /opacity|transparent|rgba\(/, r.trim());
+});
+
+test('compact row headers: one line (label, ref, strength with its range or why not, pass k/n), the details hidden until the row\'s chevron or the page toggle (remembered in this browser)', async () => {
+    const document = page();
+    const store = {}; globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } };
+    try {
+        const G = await ui('official/grid.js');
+        const a = { n: 1, status: 'pass', solved: true, wall_s: 60, tokens_in: 1, tokens_out: 2, dir: 'd' };
+        const row = (model, o = {}) => ({ entry: model, model, detail: 'long setup text', free: true, counted: 3, passes: 2, problemsRun: 2, problemsPassed: 2, cells: { p1: [a] }, running: {}, pending: {}, ...o });
+        const data = { kind: 'rows', compact: true, title: 'T', generatedAt: 1, set: { id: 'rows', attempts: 3, problems: [{ id: 'p1', task: 'p1', level: 'L2' }] },
+            rows: [row('Strong', { strength: { strength: 61.2, lo: 52, hi: 70, loW: 51.6, hiW: 70.4, widen: 1, source: 'arm' } }), row('Few', { strength: null, noFit: true, strengthNote: 'n too small', reference: true })] };
+        const html = G.gridHtml(data), text = html.replace(/<[^>]+>/g, '');
+        assert.match(text, /61 \[52–70\]/); assert.match(text, /n too small/); assert.match(text, /pass 2\/3/);
+        assert.doesNotMatch(html, /long setup text/, 'the details are hidden'); assert.doesNotMatch(html, /og-times/);
+        const el = document.createElement('div'); document.body.append(el);
+        const m = G.mountGrid(el, { load: async () => structuredClone(data), intervalMs: 0 });
+        await until(() => el.querySelector('.og-chev'));
+        el.querySelector('.og-chev[data-expand="0"]').click();
+        assert.equal((el.innerHTML.match(/long setup text/g) || []).length, 1, 'one row opened');
+        el.querySelector('[data-details]').click();
+        assert.equal((el.innerHTML.match(/long setup text/g) || []).length, 2, 'the page toggle opens them all');
+        assert.equal(store.og_exp_details, '1', 'remembered');
+        m.stop();
+        const el2 = document.createElement('div'); document.body.append(el2);
+        const m2 = G.mountGrid(el2, { load: async () => structuredClone(data), intervalMs: 0 });
+        await until(() => el2.querySelector('[data-details]'));
+        assert.equal((el2.innerHTML.match(/long setup text/g) || []).length, 2, 'a new grid opens as it was left');
+        m2.stop();
+        assert.doesNotMatch(G.gridHtml({ ...data, compact: false }), /og-chev/, 'the official grid\'s own page: as before');
+    } finally { done(); }
 });
 
 test('one experiment\'s page: back to the cards, question, method, findings, links, counts, its log and its grid; an unknown id says so', async () => {
@@ -319,7 +377,8 @@ test('one experiment\'s page: back to the cards, question, method, findings, lin
         const root = document.getElementById('r');
         const v = V.createExperimentsView(root, {});
         cleanup = () => v.stop();
-        await v.show('e-run'); await new Promise((r) => setTimeout(r, 30));
+        await v.show('e-run');
+        await until(() => /pass 1\/1/.test((root.querySelector('[data-grid-host]') || {}).textContent || ''));   // the grid mounts asynchronously (slow under a full run)
         assert.equal(root.querySelector('a[data-back]').getAttribute('href'), '#lab/experiments');
         for (const t of [/Does it\?/, /Like so\./, /3\/4/, /an arm left out/, /A: pass 2\/3/, /2 min ago/]) assert.match(root.textContent, t);
         assert.match(root.innerHTML, /href="https:\/\/example.org\/p"/); assert.match(root.querySelector('[data-log]').innerHTML, /hello &lt;i&gt;/);

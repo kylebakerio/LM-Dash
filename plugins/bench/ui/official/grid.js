@@ -170,6 +170,7 @@ export function strengthText(s, { problems = null } = {}) {
         + (s.source === 'leaderboard-row' ? ', the Leaderboard\'s row for it: the config it shows, fitted on that config\'s whole record. '
             : s.source === 'row' ? ', this row as the Solve map has it (it is fitted on the row\'s whole record; its boxes here are its earliest runs per problem). '
             : s.source === 'compare' ? ', from this row\'s boxes here alone (its Leaderboard row also counts its runs on other problems). ' : s.source === 'leaderboard' ? ', this entry\'s official row there. '
+            : s.source === 'arm' ? ', this arm\'s attempts on the grid\'s problems as a group of its own beside the official rows (its runs also sit in their own configs there). '
             : ', with this entry\'s counted attempts as a group of its own (it has no Leaderboard row until complete). ')
         + 'It is the expected difficulty-weighted score over the whole corpus, so a row with few attempts sits near the typical config\'s value and its range is wide. '
         + `95% range ${range}, as on the Leaderboard: ${from}.`
@@ -390,7 +391,17 @@ html[data-theme="light"] .og-q { background: rgba(100,116,139,.18); border-color
 .og-t tbody tr.og-sep th { position: static; max-width: none; padding: .3rem .6rem; font-size: 11px; color: var(--og-t2); background: var(--og-s2); border-bottom: 2px solid #3a3f4d; }
 .og-t tbody tr.og-sep th > span { position: sticky; left: .6rem; display: inline-block; max-width: calc(100vw - 4rem); }
 .og-t tbody tr.og-grp th { font-weight: 600; color: var(--og-t1, inherit); border-top: 2px solid #3a3f4d; }
-.og-t tbody tr.og-ref > th { opacity: .68; } .og-arm.og-reftag { color: var(--og-t2); background: var(--og-s2); }
+/* a reference row: muted by its text colour on a solid tint (the header cell is sticky: cells scrolled under it must never show through) */
+.og-t tbody tr.og-ref > th { background: var(--og-s2); color: var(--og-t2); } .og-t tbody tr.og-ref > th .og-model { color: var(--og-t2); }
+.og-arm.og-reftag { color: var(--og-t2); background: var(--og-s1); }
+.og-t.og-compact tbody th { padding: .2rem .5rem; vertical-align: middle; }
+.og-cline { display: flex; align-items: center; gap: .3rem; white-space: nowrap; min-width: 0; cursor: pointer; }
+.og-cline .og-model { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.og-cline .og-tags { flex: none; } .og-cline .og-arm { margin-left: 0; }
+.og-chev { flex: none; background: none; border: 0; padding: 0 .1rem; color: var(--og-t3); font-size: 10px; cursor: pointer; }
+.og-sc { flex: none; margin-left: auto; font: 600 11.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; cursor: help; }
+.og-sc span { color: var(--og-t2); font-weight: 400; font-size: 10.5px; } .og-sc b.og-hue { color: hsl(var(--og-h) 88% 60%); }
+.og-pk { flex: none; color: var(--og-t3); font: 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .og-toggle { display: inline-flex; align-items: center; gap: .45rem; margin-left: auto; padding: .15rem 0; background: none; border: 0; color: var(--og-t2); font: inherit; font-size: 12px; cursor: pointer; }
 .og-toggle i { position: relative; flex: none; width: 28px; height: 16px; border-radius: 999px; background: var(--og-b); transition: background .15s; }
 .og-toggle i::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 999px; background: var(--og-t2); transition: transform .15s; }
@@ -455,7 +466,7 @@ html[data-motion="off"] .og-runnow { animation: none; }
 /* the lab dashboard's light / e-ink theme (ui/shared/themepref.js sets html[data-theme]); the public site is dark only */
 html[data-theme="light"] .og { --og-bg: #ffffff; --og-s1: #f3f4f6; --og-s2: #e7e9ee; --og-b: #c7ccd6; --og-t1: #111318; --og-t2: #3b4150; --og-t3: #5c6372; --og-up: #4f46e5; }
 /* on white a legible hue is brown or olive: the hue goes behind dark digits instead */
-html[data-theme="light"] .og-str b.og-hue { color: #111318; background: hsl(var(--og-h) 92% 68%); padding: .1rem .3rem; border-radius: 4px; }
+html[data-theme="light"] .og-str b.og-hue, html[data-theme="light"] .og-sc b.og-hue { color: #111318; background: hsl(var(--og-h) 92% 68%); padding: .1rem .3rem; border-radius: 4px; }
 html[data-theme="light"] .og-legend i.og-ramp { background: linear-gradient(90deg, hsl(18 92% 68%), hsl(51 92% 68%), hsl(84 92% 68%)); }
 html[data-theme="light"] .og-a.k-pass .r { color: #047857; } html[data-theme="light"] .og-a.k-fail .r { color: #b91c1c; }
 html[data-theme="light"] .og-a.k-timeout .r { color: #b45309; } html[data-theme="light"] .og-a.k-partial .r { color: #5b5d12; }
@@ -486,7 +497,7 @@ ${E} .og-legend .og-qswatch { background: var(--eink-queued); border: 1px solid 
 ${E} .og-arm { color: #000; background: #fff; box-shadow: inset 0 0 0 1px #000; } ${E} .og-arm.is-up { color: var(--eink-purple-ink); background: var(--eink-purple); }
 ${E} .og-arm.is-cloud { color: var(--eink-running-ink); background: var(--eink-running); } ${E} .og-t tbody tr.og-cmp th { box-shadow: inset 3px 0 0 var(--eink-running); }
 /* each strength value: its own fill and ink (einkStrength) */
-${E} .og-str b.og-hue { color: var(--og-ei); background: var(--og-ef); outline: 1px solid #000; }
+${E} .og-str b.og-hue, ${E} .og-sc b.og-hue { color: var(--og-ei); background: var(--og-ef); outline: 1px solid #000; }
 ${E} .og-legend i.og-ramp { background: linear-gradient(90deg, ${EINK_RAMP}); }
 ${E} .og-c.is-empty, ${E} .og-c.is-empty:hover { background: var(--og-bg); } ${E} .og-err { color: var(--eink-fail); }
 ${E} .og-panel, ${E} .og-pop { box-shadow: none; border: 2px solid #000; }
@@ -503,21 +514,37 @@ function ensureStyle(doc) {
 }
 
 /** A row's header cell (the left column). i: the row's place, for its (i). */
-export function rowHeaderHtml(r, set, i = 0) {
+export function rowHeaderHtml(r, set, i = 0, { compact = false, open = false } = {}) {
     const nProb = (set && set.problems && set.problems.length) || 0;
     const need = r.needed ?? nProb * ((set && set.attempts) || 0);
     const st = strengthText(r.strength, { problems: nProb });
     const hue = strengthHue(r.strength && r.strength.strength);
+    const hueAttr = hue == null ? '' : ` class="og-hue" style="--og-h:${hue};--og-ef:${einkStrength(hue).fill};--og-ei:${einkStrength(hue).ink}"`;
     const arm = r.compare ? `<span class="og-arm is-cloud" title="a cloud model, for comparison: not an official run">cloud${r.effort ? ` · ${esc(r.effort)}` : ''}</span>` : r.arm ? `<span class="og-arm${r.arm === 'upgraded' ? ' is-up' : ''}" title="${esc(r.armLabel || '')}">${esc(ARM_WORD[r.arm] || r.arm)}</span>` : '';
     const info = `<button type="button" class="og-i" data-info="${i}" aria-label="${esc(`details of ${r.model}`)}" aria-expanded="false">i</button>`;
     // a reference row (2026-12-03, an experiment's comparison arm, lib/experiments.js `reference`): tagged, its header muted
     const ref = r.reference ? '<span class="og-arm og-reftag" title="a reference arm: shown for comparison; not counted in the experiment\'s progress or time">ref</span>' : '';
-    const name = `<div class="og-model">${esc(r.model)} <span class="og-tags">${ref}${arm}${info}</span></div>${r.free && r.detail ? `<div class="og-detail2">${esc(r.detail)}</div>` : ''}`;
-    if (r.error) return `${name}<div class="og-err">${esc(r.error)}</div>`;
-    return `${name}
-        ${(r.queue || r.noFit) && !r.strength ? '' : `<div class="og-str" title="${esc(st.title)}"><b${hue == null ? '' : ` class="og-hue" style="--og-h:${hue};--og-ef:${einkStrength(hue).fill};--og-ei:${einkStrength(hue).ink}"`}>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>`}
+    const detail2 = r.free && r.detail ? `<div class="og-detail2">${esc(r.detail)}</div>` : '';
+    const body = `${(r.queue || r.noFit) && !r.strength ? '' : `<div class="og-str" title="${esc(st.title)}"><b${hueAttr}>${esc(st.big)}</b><span>${esc(st.range)} ${r.strength && r.strength.strength != null ? `<span class="og-dim">95%${r.strength.widen && r.strength.widen !== 1 ? `, ×${esc(String(r.strength.widen))} widened` : ''}</span>` : ''}</span></div>`}
         ${timesHtml(r, set)}
         <div class="og-counts" title="attempts passed / attempts counted so far · problems with a counted attempt / problems in the ${r.free ? 'grid' : 'set'}${r.compare ? '' : r.queue ? ' · upcoming runs of this row' : r.free ? ' · attempts shown' : ' · attempts counted / attempts the set needs'}">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)} · ran ${fmtNum(r.problemsRun)}${r.queue ? '' : `/${nProb}`}${r.queue ? ` · queued ${fmtNum(queuedCount(r))}` : r.compare ? '' : r.free ? ` · ${fmtNum(r.counted)} attempt${r.counted === 1 ? '' : 's'}` : ` · ${fmtNum(r.counted)}/${fmtNum(need)}`}${!r.queue && queuedCount(r) ? ` · queued ${fmtNum(queuedCount(r))}` : ''}</div>`;
+    // COMPACT (2026-12-03, an experiment's grid: data.compact; Kyle 12-03: "The labels with all the detail should be collapsed or hidden by
+    // default, the rows are too tall. But they should have strength score ranges indicated."): one line -- the chevron, the name and its
+    // tags, the strength with its 95% range ("61 [52–70]", or why there is none), pass k/n -- and the details above under it only when open
+    if (compact) {
+        const s = r.strength && r.strength.strength != null ? r.strength : null;
+        const lo = s ? (s.loW ?? s.lo) : null, hi = s ? (s.hiW ?? s.hi) : null;
+        const sc = s ? `<b${hueAttr}>${esc(String(Math.round(s.strength)))}</b> <span>[${esc(lo == null ? '?' : String(Math.round(lo)))}–${esc(hi == null ? '?' : String(Math.round(hi)))}]</span>` : `<span>${esc(r.strengthNote || '—')}</span>`;
+        const why = s ? st.title : r.strengthNote === 'n too small' ? 'Too few problems with attempts for a strength and its range.' : 'No strength for this row.';
+        const line = `<div class="og-cline" data-line="${i}"><button type="button" class="og-chev" data-expand="${i}" aria-expanded="${open}" aria-label="${open ? 'hide' : 'show'} this row's details">${open ? '▾' : '▸'}</button><span class="og-model">${esc(r.model)}</span><span class="og-tags">${ref}${arm}${info}</span>`
+            + `<span class="og-sc" title="${esc(why)}">${sc}</span><span class="og-pk" title="attempts passed / attempts shown">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)}</span></div>`;
+        if (r.error) return `${line}<div class="og-err">${esc(r.error)}</div>`;
+        return open ? `${line}${detail2}${body}` : line;
+    }
+    const name = `<div class="og-model">${esc(r.model)} <span class="og-tags">${ref}${arm}${info}</span></div>${detail2}`;
+    if (r.error) return `${name}<div class="og-err">${esc(r.error)}</div>`;
+    return `${name}
+        ${body}`;
 }
 
 const queuedCount = (r) => Object.values((r && r.pending) || {}).reduce((n, l) => n + l.length, 0);
@@ -551,7 +578,10 @@ export function headTitle(p, set = null) {
 }
 /** The whole table's HTML (no event wiring): rows in the grid's order, columns in the set's (completion order). running: per row
  *  { <problem id>: { since } } (the rows' own `running` when not given); now: the clock for "running · N min". */
-export function gridHtml(data, { running = null, now = Date.now() } = {}) {
+export function gridHtml(data, { running = null, now = Date.now(), open = null } = {}) {
+    // open (a compact grid): true -- every row's details; a Set of row entries -- those rows'
+    const compact = !!data.compact;
+    const isOpen = (r) => open === true || (open instanceof Set && open.has(r.entry));
     const set = data.set || { problems: [] };
     const head = set.problems.map((p) => {
         const pts = fmtPts(p), ipm = p.infoPerMin != null && Number.isFinite(Number(p.infoPerMin)) ? `${Number(p.infoPerMin).toFixed(3)}/min` : null;
@@ -574,9 +604,9 @@ export function gridHtml(data, { running = null, now = Date.now() } = {}) {
             return `<td class="og-c" data-row="${i}" data-pid="${esc(p.id)}" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}${now_ ? ': running now' : ''}${next ? ': queued' : ''}: click for the run details`)}">${list.map(attemptHtml).join('')}${now_}${next}</td>`;
         }).join('');
         const sep = r.compare && !(data.rows[i - 1] && data.rows[i - 1].compare) ? `<tr class="og-sep"><th colspan="${set.problems.length + 1}"><span>${esc(data.compareNote || 'Non-local, for comparison')}</span></th></tr>` : '';
-        return `${sep}${grp}<tr class="${r.compare ? 'og-cmp' : r.arm === 'upgraded' ? 'og-up' : ''}${pairEnd ? ' og-pair' : ''}${r.reference ? ' og-ref' : ''}"><th>${rowHeaderHtml(r, set, i)}</th>${cells}</tr>`;
+        return `${sep}${grp}<tr class="${r.compare ? 'og-cmp' : r.arm === 'upgraded' ? 'og-up' : ''}${pairEnd ? ' og-pair' : ''}${r.reference ? ' og-ref' : ''}"><th>${rowHeaderHtml(r, set, i, { compact, open: compact && isOpen(r) })}</th>${cells}</tr>`;
     }).join('');
-    return `<div class="og-wrap"><table class="og-t"><thead><tr><th class="og-corner">${data.kind === 'queue' ? 'row · time per problem · counts' : 'row · strength /100 (95%) · time per problem · counts'}</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+    return `<div class="og-wrap"><table class="og-t${compact ? ' og-compact' : ''}"><thead><tr><th class="og-corner">${data.kind === 'queue' ? 'row · time per problem · counts' : 'row · strength /100 (95%) · time per problem · counts'}</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /** The detail panel's HTML for one box: every counted attempt of row `r` on problem `p`. opts: { publicSite, modelHref, runHref }. */
@@ -657,6 +687,19 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
     let cmpOn = false, cmp = null, cmpError = null;   // the comparison rows: off on every load, read only while on
     const view = () => (cmpOn ? withCompare(data, cmp) : data);   // what is drawn: the grid's own rows first, so their places never move
     let helpOpen = false;   // the 'How to read this grid' fold, kept across repaints
+    // a compact grid's details (2026-12-03): every row's (the page toggle, remembered in this browser) or the rows opened one by one
+    const DKEY = 'og_exp_details';
+    let detailsAll = false;
+    try { detailsAll = globalThis.localStorage.getItem(DKEY) === '1'; } catch { detailsAll = false; }
+    const openRows = new Set();
+    function toggleRow(i) {
+        const r = data && view().rows[i];
+        if (!r) return;
+        if (detailsAll) { detailsAll = false; for (const x of view().rows) if (x !== r) openRows.add(x.entry); saveDetails(); }   // all open: close only this one
+        else if (openRows.has(r.entry)) openRows.delete(r.entry); else openRows.add(r.entry);
+        paint();
+    }
+    const saveDetails = () => { try { globalThis.localStorage.setItem(DKEY, detailsAll ? '1' : '0'); } catch { /* private mode */ } };
     const runningRows = () => (data ? (live ? liveRunningOf(data.rows, live, data.set.problems).map((x, i) => ({ ...((data.rows[i] && data.rows[i].running) || {}), ...x })) : data.rows.map((r) => r.running || {})) : []);
     const closePanel = () => { if (panel) { panel.remove(); panel = null; open = null; } };
     function showPanel(ri, pid) {
@@ -741,7 +784,7 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
             : queue ? `${fmtNum(data.rows.reduce((n, r) => n + queuedCount(r), 0))} upcoming runs · ${data.lanes.filter((l) => l.pending || l.running).length} lane${data.lanes.filter((l) => l.pending || l.running).length === 1 ? '' : 's'} · ${fmtNum(data.rows.reduce((n, r) => n + Object.keys(r.running || {}).length, 0))} running now · ${data.rows.length} configs · ${data.set.problems.length} problems · updated ${esc(stamp)}`
             : `set ${esc(data.set.id)}: ${data.set.problems.length} problems × ${data.set.attempts} attempts · ${fmtNum(totalAttempts)}/${fmtNum(totalNeeded)} attempts counted so far · updated ${esc(stamp)}`;
         el.innerHTML = `<div class="og-top"><span class="og-title">${esc(data.title || 'Official runs')}</span>
-              <span class="og-note" style="margin:0">${head}</span>${toggle}</div>${queue ? `<div class="og-note">${data.lanes.map((l) => `${esc(l.short)}: ${[l.paused ? 'paused' : `${fmtNum(l.pending)} queued`, l.off ? `${fmtNum(l.off)} waiting` : '', l.running ? `${fmtNum(l.running)} running` : '', l.held ? `${fmtNum(l.held)} held` : ''].filter(Boolean).join(', ')}`).join(' · ')}${(data.notes || []).map((n) => `<br>${esc(n)}`).join('')}</div>` : ''}${cmpOn && cmpError ? `<div class="og-err">The non-local rows could not be loaded (${esc(cmpError)}).</div>` : ''}
+              <span class="og-note" style="margin:0">${head}</span>${toggle}${data.compact ? `<button type="button" class="og-toggle" role="switch" aria-checked="${detailsAll}" data-details title="each row's setup, strength, times and counts under its name; off: one line per row (a row's ▸ opens just that one)"><i></i>Show details</button>` : ''}</div>${queue ? `<div class="og-note">${data.lanes.map((l) => `${esc(l.short)}: ${[l.paused ? 'paused' : `${fmtNum(l.pending)} queued`, l.off ? `${fmtNum(l.off)} waiting` : '', l.running ? `${fmtNum(l.running)} running` : '', l.held ? `${fmtNum(l.held)} held` : ''].filter(Boolean).join(', ')}`).join(' · ')}${(data.notes || []).map((n) => `<br>${esc(n)}`).join('')}</div>` : ''}${cmpOn && cmpError ? `<div class="og-err">The non-local rows could not be loaded (${esc(cmpError)}).</div>` : ''}
             <details class="og-help"${helpOpen ? ' open' : ''}><summary>How to read this grid</summary>
             ${data.note ? `<p class="og-note">${esc(data.note)}</p>` : ''}
             <div class="og-legend" role="note"><span class="og-key"><i style="background:#10b981"></i>pass</span><span class="og-key"><i style="background:#ef4444"></i>fail</span>
@@ -756,11 +799,15 @@ export function mountGrid(el, { load, intervalMs = 60000, publicSite = false, mo
               <span class="og-key">each line: result (hidden-test assertions passed/total) · wall time · tokens in/out</span>
               <span class="og-key">${esc(orderNote(data.set))} · <span class="og-l3t">violet</span> = the L3 prompt</span>
               ${worthNote(data.set) ? `<span class="og-key">${esc(worthNote(data.set))}</span>` : ''}</div></details>
-            ${gridHtml(shown, { running: runningRows() })}
+            ${gridHtml(shown, { running: runningRows(), open: detailsAll ? true : openRows })}
             <div class="og-foot">${data.foot ? esc(data.foot) : queue ? `Upcoming runs are numbered by their place in their own lane's queue (1 = next to start); held items and paused lanes are not shown as upcoming. An official row's boxes are its entry's counted attempts; any other row's are the earliest runs the queue made for it, per problem.`
                 : free ? `Strength /100 is the row's own in the Solve map's fit, with its 95% range as on the map (hover a row for where it comes from): it counts the row's whole record. A box is the row's earliest ${data.set.attempts} scored runs on the problem at whatever prompt setup, harness and cap they ran (a single-bug problem's cap is judged at 2 h); an official entry's row is its counted attempts.`
                 : `Strength /100 is an estimate from the Leaderboard's fit, with its 95% range as on the Leaderboard (hover a row for where it comes from). Attempts are the ones the official board counts: the earliest ${data.set.attempts} scored runs of each row's exact config per problem.`}</div>`;
-        const tg = el.querySelector('.og-toggle'); if (tg) tg.addEventListener('click', free ? setOfficial : setCompare);
+        const tg = el.querySelector('.og-toggle:not([data-details])'); if (tg) tg.addEventListener('click', free ? setOfficial : setCompare);
+        const dt = el.querySelector('[data-details]');
+        if (dt) dt.addEventListener('click', () => { detailsAll = !detailsAll; openRows.clear(); saveDetails(); paint(); const t = el.querySelector('[data-details]'); if (t) t.focus({ preventScroll: true }); });
+        el.querySelectorAll('.og-chev[data-expand]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); toggleRow(Number(b.dataset.expand)); }));
+        el.querySelectorAll('.og-cline[data-line]').forEach((x) => x.addEventListener('click', (e) => { if (e.target.closest('.og-i, a, .og-chev')) return; toggleRow(Number(x.dataset.line)); }));
         const hp = el.querySelector('.og-help'); if (hp) hp.addEventListener('toggle', () => { helpOpen = hp.open; });
         const w = el.querySelector('.og-wrap');
         if (w && keep) { w.scrollLeft = keep.left; w.scrollTop = keep.top; }

@@ -294,12 +294,28 @@ function heldCount(cx, match, want, seen) {
 /** The strengths an answer reads: fit(ids, setId) -> { strengths, points, held } | null, kept per question inside one build. */
 function fitKeeper(fit) {
     const kept = new Map();
-    return (ids, setId) => {
-        if (!fit || !ids.length) return null;
-        const k = `${setId}|${ids.join(',')}`;
-        if (!kept.has(k)) { let v = null; try { v = fit(ids, setId); } catch { v = null; } kept.set(k, v); }
+    return (ids, setId, extra = null) => {
+        if (!fit || (!ids.length && !(extra && extra.length))) return null;
+        const k = `${setId}|${ids.join(',')}|${extra ? JSON.stringify(extra.map((x) => [x.id, x.problems])) : ''}`;
+        if (!kept.has(k)) { let v = null; try { v = extra ? fit(ids, setId, extra) : fit(ids, setId); } catch { v = null; } kept.set(k, v); }
         return kept.get(k);
     };
+}
+/** STRENGTH FOR EVERY ARM (2026-12-03; Kyle 12-03: "they should have strength score ranges indicated"): an arm's counted attempts on the grid's
+ *  problems as a fit group (ui/shared/officialfit.js entryGroup's shape: per problem attempts, passes, credit, and a composite's bugs by position),
+ *  fitted beside the official grid's rows (gridFit `extra`) -- the same fit, the same difficulties. An attempt-n arm: that attempt only. */
+const FIT_MIN = 5;   // problems an arm needs before its strength and range are shown ("n too small" below)
+function fitProblems(c, shown) {
+    const composites = require('./composites');
+    const out = {};
+    for (const [pid, list] of Object.entries((c && c._per) || {})) {
+        if (!list.length || (shown && !shown.has(pid))) continue;
+        const p = { attempts: list.length, passes: list.filter((a) => a.solved).length, credit: Math.round(list.reduce((s, a) => s + (a.credit || 0), 0) * 1e6) / 1e6 };
+        const bi = list.some((a) => a.items) ? composites.sumItems(list.map((a) => a.items)) : null;
+        if (bi) p.bugItems = bi;
+        out[pid] = p;
+    }
+    return out;
 }
 
 const roundTo = (x, d) => (x == null || !Number.isFinite(Number(x)) ? null : Math.round(Number(x) * 10 ** d) / 10 ** d);
@@ -349,12 +365,12 @@ function officialRowsGrid(exp, cx, { catalog, fit, order, now }) {
  * One experiment's grid (see above). cx: context(); fit(ids, setId): ui/shared/officialfit.js gridFit over the catalog (null: no
  * strengths); keepProblem: the corpus' problems (from-arms columns); order: the live ranking (undefined: read it; null: none).
  */
-function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, readers = null, catalog = null, fit = null, keepProblem = null, order = undefined, exists = null, now = Date.now() } = {}) {
+function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, readers = null, catalog = null, fit = null, keepProblem = null, order = undefined, exists = null, armFits = false, now = Date.now() } = {}) {
     const g = exp && exp.grid;
     if (!g) return null;
     cx = cx || context({ db, board, cfg, readers, catalog, exists });
     const fitOf = typeof fit === 'function' && fit.kept ? fit : fitKeeper(fit);
-    if (g.official_grid_rows) return officialRowsGrid(exp, cx, { catalog, fit: fitOf, order, now });
+    if (g.official_grid_rows) return { ...officialRowsGrid(exp, cx, { catalog, fit: fitOf, order, now }), compact: true };
     board = cx.board;
     const setCol = typeof g.columns === 'string' && g.columns.startsWith('set:') ? g.columns.slice(4) : null;
     if (setCol && !(board && board.sets[setCol])) return { v: 1, kind: 'rows', experiment: exp.id, title: exp.title, error: `the columns name set ${setCol}, which the board does not have`, rows: [] };
@@ -431,12 +447,30 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
             from: times[0] || null, to: times[times.length - 1] || null, strength: a.strength, noFit: !a.strength, cells: t.cells, running: keep(a.boxes.running), pending: keep(a.boxes.pending),
             ...(a.batteries != null ? { batteries: a.batteries } : {}) };
     });
+    // the arms without a strength yet (battery arms, restricted official ones): one fit with each as a group of its own; only when asked
+    // (the grid endpoint: armFits), never for the cards' counts
+    if (armFits) {
+        const extra = [];
+        arms.forEach((a, i) => {
+            if (a.error || a.strength) return;
+            const probs = fitProblems(a.c, shown);
+            const n = Object.keys(probs).length;
+            if (n >= FIT_MIN) extra.push({ id: a.head.entry, modelKey: null, problems: probs, i });
+            else rows[i].strengthNote = n ? 'n too small' : 'no runs yet';
+        });
+        const f = extra.length ? fitOf(baseIds, setCol || gridSet, extra.map(({ i: _i, ...x }) => x)) : null;
+        for (const x of extra) {
+            const st = f && f.strengths && f.strengths[x.id];
+            if (st && st.strength != null) { rows[x.i].strength = { ...st, source: 'arm' }; rows[x.i].noFit = false; }
+            else rows[x.i].strengthNote = f ? 'no fit' : null;
+        }
+    }
     const setPoints = pts ? roundTo(problems.reduce((s, p) => s + (p.points || 0), 0), 2) : null;
     // held runs: the experiment's own arms' (references left out, unless every arm is one)
     const own = arms.some((a) => !a.head.reference), seen = new Set();
     const heldRuns = arms.reduce((n, a) => n + (a.match && (!own || !a.head.reference) ? heldCount(cx, a.match, want, seen) : 0), 0);
-    return { v: 1, kind: 'rows', experiment: exp.id, title: exp.title, note: null, held: heldRuns,
-        foot: `One row per arm of this experiment. A box is the arm's earliest ${attempts} scored runs on the problem (an official entry's row: its counted attempts, as the official grid counts them; an arm marked with one attempt shows only that one). Gray boxes: its upcoming runs, by lane and place in that lane's queue. Strength /100 only for a whole official entry (the official grid's fit).`,
+    return { v: 1, kind: 'rows', compact: true, experiment: exp.id, title: exp.title, note: null, held: heldRuns,
+        foot: `One row per arm of this experiment. A box is the arm's earliest ${attempts} scored runs on the problem (an official entry's row: its counted attempts, as the official grid counts them; an arm marked with one attempt shows only that one). Gray boxes: its upcoming runs, by lane and place in that lane's queue. Strength /100 with its 95% range: the official grid's own fit, every arm a group of its own (an official entry's whole record; any other arm's attempts on these problems); "n too small" under ${FIT_MIN} problems.`,
         set: { id: 'rows', attempts, cap_s: cap, points: setPoints, order: list ? 'list' : rank ? 'info' : 'completed', problems }, rows, officialSet: null, scope: 'all', generatedAt: now, catalogAt: (catalog && catalog.generatedAt) || null };
 }
 
@@ -566,11 +600,11 @@ async function fitFor(catalog, tag) {
     if (!catalog) return null;
     let mod;
     try { mod = await fitModule(); } catch { return null; }
-    const f = (ids, setId) => {
-        const k = `${tag}|${setId}|${ids.join(',')}`;
+    const f = (ids, setId, extra = null) => {
+        const k = `${tag}|${setId}|${ids.join(',')}|${extra ? require('crypto').createHash('sha1').update(JSON.stringify(extra)).digest('hex') : ''}`;
         if (!fitsKept.has(k)) {
             let v = null;
-            try { v = mod.gridFit(catalog, ids, { setId }); } catch { v = null; }
+            try { v = mod.gridFit(catalog, ids, extra ? { setId, extra } : { setId }); } catch { v = null; }
             fitsKept.set(k, v);
             if (fitsKept.size > FITS_KEPT) fitsKept.delete(fitsKept.keys().next().value);
         }
@@ -591,17 +625,18 @@ async function answer(query, { catalog = null, L = null, db, board = OB.load(), 
     const fitFn = fit === undefined ? await fitFor(catalog, q.tag || (catalog && catalog.generatedAt) || '') : fit;
     const keepProblem = catalog && L ? RG.problemFilter(catalog, L) : null;
     let cx = null;
-    const gridOf = (e) => {
-        if (kept.sig && kept.grids.has(e.id)) return kept.grids.get(e.id);
+    const gridOf = (e, armFits = false) => {
+        const k = `${e.id}|${armFits ? 'fits' : ''}`;
+        if (kept.sig && kept.grids.has(k)) return kept.grids.get(k);
         cx = cx || context({ db, board, cfg, readers, catalog, exists });
-        const g = buildGrid(e, { cx, catalog, fit: fitFn, keepProblem, order, now });
-        if (kept.sig) kept.grids.set(e.id, g);
+        const g = buildGrid(e, { cx, catalog, fit: fitFn, keepProblem, order, now, armFits });
+        if (kept.sig) kept.grids.set(k, g);
         return g;
     };
     if (q.id) {
         const e = reg.experiments.find((x) => x.id === q.id);
         if (!e || !e.grid) return { code: 404, body: JSON.stringify({ error: e ? 'this experiment has no grid' : 'no such experiment' }) };
-        return { code: 200, body: JSON.stringify(gridOf(e)) };
+        return { code: 200, body: JSON.stringify(gridOf(e, true)) };   // the grid's page: every arm's strength
     }
     let er = null;   // the queue's items with their estimates, once per answer (none readable: no time remaining)
     try { er = etaRows ? etaRows() : queueEtaRows(); } catch { er = null; }
