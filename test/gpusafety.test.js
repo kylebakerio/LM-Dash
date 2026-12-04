@@ -45,10 +45,41 @@ test('portCleanupTargets: the queue\'s proxy on 8080 is never killed; an orphane
     assert.deepStrictEqual(g.portCleanupTargets({ listenerPids: [6000, 6001, 6002], procs: orphans, allow: g.MODEL_SERVER, selfPid: 1 }).kill, [6000, 6001, 6002]);
     // something else on the port (a user's tool): left alone
     assert.deepStrictEqual(g.portCleanupTargets({ listenerPids: [7000], procs: [P(7000, 1, 'python3 -m http.server 8080')], allow: g.MODEL_SERVER, selfPid: 1 }).spare.map((x) => x.why), ['not a process this dashboard starts']);
-    // 8081: the old monitor.py, yes; a model server, no; itself, never
-    assert.deepStrictEqual(g.portCleanupTargets({ listenerPids: [2151039], procs: PROCS, allow: g.MONITOR, selfPid: 1 }).kill, [2151039]);
+    // 8081: a monitor.py whose dashboard is still alive is that dashboard's (2026-12-03: a second install's startup killed the lab's), never killed;
+    // an orphaned one (its dashboard gone: re-parented to init) is; a model server, no; itself, never
+    assert.deepStrictEqual(g.portCleanupTargets({ listenerPids: [2151039], procs: PROCS, allow: g.MONITOR, selfPid: 1 }).kill, []);
+    assert.deepStrictEqual(g.portCleanupTargets({ listenerPids: [2151039], procs: PROCS.map((p) => (p.pid === 2151039 ? P(2151039, 1, p.cmd) : p)), allow: g.MONITOR, selfPid: 1 }).kill, [2151039]);
     assert.deepStrictEqual(g.portCleanupTargets({ listenerPids: [6000], procs: orphans, allow: g.MONITOR, selfPid: 1 }).kill, []);
     assert.deepStrictEqual(g.portCleanupTargets({ listenerPids: [42], procs: [P(42, 1, 'python3 monitor.py')], allow: g.MONITOR, selfPid: 42 }).kill, []);
+});
+
+test('portCleanupTargets: never another live dashboard\'s process; a stale monitor only when it is this install\'s (its working directory is ours)', () => {
+    // 2026-12-03: a test copy of the dashboard started from another directory and its startup killed the lab dashboard's monitor.py on 8081
+    const lab = '/home/kyle/AI/experiment-1/dashboard', copy = '/tmp/scratch/home/lldash';
+    const procs = [P(1468, 1, 'PM2 v7.0.3: God Daemon (/home/kyle/.pm2)'), P(100, 1468, `node ${lab}/server4.js`), P(101, 100, 'python3 monitor.py'),
+        P(200, 1, `node ${copy}/server4.js`), P(300, 1, 'python3 monitor.py'), P(301, 1, 'python3 monitor.py'), P(302, 1, 'python3 monitor.py'),
+        P(400, 100, '/x/build-all/bin/llama-server -m /m.gguf --port 8080')];
+    const cwd = { 101: lab, 300: copy, 301: lab, 302: null };
+    const cwdOf = (pid) => { if (cwd[pid] == null) throw new Error('EACCES'); return cwd[pid]; };
+    // the copy (pid 200, its own dir) starting while the lab's dashboard runs
+    const mine = g.portCleanupTargets({ listenerPids: [101, 300, 301, 302], procs, allow: g.MONITOR, selfPid: 200, ownDir: copy, cwdOf });
+    assert.deepStrictEqual(mine.kill, [300], 'only its own stale monitor');
+    assert.deepStrictEqual(mine.spare.map((x) => [x.pid, x.why]), [
+        [101, 'belongs to the live dashboard pid 100 (node /home/kyle/AI/experiment-1/dashboard/server4.js)'],
+        [301, `another install's (${lab})`], [302, 'another install\'s (working directory unreadable)']]);
+    // the lab restarting: its old monitor (orphaned, its dir) goes; the copy's monitor stays
+    assert.deepStrictEqual(g.portCleanupTargets({ listenerPids: [300, 301], procs, allow: g.MONITOR, selfPid: 999, ownDir: lab, cwdOf }).kill, [301]);
+    // 8080: a model server under a live dashboard (another install's, or this one's still running) is never touched
+    assert.deepStrictEqual(g.portCleanupTargets({ listenerPids: [400], procs, allow: g.MODEL_SERVER, selfPid: 200 }).spare.map((x) => x.why), ['belongs to the live dashboard pid 100 (node /home/kyle/AI/experiment-1/dashboard/server4.js)']);
+});
+
+test('cleanupPortSafely: the monitor\'s port compares working directories (read from /proc unless given)', async () => {
+    const killed = [];
+    const plan = await g.cleanupPortSafely(8081, g.MONITOR, {
+        listeners: async () => [10, 11], procs: () => [P(10, 1, 'python3 monitor.py'), P(11, 1, 'python3 monitor.py')], kill: (pid) => killed.push(pid), selfPid: 1,
+        ownDir: '/a/dash', cwdOf: (pid) => (pid === 10 ? '/a/dash' : '/b/dash'),
+    });
+    assert.deepStrictEqual([killed, plan.spare.map((s) => s.pid)], [[10], [11]]);
 });
 
 test('cleanupPortSafely: kills only the planned pids', async () => {
@@ -85,7 +116,7 @@ test('server4.js: startup runs no device probe, no --help, and no fuser -k (sour
     assert.ok(init.length > 1000, 'found initServer');
     assert.doesNotMatch(init, /deviceCache\.request\(|deviceCache\.touch\(|--help|--list-devices|probeDevices\(/);
     assert.doesNotMatch(src.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n'), /fuser/, 'no fuser call anywhere (comments aside)');
-    assert.match(init, /gpuSafety\.cleanupPortSafely\(port, allow\)/);
+    assert.match(init, /gpuSafety\.cleanupPortSafely\(port, allow, port === 8081 \? \{ ownDir: __dirname \} : \{\}\)/);
     // every other probe goes through the cache, which asks hardBusy first; /api/flags asks it too
     assert.match(src, /createDeviceCache\(\{[^}]*hardBusy: \(\) => queueHardBusy\(\)/);
     assert.match(src, /const flagsBusy = queueHardBusy\(\) \|\|/);

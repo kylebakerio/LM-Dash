@@ -4640,7 +4640,8 @@ async function initServer() {
     // local-gpu lane's agent proxy listens on 127.0.0.1:8080 and was killed in the moments the lock was not held.
     for (const [port, allow] of [[8080, gpuSafety.MODEL_SERVER], [8081, gpuSafety.MONITOR]]) {
         try {
-            const plan = await gpuSafety.cleanupPortSafely(port, allow);
+            // the monitor's port: only this install's own stale monitor (its working directory is ours; 2026-12-03, a second install killed the lab's)
+            const plan = await gpuSafety.cleanupPortSafely(port, allow, port === 8081 ? { ownDir: __dirname } : {});
             for (const pid of plan.kill) console.log(`[startup] port ${port}: stopped orphaned pid ${pid}`);
             for (const sp of plan.spare) console.log(`[startup] port ${port}: left pid ${sp.pid} alone (${sp.why})`);
         } catch (err) { console.warn(`[startup] port ${port} cleanup skipped: ${err.message}`); }
