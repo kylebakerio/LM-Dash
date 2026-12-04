@@ -675,10 +675,11 @@ function boot() {
     if (decorateTimer && decorateTimer.unref) decorateTimer.unref();
 
     const OcChat = {
-        async beforeSend(text) {
+        async beforeSend(text, { images = null } = {}) {
             if (active) {
                 active.error = null;
-                try { await api('POST', `/api/oc/chats/${active.chat.id}/prompt`, { text, variant: thinking() }); } catch (e) { active.error = e.message; draw(); }
+                // the composer's attached pictures go along (12-04: a Claude chat reads them)
+                try { await api('POST', `/api/oc/chats/${active.chat.id}/prompt`, { text, variant: thinking(), ...(Array.isArray(images) && images.length ? { images } : {}) }); } catch (e) { active.error = e.message; draw(); }
                 return true;
             }
             const host = window.ChatHost;

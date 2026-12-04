@@ -14,8 +14,11 @@
 //   wakeMinutes, default 30), "scheduled" (every wakeMinutes), or off; when a backend starts (a Claude chat opened, a
 //   model launched or a lane taken over for opencode) everything unread goes in at once, a digest when long. The
 //   cursor is the thread's and moves only once the agent got the events.
-// - CONTROLS in the chat (saved to dashboard.config.json labManager): "yolo" (default on: act; off: every queue change
-//   asks Kyle first), the wake mode and its minutes; the local model shown (labManager.localModel: ONE named model Kyle
+// - CONTROLS in the chat (saved to dashboard.config.json labManager): "yolo" -- TWO tiers (Kyle 12-04: "a slightly more
+//   reasonable second tier, that allows everything except a handful of specific higher risk commands"): on = nothing
+//   asks (Claude Code's bypass mode; opencode all allowed); off = everything runs except the PROMPT LIST, which asks in
+//   the chat. Both: the lab's trees (labManager.addDirs, default ~/AI ~/code /data) are working folders, so a path
+//   outside the manager's own folder never asks by itself. The wake mode and its minutes; the local model shown (labManager.localModel: ONE named model Kyle
 //   picks, unset = the lab manager does not run on a local model at all).
 // - PROMPT LIST: the risky commands ASK Kyle in the chat (Claude Code: ask rules + the dashboard's permission bridge;
 //   opencode: its "ask" permission). The lab's own queue tool (sweeps/lab-manager/bin/labq) asks through
@@ -35,6 +38,8 @@ const PROMPT_LIST = Object.freeze({
 });
 
 const home = (p) => String(p).replace(/^~(?=\/|$)/, os.homedir());
+// the folders the manager works in besides its own (claude --add-dir)
+const ADD_DIRS = Object.freeze(['~/AI', '~/code', '/data']);
 
 // {mode: between | scheduled | off, minutes}: between = at most once per `minutes`, scheduled = every `minutes`
 function wakeOf(cfg) {
@@ -56,6 +61,14 @@ function promptRules(cfg) {
     const editRules = { '*': 'allow' };
     for (const p of paths) editRules[`*${p.split('/').slice(-2).join('/')}/*`] = 'ask';
     return { claude, opencode: { '*': 'allow', bash: bashRules, edit: editRules } };
+}
+
+// the yolo box says what each tier does (from the prompt list in force)
+function yoloLabel(cfg) {
+    const pl = cfg && cfg.promptList && typeof cfg.promptList === 'object' ? cfg.promptList : PROMPT_LIST;
+    const bash = (Array.isArray(pl.bash) ? pl.bash : []).map(String);
+    const paths = (Array.isArray(pl.paths) ? pl.paths : []).map((p) => `${String(p).replace(/\/+$/, '').split('/').slice(-2).join('/')}/`);
+    return `yolo: nothing asks (off: everything runs except ${[...bash, ...paths.map((p) => `edits under ${p}`)].join(', ')}, which ask me first)`;
 }
 
 function createThread(file) {
@@ -193,13 +206,14 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         onStart: () => { catchUp = true; },
         backendOptions: (backend) => {
             const rules = promptRules(cfg());
-            if (backend === 'opencode') return { permission: yolo() ? rules.opencode : { '*': 'allow', edit: 'ask', bash: 'ask', external_directory: 'ask' } };
-            return { ask: rules.claude, deny: Array.isArray(cfg().deny) ? cfg().deny : [], model: cfg().claudeModel || null, permissions: yolo() ? 'allow' : 'ask' };
+            if (backend === 'opencode') return { permission: yolo() ? { '*': 'allow' } : rules.opencode };
+            const addDirs = (Array.isArray(cfg().addDirs) ? cfg().addDirs : ADD_DIRS).map((d) => home(String(d)));
+            return { ask: rules.claude, deny: Array.isArray(cfg().deny) ? cfg().deny : [], model: cfg().claudeModel || null, permissions: yolo() ? 'bypass' : 'allow', addDirs };
         },
         controls: () => {
             const w = wakeOf(cfg());
             return [
-                { key: 'yolo', type: 'checkbox', label: 'yolo: act on the lab (off: every queue change and every command asks me first)', value: yolo() },
+                { key: 'yolo', type: 'checkbox', label: yoloLabel(cfg()), value: yolo() },
                 { key: 'wake', type: 'select', label: 'Wake', value: w.mode, options: WAKES },
                 { key: 'wakeMinutes', type: 'select', label: w.mode === 'scheduled' ? 'every' : 'at most every', value: String(w.minutes), options: WAKE_MINUTES },
                 { key: 'localModel', type: 'info', label: 'local model', value: cfg().localModel || cfg().launchProfile || 'not chosen (Claude only)' },
@@ -287,4 +301,4 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
     return { KEY, def, tick, ask, answer, enabled: () => !!dir(), yolo };
 }
 
-module.exports = { createLabManager, promptRules, seedText, toMessages, wakeOf, PROMPT_LIST, WAKES, WAKE_MINUTES };
+module.exports = { createLabManager, promptRules, seedText, toMessages, wakeOf, yoloLabel, PROMPT_LIST, WAKES, WAKE_MINUTES, ADD_DIRS };

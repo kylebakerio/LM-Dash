@@ -2866,7 +2866,7 @@ function agentBackends(o) {
     const detector = ocSessions.createBackendDetector({ checks: { claude: () => (ccToken(tokenFile) ? null : `needs its own token: on this machine run "claude setup-token" and save the token to ${tokenFile} (chmod 600)`) } });
     const strs = (a) => (Array.isArray(a) ? a.map(String) : []);
     const altBackends = { claude: ({ dir, settings, env, options = {} }) => new CcServe({ bin: claudeBin, cwd: dir, env, tokenFile, store: path.join(ocSessions.privateDir(home), 'claude-sessions'),
-        ask: strs(options.ask), deny: strs(options.deny), model: options.model || null, permissions: options.permissions || settings.permissions }) };
+        ask: strs(options.ask), deny: strs(options.deny), addDirs: strs(options.addDirs), model: options.model || null, permissions: options.permissions || settings.permissions }) };
     return { altBackends, detector };
 }
 // PINNED CHATS (2026-12-04): a plugin's one long chat (the bench plugin's lab manager), registered through

@@ -3293,8 +3293,13 @@ async function submitPrompt() {
     if (window.OcChat) {
         inputEl.value = '';
         let taken = false;
-        try { taken = await window.OcChat.beforeSend(text); } catch (e) { inputEl.value = text; return; }   // unsent, never on to the model
-        if (taken) return;
+        const images = attachedMedia.filter((m) => m.kind === 'image' && typeof m.dataUrl === 'string').map((m) => ({ dataUrl: m.dataUrl, name: m.name }));
+        try { taken = await window.OcChat.beforeSend(text, { images }); } catch (e) { inputEl.value = text; return; }   // unsent, never on to the model
+        if (taken) {
+            // an agent chat took the message and its pictures (12-04): they do not stay for the next one
+            if (images.length) { attachedMedia = []; const box = document.getElementById('attached-images'); if (box) box.remove(); }
+            return;
+        }
     }
     // Clear immediately on send, not at completion -- clearing at completion
     // both delayed the visual feedback of having sent (the box kept showing
@@ -5491,9 +5496,28 @@ function renderChatSession(messages, scrollToIndex = -1) {
     }, 50);
 }
 
+// ONE entry per agent chat in the history (Kyle 12-04: "Lab manager · pinned" listed four times -- each new chat that attached
+// to the pinned chat added an entry): by its pin key, else its chat id; the one on screen (keepId) wins, else the newest.
+function dedupeOcSessions(list, keepId) {
+    const keyOf = (s) => (s && s.oc ? (s.oc.pinned ? `pin:${s.oc.pinned}` : s.oc.id ? `id:${s.oc.id}` : null) : null);
+    const best = new Map();
+    for (const s of list) {
+        const k = keyOf(s);
+        if (!k) continue;
+        const b = best.get(k);
+        if (!b || (b.id !== keepId && (s.id === keepId || Number(s.id) > Number(b.id)))) best.set(k, s);
+    }
+    return list.filter((s) => { const k = keyOf(s); return !k || best.get(k) === s; });
+}
+
 function renderChatHistory() {
     const list = document.getElementById('history-list');
     list.innerHTML = '';
+    const deduped = dedupeOcSessions(allChatSessions, currentSessionId);
+    if (deduped.length !== allChatSessions.length) {
+        allChatSessions = deduped;
+        try { localStorage.setItem('cluster_chat_history', JSON.stringify(allChatSessions)); } catch (e) { /* quota: still on screen */ }
+    }
     
     // a pinned agent chat (the lab manager, 2026-12-04) first, then newest first
     const pinnedOf = (x) => (x.oc && x.oc.pinned ? 1 : 0);

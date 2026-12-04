@@ -158,17 +158,23 @@ test('the prompt list: Claude asks on git push / pkill / killall / gh / hf uploa
     const { lm } = setup();
     const c = lm.def.backendOptions('claude');
     for (const r of ['Bash(git push:*)', 'Bash(pkill:*)', 'Bash(killall:*)', 'Bash(gh:*)', 'Bash(hf upload:*)', `Edit(/${os.homedir()}/code/codebench/tasks/**)`, `Write(/${os.homedir()}/code/codebench/harness/sysprompts/**)`]) assert.ok(c.ask.includes(r), r);
-    assert.strictEqual(c.permissions, 'allow');
-    const o = lm.def.backendOptions('opencode').permission;
+    // Kyle 12-04: two tiers. yolo on = nothing asks; off = everything runs except the prompt list
+    assert.strictEqual(c.permissions, 'bypass', 'yolo on: claude\'s bypass mode');
+    assert.deepStrictEqual(c.addDirs, [`${os.homedir()}/AI`, `${os.homedir()}/code`, '/data'], 'the lab\'s trees are working folders');
+    assert.deepStrictEqual(lm.def.backendOptions('opencode').permission, { '*': 'allow' }, 'yolo on: opencode asks nothing');
+    const lab = lm.def.controls().find((x) => x.key === 'yolo').label;
+    assert.match(lab, /^yolo: nothing asks \(off: everything runs except git push, pkill, killall, gh, hf upload, edits under codebench\/tasks\/, edits under harness\/sysprompts\/, which ask me first\)$/);
+    assert.ok(!/passphrase/i.test(lab));
+    const offLm = setup({ yolo: false }).lm;
+    assert.strictEqual(offLm.def.backendOptions('claude').permissions, 'allow', 'yolo off: claude runs all but the ask rules');
+    assert.ok(offLm.def.backendOptions('claude').ask.includes('Bash(gh:*)'));
+    const o = offLm.def.backendOptions('opencode').permission;
     assert.strictEqual(o['*'], 'allow');
     assert.strictEqual(o.bash['*'], 'allow');
     for (const k of ['git push', 'git push *', 'pkill *', 'gh *', 'hf upload *']) assert.strictEqual(o.bash[k], 'ask', k);
     assert.strictEqual(o.edit['*codebench/tasks/*'], 'ask');
     assert.strictEqual(o.edit['*harness/sysprompts/*'], 'ask');
     assert.deepStrictEqual(Object.keys(o.bash)[0], '*', 'opencode: the last match wins, so "*" comes first');
-    const off = setup({ yolo: false }).lm;
-    assert.strictEqual(off.def.backendOptions('claude').permissions, 'ask');
-    assert.deepStrictEqual(off.def.backendOptions('opencode').permission, { '*': 'allow', edit: 'ask', bash: 'ask', external_directory: 'ask' });
 });
 
 test('opencode takes the prompt list as its permission config (the serve\'s config file)', () => {

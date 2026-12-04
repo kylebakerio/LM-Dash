@@ -34,7 +34,7 @@ function fakeManager() {
         subscribe(id, fn) { subs.add(fn); fn({ type: 'lldash.snapshot', chat: { id }, state: { messages: [] } }); return () => subs.delete(fn); },
         push(e) { for (const f of subs) f(e); },
         statuses(ids, owner) { return ids.filter((i) => chats.has(i) && chats.get(i).owner === owner).map((id) => ({ id, busy: false })); },
-        async prompt(id, text, variant) { calls.push(['prompt', id, text, variant]); },
+        async prompt(id, text, variant, o) { calls.push(o && o.images ? ['prompt', id, text, variant, o.images] : ['prompt', id, text, variant]); },
         async abort(id) { calls.push(['abort', id]); },
         async reply(id, r, a) { calls.push(['reply', id, r, a]); },
         async update(id, s) { calls.push(['update', id, s]); return { id, settings: s }; },
@@ -280,4 +280,16 @@ test('first message: the passphrase is answered "hi admin." by the dashboard (no
     assert.strictEqual(json.opencode, true);
     assert.strictEqual(json.greeting, 'hi admin.');
     assert.ok(!JSON.stringify(m.calls).includes(FAKE), 'the passphrase is handed to nothing');
+});
+
+// 12-04 (Kyle: pictures attached in the chat must reach Claude): the prompt route passes the composer's images on (data:image/ URLs only)
+test('prompt with images: the pictures go to the manager; anything not a data:image URL is dropped', async (t) => {
+    const m = fakeManager();
+    const { srv, base } = await serverWith(m, gateFile());
+    t.after(() => srv.close());
+    const { cookie } = await opened(base);
+    m.calls.length = 0;
+    const png = 'data:image/png;base64,iVBORw0KGgo=';
+    assert.strictEqual((await post(`${base}/api/oc/chats/${ID}/prompt`, { text: 'what is this', images: [{ dataUrl: png, name: 'a.png' }, { dataUrl: 'https://x/y.png' }, 'junk'] }, { Cookie: cookie })).status, 200);
+    assert.deepStrictEqual(m.calls, [['prompt', ID, 'what is this', null, [{ dataUrl: png }]]]);
 });

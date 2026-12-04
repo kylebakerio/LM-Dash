@@ -14,11 +14,26 @@ const M = require('../ui/occhat/model.js');
 const FAKE = `#!/usr/bin/env node
 const fs = require('fs');
 const rec = process.env.FAKE_REC;
-let input = '';
-process.stdin.on('data', (c) => { input += c; });
-process.stdin.on('end', () => {
+// --input-format stream-json (12-04): one JSON user message per stdin line; stdin stays open while the turn runs
+const textOf = (m) => { const c = m && m.message && m.message.content; return typeof c === 'string' ? c : (c || []).filter((b) => b.type === 'text').map((b) => b.text).join('\\n'); };
+const later = [];   // messages that came in after the first (injected mid-turn)
+let buf = '', first = null, stdinEnded = false;
+process.stdin.on('data', (c) => {
+    buf += c;
+    let i;
+    while ((i = buf.indexOf('\\n')) >= 0) {
+        const l = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!l.trim()) continue;
+        const m = JSON.parse(l);
+        if (!first) { first = m; main(m); } else later.push(m);
+    }
+});
+process.stdin.on('end', () => { stdinEnded = true; if (!first) process.exit(0); });
+function main(msg) {
+    const input = textOf(msg);
+    const content = msg.message.content;
     const argv = process.argv.slice(2);
-    fs.appendFileSync(rec, JSON.stringify({ argv, env: { token: process.env.CLAUDE_CODE_OAUTH_TOKEN || null, api: process.env.ANTHROPIC_API_KEY || null, home: process.env.HOME || null }, input, cwd: process.cwd() }) + '\\n');
+    fs.appendFileSync(rec, JSON.stringify({ argv, env: { token: process.env.CLAUDE_CODE_OAUTH_TOKEN || null, api: process.env.ANTHROPIC_API_KEY || null, home: process.env.HOME || null, mcpTimeout: process.env.MCP_TOOL_TIMEOUT || null }, input, blocks: Array.isArray(content) ? content.map((b) => b.type + (b.source ? ':' + b.source.media_type : '')) : null, cwd: process.cwd() }) + '\\n');
     const sid = argv[argv.indexOf(argv.includes('--resume') ? '--resume' : '--session-id') + 1];
     const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
     out({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-test' });
@@ -45,13 +60,26 @@ process.stdin.on('end', () => {
         cp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake', version: '0' } } }) + '\\n');
         return;
     }
+    if (input.includes('slow')) {
+        // a long turn: the owner's later messages arrive while it runs; it answers them in the same turn, then waits for EOF
+        out({ type: 'assistant', message: { id: 'msg_S', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_s', name: 'Bash', input: { command: 'sleep 1' } }] }, session_id: sid });
+        setTimeout(() => {
+            out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_s', content: 'ok' }] }, session_id: sid });
+            out({ type: 'assistant', message: { id: 'msg_T', role: 'assistant', content: [{ type: 'text', text: 'seen: ' + later.map(textOf).join(' + ') }] }, session_id: sid });
+            out({ type: 'result', subtype: 'success', is_error: false, result: 'x', session_id: sid, usage: {} });
+            const done = () => { fs.appendFileSync(rec, JSON.stringify({ later: later.map(textOf), eof: true }) + '\\n'); process.exit(0); };
+            if (stdinEnded) done(); else process.stdin.on('end', done);
+        }, 600);
+        return;
+    }
     out({ type: 'assistant', message: { id: 'msg_A', role: 'assistant', content: [{ type: 'thinking', thinking: 'let me look' }] }, session_id: sid });
     out({ type: 'assistant', message: { id: 'msg_A', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'ls' } }] }, session_id: sid });
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'a.txt\\nb.txt' }] }, session_id: sid });
     out({ type: 'assistant', message: { id: 'msg_B', role: 'assistant', content: [{ type: 'text', text: 'Two files.' }] }, session_id: sid });
     if (input.includes('fail')) { out({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'boom', session_id: sid }); process.exit(1); }
     out({ type: 'result', subtype: 'success', is_error: false, result: 'Two files.', session_id: sid, usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 90, output_tokens: 20 } });
-});
+    if (stdinEnded) process.exit(0); else process.stdin.on('end', () => process.exit(0));   // claude exits once its input ends
+}
 `;
 
 function setup({ token = true } = {}) {
@@ -284,5 +312,87 @@ test('the session claim is released when a turn fails to start (its arguments th
     await s.prompt(id, dir, 'second');
     await until(() => { try { return calls().length === 1; } catch { return false; } });
     assert.strictEqual(calls()[0].input, 'second');
+    await s.stop();
+});
+
+// 12-04: stream-json input. A message typed while the turn runs goes into the SAME process (claude takes it at its next step);
+// stdin closes on the result line, then claude exits; images ride as image blocks.
+test('inject: a message during the turn reaches the running claude; stdin ends after the result; images are image blocks', async () => {
+    const { mk, dir, calls } = setup();
+    const s = mk();
+    await s.start();
+    const { id } = await s.createSession(dir);
+    const c = collect(s, dir, id);
+    assert.strictEqual(s.inject(id, 'nothing runs'), false, 'no turn: the caller queues');
+    await s.prompt(id, dir, 'slow work', { images: [{ dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }, { dataUrl: 'data:text/html;base64,PGI+' }] });
+    await until(() => { try { return calls().length >= 1; } catch { return false; } });
+    assert.strictEqual(s.inject(id, 'and also this'), true);
+    await until(() => c.state().status === 'idle' && c.seen.some((e) => e.type === 'session.idle'), 8000);
+    const all = calls();
+    assert.ok(all[0].argv.includes('--input-format') && all[0].argv[all[0].argv.indexOf('--input-format') + 1] === 'stream-json');
+    assert.deepStrictEqual(all[0].blocks, ['text', 'image:image/png'], 'the png as an image block; a non-image dropped');
+    assert.deepStrictEqual(all[1], { later: ['and also this'], eof: true }, 'the injected message reached the same process; stdin ended after the result');
+    const v = M.view(c.state());
+    assert.ok(v.some((x) => x.kind === 'user' && x.text === 'and also this'), 'shown in the chat');
+    assert.ok(v.some((x) => x.kind === 'text' && /seen: and also this/.test(x.text)));
+    assert.strictEqual(s.inject(id, 'too late'), false);
+    await s.stop();
+});
+
+// 12-04 (Kyle: "why did I just get asked ... while yolo mode is checked"): bypass = nothing asks; allow = only the ask rules ask,
+// anything else claude asks about (a path outside its folder, an rm -rf safety check) is answered yes; --add-dir for the lab's trees;
+// claude's MCP tool timeout past the bridge's wait.
+test('tiers: bypass mode (nothing asks), allow (only the ask rules reach the owner), --add-dir, MCP_TOOL_TIMEOUT', async () => {
+    const { bin, tokenFile, store, dir, home, rec, calls } = setup();
+    const env = { PATH: process.env.PATH, HOME: home, FAKE_REC: rec };
+    const by = new CcServe({ bin, cwd: dir, tokenFile, store, env, permissions: 'bypass', addDirs: ['/data', '/home/x/AI'] });
+    await by.start();
+    const a = by.args('x');
+    assert.strictEqual(a[a.indexOf('--permission-mode') + 1], 'bypassPermissions');
+    assert.ok(!a.includes('--settings'), 'no ask rules in bypass');
+    assert.deepStrictEqual(a.slice(a.indexOf('--add-dir') + 1, a.indexOf('--add-dir') + 3), ['/data', '/home/x/AI']);
+    by.running.set('x', {});
+    assert.strictEqual((await by.askOwner('x', 'Bash', { command: 'git push origin main' })).behavior, 'allow', 'bypass: even a prompt-list command runs');
+    by.running.delete('x');
+    const al = new CcServe({ bin, cwd: dir, tokenFile, store, env, permissions: 'allow', ask: ['Bash(gh:*)', 'Edit(//data/tasks/**)'], askTimeoutMs: 60000 });
+    await al.start();
+    al.running.set('y', {});
+    const seen = [];
+    al.subscribe(dir, (e) => seen.push(e));
+    assert.strictEqual((await al.askOwner('y', 'Bash', { command: 'set -e; rm -rf /data/tmp/chatui-1204; cp -a ~/AI/x /data/tmp' })).behavior, 'allow', 'allow: claude\'s own ask (safety check, outside dir) is answered yes');
+    assert.strictEqual((await al.askOwner('y', 'Read', { file_path: '/etc/hosts' })).behavior, 'allow');
+    assert.strictEqual(seen.filter((e) => e.type === 'permission.asked').length, 0, 'nothing shown');
+    const q = al.askOwner('y', 'Bash', { command: 'cd /x && gh pr create' });
+    const q2 = al.askOwner('y', 'Edit', { file_path: '/data/tasks/t1/a.py' });
+    await until(() => seen.filter((e) => e.type === 'permission.asked').length === 2);
+    for (const e of seen.filter((x) => x.type === 'permission.asked')) await al.replyPermission(e.properties.id, dir, 'reject');
+    assert.strictEqual((await q).behavior, 'deny'); assert.strictEqual((await q2).behavior, 'deny');
+    al.running.delete('y');
+    const { id } = await al.createSession(dir);
+    const c = collect(al, dir, id);
+    await al.prompt(id, dir, 'list the files');
+    await until(() => c.state().status === 'idle' && calls().length >= 1);
+    assert.ok(Number(calls()[0].env.mcpTimeout) > 60000, 'MCP_TOOL_TIMEOUT past the bridge\'s own wait');
+    await by.stop(); await al.stop();
+});
+
+// 12-04 (Kyle: the prompt stayed on screen while the turn went on as if answered): a question that ends without the owner's
+// answer -- claude went on (its tool result came), the bridge call closed, the timeout, the turn ended -- leaves the chat with a note.
+test('a question that ends without an answer leaves the chat, with a visible note (moot / timeout)', async () => {
+    const { bin, tokenFile, store, dir, home, rec } = setup();
+    const s = new CcServe({ bin, cwd: dir, tokenFile, store, env: { PATH: process.env.PATH, HOME: home, FAKE_REC: rec }, askTimeoutMs: 200 });
+    await s.start();
+    const { id } = await s.createSession(dir);
+    const c = collect(s, dir, id);
+    s.running.set(id, {});
+    const keep = setInterval(() => {}, 50);   // the question's timer is unref'd
+    const p = s.askOwner(id, 'Bash', { command: 'git push' }, { toolUseId: 'toolu_x' });
+    await until(() => c.state().permissions.length === 1);
+    const r = await p;   // the 200 ms timeout
+    assert.strictEqual(r.behavior, 'deny');
+    assert.strictEqual(c.state().permissions.length, 0);
+    assert.match(M.view(c.state()).map((x) => x.text || '').join('\n'), /permission request \(Bash: git push\) timed out/);
+    clearInterval(keep);
+    s.running.delete(id);
     await s.stop();
 });

@@ -346,3 +346,39 @@ test('one turn at a time: a second message is queued and sent when the turn ends
     assert.deepStrictEqual(sv.calls.filter((c) => c[0] === 'prompt').map((c) => c[3]), ['first', 'hello'], 'the queued message is the next turn');
     assert.deepStrictEqual(m.get(chat.id).queue, []);
 });
+
+// 2026-12-04 (Kyle: "queued -- delivered when the current turn ends" messages were never sent): several queued messages go in
+// as ONE next turn, in order, and the page's queued notes go (a snapshot with an empty queue); a newer turn already running
+// takes them back into the queue instead of a second turn.
+test('the queue drains: two queued messages become ONE next turn, in order; the snapshot clears the queued list', async () => {
+    FakeServe.all = [];
+    const { m, a } = setup();
+    const chat = await m.open({ dir: a, settings: {} });
+    const seen = [];
+    m.subscribe(chat.id, (e) => seen.push(e));
+    await Promise.all([m.prompt(chat.id, 'first'), m.prompt(chat.id, 'one'), m.prompt(chat.id, 'two')]);
+    await sleep(150);
+    const sv = FakeServe.all[0];
+    assert.deepStrictEqual(sv.calls.filter((c) => c[0] === 'prompt').map((c) => c[3]), ['first', 'one\n\ntwo'], 'both queued messages in one turn, in order');
+    assert.ok(seen.some((e) => e.type === 'lldash.snapshot' && e.chat && Array.isArray(e.chat.queued) && e.chat.queued.length === 0), 'the page is told the queue is empty');
+});
+
+// A backend that takes input mid-turn (Claude Code's inject): the owner's message goes into the RUNNING turn, never queued.
+test('a backend with inject(): the owner\'s message during a turn goes into that turn (no queue, no second turn)', async () => {
+    FakeServe.all = [];
+    const injected = [];
+    FakeServe.prototype.inject = function inject(sid, text) { injected.push([sid, text]); return true; };
+    try {
+        const { m, a } = setup();
+        const chat = await m.open({ dir: a, settings: {} });
+        const seen = [];
+        m.subscribe(chat.id, (e) => seen.push(e));
+        const [, r2] = await Promise.all([m.prompt(chat.id, 'first'), m.prompt(chat.id, 'also this')]);
+        assert.deepStrictEqual(r2, { injected: true });
+        assert.deepStrictEqual(injected.map((x) => x[1]), ['also this']);
+        assert.ok(seen.some((e) => e.type === 'lldash.sent' && e.text === 'also this'));
+        await sleep(120);
+        assert.deepStrictEqual(FakeServe.all[0].calls.filter((c) => c[0] === 'prompt').map((c) => c[3]), ['first'], 'no second turn');
+        assert.deepStrictEqual(m.get(chat.id).queue || [], []);
+    } finally { delete FakeServe.prototype.inject; }
+});
