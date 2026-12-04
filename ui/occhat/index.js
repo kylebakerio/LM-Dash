@@ -693,11 +693,15 @@ function boot() {
     if (decorateTimer && decorateTimer.unref) decorateTimer.unref();
 
     const OcChat = {
-        async beforeSend(text, { images = null } = {}) {
+        // the composer's Stop (12-04, Kyle: "I need a stop/interrupt functionality here"): Send turns into Stop while the
+        // open agent chat works, Esc stops too; interrupt = "Send now": the running turn is stopped first
+        busy: () => !!(active && active.state && active.state.busy),
+        stop() { if (active) api('POST', `/api/oc/chats/${active.chat.id}/abort`).catch((e) => { active.error = e.message; draw(); }); },
+        async beforeSend(text, { images = null, interrupt = false } = {}) {
             if (active) {
                 active.error = null;
                 // the composer's attached pictures go along (12-04: a Claude chat reads them)
-                try { await api('POST', `/api/oc/chats/${active.chat.id}/prompt`, { text, variant: thinking(), ...(Array.isArray(images) && images.length ? { images } : {}) }); } catch (e) { active.error = e.message; draw(); }
+                try { await api('POST', `/api/oc/chats/${active.chat.id}/prompt`, { text, variant: thinking(), ...(Array.isArray(images) && images.length ? { images } : {}), ...(interrupt ? { interrupt: true } : {}) }); } catch (e) { active.error = e.message; draw(); }
                 return true;
             }
             const host = window.ChatHost;

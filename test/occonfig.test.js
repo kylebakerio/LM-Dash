@@ -57,7 +57,7 @@ test('modelKey is neutral (no gpt/claude/o3/gemini-/kimi: opencode would switch 
 });
 
 test('thinkingKwargs: the same chat_template_kwargs the raw chat sends; default sends nothing', () => {
-    assert.deepStrictEqual(C.thinkingKwargs('off'), { enable_thinking: false });
+    assert.deepStrictEqual(C.thinkingKwargs('off'), { enable_thinking: false, reasoning_effort: 'off' }, 'never a conflict with a server-side --reasoning-effort (Qwen4\'s template raises)');
     assert.deepStrictEqual(C.thinkingKwargs('xhigh'), { enable_thinking: true, reasoning_effort: 'xhigh' });
     assert.strictEqual(C.thinkingKwargs('default'), null);
     assert.throws(() => C.thinkingKwargs('max'), /thinking/);
@@ -97,7 +97,7 @@ test('buildConfig: thinking -- every level is a variant, and the chosen level is
     const m = tui.provider.lldash.models['lldash-128k'];
     assert.deepStrictEqual(m.options, { chat_template_kwargs: { enable_thinking: true, reasoning_effort: 'low' } });
     assert.deepStrictEqual(Object.keys(m.variants), ['off', 'low', 'medium', 'high', 'xhigh'], 'off first: opencode gives the title request the first variant when there is no base level');
-    assert.deepStrictEqual(m.variants.off, { chat_template_kwargs: { enable_thinking: false } });
+    assert.deepStrictEqual(m.variants.off, { chat_template_kwargs: { enable_thinking: false, reasoning_effort: 'off' } });
     assert.ok(!('reasoningEffort' in m.options), 'one knob only: chat_template_kwargs');
     const serve = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, thinking: 'low' }, paths: p, mode: 'serve' });
     assert.deepStrictEqual(serve.provider.lldash.models['lldash-128k'].options, { chat_template_kwargs: { enable_thinking: true, reasoning_effort: 'low' } },

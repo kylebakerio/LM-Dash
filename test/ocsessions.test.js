@@ -382,3 +382,22 @@ test('a backend with inject(): the owner\'s message during a turn goes into that
         assert.deepStrictEqual(m.get(chat.id).queue || [], []);
     } finally { delete FakeServe.prototype.inject; }
 });
+
+// 12-04 (Kyle: "I need a stop/interrupt functionality here"): Kyle's Stop is said in the chat ("stopped by you"); "Send now"
+// (interrupt) stops the running turn first and its message is the next turn, never queued behind it.
+test('Stop by the owner leaves "[stopped by you]"; interrupt stops the running turn and sends the message as the next turn', async () => {
+    FakeServe.all = [];
+    const { m, a } = setup();
+    const chat = await m.open({ dir: a, settings: {} });
+    const c = m.get(chat.id);
+    c.turn = true; c.state = { ...c.state, busy: true, status: 'busy' };   // a turn runs
+    const sv = FakeServe.all[0];
+    sv.abort = async (sid) => { sv.calls.push(['abort', sid]); setTimeout(() => { for (const l of sv.listeners) l({ type: 'session.idle', properties: { sessionID: sid } }); }, 20); };
+    await m.abort(chat.id, { owner: true });
+    assert.ok(M.view(m.get(chat.id).state).some((x) => x.kind === 'user' && x.text === '[stopped by you]'));
+    await sleep(60);
+    c.turn = true; c.state = { ...c.state, busy: true, status: 'busy' };
+    const r = await m.prompt(chat.id, 'do this instead', null, { interrupt: true });
+    assert.ok(!(r && (r.queued || r.injected)), 'not queued behind the running turn');
+    assert.deepStrictEqual(sv.calls.filter((x) => x[0] === 'abort' || x[0] === 'prompt').map((x) => x[0] === 'prompt' ? x[3] : 'abort'), ['abort', 'abort', 'do this instead']);
+});
