@@ -1346,6 +1346,9 @@ function planFloor(deps) {
             if (t.lane !== lane) { rec.skipped.push({ config: c.id, reason: `template item ${c.template} is on ${t.lane}, not ${lane}` }); continue; }
             if (neverWhy(t.launch_cmd, lane)) { rec.skipped.push({ config: c.id, reason: `never fed: ${neverWhy(t.launch_cmd, lane)}` }); continue; }
             if (BACKBURNER.test(t.notes || '')) { rec.skipped.push({ config: c.id, reason: `template item ${c.template} says BACKBURNER` }); continue; }
+            // 2026-12-04 (Kyle: "dont do obsolete 4.3-2. do latest."): a template on a task driver outside floor.experimentDrivers is retired for new work
+            const drv = (t.env || {}).CODEBENCH_TASK_DRIVER;
+            if (!driverOk(drv, F.experimentDrivers)) { rec.skipped.push({ config: c.id, reason: `template item ${c.template} runs task driver ${drv}, retired for new work (floor.experimentDrivers: ${(F.experimentDrivers || []).join(', ')})` }); continue; }
             const gone = missingWeights(t.launch_cmd, lane);
             if (gone.length) { rec.skipped.push({ config: c.id, reason: `weights missing: ${gone.join(', ')} (template item ${c.template})` }); continue; }
             if (blockedCmds.has(t.launch_cmd)) { rec.skipped.push({ config: c.id, reason: `the last 3 items on ${lane} failed at launch or were refused with this config${refusedWhy ? ` (${refusedWhy})` : ''}: not fed again until one of them is looked at` }); continue; }

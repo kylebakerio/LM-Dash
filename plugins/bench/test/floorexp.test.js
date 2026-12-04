@@ -174,3 +174,14 @@ test('experiment tier: feeders run only for lanes under the floor, once per expe
     assert.deepStrictEqual(argvs.map((x) => x.join(' ')).sort(), ['python3 /lab/official-fill.py --queue ent-1 --next 2 --json', 'python3 /lab/official-fill.py --queue ent-2 --next 2 --json']);
     assert.deepStrictEqual(lane(res, 'laptop-3060').items.map((x) => x.fields.tasks[0]), ['ent-1-1', 'ent-2-1'], 'entries interleaved (upgraded / plain arms per problem)');
 });
+
+test('fill-ins too: a floor config whose template runs a retired task driver is skipped (Kyle 12-04: "dont do obsolete 4.3-2. do latest.")', async () => {
+    const tpl = (id, driver) => ({ ...T(id, 'local-gpu', `CMD-${id}`), env: driver ? { CODEBENCH_TASK_DRIVER: driver } : {} });
+    const items = { 1: T(1, 'local-gpu', 'REF-CMD'), 2: tpl(2, 'v4.3-2'), 3: tpl(3, 'cand-new-b4'), 4: tpl(4, null) };
+    const q = { ...stubQueue(), get: (id) => items[id] || null };
+    const settings = SETTINGS({ experimentDrivers: ['cand-new-b4'], lanes: { 'local-gpu': [{ id: 'old', template: 2 }, { id: 'new', template: 3 }, { id: 'plain', template: 4 }] } });
+    const r = lane(await plan(q, [], new Map(), { settings }), 'local-gpu');
+    const why = (id) => r.skipped.filter((x) => x.config === id).map((x) => x.reason).join(' | ');
+    assert.match(why('old'), /task driver v4\.3-2.*retired/);
+    assert.doesNotMatch(why('new'), /retired/); assert.doesNotMatch(why('plain'), /retired/);
+});
