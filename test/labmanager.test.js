@@ -101,6 +101,7 @@ test('deliver: into the lab chat when idle; busy or no chat -> not delivered (th
     assert.deepStrictEqual(await m.deliver('[lab event] two'), { delivered: false, reason: 'busy' });
     const serve = FakeServe.all[FakeServe.all.length - 1];
     assert.deepStrictEqual(serve.calls.map((x) => x[2]), ['[lab event] one']);
+    assert.ok(!(m.get(c.id).state.sent || []).includes('[lab event] one'), 'a wake is not shown as typed by Kyle');
     FakeServe.hold = false;
     for (const l of serve.listeners) l({ type: 'session.idle', properties: { sessionID: m.get(c.id).sessionID } });
     assert.deepStrictEqual(await m.deliver('[lab event] three'), { delivered: true });
