@@ -31,7 +31,7 @@ test('the finished turn: request, thinking and the bash call folded (status on t
     assert.match(text, /context 0\.1k \/ 131k/);
     assert.match(text, /please run ls/);
     const folds = [...r.querySelectorAll('details.oc-fold')];
-    assert.deepStrictEqual(folds.map((d) => d.querySelector('summary').textContent), ['thinking · 20 chars', '⚙ bash: ls -> done']);
+    assert.deepStrictEqual(folds.map((d) => d.querySelector('summary').textContent), ['thinking · 20 chars', '⚙ [done] bash: ls']);
     assert.strictEqual(folds[1].dataset.status, 'completed');
     assert.match(folds[1].textContent, /a\.txt/, 'the output is inside the fold');
     assert.match(text, /Done\. Here is my answer from the stub\./);
@@ -365,4 +365,34 @@ test('no user-visible chat string mentions a passphrase', () => {
         const bad = lits.filter((s) => /passphrase/i.test(s));
         assert.deepStrictEqual(bad, [], `${f}: ${bad.join(' | ')}`);
     }
+});
+
+// 12-04 (Kyle on an e-ink tablet: "the colors are not clear, I didn't see any green pytest line"): a tool call's state is WORDS
+// on its line -- "running · 4m 12s" (ticking), "waiting for your approval", "done", "failed" -- and the busy chip says what it
+// is doing ("working · running Bash 4m 12s").
+test('states in words: running with its time (ticking), waiting for approval, done, failed; the busy chip names the running tool', async () => {
+    const { renderView, tickTimes } = await load();
+    const t0 = Date.now() - (4 * 60 + 12) * 1000;
+    const st = (perms = []) => ({ sessionID: 's', busy: true, status: 'busy', permissions: perms, todos: [], diff: [], error: null, sent: ['go'],
+        messages: [{ info: { id: 'u1', role: 'user' }, parts: [{ id: 'u1:0', type: 'text', text: 'go' }] },
+            { info: { id: 'a1', role: 'assistant' }, parts: [
+                { id: 't1', type: 'tool', tool: 'Bash', state: { status: 'completed', input: { command: 'ls' }, time: { start: t0, end: t0 + 1000 } } },
+                { id: 't2', type: 'tool', tool: 'Bash', state: { status: 'error', input: { command: 'false' }, error: 'exit 1' } },
+                { id: 't3', type: 'tool', tool: 'Bash', state: { status: 'running', input: { command: 'pytest -q' }, time: { start: t0 } } }] }] });
+    const r = root();
+    renderView(r, st(), { chat: CHAT, onStop: () => {} });
+    const lines = [...r.querySelectorAll('details.oc-fold summary')].map((x) => x.textContent);
+    assert.deepStrictEqual(lines.slice(0, 2), ['⚙ [done] Bash: ls', '⚙ [failed] Bash: false']);
+    assert.match(lines[2], /^⚙ \[running · 4m 1[2-3]s\] Bash: pytest -q$/);
+    assert.match(r.querySelector('[data-oc-busy]').textContent, /^working · running Bash 4m 1[2-3]s$/);
+    tickTimes(r, t0 + (5 * 60 + 1) * 1000);
+    assert.strictEqual(r.querySelector('details.oc-fold:last-of-type summary').textContent, '⚙ [running · 5m 1s] Bash: pytest -q', 'the time ticks without a redraw');
+    assert.strictEqual(r.querySelector('[data-oc-busy]').textContent, 'working · running Bash 5m 1s');
+    const r2 = root();
+    renderView(r2, st([{ id: 'p1', permission: 'Bash', patterns: ['pytest -q'], metadata: { command: 'pytest -q' } }]), { chat: CHAT, onStop: () => {}, onReply: () => {} });
+    assert.strictEqual([...r2.querySelectorAll('details.oc-fold summary')][2].textContent, '⚙ [waiting for your approval] Bash: pytest -q');
+    assert.strictEqual(r2.querySelector('[data-oc-busy]').textContent, 'working · waiting for your approval');
+    const r3 = root();
+    renderView(r3, { ...st(), busy: false, status: 'idle' }, { chat: CHAT });
+    assert.strictEqual(r3.querySelector('[data-oc-busy]').textContent, 'idle');
 });

@@ -155,7 +155,7 @@
                 else if (x.type === 'text' && x.text && !x.synthetic) out.push({ kind: 'text', id: x.id, text: x.text });
                 else if (x.type === 'tool') {
                     const s = x.state || {};
-                    out.push({ kind: 'tool', id: x.id, tool: x.tool, status: s.status || 'pending', title: s.title || '', input: s.input || {}, output: s.output != null ? s.output : ((s.metadata && s.metadata.output) || ''), error: s.error || null, metadata: s.metadata || {} });
+                    out.push({ kind: 'tool', id: x.id, tool: x.tool, status: s.status || 'pending', title: s.title || '', input: s.input || {}, output: s.output != null ? s.output : ((s.metadata && s.metadata.output) || ''), error: s.error || null, metadata: s.metadata || {}, time: s.time || null });
                 }
             }
             if (m.info.error) out.push({ kind: 'error', id: m.info.id + ':err', text: errText(m.info.error) });
@@ -174,6 +174,36 @@
         const arg = e.title || argOf(e.input);
         const st = e.status === 'completed' ? 'done' : e.status === 'error' ? `error: ${String(e.error || '').split('\n')[0]}` : e.status;
         return `${e.tool}${arg ? `: ${arg}` : ''} -> ${st}`;
+    }
+
+    // A tool call's state in WORDS (12-04, Kyle on an e-ink tablet: "the colors are not clear, I didn't see any green
+    // pytest line"): "running · 4m 12s" / "waiting for your approval" / "done" / "failed" -- never only a colour.
+    function elapsed(ms) {
+        const sec = Math.max(0, Math.floor(Number(ms) / 1000) || 0), m = Math.floor(sec / 60), h = Math.floor(m / 60);
+        return h ? `${h}h ${m % 60}m` : m ? `${m}m ${sec % 60}s` : `${sec}s`;
+    }
+    function toolState(e, now = Date.now(), waiting = false) {
+        if (e.status === 'completed') return 'done';
+        if (e.status === 'error') return 'failed';
+        if (waiting) return 'waiting for your approval';
+        const t0 = e.time && Number(e.time.start);
+        return t0 ? `running · ${elapsed(now - t0)}` : 'running';
+    }
+    // the chat's busy chip in words: what it is doing now
+    function busyLine(st, now = Date.now()) {
+        if (!st || !st.busy) return 'idle';
+        if ((st.permissions || []).length) return 'working · waiting for your approval';
+        const v = view(st);
+        for (let i = v.length - 1; i >= 0; i -= 1) {
+            const e = v[i];
+            if (e.kind === 'user') break;
+            if (e.kind === 'tool' && e.status !== 'completed' && e.status !== 'error') {
+                const t0 = e.time && Number(e.time.start);
+                return `working · running ${e.tool}${t0 ? ` ${elapsed(now - t0)}` : ''}`;
+            }
+        }
+        const last = v[v.length - 1];
+        return last && last.kind === 'reasoning' ? 'working · thinking' : last && last.kind === 'text' ? 'working · writing' : 'working';
     }
 
     function permissionLine(p) {
@@ -196,7 +226,7 @@
         return { events, rest };
     }
 
-    const api = { initial, reduce, fromMessages, noteSent, view, toolLine, permissionLine, parseSSE, sidOf };
+    const api = { initial, reduce, fromMessages, noteSent, view, toolLine, toolState, busyLine, elapsed, permissionLine, parseSSE, sidOf };
     root.OcChatModel = api;
     if (typeof module === 'object' && module && module.exports) module.exports = api;
 })(globalThis);

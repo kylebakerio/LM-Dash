@@ -191,7 +191,7 @@ function patchNode(doc, patch) {
 }
 
 // One entry of M.view -> its node (built fresh; the caller keeps <details> open state by key).
-function entryNode(doc, e) {
+function entryNode(doc, e, waitId = null) {
     if (e.kind === 'user' && e.details && e.details.length) {
         // a compact lab wake (2026-12-04): its digest, the raw lines folded (they never went to the agent)
         const d = el(doc, 'div', 'oc-user oc-followup', e.text);
@@ -202,13 +202,17 @@ function entryNode(doc, e) {
     if (e.kind === 'text') { const d = el(doc, 'div', 'oc-text'); d.innerHTML = miniMarkdown(e.text); return d; }
     if (e.kind === 'reasoning') return foldNode(doc, e.id, `thinking · ${e.text.length.toLocaleString()} chars`, (d) => d.appendChild(el(doc, 'div', 'oc-think', e.text)));
     if (e.kind === 'tool') {
-        const f = foldNode(doc, e.id, `⚙ ${M.toolLine(e)}`, (d) => {
+        // its state in words first (12-04, e-ink: colour alone was unreadable); a running one's time ticks (tickTimes)
+        const base = M.toolLine({ ...e, status: 'x' }).replace(/ -> x$/, '');
+        const f = foldNode(doc, e.id, `⚙ [${M.toolState(e, Date.now(), e.id === waitId)}] ${base}`, (d) => {
             d.appendChild(preNode(doc, JSON.stringify(e.input, null, 2)));
             if (e.metadata && e.metadata.diff) d.appendChild(patchNode(doc, e.metadata.diff));
             if (e.output) d.appendChild(preNode(doc, String(e.output).slice(0, 20000)));
             if (e.error) d.appendChild(el(doc, 'div', 'oc-err', String(e.error)));
         });
         f.dataset.status = e.status;
+        const t0 = e.time && Number(e.time.start);
+        if (t0 && e.status !== 'completed' && e.status !== 'error' && e.id !== waitId) { const sm = f.querySelector('summary'); sm.dataset.ocStart = String(t0); sm.dataset.ocBase = base; }
         return f;
     }
     if (e.kind === 'error') return el(doc, 'div', 'oc-err', e.text);
@@ -217,6 +221,12 @@ function entryNode(doc, e) {
 
 // The whole chat view into `root` (a container element). opts: {chat, model, tasks, onStop, onReply, onSettings,
 // onClose}. <details> left open stay open across renders (by key).
+// the running times tick without a redraw (every second): a running tool's line and the busy chip
+export function tickTimes(root, now = Date.now()) {
+    for (const sm of root.querySelectorAll('summary[data-oc-start]')) sm.textContent = `⚙ [running · ${M.elapsed(now - Number(sm.dataset.ocStart))}] ${sm.dataset.ocBase || ''}`;
+    for (const c of root.querySelectorAll('[data-oc-busy][data-oc-start]')) c.textContent = `working · running ${c.dataset.ocTool || ''} ${M.elapsed(now - Number(c.dataset.ocStart))}`;
+}
+
 export function renderView(root, state, opts = {}) {
     const doc = root.ownerDocument;
     const openKeys = new Set([...root.querySelectorAll('details[data-key]')].filter((d) => d.open).map((d) => d.dataset.key));
@@ -253,7 +263,11 @@ export function renderView(root, state, opts = {}) {
     const ctx = ctxLine(state, opts.window);
     if (ctx) bar.appendChild(el(doc, 'span', 'oc-chip', ctx));
     const busy = !!(state && state.busy);
-    bar.appendChild(el(doc, 'span', `oc-chip${busy ? ' oc-busy' : ''}`, busy ? 'working…' : 'idle'));
+    const chip = el(doc, 'span', `oc-chip${busy ? ' oc-busy' : ''}`, M.busyLine(state));
+    chip.setAttribute('data-oc-busy', '');
+    const runTool = busy && !((state && state.permissions) || []).length ? [...M.view(state)].reverse().find((x) => x.kind === 'tool' && x.status !== 'completed' && x.status !== 'error' && x.time && x.time.start) : null;
+    if (runTool && /^working · running /.test(chip.textContent)) { chip.dataset.ocStart = String(runTool.time.start); chip.dataset.ocTool = runTool.tool; }
+    bar.appendChild(chip);
     if (busy && opts.onStop) { const b = el(doc, 'button', 'oc-btn oc-danger', 'Stop'); b.type = 'button'; b.onclick = opts.onStop; bar.appendChild(b); }
     if (opts.onClose && !chat.pinned) { const b = el(doc, 'button', 'oc-btn', 'Forget'); b.type = 'button'; b.title = 'Remove this chat from the list (opencode keeps the session)'; b.onclick = opts.onClose; bar.appendChild(b); }
     view.appendChild(bar);
@@ -285,7 +299,9 @@ export function renderView(root, state, opts = {}) {
     if (opts.greeting) { const g = el(doc, 'div', 'oc-greet', String(opts.greeting)); g.setAttribute('data-oc-greeting', ''); msgs.appendChild(g); }
     const entries = state ? M.view(state) : [];
     if (!entries.length) msgs.appendChild(el(doc, 'div', 'oc-note', 'Type a request: the agent works in this directory (reads, edits, runs commands).'));
-    for (const e of entries) msgs.appendChild(entryNode(doc, e));
+    // the tool a question is about: the last one still running while a permission question is open
+    const waitId = ((state && state.permissions) || []).length ? ([...entries].reverse().find((x) => x.kind === 'tool' && x.status !== 'completed' && x.status !== 'error') || {}).id || null : null;
+    for (const e of entries) msgs.appendChild(entryNode(doc, e, waitId));
     // the owner's messages waiting for the running turn to end (2026-12-04: one turn at a time; never a second agent on the session)
     for (const q of chat.queued || []) { const n = el(doc, 'div', 'oc-note', `queued -- delivered when the current turn ends: ${q}`); n.setAttribute('data-oc-queued', ''); msgs.appendChild(n); }
     view.appendChild(msgs);
@@ -671,6 +687,8 @@ function boot() {
             if (s) s.textContent = !c ? 'gone' : c.busy ? '● working' : 'agent';
         }
     }
+    const tickTimer = setInterval(() => { const c = container(); if (c && active) tickTimes(c); }, 1000);
+    if (tickTimer && tickTimer.unref) tickTimer.unref();
     const decorateTimer = setInterval(decorate, 5000);
     if (decorateTimer && decorateTimer.unref) decorateTimer.unref();
 
