@@ -241,3 +241,21 @@ test('a preamble (a pinned chat\'s seed) goes ahead of the message on stdin; the
     assert.strictEqual(M.view(c.state())[0].text, 'list the files');
     await s.stop();
 });
+
+// 2026-12-04 (Kyle: "Error: Session ID ... is already in use"): two turns on one session must never run. Two prompts at once -- the
+// first still waiting for the permission bridge -- or two serves of the same chat: the second is refused, ONE claude process runs.
+test('one turn per session: a second prompt while the first starts (or from a second serve) is refused; one process', async () => {
+    const { mk, dir, calls } = setup();
+    const s = mk();
+    const { id } = await s.createSession(dir);
+    const p1 = s.prompt(id, dir, 'hang here');   // not started yet: it awaits start() first
+    await assert.rejects(() => s.prompt(id, dir, 'second'), /still working/);
+    await p1;
+    const s2 = mk();
+    await assert.rejects(() => s2.prompt(id, dir, 'from another serve'), /still working/);
+    await until(() => { try { return calls().length >= 1; } catch { return false; } });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.strictEqual(calls().length, 1, 'one claude process');
+    await s.abort(id, dir);
+    await s.stop(); await s2.stop();
+});

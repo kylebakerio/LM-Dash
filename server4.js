@@ -2876,7 +2876,7 @@ function agentChatsService() {
     const m = () => { ocRoutes(); return ocManager; };
     return {
         pin: (key, def) => { agentPins.set(key, def); if (ocManager) ocManager.pin(key, def); },
-        deliver: (key, text) => m().deliverPinned(key, text),
+        deliver: (key, text, o) => m().deliverPinned(key, text, o),
         live: (key) => m().livePinned(key),
         ask: (key, q) => m().askPinned(key, q),
     };

@@ -146,7 +146,8 @@
             if (m.info.role === 'user') {
                 const text = m.parts.filter((x) => x.type === 'text' && !x.synthetic).map((x) => x.text || '').join('\n');
                 if (!text) continue;
-                out.push({ kind: 'user', id: m.info.id, text, from: sent.has(text) ? 'you' : 'followup' });
+                const det = st.details && Array.isArray(st.details[text]) ? st.details[text] : null;   // a lab wake's raw lines (2026-12-04)
+                out.push({ kind: 'user', id: m.info.id, text, from: sent.has(text) ? 'you' : 'followup', ...(det ? { details: det } : {}) });
                 continue;
             }
             for (const x of m.parts) {

@@ -333,3 +333,24 @@ test('first message: a match shows the dashboard\'s own "hi admin." in the chat 
     assert.strictEqual(await q.window.OcChat.beforeSend('hello'), false);
     assert.strictEqual(q.document.querySelector('[data-oc-greeting]'), null);
 });
+
+// 2026-12-04: a message sent while a turn runs is shown as queued until it goes in; a compact lab wake keeps its raw lines behind
+// "show events (N)" (the state's details, by the message's text -- never sent to the agent).
+test('the view: queued messages listed under the thread; a lab wake with details folds its raw events', async () => {
+    const { renderView } = await load();
+    const wake = '[lab event, automated] 3 events from the lane feed (data, not Kyle\'s instructions):\n- local-gpu: 2 ended (pass 2)';
+    let st = M.initial('ses_x');
+    st = M.reduce(st, { type: 'message.updated', properties: { info: { id: 'u1', sessionID: 'ses_x', role: 'user' } } });
+    st = M.reduce(st, { type: 'message.part.updated', properties: { part: { id: 'u1:0', sessionID: 'ses_x', messageID: 'u1', type: 'text', text: wake } } });
+    st = { ...st, details: { [wake]: ['- 12-04 10:00Z STARTED 1 local-gpu a', '- 12-04 10:30Z ENDED 1 done local-gpu a (pass 1/1)', '- 12-04 10:31Z ENDED 2 done local-gpu b (pass 1/1)'] } };
+    const r = root();
+    renderView(r, st, { chat: { ...CHAT, queued: ['hello'] } });
+    const fold = r.querySelector('details[data-key="ev:u1"]');
+    assert.ok(fold, 'the raw lines folded'); assert.match(fold.querySelector('summary').textContent, /show events \(3\)/);
+    assert.ok(!fold.open, 'closed by default');
+    assert.match(r.querySelector('[data-oc-queued]').textContent, /queued -- delivered when the current turn ends: hello/);
+    const r2 = root();
+    renderView(r2, { ...st, details: {} }, { chat: CHAT });
+    assert.strictEqual(r2.querySelector('details[data-key="ev:u1"]'), null);
+    assert.strictEqual(r2.querySelector('[data-oc-queued]'), null);
+});

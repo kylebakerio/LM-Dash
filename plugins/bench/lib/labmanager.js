@@ -265,7 +265,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
                 if (w.mode === 'between' && !lines.some((e) => e.kind === 'ended' || e.kind === 'alert')) return { delivered: false, reason: 'no item finished' };
                 if (lastWake && now() - lastWake < w.minutes * 60 * 1000) return { delivered: false, reason: 'too soon' };
             }
-            const r = await chats.deliver(KEY, ib.compose(lines, { catchUp: due }));
+            const r = await chats.deliver(KEY, ib.compose(lines, { catchUp: due }), { details: ib.details ? ib.details(lines) : null });
             if (r && r.delivered) { ib.commit(end); lastWake = now(); catchUp = false; log(`${lines.length} event(s) delivered${due ? ' (catch-up)' : ''}`); }
             return r || { delivered: false };
         } catch (err) {

@@ -326,3 +326,23 @@ test('the owner\'s default permissions (dashboard.config.json opencode.permissio
     await m.open({ dir, settings: {} });
     assert.deepStrictEqual(JSON.parse(FakeServe.all[0].o.env.OPENCODE_CONFIG_CONTENT).permission, { edit: 'ask', bash: 'ask', external_directory: 'ask' });
 });
+
+// 2026-12-04 (Kyle typed "hello" while the lab manager's catch-up turn ran -> a second claude on the same session): one turn at a time
+// per chat. A message of the owner's while a turn runs is QUEUED (said in the stream: lldash.queued; listed in the chat's summary) and
+// sent as the next turn when this one ends; an automated delivery (lane events) is refused as busy and waits for the next tick.
+test('one turn at a time: a second message is queued and sent when the turn ends; an automated one waits (busy)', async () => {
+    FakeServe.all = [];
+    const { m, a } = setup();
+    const chat = await m.open({ dir: a, settings: {} });
+    const seen = [];
+    m.subscribe(chat.id, (e) => seen.push(e));
+    const [r1, r2] = await Promise.all([m.prompt(chat.id, 'first'), m.prompt(chat.id, 'hello')]);
+    assert.ok(!(r1 && r1.queued)); assert.deepStrictEqual(r2, { queued: true, ahead: 1 });
+    const sv = FakeServe.all[0];
+    assert.deepStrictEqual(sv.calls.filter((c) => c[0] === 'prompt').map((c) => c[3]), ['first'], 'one turn runs');
+    assert.ok(seen.some((e) => e.type === 'lldash.queued' && e.text === 'hello'));
+    assert.deepStrictEqual(m.statuses ? (await m.get(chat.id)).queue.map((q) => q.text) : null, ['hello']);
+    await sleep(120);
+    assert.deepStrictEqual(sv.calls.filter((c) => c[0] === 'prompt').map((c) => c[3]), ['first', 'hello'], 'the queued message is the next turn');
+    assert.deepStrictEqual(m.get(chat.id).queue, []);
+});

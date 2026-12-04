@@ -114,6 +114,12 @@ function patchNode(doc, patch) {
 
 // One entry of M.view -> its node (built fresh; the caller keeps <details> open state by key).
 function entryNode(doc, e) {
+    if (e.kind === 'user' && e.details && e.details.length) {
+        // a compact lab wake (2026-12-04): its digest, the raw lines folded (they never went to the agent)
+        const d = el(doc, 'div', 'oc-user oc-followup', e.text);
+        d.appendChild(foldNode(doc, `ev:${e.id}`, `show events (${e.details.length})`, (b) => b.appendChild(preNode(doc, e.details.join('\n')))));
+        return d;
+    }
     if (e.kind === 'user') return el(doc, 'div', `oc-user${e.from === 'followup' ? ' oc-followup' : ''}`, e.from === 'followup' ? `task driver: ${e.text}` : e.text);
     if (e.kind === 'text') { const d = el(doc, 'div', 'oc-text'); d.innerHTML = miniMarkdown(e.text); return d; }
     if (e.kind === 'reasoning') return foldNode(doc, e.id, `thinking · ${e.text.length.toLocaleString()} chars`, (d) => d.appendChild(el(doc, 'div', 'oc-think', e.text)));
@@ -202,6 +208,8 @@ export function renderView(root, state, opts = {}) {
     const entries = state ? M.view(state) : [];
     if (!entries.length) msgs.appendChild(el(doc, 'div', 'oc-note', 'Type a request: the agent works in this directory (reads, edits, runs commands).'));
     for (const e of entries) msgs.appendChild(entryNode(doc, e));
+    // the owner's messages waiting for the running turn to end (2026-12-04: one turn at a time; never a second agent on the session)
+    for (const q of chat.queued || []) { const n = el(doc, 'div', 'oc-note', `queued -- delivered when the current turn ends: ${q}`); n.setAttribute('data-oc-queued', ''); msgs.appendChild(n); }
     view.appendChild(msgs);
 
     for (const p of (state && state.permissions) || []) {
@@ -310,7 +318,13 @@ function boot() {
             let e;
             try { e = JSON.parse(m.data); } catch { return; }
             if (e.type === 'lldash.snapshot') { active.state = e.state; active.chat = { ...active.chat, ...e.chat }; if (window.ChatHost) window.ChatHost.updateOc(chat.id, { title: e.chat.title, dir: e.chat.dir }); }
-            else if (e.type === 'lldash.sent') active.state = { ...M.noteSent(active.state, e.text), busy: true };
+            else if (e.type === 'lldash.sent') {
+                active.state = { ...M.noteSent(active.state, e.text), busy: true };
+                const q = [...(active.chat.queued || [])], i = q.indexOf(e.text);   // a queued message went in
+                if (i >= 0) { q.splice(i, 1); active.chat = { ...active.chat, queued: q }; }
+            } else if (e.type === 'lldash.automated') {
+                if (active.state && Array.isArray(e.details)) active.state = { ...active.state, details: { ...(active.state.details || {}), [e.text]: e.details } };
+            } else if (e.type === 'lldash.queued') active.chat = { ...active.chat, queued: [...(active.chat.queued || []), e.text] };
             else if (e.type === 'lldash.error') active.error = e.error;
             else if (e.type === 'lldash.settings') active.chat = { ...active.chat, settings: e.settings };
             else if (e.type === 'lldash.controls') active.chat = { ...active.chat, controls: e.controls };

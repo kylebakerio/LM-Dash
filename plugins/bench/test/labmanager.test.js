@@ -62,7 +62,7 @@ test('wake modes: between tests by default (30 min; an alert counts), scheduled 
     assert.strictEqual((await s.lm.tick()).reason, 'no item finished');
     s.ev('alert', 'ALERT stall local-gpu');
     assert.strictEqual((await s.lm.tick()).delivered, true, 'an alert wakes it too (the tick rides along)');
-    assert.match(s.chats.delivered[1], /TICK[\s\S]*ALERT/);
+    assert.match(s.chats.delivered[1], /ALERT stall local-gpu[\s\S]*last tick: .*TICK/, 'the alert and the last tick, compact (12-04)');
     const sc = setup({ wake: 'scheduled', wakeMinutes: 120 });
     sc.ev('started', 'STARTED 5 local-gpu a');
     await sc.lm.tick();
@@ -86,10 +86,10 @@ test('Kyle\'s message carries the unread events (cursor moves only once it reach
     const { lm, ev, dir } = setup();
     ev('ended', 'ENDED 7351 done local-rocm1 official-v1 (fail 1/1)');
     let pre = lm.def.prelude({ automated: false, fresh: false, backend: 'claude' });
-    assert.match(pre, /lab events since the last turn[\s\S]*ENDED 7351/);
+    assert.match(pre, /lab events since the last turn[\s\S]*local-rocm1: 1 ended \(fail 1\): 7351 fail 1\/1/);
     lm.def.sent({ ok: false });   // never reached the agent
     pre = lm.def.prelude({ automated: false, fresh: false, backend: 'claude' });
-    assert.match(pre, /ENDED 7351/, 'still unread');
+    assert.match(pre, /7351 fail 1\/1/, 'still unread');
     lm.def.sent({ ok: true });
     assert.strictEqual(lm.def.prelude({ automated: false, fresh: false, backend: 'claude' }), null, 'read now');
     lm.def.record({ role: 'owner', text: 'what failed overnight?' });
@@ -99,7 +99,7 @@ test('Kyle\'s message carries the unread events (cursor moves only once it reach
     assert.match(seed, /Focus: official-v1 Qwen4 rows/, 'STATE.md, the running summary');
     assert.match(seed, /### Kyle[\s\S]*what failed overnight\?[\s\S]*### manager \(claude\)[\s\S]*clubapp[\s\S]*tools: Bash: sqlite3/);
     assert.match(seed, new RegExp(path.join(path.dirname(dir), 'thread.jsonl').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'where the whole thread is');
-    assert.strictEqual(seed.split('ENDED 7351').length, 2, 'the events Kyle\'s message carried are in the thread once; an automated message carries its own');
+    assert.strictEqual(seed.split('7351 fail 1/1').length, 2, 'the events Kyle\'s message carried are in the thread once; an automated message carries its own');
 });
 
 test('the seed is compact: older turns one line each, the last N in full, capped', () => {
@@ -119,25 +119,6 @@ test('the thread shows as the chat: Kyle\'s messages as his, events as follow-up
         { at: '2026-12-04T10:03:00Z', role: 'note', text: 'agent switched to opencode' }]);
     assert.deepStrictEqual(msgs.map((m) => [m.info.role, m.info.from || null]), [['user', 'owner'], ['user', null], ['assistant', null], ['user', null]]);
     assert.deepStrictEqual(msgs[2].parts.map((p) => [p.type, p.tool || null, p.state ? p.state.status : null]), [['tool', 'Bash', 'completed'], ['tool', 'Read', 'error'], ['text', null, null]]);
-});
-
-test('a long backlog is a digest: every result and alert, starts of items that ended dropped, counts per lane', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'labdigest-'));
-    const ib = I.createInbox({ file: path.join(root, 'i.jsonl'), cursorFile: path.join(root, 'c.json'), maxChars: 3000 });
-    const lines = [];
-    for (let i = 0; i < 30; i += 1) {
-        lines.push({ at: '2026-12-04T10:00:00Z', kind: 'started', text: `STARTED ${100 + i} local-gpu official-v1-qwen4-task-${i}` });
-        lines.push({ at: '2026-12-04T10:30:00Z', kind: 'ended', text: `ENDED ${100 + i} done local-gpu official-v1-qwen4-task-${i} (${i % 3 ? 'pass' : 'fail'} 1/1)` });
-    }
-    lines.push({ at: '2026-12-04T11:00:00Z', kind: 'started', text: 'STARTED 999 laptop-3060 still-running' });
-    lines.push({ at: '2026-12-04T11:00:00Z', kind: 'alert', text: 'ALERT stall laptop-4090' });
-    const text = ib.compose(lines, { catchUp: true });
-    assert.ok(text.length <= 3200, `${text.length}`);
-    assert.match(text, /digest: 31 started, 30 ended, 1 alert; ended per lane: local-gpu fail 10\/pass 20/);
-    assert.match(text, /ALERT stall laptop-4090/);
-    assert.match(text, /STARTED 999/, 'an item still running keeps its start');
-    assert.doesNotMatch(text, /STARTED 129 /, 'a start whose end is there is dropped');
-    assert.match(text, /ENDED 129/);
 });
 
 test('controls: yolo (default on), the wake mode and its minutes are saved to dashboard.config.json labManager; the local model is shown', async () => {
@@ -249,4 +230,34 @@ test('with the core: switching the lab manager\'s agent keeps its thread and see
     const back = await reopened.load(c.id);
     assert.deepStrictEqual(back.state.messages.filter((x) => x.info.role !== 'assistant').map((x) => x.parts[0].text), ['status please', '[agent switched to opencode]', 'and you?'],
         'after a restart the whole thread shows, even with no model to run opencode');
+});
+
+// 2026-12-04 (Kyle: "a giant scrolling wall of text"): a wake is COMPACT -- a line per lane (what ended with its outcome, what started and
+// still runs), the alerts, the last tick, and where the raw lines are -- never every raw line. details(): the raw lines, for the page's
+// "show events (N)" fold only (not sent to the agent).
+test('a wake message is a few lines: per lane what ended (outcomes) and what still runs, alerts, the raw file named; raw lines apart', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'labcompact-'));
+    const file = path.join(root, 'i.jsonl');
+    const ib = I.createInbox({ file, cursorFile: path.join(root, 'c.json') });
+    const lines = [];
+    for (let i = 0; i < 30; i += 1) {
+        lines.push({ at: '2026-12-04T10:00:00Z', kind: 'started', text: `STARTED ${100 + i} local-gpu official-v1-qwen4-task-${i}` });
+        lines.push({ at: '2026-12-04T10:30:00Z', kind: 'ended', text: `ENDED ${100 + i} done local-gpu official-v1-qwen4-task-${i} (${i % 3 ? 'pass' : 'fail'} 1/1)` });
+    }
+    lines.push({ at: '2026-12-04T11:00:00Z', kind: 'started', text: 'STARTED 999 laptop-3060 still-running-item' });
+    lines.push({ at: '2026-12-04T11:00:00Z', kind: 'alert', text: 'ALERT stall laptop-4090' });
+    lines.push({ at: '2026-12-04T11:05:00Z', kind: 'tick', text: 'TICK local-rocm1 idle 30 min' });
+    const text = ib.compose(lines, { catchUp: true });
+    const n = text.split('\n').length;
+    assert.ok(n <= 10, `${n} lines:\n${text}`);
+    assert.ok(text.length <= 1600, `${text.length} chars`);
+    assert.match(text, /^\[lab event, automated\] catch-up: 63 events/);
+    assert.match(text, /local-gpu: 30 ended \(pass 20, fail 10\)/);
+    assert.match(text, /laptop-3060: running 999 still-running-item/);
+    assert.match(text, /ALERT stall laptop-4090/);
+    assert.match(text, /TICK local-rocm1 idle 30 min/);
+    assert.ok(text.includes(file), 'where the raw lines are');
+    assert.doesNotMatch(text, /official-v1-qwen4-task-17/, 'no raw line per item');
+    const d = ib.details(lines);
+    assert.strictEqual(d.length, 63); assert.match(d[1], /ENDED 100 done local-gpu/);
 });

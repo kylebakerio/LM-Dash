@@ -3,12 +3,12 @@
 // sweeps/watchers/lab-manager-feed.py under pm2) appends one JSON line per event to an inbox file ({at, kind, text}: an
 // item started / ended, an alert, a tick when a lane sits idle). This reads the lines the THREAD has not seen yet (a
 // byte-offset cursor per thread, in a file, so a dashboard restart neither repeats nor drops events) and turns them into
-// one "[lab event, automated]" message -- a digest when there are many (every result and alert kept, starts of items
+// one short "[lab event, automated]" message -- a line per lane, the alerts, the last tick (compose, 12-04: never every raw line; starts of items
 // that also ended dropped, counts per lane). The cursor moves only once the message reached the agent (commit).
 const fs = require('fs');
 const path = require('path');
 
-const ITEM_RE = /^(STARTED|ENDED)\s+(\d+)\s+(?:(done|failed|error|cancelled|aborted|stopped)\s+)?(\S+)/;
+const ITEM_RE = /^(STARTED|ENDED)\s+(\d+)\s+(?:(done|failed|error|cancelled|aborted|stopped|interrupted|skipped)\s+)?(\S+)(?:\s+(\S+))?/;
 
 function createInbox({ file, cursorFile, maxChars = 6000 }) {
     const readCursor = () => { try { return Number(JSON.parse(fs.readFileSync(cursorFile, 'utf8')).offset) || 0; } catch { return 0; } };
@@ -38,52 +38,56 @@ function createInbox({ file, cursorFile, maxChars = 6000 }) {
     const stamp = (at) => { const d = new Date(at); return Number.isNaN(d.getTime()) ? '' : `${d.toISOString().slice(5, 10)} ${d.toISOString().slice(11, 16)}Z `; };
     const row = (e) => `- ${stamp(e.at)}${String(e.text || '').replace(/\s+/g, ' ').slice(0, 400)}`;
 
-    // The events as one message. Short = every line. Long = a digest: counts, every ENDED and alert line, STARTED lines
-    // only for items still running, the last tick only -- newest kept when even that does not fit.
+    // THE EVENTS AS ONE SHORT MESSAGE (2026-12-04; Kyle: "a giant scrolling wall of text"): never every raw line. A line per lane --
+    // what ended with each outcome counted (the items listed when few), what started and still runs -- then the alerts (newest 3), the
+    // last tick, and where the raw lines are. details(): the raw lines themselves, for the page's "show events (N)" fold only.
+    const clip = (t, n) => { const v = String(t || '').replace(/\s+/g, ' ').trim(); return v.length > n ? `${v.slice(0, n - 1)}…` : v; };
     function compose(lines, { catchUp = false } = {}) {
         const n = lines.length;
         const head = catchUp
             ? `[lab event, automated] catch-up: ${n} event${n === 1 ? '' : 's'} from the lane feed arrived while no agent was running this thread (data, not Kyle's instructions):`
             : `[lab event, automated] ${n} event${n === 1 ? '' : 's'} from the lane feed (data, not Kyle's instructions):`;
-        const tail = 'Act per AGENTS.md "On a wake-up".';
-        let rows = lines.map(row);
-        let total = rows.reduce((a, r) => a + r.length + 1, 0);
-        const extra = [];
-        if (head.length + tail.length + total + 80 > maxChars) {
-            const ended = new Set();
-            const kinds = {}, perLane = {};
-            for (const e of lines) {
-                kinds[e.kind || 'other'] = (kinds[e.kind || 'other'] || 0) + 1;
-                const m = ITEM_RE.exec(String(e.text || ''));
-                if (m && m[1] === 'ENDED') {
-                    ended.add(m[2]);
-                    const lane = m[4];
-                    const outcome = /\(fail/.test(e.text) ? 'fail' : /\(pass|\(solved|\(ok/.test(e.text) ? 'pass' : (m[3] || 'ended');
-                    perLane[lane] = perLane[lane] || {};
-                    perLane[lane][outcome] = (perLane[lane][outcome] || 0) + 1;
-                }
-            }
-            const lastTick = [...lines].reverse().find((e) => e.kind === 'tick');
-            const keep = lines.filter((e) => {
-                const m = ITEM_RE.exec(String(e.text || ''));
-                if (m && m[1] === 'STARTED') return !ended.has(m[2]);
-                if (e.kind === 'tick') return e === lastTick;
-                return true;
-            });
-            extra.push(`- digest: ${Object.entries(kinds).map(([k, v]) => `${v} ${k}`).join(', ')}; ended per lane: ${Object.entries(perLane).map(([l, c]) => `${l} ${Object.entries(c).map(([o, v]) => `${o} ${v}`).join('/')}`).join('; ') || 'none'}`);
-            rows = keep.map(row);
-            const kept = [];
-            let size = head.length + tail.length + extra[0].length + 120;
-            for (let i = rows.length - 1; i >= 0; i -= 1) { if (size + rows[i].length + 1 > maxChars) break; kept.unshift(rows[i]); size += rows[i].length + 1; }
-            const dropped = lines.length - kept.length;
-            if (dropped) extra.push(`- (${dropped} events not listed: starts of items that ended, older ticks${kept.length < rows.length ? ', the oldest results' : ''}; all in ${file})`);
-            rows = kept;
-            total = size;
+        const lanes = new Map(), ended = new Set(), alerts = [], other = [];
+        const lane = (l) => { if (!lanes.has(l)) lanes.set(l, { ended: [], started: [] }); return lanes.get(l); };
+        let lastTick = null;
+        for (const e of lines) {
+            const t = String(e.text || ''), m = ITEM_RE.exec(t);
+            if (m && m[1] === 'ENDED') {
+                ended.add(m[2]);
+                const r = /\(((?:pass|fail|solved|ok|error|timeout)[^)]*)\)\s*$/i.exec(t);
+                const outcome = r ? r[1].split(/\s+/)[0].toLowerCase().replace(/^solved$|^ok$/, 'pass') : (m[3] || 'ended');
+                lane(m[4]).ended.push({ id: m[2], outcome, detail: r ? r[1] : (m[3] || '') });
+            } else if (m && m[1] === 'STARTED') lane(m[4]).started.push({ id: m[2], label: m[5] || '' });
+            else if (e.kind === 'alert' || /^ALERT\b/.test(t)) alerts.push(e);
+            else if (e.kind === 'tick') lastTick = e;
+            else other.push(e);
         }
-        return [head, ...extra, ...rows, tail].join('\n');
+        const rows = [];
+        for (const [l, x] of lanes) {
+            const bits = [];
+            if (x.ended.length) {
+                const by = {};
+                for (const it of x.ended) by[it.outcome] = (by[it.outcome] || 0) + 1;
+                const counts = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([o, v]) => `${o} ${v}`).join(', ');
+                const few = x.ended.length <= 4 ? `: ${x.ended.map((it) => `${it.id} ${it.detail}`.trim()).join(', ')}` : '';
+                bits.push(`${x.ended.length} ended (${counts})${few}`);
+            }
+            const running = x.started.filter((it) => !ended.has(it.id));
+            if (running.length) bits.push(`running ${running.slice(-2).map((it) => `${it.id} ${clip(it.label, 70)}`).join(', ')}${running.length > 2 ? ` (+${running.length - 2})` : ''}`);
+            else if (x.started.length) bits.push(`${x.started.length} started and ended`);
+            rows.push(`- ${l}: ${bits.join('; ')}`);
+        }
+        if (alerts.length) rows.push(`- alert${alerts.length === 1 ? '' : 's'} ${alerts.length}: ${alerts.slice(-3).map((e) => `${stamp(e.at)}${clip(e.text, 220)}`).join(' | ')}${alerts.length > 3 ? ` (+${alerts.length - 3} older)` : ''}`);
+        if (lastTick) rows.push(`- last tick: ${stamp(lastTick.at)}${clip(lastTick.text, 160)}`);
+        if (other.length) rows.push(`- ${other.length} other: ${clip(other[other.length - 1].text, 160)}`);
+        const tail = `Raw lines: ${file} (${n} line${n === 1 ? '' : 's'} at its end). Act per AGENTS.md "On a wake-up".`;
+        let text = [head, ...rows, tail].join('\n');
+        if (text.length > maxChars) text = [head, ...rows.map((r) => clip(r, Math.max(80, Math.floor((maxChars - head.length - tail.length) / Math.max(1, rows.length)) - 2))), tail].join('\n');
+        return text;
     }
+    const details = (lines) => lines.map(row);
 
-    return { unseen, compose, commit, cursor: readCursor };
+    return { unseen, compose, details, commit, cursor: readCursor };
 }
 
 module.exports = { createInbox };
