@@ -106,8 +106,8 @@ export function verifyNoteText(v) {
 //                           box: the run's details). verify-on-fail keeps its own view there. #lab/experiments/other: log lines whose
 //                           id the registry lacks.
 // Logs, counts and times are asked again each minute while the page can be seen (a grid is never remounted for it).
-export const STATUS_ORDER = ['running', 'queued', 'done', 'stopped', 'planned'];
-const STATUS_CHIP = { running: 'bg-indigo-600/20 text-indigo-300', queued: 'bg-amber-900/40 text-amber-300', done: 'bg-emerald-900/40 text-emerald-300', stopped: 'bg-gray-800 text-gray-400', planned: 'bg-gray-800 text-gray-400' };
+export const STATUS_ORDER = ['running', 'queued', 'done', 'stopped', 'candidate'];
+const STATUS_CHIP = { running: 'bg-indigo-600/20 text-indigo-300', queued: 'bg-amber-900/40 text-amber-300', done: 'bg-emerald-900/40 text-emerald-300', stopped: 'bg-gray-800 text-gray-400', candidate: 'bg-gray-800 text-gray-400' };
 /** Experiments in the page's order: running, queued, done, stopped; the registry's order within each. */
 export function orderExperiments(list) {
     const rank = (e) => { const i = STATUS_ORDER.indexOf(e && e.status); return i < 0 ? STATUS_ORDER.length : i; };
@@ -196,19 +196,19 @@ function progressHtml(e, now) {
 // now: an accent, a live dot, what is running where), waiting (muted, when its first queued run should start: the queue's own estimates),
 // held (only held runs left), and as registered (done, stopped; a running one with nothing queued says so). Sections in that order; waiting
 // ones soonest start first.
-export const SECTIONS = [['active', 'Active'], ['waiting', 'Waiting'], ['held', 'Held'], ['rest', 'Done, stopped and not queued'], ['planned', 'Planned (not queued)']];
+export const SECTIONS = [['active', 'Active'], ['waiting', 'Waiting'], ['held', 'Held'], ['rest', 'Done, stopped and not queued'], ['candidate', 'Candidates (not queued)']];
 /** The state a card shows: the server's, else the same rules over what the card carries. */
 export function cardState(e) {
-    if (e && e.status === 'planned') return 'planned';   // a sketch (2026-12-03): never active or waiting
+    if (e && (e.status === 'candidate' || e.status === 'planned')) return 'candidate';   // a sketch (2026-12-03; "planned" was its first name): never active or waiting
     if (e && e.state) return e.state;
     if (e.status === 'done' || e.status === 'stopped') return e.status;
     if (!e.grid) return 'side';
     const p = e.progress;
     return p && p.running > 0 ? 'active' : p && p.upcoming > 0 ? 'waiting' : p && p.held > 0 ? 'held' : 'idle';
 }
-const sectionOf = (st) => (st === 'active' || st === 'waiting' || st === 'held' || st === 'planned' ? st : 'rest');
+const sectionOf = (st) => (st === 'active' || st === 'waiting' || st === 'held' || st === 'candidate' ? st : 'rest');
 const STATE_CHIP = { active: ['active', 'bg-indigo-600/30 text-indigo-200'], waiting: ['waiting', 'bg-gray-800 text-gray-400'], held: ['held', 'bg-amber-900/40 text-amber-300'],
-    idle: ['nothing queued', 'bg-gray-800 text-gray-400'], side: ['not on the queue', 'bg-gray-800 text-gray-400'], planned: ['not queued', 'bg-gray-800 text-gray-400'] };
+    idle: ['nothing queued', 'bg-gray-800 text-gray-400'], side: ['not on the queue', 'bg-gray-800 text-gray-400'], candidate: ['candidate', 'bg-gray-800 text-gray-400'] };
 const stateChip = (st, e) => (STATE_CHIP[st] ? `<span class="text-[10px] px-1.5 py-0.5 rounded ${STATE_CHIP[st][1]}">${esc(st === 'side' ? (e.status === 'running' ? 'ongoing, not queued' : e.status) : STATE_CHIP[st][0])}</span>` : chipHtml(st));
 /** "starts in ~1 h 30 m (next on local-gpu after 2 items)". */
 export function startText(start, now = Date.now()) {
@@ -229,8 +229,8 @@ function summaryCardHtml(e, now) {
     const last = e.log && e.log.entries && e.log.entries[0];
     const st = cardState(e);
     const clamp = 'display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden';
-    if (st === 'planned') {   // a sketch: its question and method, nothing counted (Kyle 12-03: "just as pending/paused/unqueued or something")
-        return `<a href="${esc(expHref(e.id))}" data-exp="${esc(e.id)}" data-state="planned" class="block border border-dashed border-gray-800 hover:border-indigo-500 rounded-xl p-3 min-w-0" style="text-decoration:none;opacity:.72">
+    if (st === 'candidate') {   // a sketch: its question and method, nothing counted (Kyle 12-03: "just as pending/paused/unqueued or something")
+        return `<a href="${esc(expHref(e.id))}" data-exp="${esc(e.id)}" data-state="candidate" class="block border border-dashed border-gray-800 hover:border-indigo-500 rounded-xl p-3 min-w-0" style="text-decoration:none;opacity:.72">
             <div class="flex items-center gap-2 min-w-0"><span class="text-sm font-semibold text-gray-200 truncate">${esc(e.title)}</span>${stateChip(st, e)}</div>
             ${e.question ? `<div class="text-xs text-gray-300 mt-1" style="${clamp}" title="${esc(e.question)}">${esc(e.question)}</div>` : ''}
             ${e.method ? `<div class="text-[11px] text-gray-500 mt-1" style="${clamp.replace('-webkit-line-clamp:2', '-webkit-line-clamp:3')}" title="${esc(e.method)}">${esc(e.method)}</div>` : ''}
