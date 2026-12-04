@@ -164,3 +164,32 @@ test('agent chats not set up here: the chip says "set up" and its panel lists th
     assert.strictEqual(await p.window.OcChat.beforeSend('anything'), false);
     assert.deepStrictEqual(calls, [], 'nothing sent: a typed passphrase would only go on as a plain chat');
 });
+
+test('the lab manager (2026-12-04): offered when the server has one; ticked -> the first message asks for it with the chosen agent; no folder from the page', async () => {
+    const calls = [];
+    const backends = [{ id: 'opencode', name: 'opencode', available: true }, { id: 'claude', name: 'Claude Code', installed: true, available: true }, { id: 'agy', name: 'Antigravity (agy)', installed: true, available: false }];
+    const p = await bootPage(routes(async (u, o) => { calls.push(JSON.parse(o.body)); return jsonRes({ plain: true }); }, undefined, async () => jsonRes({ enabled: true, hint: null, labManager: true, backends })));
+    const chip = p.document.getElementById('oc-chip');
+    await chip.onclick();
+    const pop = p.document.getElementById('oc-pop');
+    const labBox = pop.querySelector('[data-oc-lab]');
+    assert.ok(labBox, 'a Lab manager tick box');
+    labBox.checked = true;
+    const sel = pop.querySelector('[data-oc-backend]');
+    assert.ok([...sel.options].find((o) => o.value === 'agy').disabled, 'a backend not available is not choosable');
+    for (const o of sel.options) { if (o.value === 'claude') o.setAttribute('selected', ''); else o.removeAttribute('selected'); }   // (linkedom: select.value is read-only)
+    pop.querySelector('.oc-btn').onclick();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.match(chip.textContent, /lab manager/);
+    await p.window.OcChat.beforeSend('the phrase');
+    assert.strictEqual(calls[0].settings.labManager, true);
+    assert.strictEqual(calls[0].settings.backend, 'claude');
+    assert.ok(!calls[0].settings.dir, 'the lab folder is the machine\'s, never the page\'s');
+});
+
+test('no lab manager on the server: no tick box', async () => {
+    const p = await bootPage(routes(async () => jsonRes({ plain: true }), undefined, async () => jsonRes({ enabled: true, hint: null })));
+    const chip = p.document.getElementById('oc-chip');
+    await chip.onclick();
+    assert.strictEqual(p.document.getElementById('oc-pop').querySelector('[data-oc-lab]'), null);
+});

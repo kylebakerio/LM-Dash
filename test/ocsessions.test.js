@@ -221,7 +221,7 @@ test('two chats opened at once in the same dir share ONE serve, started once (th
     assert.strictEqual(FakeServe.all.length, 1);
 });
 
-test('backends: opencode is built; another agent is refused by name, before anything starts; claude and agy are detected', async () => {
+test('backends: opencode and Claude are built; one the manager was not given is refused by name, before anything starts; claude and agy are detected', async () => {
     FakeServe.all = [];
     const { m, a } = setup();
     await assert.rejects(m.open({ dir: a, settings: {}, backend: 'claude' }), /claude agent is not in this version/);
@@ -236,9 +236,14 @@ test('backends: opencode is built; another agent is refused by name, before anyt
     assert.ok(first.every((b) => b.version == null) && first.find((b) => b.id === 'opencode'), 'answered at once, before the versions are in (never a sync call in a request)');
     await det.ready();
     const list = det.list();
-    assert.deepStrictEqual(list.map((b) => [b.id, b.installed, b.available]), [['opencode', false, false], ['claude', true, false], ['agy', true, false]]);
+    // 2026-12-04: Claude Code is built (lib/ccserve.js); a check can hold it back with a note (no token file yet)
+    assert.deepStrictEqual(list.map((b) => [b.id, b.installed, b.available]), [['opencode', false, false], ['claude', true, true], ['agy', true, false]]);
     assert.strictEqual(list[1].version, '9.9.9 (Claude Code)');
     assert.strictEqual(list[2].name, 'Antigravity (agy)');
+    const held = S.createBackendDetector({ env: { PATH: path.join(home, 'bin') }, home, execFile: run, checks: { claude: () => 'needs its token' } });
+    await held.ready();
+    const c = held.list().find((b) => b.id === 'claude');
+    assert.deepStrictEqual([c.available, c.note], [false, 'needs its token']);
 });
 
 

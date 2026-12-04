@@ -147,6 +147,8 @@ const simpleLaunch = require('./lib/simplelaunch');   // the Simple launcher's m
 const ocSessions = require('./lib/ocsessions');
 const ocGate = require('./lib/ocgate');
 const ocRoutesModel = require('./lib/ocroutes');
+const { CcServe, readToken: ccToken } = require('./lib/ccserve');   // 2026-12-04: Claude Code as an agent-chat backend
+const labInbox = require('./lib/labinbox');                          // 2026-12-04: lane events into the lab manager chat
 // 2026-12-02: the first-run setup page (GET /setup, /api/setup/*: this machine only -- lib/setup/routes.js localOnly)
 const setupRoutesModel = require('./lib/setup/routes');
 let setupRoutesInst = null;
@@ -2853,14 +2855,38 @@ let ocManager = null, ocRoutesInst = null;
 function ocTarget() {
     return ocSessions.ownTarget({ state: serverState, model: currentModel, launchConfig: currentLaunchConfig, launchCommand: currentLaunchCommand });
 }
+// Claude Code as an agent-chat backend (2026-12-04, lib/ccserve.js): its own token file (opencode.claudeTokenFile, default
+// ~/.config/ai-dashboard/claude-agent-token, made with `claude setup-token`); none = listed with that step, never the sign-in.
+// The lab manager (dashboard.config.json labManager: {dir, inbox, wake, minWakeMinutes, claudeModel, deny}): one pinned
+// chat in that folder (lib/ocsessions.js openLab), lane events from the inbox file delivered into it (lib/labinbox.js).
+function agentBackends(o) {
+    const home = os.homedir();
+    const tilde = (f) => String(f).replace(/^~(?=\/|$)/, home);
+    const lm = (dashboardFile && dashboardFile.labManager) || {};
+    const tokenFile = tilde(o.claudeTokenFile || '~/.config/ai-dashboard/claude-agent-token');
+    const claudeBin = tilde(o.claudeBin || (fsSync.existsSync(path.join(home, '.local', 'bin', 'claude')) ? '~/.local/bin/claude' : 'claude'));
+    const deny = ['Bash(git push:*)', 'Bash(pkill:*)', 'Bash(killall:*)', ...(Array.isArray(lm.deny) ? lm.deny.map(String) : [])];
+    const detector = ocSessions.createBackendDetector({ checks: { claude: () => (ccToken(tokenFile) ? null : `needs its own token: on this machine run "claude setup-token" and save the token to ${tokenFile} (chmod 600)`) } });
+    const altBackends = { claude: ({ dir, settings, env }) => new CcServe({ bin: claudeBin, cwd: dir, env, tokenFile, store: path.join(ocSessions.privateDir(home), 'claude-sessions'), deny, model: lm.claudeModel || null, permissions: settings.permissions }) };
+    const startInbox = (manager) => {
+        if (!lm.dir || !lm.inbox || lm.wake === false) return;
+        const inbox = labInbox.createInbox({ file: tilde(lm.inbox), cursorFile: path.join(ocSessions.privateDir(home), 'lab-inbox-cursor.json'), deliver: (t) => manager.deliver(t),
+            minIntervalMs: (Number(lm.minWakeMinutes) >= 0 ? Number(lm.minWakeMinutes) : 10) * 60000, log: (m) => console.log(`[lab] ${m}`) });
+        const t = setInterval(() => { inbox.tick().catch(() => {}); }, 30000);
+        if (t.unref) t.unref();
+    };
+    return { lab: lm.dir ? { dir: tilde(lm.dir) } : null, altBackends, detector, startInbox };
+}
 function ocRoutes() {
     if (ocRoutesInst) return ocRoutesInst;
     const o = (dashboardFile && dashboardFile.opencode) || {};   // the file's own key: dashboardConfig keeps only the keys it knows
     // the folders agents may work in (dashboard.config.json agentDirs; none = agent chats off) and the agent's optional
     // files (dashboard.config.json "opencode": driver, systemPromptPlugin, prompt, sidebar, docsPlugin, driverVersion, bin)
     // a machine set up from the 8 GB kit names no "opencode": its agent chats get the kit's tested setup (lib/simplelaunch.js)
-    ocManager = ocSessions.createManager({ paths: simpleLaunch.agentPaths(ocConfig.agentPaths(os.homedir(), o), simpleKit()), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`) });
-    ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget });
+    const ag = agentBackends(o);   // Claude Code + the lab manager (2026-12-04)
+    ocManager = ocSessions.createManager({ paths: simpleLaunch.agentPaths(ocConfig.agentPaths(os.homedir(), o), simpleKit()), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`), lab: ag.lab, altBackends: ag.altBackends });
+    ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget, backends: () => ag.detector.list() });
+    ag.startInbox(ocManager);
     return ocRoutesInst;
 }
 

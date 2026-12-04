@@ -297,7 +297,9 @@ function boot() {
         thinkingLabel.parentNode.insertBefore(wrap, thinkingLabel);
         const label = () => {
             if (!setup.enabled) { b.textContent = 'agent · set up'; return; }
-            b.textContent = lsGet(LS_MODE, false) ? `agent · opencode${settings().dir ? ` · ${settings().dir.split('/').pop()}` : ''}` : 'agent · off';
+            const st = settings();
+            const lab = st.labManager && setup.labManager;
+            b.textContent = !lsGet(LS_MODE, false) ? 'agent · off' : lab ? `agent · lab manager · ${st.backend || 'opencode'}` : `agent · ${st.backend || 'opencode'}${st.dir ? ` · ${st.dir.split('/').pop()}` : ''}`;
         };
         label();
         b.onclick = async () => {
@@ -322,14 +324,22 @@ function boot() {
         const sel = (opts, v) => { const s = el(doc, 'select', null); for (const [val, t] of opts) { const o = el(doc, 'option', null, t); o.value = val; if (String(v) === String(val)) o.selected = true; s.appendChild(o); } return s; };
         const chk = (v) => { const i = el(doc, 'input', null); i.type = 'checkbox'; i.checked = !!v; return i; };
         const mode = row('Agent mode for new chats', chk(lsGet(LS_MODE, false)));
-        const bks = (cfg && cfg.backends) || [{ id: 'opencode', name: 'opencode', available: true }];
-        const backend = row('Agent', sel(bks.map((b) => [b.id, `${b.name}${b.available ? (b.id === 'opencode' ? ' (local model)' : '') : b.installed ? ` ${b.version || ''} (not in this version)` : ' (not installed)'}`]), 'opencode'));
+        // the lab manager (2026-12-04): the lab's own pinned agent chat, its folder set on the machine; offered only
+        // where the server has one (GET /api/oc/status labManager)
+        let labBox = null;
+        if (setup.labManager) { labBox = row('Lab manager (the lab\'s own agent; folder set on the machine)', chk(!!d.labManager)); labBox.setAttribute('data-oc-lab', ''); }
+        const bks = (cfg && cfg.backends) || setup.backends || [{ id: 'opencode', name: 'opencode', available: true }];
+        const bkLabel = (b) => `${b.name}${b.available ? (b.id === 'opencode' ? ' (local model)' : '') : b.note ? ' (needs set-up)' : b.installed ? ` ${b.version || ''} (not in this version)` : ' (not installed)'}`;
+        const backend = row('Agent', sel(bks.map((b) => [b.id, bkLabel(b)]), d.backend && (bks.find((b) => b.id === d.backend) || {}).available ? d.backend : 'opencode'));
+        backend.setAttribute('data-oc-backend', '');
         for (const o of backend.options) o.disabled = !(bks.find((b) => b.id === o.value) || {}).available;
+        for (const b of bks) if (b.note) pop.appendChild(el(doc, 'div', 'oc-note', `${b.name}: ${b.note}`));
         const dir = el(doc, 'input', null); dir.type = 'text'; dir.value = d.dir || ''; dir.placeholder = (cfg && cfg.roots && cfg.roots[0]) ? `${cfg.roots[0]}/…` : '/path/to/project';
         const dl = el(doc, 'datalist', null); dl.id = 'oc-dirs';
         for (const x of lsGet(LS_DIRS, [])) { const o = el(doc, 'option', null); o.value = x; dl.appendChild(o); }
         dir.setAttribute('list', 'oc-dirs');
         row('Directory', dir); pop.appendChild(dl);
+        if (labBox) { const sync = () => { dir.disabled = labBox.checked; }; labBox.onchange = sync; sync(); }
         const perms = row('Permissions', sel([['allow', 'allow everything'], ['ask', 'ask before edits / commands']], d.permissions || 'allow'));
         const info = cfg || setup;   // an open chat's config, else the dashboard's set-up answer (its defaults and labels)
         const driver = row(info.driver ? `Task driver (${info.driver})` : 'Task driver (none configured)', chk(d.driver === true));
@@ -345,7 +355,7 @@ function boot() {
         const save = el(doc, 'button', 'oc-btn', active ? 'Save (this chat: from its next message)' : 'Save');
         save.type = 'button';
         save.onclick = async () => {
-            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null };
+            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: backend.value, labManager: !!(labBox && labBox.checked) };
             lsSet(LS_SETTINGS, s);
             lsSet(LS_MODE, mode.checked);
             if (s.dir) lsSet(LS_DIRS, [s.dir, ...lsGet(LS_DIRS, []).filter((x) => x !== s.dir)].slice(0, 10));
@@ -384,7 +394,12 @@ function boot() {
             }
             const host = window.ChatHost;
             if (!setup.enabled || !lsGet(LS_MODE, false) || !host || !host.isNewChat()) return false;
-            const { dir, ...rest } = settings();
+            const { dir: dir0, labManager, ...rest0 } = settings();
+            const lab = !!(labManager && setup.labManager);
+            const { backend: bk, ...rest } = rest0;
+            const dir = lab ? undefined : dir0;
+            if (lab) rest.labManager = true;
+            if (bk && bk !== 'opencode') rest.backend = bk;
             let r;
             try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }); } catch { r = null; }
             if (r && r.plain === true) return false;
