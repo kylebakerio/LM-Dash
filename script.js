@@ -3964,6 +3964,9 @@ async function postToolJson(path, payload) {
 }
 
 document.getElementById('submit-btn').addEventListener('click', submitPrompt);
+// Enter sends (through the Send button, so every chat mode goes its one way), Shift+Enter is a newline, and an Enter that
+// ends an IME composition only picks the candidate (ui/shared/composerkeys.js; Kyle 2026-12-04).
+if (globalThis.ComposerKeys) ComposerKeys.wire(document.getElementById('user-prompt'), document.getElementById('submit-btn'));
 // The Stop button fires abortController.abort(), which rejects the in-flight
 // fetch with an AbortError — caught by the try/catch above (err.name==='AbortError'
 // is silently swallowed) and the finally block restores the UI.
