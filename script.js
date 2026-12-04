@@ -927,6 +927,7 @@ function handleSseMessage(e) {
         document.getElementById('btn-stop-server').classList.add('hidden');
         cancelPendingStop(); // engine is down -- nothing left to wait for
         input.disabled = true; btn.disabled = true; attachBtn.disabled = true; isModelLoaded = false;
+        syncAgentComposer();   // an agent chat that needs no model server keeps the composer (2026-12-04)
 
         // Restore hardware config controls (previously these could get stuck
         // disabled forever because this reset lived in an unreachable
@@ -1061,6 +1062,7 @@ function handleSseMessage(e) {
         // remove 'disabled' from the #user-prompt and the #submit-btn
         document.querySelector('#user-prompt').disabled = false;
         document.querySelector('#submit-btn').disabled = false;
+        syncAgentComposer();   // its placeholder (2026-12-04)
         syncAttachButton(data);   // on only if the engine reads images (2026-11-27)
 
 
@@ -2510,6 +2512,22 @@ function applyStoppedServerUI() {
     document.getElementById('user-prompt').disabled = true;
     document.getElementById('submit-btn').disabled = true;
     setHardwareConfigLocked(false);
+    syncAgentComposer();
+}
+
+// THE COMPOSER WITHOUT A MODEL SERVER (2026-12-04; Kyle was blocked: the Lab manager on Claude Code ticked, every card benchmarking,
+// "Waiting for server..." and no way to type the passphrase). When agent mode takes the next message on an agent that needs no model
+// server of the dashboard's (ui/occhat/index.js composerAgent: Claude Code, agy; opencode only with a model), the input stays enabled
+// with its own placeholder, whatever the engine's state; otherwise today's behaviour (enabled only while a model is loaded).
+function syncAgentComposer() {
+    const input = document.getElementById('user-prompt'), btn = document.getElementById('submit-btn');
+    if (!input || !btn) return;
+    if (input.dataset.basePlaceholder == null) input.dataset.basePlaceholder = input.placeholder || '';
+    let a = null;
+    try { a = window.OcChat && typeof window.OcChat.composerAgent === 'function' ? window.OcChat.composerAgent() : null; } catch (e) { a = null; }
+    if (a) { input.disabled = false; btn.disabled = false; input.placeholder = a.placeholder; return; }
+    input.placeholder = input.dataset.basePlaceholder;
+    if (!isModelLoaded && !isRequestInFlight()) { input.disabled = true; btn.disabled = true; }
 }
 
 function openKillDialog() {
@@ -5528,6 +5546,7 @@ function renderChatHistory() {
                 chatContext = [...session.messages];
                 renderChatSession(chatContext, -1);
             }
+            syncAgentComposer();
         };
         
         wrapper.appendChild(header);
@@ -5535,6 +5554,7 @@ function renderChatHistory() {
         list.appendChild(wrapper);
     });
     if (window.OcChat && window.OcChat.decorateHistory) window.OcChat.decorateHistory();
+    syncAgentComposer();   // a chat switched: a new one may be the agent's (2026-12-04)
 }
 
 // The chat page's side of the opencode chats (ui/occhat/index.js): which chat is on screen, and an opencode chat kept in
@@ -5561,6 +5581,7 @@ window.ChatHost = {
         renderChatHistory();
     },
     newChat: () => document.getElementById('btn-new-chat').click(),
+    syncComposer: () => syncAgentComposer(),   // ui/occhat/index.js: its settings, status or open chat changed (2026-12-04)
 };
 
 function saveChatSession() {
@@ -5627,6 +5648,7 @@ document.getElementById('btn-new-chat').addEventListener('click', () => {
     document.getElementById('chat-container').innerHTML = `<div class="flex flex-col items-center justify-center h-full text-gray-600 text-sm" id="empty-state"><svg class="w-12 h-12 mb-3 opacity-20" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>New chat started. Type your prompt below.</div>`;
     updateContextUI(0, currentContextLimit);
     document.getElementById('input-token-count').innerText = '~0 tokens';
+    syncAgentComposer();
 });
 
 // --- CSV Viewer ---

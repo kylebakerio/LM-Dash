@@ -77,6 +77,7 @@ const CSS = `
 .oc-pop label{display:flex;align-items:center;gap:8px;justify-content:space-between}
 .oc-pop input[type=text],.oc-pop input[type=number],.oc-pop select{background:var(--surface-2);border:1px solid var(--border);border-radius:5px;color:var(--text-1);padding:2px 6px;font-size:12px;min-width:0;flex:1;max-width:16rem}
 .oc-note{color:var(--text-muted);font-size:11px}
+.oc-greet{align-self:flex-start;background:var(--surface-2,#1f2937);color:var(--text-1);border-radius:.6rem;padding:.35rem .7rem;margin:.25rem 0;font-size:13px}
 `;
 
 // ---------------------------------------------------------------- rendering (DOM-generic: tests use linkedom)
@@ -196,6 +197,8 @@ export function renderView(root, state, opts = {}) {
     if (side.childNodes.length) view.appendChild(side);
 
     const msgs = el(doc, 'div', 'oc-msgs');
+    // the dashboard's own reply to the passphrase (2026-12-04, Kyle: "hi admin." -- no model asked), first in the chat it opened
+    if (opts.greeting) { const g = el(doc, 'div', 'oc-greet', String(opts.greeting)); g.setAttribute('data-oc-greeting', ''); msgs.appendChild(g); }
     const entries = state ? M.view(state) : [];
     if (!entries.length) msgs.appendChild(el(doc, 'div', 'oc-note', 'Type a request: the agent works in this directory (reads, edits, runs commands).'));
     for (const e of entries) msgs.appendChild(entryNode(doc, e));
@@ -220,6 +223,31 @@ export function renderView(root, state, opts = {}) {
 }
 
 // ---------------------------------------------------------------- the page (browser only)
+/**
+ * THE COMPOSER WITHOUT A MODEL SERVER (2026-12-04; Kyle was blocked: the Lab manager on Claude Code ticked, every card benchmarking, and the
+ * chat said "Waiting for server..." -- he could not even type the passphrase). The composer waits for the dashboard's own model server only
+ * when the message needs it. -> { backend, placeholder } when agent mode takes the next message on an agent that does not need it (Claude
+ * Code, agy; opencode only with a model served: `model`), else null (script.js keeps today's behaviour). active: the open agent chat (its own
+ * agent); else agent mode (`mode`), a new chat (`newChat`), set up here, the settings' agent ("auto"/none on a pinned chat: the pinned
+ * chat's agent, GET /api/oc/status pinned[].backend, else Claude Code -- the lab manager's default).
+ */
+export function composerAgent({ mode = false, settings = {}, setup = {}, active = null, newChat = true, model = false } = {}) {
+    const pins = (setup && setup.pinned) || [];
+    if (active && active.chat) {
+        const bk = active.chat.backend || 'opencode';
+        if (bk === 'opencode' && !model) return null;
+        const pin = active.chat.pinned && pins.find((p) => p.key === active.chat.pinned);
+        return { backend: bk, placeholder: `Message the ${pin ? pin.title : 'agent'}` };
+    }
+    if (!setup || setup.enabled === false || !mode || !newChat) return null;
+    const st = settings || {};
+    const pinKey = st.pinned || (st.labManager ? 'lab' : null);
+    const pin = pinKey ? pins.find((p) => p.key === pinKey) : null;
+    const bk = st.backend && st.backend !== 'auto' ? st.backend : pin ? (pin.backend || 'claude') : 'opencode';
+    if (bk === 'opencode' && !model) return null;
+    return { backend: bk, placeholder: `Message the ${pin ? pin.title : 'agent'} (passphrase first)` };
+}
+
 function boot() {
     const doc = document;
     const style = doc.createElement('style');
@@ -233,6 +261,8 @@ function boot() {
     const container = () => doc.getElementById('chat-container');
     const settings = () => ({ dir: '', ...lsGet(LS_SETTINGS, {}) });
     const thinking = () => { const v = (doc.getElementById('chat-thinking') || {}).value; return v || 'default'; };
+    // the page's composer follows composerAgent (script.js ChatHost.syncComposer): after the status, a Save, a chat opened or left
+    const syncComposer = () => { try { if (window.ChatHost && typeof window.ChatHost.syncComposer === 'function') window.ChatHost.syncComposer(); } catch { /* the page's */ } };
 
     async function api(method, url, body) {
         const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
@@ -251,7 +281,7 @@ function boot() {
             if (!c) return;
             renderView(c, active.state, {
                 chat: active.chat, model: cfg && cfg.model && cfg.model.model, window: (active.chat.settings && active.chat.settings.window) || (cfg && cfg.model && cfg.model.ctx),
-                tasks: active.tasks, error: active.error,
+                tasks: active.tasks, error: active.error, greeting: active.greeting || null,
                 onStop: () => api('POST', `/api/oc/chats/${active.chat.id}/abort`).catch((e) => { active.error = e.message; draw(); }),
                 onReply: (id, reply) => api('POST', `/api/oc/chats/${active.chat.id}/permission`, { requestId: id, reply }).catch((e) => { active.error = e.message; draw(); }),
                 backends: (cfg && cfg.backends) || setup.backends || [],
@@ -259,6 +289,7 @@ function boot() {
                 onBackend: (backend) => api('POST', `/api/oc/chats/${active.chat.id}/backend`, { backend }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
                 onClose: () => { const id = active.chat.id; api('DELETE', `/api/oc/chats/${id}`).catch(() => {}); if (window.ChatHost) window.ChatHost.forgetOc(id); OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); },
             });
+            syncComposer();
         });
     }
 
@@ -460,6 +491,7 @@ function boot() {
                 try { const r = await api('POST', `/api/oc/chats/${active.chat.id}/settings`, { settings: rest }); active.chat = { ...active.chat, ...r.chat }; draw(); } catch (e) { active.error = e.message; draw(); }
             }
             label();
+            syncComposer();
             pop.classList.remove('oc-open');
         };
         pop.appendChild(save);
@@ -485,6 +517,7 @@ function boot() {
             lsSet(LS_MODE, true);
             OcChat.leave();
             if (window.ChatHost) window.ChatHost.newChat();
+            syncComposer();
             const c = container();
             if (c) { c.textContent = ''; c.appendChild(el(doc, 'div', 'oc-note', `${p.title}: type the passphrase as the first message; its whole thread opens.`)); }
             const b = doc.getElementById('oc-chip'); if (b && b.onclick) { /* the label follows the settings */ }
@@ -539,11 +572,12 @@ function boot() {
             if (r.error) {
                 active = null;
                 const c = container();
-                if (c) renderView(c, null, { chat: { dir, settings: rest }, error: r.error });
+                if (c) renderView(c, null, { chat: { dir, settings: rest }, error: r.error, greeting: r.greeting || null });
                 return true;
             }
             host.adoptOc({ id: r.chat.id, dir: r.chat.dir, title: r.chat.title, ...(r.chat.pinned ? { pinned: r.chat.pinned } : {}) });
             open(r.chat);
+            if (active && r.greeting) { active.greeting = String(r.greeting); draw(); }
             return true;
         },
         show(oc) { open({ id: oc.id, dir: oc.dir, title: oc.title, settings: {} }); },
@@ -551,15 +585,19 @@ function boot() {
             if (active && active.es) active.es.close();
             active = null;
             clearInterval(tasksTimer);
+            syncComposer();
         },
         decorateHistory() { decorate(); },
         isActive: () => !!active,
+        // does agent mode take the next message without the dashboard's model server (composerAgent)? -> { backend, placeholder } | null
+        composerAgent: () => composerAgent({ mode: !!lsGet(LS_MODE, false), settings: settings(), setup, active,
+            newChat: !!(window.ChatHost && window.ChatHost.isNewChat && window.ChatHost.isNewChat()), model: !!(cfg && cfg.model) }),
     };
     window.OcChat = OcChat;
     // The same page for everyone (2026-12-02): the chip is always there; whether a phrase opens anything is the server's
     // alone, and its answer to a miss and to "no gate here" is the same. Whether agent chats are SET UP here (folders +
     // opencode: GET /api/oc/status, nothing about the passphrase) decides between the settings and the set-up steps.
-    api('GET', '/api/oc/status').then((st) => { setup = st && typeof st === 'object' ? st : setup; }).catch(() => {}).finally(() => { chip(); pinnedEntry(); });
+    api('GET', '/api/oc/status').then((st) => { setup = st && typeof st === 'object' ? st : setup; }).catch(() => {}).finally(() => { chip(); pinnedEntry(); syncComposer(); });
     decorate();
 }
 

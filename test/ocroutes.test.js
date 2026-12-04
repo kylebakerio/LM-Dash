@@ -266,3 +266,18 @@ test('status: whether agent chats are set up here (folders + opencode), with the
     assert.strictEqual(c.enabled, false);
     assert.match(c.hint.join('\n'), /opencode/);
 });
+
+// 2026-12-04 (Kyle: "when I type the right passphrase, it should give me the response, 'hi admin.' without going to a model, as my way of
+// seeing it was accepted"): a match answers greeting "hi admin." from the dashboard itself (the passphrase goes to no model: the manager is
+// only asked to open the chat); a miss stays {plain:true}, nothing else.
+test('first message: the passphrase is answered "hi admin." by the dashboard (no model asked); a miss is still plain', async (t) => {
+    const m = fakeManager();
+    const { srv, base } = await serverWith(m, gateFile());
+    t.after(() => srv.close());
+    const miss = await post(`${base}/api/oc/first`, { text: 'not it', settings: { dir: '/home/u/code/p' } });
+    assert.deepStrictEqual(await miss.json(), { plain: true });
+    const { json } = await opened(base);
+    assert.strictEqual(json.opencode, true);
+    assert.strictEqual(json.greeting, 'hi admin.');
+    assert.ok(!JSON.stringify(m.calls).includes(FAKE), 'the passphrase is handed to nothing');
+});

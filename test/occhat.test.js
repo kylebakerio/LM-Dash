@@ -285,3 +285,51 @@ test('a pinned chat\'s bar: its agent picker and the plugin\'s controls (checkbo
     renderView(plain, null, { chat: { id: 'y', dir: '/p', settings: {} }, backends });
     assert.strictEqual(plain.querySelector('[data-oc-backend]'), null, 'an ordinary chat keeps its agent');
 });
+
+// 2026-12-04 (Kyle blocked: the Lab manager on Claude Code ticked, every card benchmarking, the chat said "Waiting for server..." and
+// would not take the passphrase): the composer waits for the dashboard's own model server only when the message needs it. composerAgent
+// says when agent mode takes the next message on an agent that does not (Claude Code, agy; opencode only with a model served), with the
+// placeholder to show; script.js (ChatHost.syncComposer) keeps the input enabled then, whatever the engine's state.
+test('composerAgent: a pinned or agent chat on Claude Code / agy needs no local server; opencode only with a model; plain chat unchanged', async () => {
+    const { composerAgent } = await load();
+    const setup = { enabled: true, pinned: [{ key: 'lab', title: 'Lab manager', backend: 'claude' }] };
+    assert.deepStrictEqual(composerAgent({ mode: true, settings: { pinned: 'lab', backend: 'claude' }, setup }), { backend: 'claude', placeholder: 'Message the Lab manager (passphrase first)' });
+    assert.strictEqual(composerAgent({ mode: true, settings: { pinned: 'lab', backend: 'auto' }, setup }).backend, 'claude', 'auto: the pinned chat\'s agent');
+    assert.strictEqual(composerAgent({ mode: true, settings: { pinned: 'lab' }, setup: { enabled: true, pinned: [{ key: 'lab', title: 'Lab manager', backend: 'opencode' }] } }), null, 'its agent is opencode: needs a model');
+    assert.strictEqual(composerAgent({ mode: true, settings: { backend: 'agy', dir: '/x' }, setup }).placeholder, 'Message the agent (passphrase first)');
+    assert.strictEqual(composerAgent({ mode: true, settings: { backend: 'opencode' }, setup }), null);
+    assert.ok(composerAgent({ mode: true, settings: { backend: 'opencode' }, setup, model: true }), 'opencode with a model served');
+    assert.strictEqual(composerAgent({ mode: false, settings: { pinned: 'lab', backend: 'claude' }, setup }), null, 'agent mode off: plain chat');
+    assert.strictEqual(composerAgent({ mode: true, settings: { backend: 'claude' }, setup, newChat: false }), null, 'a plain chat with messages on screen');
+    assert.strictEqual(composerAgent({ mode: true, settings: { backend: 'claude' }, setup: { enabled: false } }), null, 'agent chats not set up here');
+    // an open agent chat: its own agent
+    assert.deepStrictEqual(composerAgent({ active: { chat: { backend: 'claude', pinned: 'lab' } }, setup }), { backend: 'claude', placeholder: 'Message the Lab manager' });
+    assert.strictEqual(composerAgent({ active: { chat: { backend: 'opencode' } }, setup }), null);
+});
+
+test('the page: Lab manager + Claude Code ticked, no model server -> the composer is offered (ChatHost.syncComposer called once the status is in)', async () => {
+    const store = new Map([['occhat.mode', 'true'], ['occhat.settings', JSON.stringify({ pinned: 'lab', backend: 'claude' })]]);
+    const synced = [];
+    const { window, document } = parseHTML('<html><head></head><body><div class="row"><label><select id="chat-thinking"><option value="low" selected>low</option></select></label></div><textarea id="user-prompt" disabled></textarea><div id="chat-container"></div></body></html>');
+    Object.assign(globalThis, { window, document, localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) },
+        fetch: async (u) => (String(u) === '/api/oc/status' ? jsonRes({ enabled: true, pinned: [{ key: 'lab', title: 'Lab manager', backend: 'claude' }] }) : jsonRes({})),
+        requestAnimationFrame: (f) => setTimeout(f, 0), EventSource: class { close() {} } });
+    window.ChatHost = { isNewChat: () => true, adoptOc() {}, updateOc() {}, forgetOc() {}, newChat() {}, syncComposer: () => synced.push(window.OcChat.composerAgent()) };
+    await import(`../ui/occhat/index.js?page=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.ok(synced.length >= 1, 'asked to sync once the status is in');
+    assert.deepStrictEqual(synced[synced.length - 1], { backend: 'claude', placeholder: 'Message the Lab manager (passphrase first)' });
+});
+
+test('first message: a match shows the dashboard\'s own "hi admin." in the chat as it opens; a miss shows nothing of the kind', async () => {
+    const chat = { id: 'c'.repeat(32), dir: '/home/u/code/p', title: 'p', settings: {} };
+    const p = await bootPage(routes(async () => jsonRes({ opencode: true, greeting: 'hi admin.', chat })));
+    assert.strictEqual(await p.window.OcChat.beforeSend('the phrase'), true);
+    await new Promise((r) => setTimeout(r, 20));
+    const g = p.document.querySelector('#chat-container [data-oc-greeting]');
+    assert.ok(g, 'the greeting is drawn'); assert.strictEqual(g.textContent, 'hi admin.');
+    assert.ok(!p.document.getElementById('chat-container').textContent.includes('the phrase'), 'the passphrase is not shown back');
+    const q = await bootPage(routes(async () => jsonRes({ plain: true })));
+    assert.strictEqual(await q.window.OcChat.beforeSend('hello'), false);
+    assert.strictEqual(q.document.querySelector('[data-oc-greeting]'), null);
+});
