@@ -478,3 +478,13 @@ test('experiment grid row titles are never cut: the compact title wraps in its c
         assert.ok(th.querySelector('.og-cl1').nextElementSibling.classList.contains('og-cl2'));
     } finally { done(); }
 });
+
+test('cards show the queueing hierarchy: P<priority> and the lanes, "not ready" when it is not (2026-12-04)', async () => {
+    const V = await ui('benchmarks/experiments.js');
+    assert.equal(V.queueBadgeHtml(null), '');
+    const h = V.queueBadgeHtml({ priority: 3, lanes: ['laptop-3060', 'laptop-4090'], ready: true, feeder: 'official-fill' });
+    assert.match(h, /data-queue/); assert.match(h, />P3 · laptop-3060, laptop-4090</);
+    assert.doesNotMatch(h, /not ready/);
+    assert.match(V.queueBadgeHtml({ priority: 2, lanes: ['laptop-4090'], ready: false, feeder: 'queued' }), /P2 · laptop-4090 · not ready/);
+    assert.match(V.queueBadgeHtml({ priority: 1, lanes: ['<x>'], ready: true }), /&lt;x&gt;/, 'escaped');
+});

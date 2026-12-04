@@ -227,6 +227,14 @@ export function orderCards(list) {
 }
 /** The experiment's current summary (2026-12-03, Kyle: "a one-line human readable summary ... should be bolded"): bold, under the title. */
 const summaryHtml = (e) => (e && e.summary ? `<div data-summary class="text-xs font-semibold text-gray-100 mt-1 break-words" title="${esc(e.summary_at ? `as of ${localTime(e.summary_at)}` : '')}">${esc(e.summary)}</div>` : '');
+/** Its place in the auto-queue's hierarchy (2026-12-04, Kyle: "a hierarchy of experiment priorities to run ... which lanes they can be run on"):
+ *  P<priority> (1 = highest) and its lanes; "not ready" when an empty lane would not take it. '' outside the hierarchy. */
+export function queueBadgeHtml(q) {
+    if (!q || q.priority == null) return '';
+    const tip = `auto-queue priority ${q.priority} (1 = highest) on ${(q.lanes || []).join(', ') || 'no lane'}: ${q.ready ? 'ready -- an empty lane takes its next items before any fill-in' : 'not ready -- never auto-queued'}${q.feeder ? ` (feeder: ${q.feeder})` : ''}`;
+    return `<span data-queue class="text-[10px] px-1.5 py-0.5 rounded ${q.ready ? 'bg-indigo-950 text-indigo-200' : 'bg-gray-800 text-gray-400'} whitespace-nowrap" title="${esc(tip)}">P${esc(q.priority)} · ${esc((q.lanes || []).join(', '))}${q.ready ? '' : ' · not ready'}</span>`;
+}
+const queueLineHtml = (e) => (e && e.queue ? `<div class="mt-1 flex flex-wrap gap-1">${queueBadgeHtml(e.queue)}</div>` : '');
 /** A summary card (#lab/experiments): the whole card opens the experiment. */
 function summaryCardHtml(e, now) {
     const last = e.log && e.log.entries && e.log.entries[0];
@@ -235,7 +243,7 @@ function summaryCardHtml(e, now) {
     if (st === 'candidate') {   // a sketch: its question and method, nothing counted (Kyle 12-03: "just as pending/paused/unqueued or something")
         return `<a href="${esc(expHref(e.id))}" data-exp="${esc(e.id)}" data-state="candidate" class="block border border-dashed border-gray-800 hover:border-indigo-500 rounded-xl p-3 min-w-0" style="text-decoration:none;opacity:.72">
             <div class="flex items-center gap-2 min-w-0"><span class="text-sm font-semibold text-gray-200 truncate">${esc(e.title)}</span>${stateChip(st, e)}</div>
-            ${summaryHtml(e)}
+            ${queueLineHtml(e)}${summaryHtml(e)}
             ${e.question ? `<div class="text-xs text-gray-300 mt-1" style="${clamp}" title="${esc(e.question)}">${esc(e.question)}</div>` : ''}
             ${e.method ? `<div class="text-[11px] text-gray-500 mt-1" style="${clamp.replace('-webkit-line-clamp:2', '-webkit-line-clamp:3')}" title="${esc(e.method)}">${esc(e.method)}</div>` : ''}
         </a>`;
@@ -248,7 +256,7 @@ function summaryCardHtml(e, now) {
     const held = st === 'held' && e.progress ? `<div class="text-[11px] text-amber-300">${e.progress.held} held — waiting for a release</div>` : '';
     return `<a href="${esc(expHref(e.id))}" data-exp="${esc(e.id)}" data-state="${esc(st)}" class="block border border-gray-800 hover:border-indigo-500 rounded-xl p-3 min-w-0" style="${style}">
         <div class="flex items-center gap-2 min-w-0">${live}<span class="text-sm font-semibold text-gray-100 truncate">${esc(e.title)}</span>${stateChip(st, e)}</div>
-        ${summaryHtml(e)}
+        ${queueLineHtml(e)}${summaryHtml(e)}
         ${e.question ? `<div class="text-xs text-gray-300 mt-1" style="${clamp}" title="${esc(e.question)}">${esc(e.question)}</div>` : ''}
         ${runs}${waits}${held}
         ${progressHtml(e, now)}
@@ -268,7 +276,7 @@ function detailHtml(e, now) {
     const errs = [...(e.errors || []), ...(e.countsError ? [e.countsError] : [])];
     return `<div class="border border-gray-800 rounded-xl p-3 min-w-0" data-exp="${esc(e.id)}">
         <div class="flex flex-wrap items-baseline gap-2">
-            <span class="text-sm font-semibold text-gray-100">${esc(e.title)}</span>${stateChip(cardState(e), e)}
+            <span class="text-sm font-semibold text-gray-100">${esc(e.title)}</span>${stateChip(cardState(e), e)}${e.queue ? queueBadgeHtml(e.queue) : ''}
             <span class="text-[10px] text-gray-500">${e.started ? `started ${esc(e.started)} · ` : ''}<span class="font-mono">${esc(e.id)}</span>${e.view === 'verify-on-fail' ? ' · <span class="text-yellow-300">not counted in mainline</span>' : ''}</span>
         </div>
         ${summaryHtml(e)}

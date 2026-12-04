@@ -404,3 +404,55 @@ test('the official grid as an experiment is clustered by model (its board row\'s
         assert.deepEqual(g.rows.map((r) => [r.entry, r.group]), [['q3-up', 'Mini Q3'], ['q3-262k', 'Mini Q3'], ['q4-up', 'Mini Q4'], ['cloud', 'Gemini (cloud)']]);
     } finally { db.close(); }
 });
+
+// ------------------------------------------------------------------------------------------------ the queueing hierarchy (2026-12-04)
+// Kyle 12-04: "make sure the queue is kept full and that we have a hierarchy of experiment priorities to run ... Experiments should perhaps
+// include which lanes they can be run on, and so when a lane goes empty, it first asks if there are any experiments that are ready, what is the
+// highest priority one that it can fit, and if not, then continues on doing fill ins." Per experiment: priority (1 = highest), lanes, ready,
+// lookahead (per lane: how many of its items may wait on that lane), feeder (how the next items are made). lib/autoqueue.js planFloor reads them.
+test('queueing: priority, lanes, ready, lookahead and feeder are kept as written; an experiment without them is outside the hierarchy', () => {
+    const e = one({ priority: 2, lanes: ['laptop-3060', 'laptop-4090'], ready: true, lookahead: { 'laptop-3060': 2, 'laptop-4090': 1 },
+        feeder: { type: 'official-fill', entries: { 'laptop-3060': ['ent-a'], 'laptop-4090': ['ent-b'] }, match: ['fill-a-'] } });
+    assert.deepEqual(e.errors, []);
+    assert.deepEqual(e.queueing, { priority: 2, lanes: ['laptop-3060', 'laptop-4090'], ready: true, lookahead: { 'laptop-3060': 2, 'laptop-4090': 1 },
+        feeder: { type: 'official-fill', entries: { 'laptop-3060': ['ent-a'], 'laptop-4090': ['ent-b'] }, argv: null, match: ['fill-a-'], note: null } });
+    assert.equal(one({}).queueing, null, 'no priority: never fed by the auto-queue');
+    const q = one({ priority: 1, lanes: ['local-gpu'], feeder: { type: 'queued', match: ['x-'] } }).queueing;
+    assert.equal(q.ready, false, 'ready defaults to false'); assert.deepEqual(q.lookahead, {}, 'no lookahead: the planner default');
+    const c = one({ priority: 1, lanes: ['local-gpu'], feeder: { type: 'command', argv: { 'local-gpu': ['python3', '/lab/feed.py', '--n', '{n}'] }, match: ['x-'] } }).queueing;
+    assert.deepEqual(c.feeder.argv, { 'local-gpu': ['python3', '/lab/feed.py', '--n', '{n}'] });
+});
+
+test('queueing: what is wrong is said and made safe (never fed)', () => {
+    const bad = (o) => one(o);
+    let e = bad({ priority: 0, lanes: ['local-gpu'], ready: true, feeder: { type: 'queued' } });
+    assert.match(e.errors.join(' '), /priority/); assert.equal(e.queueing, null);
+    e = bad({ priority: 1, lanes: ['cloud', 'local-gpu', 'nowhere'], ready: true, feeder: { type: 'queued' } });
+    assert.match(e.errors.join(' '), /cloud/); assert.match(e.errors.join(' '), /nowhere/); assert.deepEqual(e.queueing.lanes, ['local-gpu']);
+    e = bad({ priority: 1, lanes: ['local-gpu'], ready: 'yes', feeder: { type: 'queued' } });
+    assert.match(e.errors.join(' '), /ready/); assert.equal(e.queueing.ready, false);
+    e = bad({ priority: 1, lanes: ['local-gpu'], ready: true, feeder: { type: 'magic' } });
+    assert.match(e.errors.join(' '), /feeder/); assert.equal(e.queueing.ready, false, 'no usable feeder: not ready');
+    e = bad({ priority: 1, lanes: ['local-gpu'], ready: true, lookahead: { 'local-gpu': -1, 'laptop-3060': 2 }, feeder: { type: 'queued' } });
+    assert.match(e.errors.join(' '), /lookahead/); assert.deepEqual(e.queueing.lookahead, {});
+    e = bad({ priority: 1, lanes: ['local-gpu'], ready: true, feeder: { type: 'official-fill', entries: { 'laptop-3060': ['a'] } } });
+    assert.match(e.errors.join(' '), /laptop-3060/); assert.equal(e.queueing.ready, false, 'a feeder for no lane of its own: not ready');
+    e = bad({ priority: 1, lanes: ['local-gpu'], ready: true, feeder: { type: 'command', argv: { 'local-gpu': ['bash', '-c', 'rm -rf /'] } } });
+    assert.match(e.errors.join(' '), /argv/); assert.equal(e.queueing.ready, false);
+    e = bad({ status: 'candidate', priority: 5, lanes: ['local-gpu'], ready: true, feeder: { type: 'queued' } });
+    assert.match(e.errors.join(' '), /candidate/); assert.equal(e.queueing.ready, false, 'a candidate is never ready');
+    e = bad({ status: 'done', priority: 5, lanes: ['local-gpu'], ready: true, feeder: { type: 'queued' } });
+    assert.equal(e.queueing.ready, false, 'a finished experiment is never fed');
+});
+
+test('queueing: the list answer shows priority, lanes, ready and the feeder kind -- never its commands or label patterns', () => {
+    const e = one({ priority: 3, lanes: ['laptop-3060'], ready: true, lookahead: { 'laptop-3060': 2 }, feeder: { type: 'command', argv: { 'laptop-3060': ['python3', '/lab/feed.py'] }, match: ['secret-prefix-'] } });
+    const l = X.listed(e);
+    assert.deepEqual(l.queue, { priority: 3, lanes: ['laptop-3060'], ready: true, lookahead: { 'laptop-3060': 2 }, feeder: 'command' });
+    assert.ok(!JSON.stringify(l).includes('secret-prefix-') && !JSON.stringify(l).includes('/lab/feed.py'));
+    assert.equal(X.listed(one({})).queue, null);
+});
+
+test('queueing: the lanes it knows are the queue lanes the auto-queue fills', () => {
+    assert.deepEqual([...X.QUEUE_LANES].sort(), [...require('../lib/autoqueue').QUEUE_LANES].sort());
+});

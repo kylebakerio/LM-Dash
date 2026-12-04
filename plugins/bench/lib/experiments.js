@@ -8,6 +8,10 @@
 //   { "experiments": [ { "id": "<lowercase, - _ .>", "title", "status": "running" | "queued" | "done" | "stopped" | "candidate", "started": "<date>",
 //       "question", "method", "findings" (short, may be ""), "links": [ { "label", "url": "https://..." | "#<lab route>" } ],
 //       "view": "verify-on-fail" (a card that keeps its own view; optional),
+//       THE QUEUEING HIERARCHY (2026-12-04; optional, all or none -- see normaliseQueueing): "priority": 1 (highest) ..., "lanes": [ "<queue lane>" ],
+//       "ready": true | false, "lookahead": { "<lane>": <items of it that may wait on that lane> }, "feeder": { "type": "official-fill" | "command" |
+//       "queued", "entries": { "<lane>": [ "<official-fill entry>" ] } | "argv": { "<lane>": [ "python3" | "node", "/abs/script", ... "{n}" ] },
+//       "match": [ "<label prefix of its items>" ], "note" },
 //       "grid": null | { "columns": "set:<official set>" | [ "task", "task@L3", ... ] | "from-arms", "attempts": <boxes per problem, default the
 //                 set's or 3>, "official_grid_rows": true (the official grid's own rows first: logs/official-grid.json, read, never written),
 //                 "arms": [ { "label", "note", "official_entry": "<board entry id>" | "battery_like": [ "<SQL LIKE>", ... ],
@@ -141,6 +145,72 @@ function normaliseGrid(g, errors) {
     return { columns, attempts: Number.isNaN(attempts) ? null : attempts, official_grid_rows: officialRows, arms };
 }
 
+// THE QUEUEING HIERARCHY (2026-12-04). Kyle 12-04: "make sure the queue is kept full and that we have a hierarchy of experiment priorities to run,
+// and that the auto-queue continues running experiments if it runs out of things to run. Experiments should perhaps include which lanes they can be
+// run on, and so when a lane goes empty, it first asks if there are any experiments that are ready, what is the highest priority one that it can
+// fit, and if not, then continues on doing fill ins." lib/autoqueue.js planFloor (the lane floor) reads `queueing`: an experiment is fed only when
+// it is running or queued, ready, has a priority, a lane and a usable feeder. Feeders:
+//   official-fill  entries per lane: official-fill.py --queue <entry> --next <n> --json (pass 1 only, never a held item)
+//   command        argv per lane: python3 | node + an absolute script path, "{n}" replaced by the count; it prints {"items": [queue items]}
+//   queued         its items are in the queue already: nothing to make (its place in the hierarchy still counts)
+// match: label prefixes of its items (its look-ahead on a lane = its PENDING items there). Anything wrong is said and made safe: never fed.
+const QUEUE_LANES = ['local-gpu', 'local-rocm1', 'laptop-4090', 'laptop-3060'];   // = lib/autoqueue.js QUEUE_LANES (tested); never 'cloud'
+const FEEDERS = ['official-fill', 'command', 'queued'];
+const PRIORITY_MAX = 99, LOOKAHEAD_MAX = 20;
+const ENTRY_NAME = /^[a-z0-9][a-z0-9_.-]{0,127}$/;
+function normaliseQueueing(x, status, errors) {
+    const keys = ['priority', 'lanes', 'ready', 'lookahead', 'feeder'];
+    if (keys.every((k) => x[k] == null)) return null;
+    if (!(Number.isInteger(x.priority) && x.priority >= 1 && x.priority <= PRIORITY_MAX)) {
+        errors.push(`priority must be an integer from 1 (highest) to ${PRIORITY_MAX} (it is ${JSON.stringify(x.priority ?? null)}): not in the queueing hierarchy`);
+        return null;
+    }
+    const lanes = [];
+    for (const l of Array.isArray(x.lanes) ? x.lanes : []) {
+        if (l === 'cloud') { errors.push('lane cloud: the auto-queue never feeds the cloud lane (cloud items are held for Kyle)'); continue; }
+        if (!QUEUE_LANES.includes(l)) { errors.push(`lane ${JSON.stringify(l)} is not a queue lane (${QUEUE_LANES.join(', ')}); left out`); continue; }
+        if (!lanes.includes(l)) lanes.push(l);
+    }
+    if (!lanes.length) errors.push('no lanes: never fed');
+    let ready = x.ready == null ? false : x.ready;
+    if (typeof ready !== 'boolean') { errors.push(`ready must be true or false (it is ${JSON.stringify(ready)}): not ready`); ready = false; }
+    if (ready && status === 'candidate') { errors.push('a candidate is never ready (Kyle approves it first; then its status changes): not ready'); ready = false; }
+    if (status === 'done' || status === 'stopped') ready = false;
+    const lookahead = {};
+    for (const [l, n] of Object.entries(isObj(x.lookahead) ? x.lookahead : {})) {
+        if (!lanes.includes(l)) { errors.push(`lookahead for ${l}: not one of its lanes; left out`); continue; }
+        if (!(Number.isInteger(n) && n >= 0 && n <= LOOKAHEAD_MAX)) { errors.push(`lookahead for ${l} must be an integer from 0 to ${LOOKAHEAD_MAX} (it is ${JSON.stringify(n)}); left out`); continue; }
+        lookahead[l] = n;
+    }
+    if (x.lookahead != null && !isObj(x.lookahead)) errors.push('lookahead must be an object { lane: count }; left out');
+    let feeder = null;
+    const f = x.feeder;
+    if (!isObj(f) || !FEEDERS.includes(f.type)) errors.push(`feeder must be an object with a type of ${FEEDERS.join(', ')} (it is ${JSON.stringify(isObj(f) ? f.type : f ?? null)}): not ready`);
+    else {
+        feeder = { type: f.type, entries: null, argv: null, match: [], note: text(f.note, 400) };
+        for (const m of Array.isArray(f.match) ? f.match.slice(0, PATTERNS_MAX) : []) {
+            if (typeof m === 'string' && m.length >= 3 && m.length <= 200 && !CTRL.test(m)) feeder.match.push(m);
+            else errors.push(`feeder match ${JSON.stringify(m)}: a label prefix of 3 to 200 characters; left out`);
+        }
+        const perLane = (obj, what, ok) => {
+            const out = {};
+            for (const [l, v] of Object.entries(isObj(obj) ? obj : {})) {
+                if (!lanes.includes(l)) { errors.push(`feeder ${what} for ${l}: not one of its lanes; left out`); continue; }
+                const why = ok(v);
+                if (why) { errors.push(`feeder ${what} for ${l}: ${why}; left out`); continue; }
+                out[l] = v.slice();
+            }
+            return Object.keys(out).length ? out : null;
+        };
+        if (f.type === 'official-fill') feeder.entries = perLane(f.entries, 'entries', (v) => (Array.isArray(v) && v.length && v.length <= 8 && v.every((n) => typeof n === 'string' && ENTRY_NAME.test(n)) ? null : 'a list of 1 to 8 official-fill entry names'));
+        if (f.type === 'command') feeder.argv = perLane(f.argv, 'argv', (v) => (Array.isArray(v) && v.length >= 2 && v.length <= 32 && ['python3', 'node'].includes(v[0]) && typeof v[1] === 'string' && v[1].startsWith('/')
+            && v.every((a) => typeof a === 'string' && a.length <= 500 && !CTRL.test(a)) ? null : 'argv must be python3 or node, an absolute script path, then plain arguments ("{n}" = the count)'));
+        if ((f.type === 'official-fill' && !feeder.entries) || (f.type === 'command' && !feeder.argv)) { errors.push(`feeder ${f.type} has nothing to run on any of its lanes: not ready`); ready = false; }
+    }
+    if (!feeder || !lanes.length) ready = false;
+    return { priority: x.priority, lanes, ready, lookahead, feeder };
+}
+
 /** A parsed registry -> { experiments: [...], errors: [{ id, error }] } (see above). */
 function normalise(raw) {
     const out = { experiments: [], errors: [] };
@@ -170,8 +240,9 @@ function normalise(raw) {
         const grid = x.grid == null ? null : normaliseGrid(x.grid, errors);
         // the current takeaway (2026-12-03): one bold line under the title, set by tools/experiments-log.js --summary (summary_at: when)
         const summary = typeof x.summary === 'string' && x.summary.trim() ? x.summary.replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX) : null;
+        const queueing = normaliseQueueing(x, status, errors);
         out.experiments.push({ id, title, status, started: text(x.started, 40), question: text(x.question, 4000) || '', method: text(x.method, 8000) || '',
-            findings: text(x.findings, 4000) || '', summary, summary_at: summary ? text(x.summary_at, 40) : null, links, view, grid, errors });
+            findings: text(x.findings, 4000) || '', summary, summary_at: summary ? text(x.summary_at, 40) : null, links, view, grid, queueing, errors });
     });
     return out;
 }
@@ -584,7 +655,9 @@ function queueEtaRows() {
 function listed(e) {
     const cols = !e.grid ? null : Array.isArray(e.grid.columns) ? `${e.grid.columns.length} listed problems` : e.grid.columns === 'from-arms' ? 'the arms\' problems' : `set ${e.grid.columns.slice(4)}`;
     return { id: e.id, title: e.title, status: e.status, started: e.started, question: e.question, method: e.method, findings: e.findings, summary: e.summary || null, summary_at: e.summary_at || null, links: e.links, view: e.view, errors: e.errors,
-        grid: e.grid ? { columns: cols, official: !!e.grid.official_grid_rows, arms: e.grid.arms.map((a) => ({ label: a.label, note: a.note || null })) } : null };
+        grid: e.grid ? { columns: cols, official: !!e.grid.official_grid_rows, arms: e.grid.arms.map((a) => ({ label: a.label, note: a.note || null })) } : null,
+        // its place in the queueing hierarchy (2026-12-04): never its feeder's commands or label patterns
+        queue: e.queueing ? { priority: e.queueing.priority, lanes: e.queueing.lanes, ready: e.queueing.ready, lookahead: e.queueing.lookahead, feeder: e.queueing.feeder ? e.queueing.feeder.type : null } : null };
 }
 
 /** What an answer is a function of, cheaply: the queue grid's signature (runs, queue, lanes, board, grid and ranking files, catalog) + the registry file. */
@@ -771,5 +844,5 @@ function setSummary(file, id, summary, at) {
     catch (err) { try { fs.rmSync(tmp, { force: true }); } catch { /* gone */ } throw err; }
 }
 
-module.exports = { FILE, LOG_FILE, LOG_CAP, STATUSES, ARMS_MAX, normalise, load, checkEntries, ordered, likeRe, armMatcher, entryMatcher, universe, context, buildGrid, summary, listed, signature, answer,
+module.exports = { FILE, LOG_FILE, LOG_CAP, STATUSES, ARMS_MAX, QUEUE_LANES, FEEDERS, normalise, load, checkEntries, ordered, likeRe, armMatcher, entryMatcher, universe, context, buildGrid, summary, listed, signature, answer,
     parseLog, loadLog, logKey, logView, appendLog, progressOf, etaFor, itemsOf, stateOf, runningOf };

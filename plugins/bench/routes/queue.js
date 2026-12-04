@@ -52,7 +52,13 @@ module.exports = function queueRoutes(ctx, state) {
             // refill DRY RUN: what the continuous refill would insert on each lane right now (nothing is written)
             if (aqPath === '/api/autoqueue/refill' && req.method === 'GET') return aq(200, await autoqueueModel.refill({ dryRun: true }, { catalog: state.aqCatalog }));
             // lane floor DRY RUN (2026-10-21): per lane, its queued hours and what the floor would release / insert now
-            if (aqPath === '/api/autoqueue/floor' && req.method === 'GET') return aq(200, await autoqueueModel.floor({ dryRun: true }, { catalog: state.aqCatalog }));
+            // ?asIfEmpty=<lane>[,<lane>] shows what those lanes would get were they empty; ?experiments=1 switches the experiment tier on for this
+            // dry run only (2026-12-04: floor.experimentTier is the live switch)
+            if (aqPath === '/api/autoqueue/floor' && req.method === 'GET') {
+                const qs = new URLSearchParams(req.url.split('?')[1] || '');
+                const asIfEmpty = (qs.get('asIfEmpty') || '').split(',').map((x) => x.trim()).filter((x) => autoqueueModel.QUEUE_LANES.includes(x));
+                return aq(200, await autoqueueModel.floor({ dryRun: true }, { catalog: state.aqCatalog, asIfEmpty, ...(qs.get('experiments') === '1' ? { experimentTier: true } : {}) }));
+            }
             if (aqPath === '/api/autoqueue/enqueue' && req.method === 'POST') {
                 const b = await body(); if (b === undefined) return aq(400, { error: 'Invalid JSON' });
                 // dry run unless the caller says otherwise AND confirms: the real path writes queueN.sh and starts it

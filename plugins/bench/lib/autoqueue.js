@@ -170,6 +170,12 @@ const DEFAULT_SETTINGS = {
         reference: { template: 1220, label: 'Qwen3.8-27B Q8_K_XL 131k' },
         fieldFallback: true,   // when the reference row's gaps are all run or queued: problems any row has run (first runs)
         repeats: true,         // when the gap tiers queue nothing: second attempts, P(solve) closest to 0.5 first (planFloor tier 3)
+        // THE EXPERIMENT TIER (2026-12-04, planFloor: before any [backlog] release or gap): the highest-priority ready experiment of the registry
+        // (lib/experiments.js queueing) whose lanes include the lane gets its next items. Off until switched on (experimentTier); a lane's
+        // look-ahead (items of one experiment waiting there) defaults to experimentLookahead; a task driver outside experimentDrivers (a name or
+        // a prefix*) is retired for new work; officialFillScript runs the official-fill feeders; a feeder call may take feederTimeoutS.
+        experimentTier: false, experimentLookahead: 2, experimentDrivers: ['cand-1203b4', 'dualdriver-*'], feederTimeoutS: 180,
+        officialFillScript: path.join(require('./core').ROOT_DIR, 'sweeps', 'official-set-1122', 'official-fill.py'),
         // never fed, whatever a config list says: a launch matching one of these, or a template item whose notes say BACKBURNER
         never: [{ pattern: 'Flash-Next-UD-Q2_K_XL', why: 'Kyle 10-21: Flash-Next UD-Q2_K_XL on one XTX (experts streamed from /data) is on the backburner, "too inefficient to run as a single card config"' },
             { pattern: 'Flash-Next', lanes: ['local-rocm1'], why: 'no Flash-Next on the second XTX: a Flash-Next server takes 28-43 GB of RAM and belongs to local-gpu (10-21)' },
@@ -1128,6 +1134,140 @@ function launchWeights(cmd) {
 }
 const missingWeights = (cmd, lane) => (/^local-/.test(lane) ? launchWeights(cmd).filter((p) => !fs.existsSync(p)) : []);
 
+// ------------------------------------------------------------------ THE EXPERIMENT TIER (2026-12-04)
+// Kyle 12-04: "make sure the queue is kept full and that we have a hierarchy of experiment priorities to run, and that the auto-queue continues
+// running experiments if it runs out of things to run. Experiments should perhaps include which lanes they can be run on, and so when a lane goes
+// empty, it first asks if there are any experiments that are ready, what is the highest priority one that it can fit, and if not, then continues on
+// doing fill ins." The registry (lib/experiments.js `queueing`) says each experiment's priority, lanes, readiness, look-ahead and feeder; floor()
+// runs the feeders (async, fixed argv, no shell) for the lanes under the floor only and hands their items to planFloor, which -- before any
+// [backlog] release or gap -- gives a lane the next items of the highest-priority experiment that lists it and whose items it may run:
+//   * the planner's own fit rules: `never` patterns, weights on disk (local lanes), the 3-launch-failure breaker;
+//   * HARD FILTERS whatever a feeder returns: only pending run items of this lane; never held (paused, HELD / BACKBURNER notes), never an
+//     official pass 2-3 (held for Kyle's review), never cloud / Claude (held by Kyle), never a task driver outside experimentDrivers (retired);
+//   * its LOOK-AHEAD: at most N of its items wait on the lane (its pending items there, by its label prefixes or the [exp <id> ...] tag). A full
+//     look-ahead keeps the lane for it (nothing lower is added); an experiment with nothing left passes the lane to the next one;
+//   * a problem goes to one lane per pass (an experiment fed on two lanes: the second skips the first's).
+// Inserted items: notes open "[exp <id> P<n>]" (never "[floor]" / "[backlog]": a real item, not a preemptible fill-in), labels as fed.
+const EXP_TAG = /^\s*\[exp ([a-z0-9][a-z0-9_.-]*) P\d+\]/;
+const LATER_PASS = /-pass[23](?:-|$)/;
+const HELD_NOTE = /\bHELD\b|BACKBURNER/;
+const CLOUD_MODEL = /claude|opus|sonnet|haiku|fable|gemini|gpt-|grok/i;
+const driverOk = (d, allow) => !d || (allow || []).some((p) => (String(p).endsWith('*') ? String(d).startsWith(String(p).slice(0, -1)) : d === p));
+/** Why a fed item may not go on `lane` (null: it may). */
+function expRefusal(it, lane, F, blocked) {
+    if (!it || typeof it !== 'object') return 'not a queue item';
+    if (lane === 'cloud' || it.lane === 'cloud') return 'the cloud lane is never fed';
+    if (it.lane !== lane) return `an item for ${it.lane}`;
+    if ((it.kind || 'run') !== 'run') return 'not a run item';
+    if (it.status && it.status !== 'pending') return `held (status ${it.status})`;
+    if ((it.runner || 'opencode') !== 'opencode' || CLOUD_MODEL.test(String(it.model || ''))) return 'a cloud / Claude item (held for Kyle)';
+    if (LATER_PASS.test(String(it.label || ''))) return 'an official pass 2-3 (held for Kyle\'s review)';
+    if (HELD_NOTE.test(String(it.notes || ''))) return 'held (its notes say HELD / BACKBURNER)';
+    const d = (it.env || {}).CODEBENCH_TASK_DRIVER;
+    if (!driverOk(d, F.experimentDrivers)) return `task driver ${d} is retired for new work (floor.experimentDrivers: ${(F.experimentDrivers || []).join(', ')})`;
+    if (!it.launch_cmd) return 'no launch command';
+    const nw = neverWhy(it.launch_cmd, lane);
+    if (nw) return `never fed: ${nw}`;
+    const gone = missingWeights(it.launch_cmd, lane);
+    if (gone.length) return `weights missing: ${gone.join(', ')}`;
+    if (blocked.has(it.launch_cmd)) return `the last 3 items on ${lane} failed at launch or were refused with this launch`;
+    return null;
+}
+/** Is a queue row one of experiment e's (a label prefix of its feeder, or the tag the floor writes)? */
+function expOwns(e, it) {
+    const m = EXP_TAG.exec(String(it.notes || ''));
+    if (m) return m[1] === e.id;
+    const pre = (e.queueing.feeder && e.queueing.feeder.match) || [];
+    return pre.some((p) => String(it.label || '').startsWith(p));
+}
+const expLookahead = (e, lane, F) => {
+    const n = (e.queueing.lookahead || {})[lane];
+    return Number.isInteger(n) ? n : (Number.isInteger(F.experimentLookahead) ? F.experimentLookahead : 2);
+};
+/** The registry's experiments the tier may feed: running / queued, ready, with a priority, lanes and a feeder; by priority (registry order on ties). */
+function queueableExperiments(list) {
+    return (list || []).map((e, i) => [e, i]).filter(([e]) => e && e.queueing && e.queueing.ready && e.queueing.feeder && (e.queueing.lanes || []).length
+        && ['running', 'queued'].includes(e.status)).sort((a, b) => (a[0].queueing.priority - b[0].queueing.priority) || (a[1] - b[1])).map(([e]) => e);
+}
+/** A lane's state for the floor: paused, its queued hours, whether it wants work (as-if-empty lanes: 0 h, not paused). */
+function floorLaneState(F, L, lane, asIfEmpty) {
+    const info = new Map((L.lanes || []).map((x) => [x.lane, x])).get(lane) || {};
+    if (asIfEmpty && asIfEmpty.has(lane)) return { info, paused: false, hours: 0, wants: lane !== 'cloud' };
+    const hours = laneHours([...(L.running || []), ...(L.pending || [])], lane);
+    return { info, paused: !!info.paused, hours, wants: lane !== 'cloud' && !info.paused && hours < F.hours };
+}
+const execFileP = (cmd, args, opts) => new Promise((resolve, reject) => {
+    require('child_process').execFile(cmd, args, opts, (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr })) : resolve(stdout)));
+});
+/** The default feeder runner: the argv as given (no shell), its stdout. */
+const runFeeder = (argv, F) => execFileP(argv[0], argv.slice(1), { timeout: (F.feederTimeoutS || 180) * 1000, maxBuffer: 32 * 1024 * 1024, cwd: require('./core').ROOT_DIR });
+/** floor()'s feeder pass: for every queueable experiment, every one of its lanes that wants work -> { items, error }. One call per (experiment,
+ *  lane[, official-fill entry]); each asks for the look-ahead of ALL its wanting lanes, so a problem taken by one lane leaves enough for the next. */
+async function feedExperiments({ exps, wanting, F, run }) {
+    const feeds = new Map();
+    for (const e of exps) {
+        const lanes = e.queueing.lanes.filter((l) => wanting.has(l));
+        if (!lanes.length) continue;
+        const n = Math.max(1, Math.min(40, lanes.reduce((s, l) => s + expLookahead(e, l, F), 0)));
+        const per = {};
+        for (const lane of lanes) {
+            const fd = e.queueing.feeder;
+            const calls = fd.type === 'official-fill' ? ((fd.entries || {})[lane] || []).map((en) => ['python3', F.officialFillScript, '--queue', en, '--next', String(n), '--json'])
+                : fd.type === 'command' ? ((fd.argv || {})[lane] ? [fd.argv[lane].map((a) => (a === '{n}' ? String(n) : a))] : []) : [];
+            const lists = []; let error = null;
+            for (const argv of calls) {
+                try {
+                    const j = JSON.parse(String(await run(argv, F)));
+                    if (!j || !Array.isArray(j.items)) throw new Error('its output has no "items" list');
+                    lists.push(j.items);
+                } catch (err) { error = `${argv.slice(1, 4).join(' ')}: ${String((err && (err.stderr || err.message)) || err).trim().split('\n').slice(-2).join(' ').slice(0, 300)}`; }
+            }
+            const items = [];   // entries interleaved: an upgraded / plain pair per problem, as the official rows are queued
+            for (let i = 0; lists.some((x) => i < x.length); i++) for (const x of lists) if (i < x.length) items.push(x[i]);
+            per[lane] = error && !items.length ? { items: [], error } : { items, error };
+        }
+        feeds.set(e.id, per);
+    }
+    return feeds;
+}
+/** The tier on one lane: rec gets the items (action 'experiment') or the reason a full look-ahead keeps the lane; true = the lane is decided. */
+function experimentTier({ lane, rec, exps, feeds, L, F, taken, blocked, empty }) {
+    for (const e of exps) {
+        if (!e.queueing.lanes.includes(lane)) continue;
+        const feed = (feeds.get(e.id) || {})[lane];
+        const tag = `P${e.queueing.priority} ${e.id}`;
+        if (!feed) { rec.skipped.push({ experiment: e.id, reason: 'no feed this pass' }); continue; }
+        if (feed.error && !(feed.items || []).length) { rec.skipped.push({ experiment: e.id, reason: `feeder failed: ${feed.error}` }); continue; }
+        const ok = [], refused = new Map();
+        for (const it of feed.items || []) {
+            const why = expRefusal(it, lane, F, blocked);
+            if (why) { refused.set(why, (refused.get(why) || 0) + 1); continue; }
+            const key = `${e.id}|${(it.tasks || []).join(',')}|${(it.env || {}).CODEBENCH_PROMPT_LEVEL || 'L2'}`;
+            if (taken.has(key)) continue;
+            ok.push([key, it]);
+        }
+        for (const [why, k] of refused) rec.skipped.push({ experiment: e.id, reason: `${k} item(s) refused: ${why}` });
+        if (!ok.length) { rec.skipped.push({ experiment: e.id, reason: refused.size ? 'nothing it may queue on this lane' : 'nothing left to queue on this lane' }); continue; }
+        const cap = expLookahead(e, lane, F);
+        const waiting = empty ? 0 : (L.pending || []).filter((it) => it.lane === lane && it.status === 'pending' && expOwns(e, it)).length;
+        if (waiting >= cap) {
+            rec.action = 'none';
+            rec.reason = `${rec.hours} h queued, under ${F.hours} h, but ${tag} (the highest-priority ready experiment for ${lane}) has its look-ahead of ${cap} pending item(s) here: nothing lower is added`;
+            return true;
+        }
+        for (const [key, it] of ok.slice(0, cap - waiting)) {
+            taken.add(key);
+            const fields = { lane, kind: 'run', runner: it.runner || 'opencode', model: it.model, launch_cmd: it.launch_cmd, env: it.env || {}, record: it.record == null ? 1 : it.record,
+                timeout_s: it.timeout_s || 7200, tasks: it.tasks || [], label: it.label, notes: it.notes || '' };
+            rec.items.push({ experiment: e.id, priority: e.queueing.priority, title: e.title, label: it.label, tasks: fields.tasks, fields });
+        }
+        rec.action = 'experiment';
+        rec.reason = `${rec.hours} h queued, under ${F.hours} h: ${tag} (the highest-priority ready experiment for ${lane}): ${rec.items.length} item(s), its look-ahead ${cap} (${waiting} already waiting)`;
+        return true;
+    }
+    return false;
+}
+
 function planFloor(deps) {
     const settings = deps.settings || loadSettings();
     const F = { ...DEFAULT_SETTINGS.floor, ...(settings.floor || {}) };
@@ -1161,13 +1301,25 @@ function planFloor(deps) {
         const n = never.find((x) => String(cmd || '').includes(String(x.pattern)) && (!Array.isArray(x.lanes) || !x.lanes.length || x.lanes.includes(lane)));
         return n ? (n.why || `matches ${n.pattern}`) : null;
     };
+    const asIfEmpty = new Set(deps.asIfEmpty || []);   // a dry run's "what would this lane get if it were empty" (2026-12-04)
+    const tierOn = deps.experimentTier != null ? !!deps.experimentTier : !!F.experimentTier;
+    const exps = tierOn ? queueableExperiments(deps.experiments || []) : [];
+    const feeds = deps.feeds || new Map();
+    const expTaken = new Set();   // experiment|tasks|level queued this pass, across lanes
     for (const [lane, configs] of Object.entries(F.lanes || {})) {
         const info = laneInfo.get(lane) || {};
-        const rec = { lane, paused: !!info.paused, hours: laneHours(active, lane), floor: F.hours, action: 'none', reason: '', skipped: [], items: [] };
+        const st = floorLaneState(F, L, lane, asIfEmpty);
+        const rec = { lane, paused: st.paused, hours: st.hours, floor: F.hours, action: 'none', reason: '', skipped: [], items: [], ...(asIfEmpty.has(lane) ? { asIfEmpty: true } : {}) };
         out.lanes.push(rec);
         if (lane === 'cloud') { rec.reason = 'the floor never fills the cloud lane'; continue; }
         if (rec.paused) { rec.reason = `lane paused${info.note ? `: ${info.note}` : ''}`; continue; }
         if (rec.hours >= F.hours) { rec.reason = `${rec.hours} h queued (floor ${F.hours} h)`; continue; }
+        // (0) the experiment tier (2026-12-04): the highest-priority ready experiment that lists this lane, before any fill-in
+        if (exps.length) {
+            const l3 = q.lastFinished(lane, 3);
+            const blocked = l3.length === 3 && l3.every(wontStart) ? new Set(l3.map((r) => r.launch_cmd)) : new Set();
+            if (experimentTier({ lane, rec, exps, feeds, L, F, taken: expTaken, blocked, empty: asIfEmpty.has(lane) })) continue;
+        }
         // (a) the oldest held item of this lane tagged [backlog]
         const back = (L.pending || []).filter((it) => it.lane === lane && it.status === 'paused' && BACKLOG_TAG.test(it.notes || '') && !BACKBURNER.test(it.notes || '') && !neverWhy(it.launch_cmd, lane) && !missingWeights(it.launch_cmd, lane).length)
             .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || a.id - b.id)[0];
@@ -1293,11 +1445,35 @@ async function floor({ dryRun = true } = {}, deps = {}) {
     const settings = deps.settings || loadSettings();
     const F = { ...DEFAULT_SETTINGS.floor, ...(settings.floor || {}) };
     const [catalog, L] = await Promise.all([deps.catalog(), deps.L || leaderboardModule()]);
-    const res = planFloor({ settings, queue: q, catalog, L, now: deps.now });
+    // the experiment tier (2026-12-04): feeders run here (async) for the lanes under the floor only; planFloor stays pure
+    const tierOn = deps.experimentTier != null ? !!deps.experimentTier : !!F.experimentTier;
+    const asIfEmpty = new Set(deps.asIfEmpty || []);
+    let experiments = [], feeds = new Map();
+    if (tierOn) {
+        const reg = deps.registry || require('./experiments').load();
+        experiments = queueableExperiments(reg.experiments);
+        const QL = q.list({ history: 1 });
+        const wanting = new Set(Object.keys(F.lanes || {}).filter((l) => floorLaneState(F, QL, l, asIfEmpty).wants));
+        if (experiments.length && wanting.size) feeds = await feedExperiments({ exps: experiments, wanting, F, run: deps.runFeeder || runFeeder });
+    }
+    const res = planFloor({ settings, queue: q, catalog, L, now: deps.now, experiments, feeds, experimentTier: tierOn, asIfEmpty: [...asIfEmpty] });
     res.dryRun = dryRun !== false;
+    res.experimentTier = tierOn;
     if (res.dryRun || !res.enabled) return res;
     const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(4, 12);
     for (const rec of res.lanes) {
+        if (rec.action === 'experiment') {
+            rec.inserted = [];
+            for (const x of rec.items) {
+                const label = q.freeLabel(x.fields.label || `exp-${x.experiment}-${stamp}`);
+                const notes = `[exp ${x.experiment} P${x.priority}] ${new Date().toISOString().slice(0, 16)}Z: ${rec.lane} had ${rec.hours} h of work, under the ${F.hours} h floor: `
+                    + `the highest-priority ready experiment for this lane (Kyle 12-04: "when a lane goes empty, it first asks if there are any experiments that are ready, `
+                    + `what is the highest priority one that it can fit, and if not, then continues on doing fill ins"). ${x.fields.notes || ''}`;
+                const row = q.insert({ ...x.fields, label, notes }, { actor: 'floor', createdBy: 'planner' });
+                rec.inserted.push({ id: row.id, label: row.label, tasks: x.tasks });
+            }
+            continue;
+        }
         if (rec.action === 'release' && rec.release) {
             q.setStatus(rec.release.id, 'release', { actor: 'floor' });
             rec.released = rec.release.id;
@@ -1400,6 +1576,7 @@ module.exports = {
     SETTINGS_FILE, BATCHES_FILE, DEFAULT_SETTINGS, DEFAULT_MODELS, DRYRUN_DIR, QUEUE_LANES,
     loadSettings, saveSettings, availability, withVariantKey, mergeModels, detectChain, pendingRuns, modelForLeg, generateQueueScript, generateCloudScript, enqueue, listBatches, parseExperiments, setQueue,
     expandFocus, plannerSettings, promptLevelTasks, promptTasksFor, plannerModelForLeg, plannerHours, planRefill, refill, startRefillTimer, plannerModules,
-    laneHours, floorEnv, launchWeights, planFloor, floor, leaderboardModule, floorGroup,   // floorGroup: also lib/liveodds.js (the live view's odds)
+    laneHours, floorEnv, launchWeights, planFloor, floor, leaderboardModule, floorGroup,
+    queueableExperiments, feedExperiments, expRefusal,   // the floor's experiment tier (2026-12-04)   // floorGroup: also lib/liveodds.js (the live view's odds)
     floorRepeats,   // the floor's repeat tier on its own: dry runs of what a lane would get once its gaps are gone (11-05)
 };
