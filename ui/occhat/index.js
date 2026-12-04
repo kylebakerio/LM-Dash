@@ -203,7 +203,7 @@ export function renderView(root, state, opts = {}) {
     if (side.childNodes.length) view.appendChild(side);
 
     const msgs = el(doc, 'div', 'oc-msgs');
-    // the dashboard's own reply to the passphrase (2026-12-04, Kyle: "hi admin." -- no model asked), first in the chat it opened
+    // the dashboard's own reply to a gate match (2026-12-04, Kyle: "hi admin." -- no model asked), first in the chat it opened
     if (opts.greeting) { const g = el(doc, 'div', 'oc-greet', String(opts.greeting)); g.setAttribute('data-oc-greeting', ''); msgs.appendChild(g); }
     const entries = state ? M.view(state) : [];
     if (!entries.length) msgs.appendChild(el(doc, 'div', 'oc-note', 'Type a request: the agent works in this directory (reads, edits, runs commands).'));
@@ -233,7 +233,7 @@ export function renderView(root, state, opts = {}) {
 // ---------------------------------------------------------------- the page (browser only)
 /**
  * THE COMPOSER WITHOUT A MODEL SERVER (2026-12-04; Kyle was blocked: the Lab manager on Claude Code ticked, every card benchmarking, and the
- * chat said "Waiting for server..." -- he could not even type the passphrase). The composer waits for the dashboard's own model server only
+ * chat said "Waiting for server..." -- he could not even type his first message). The composer waits for the dashboard's own model server only
  * when the message needs it. -> { backend, placeholder } when agent mode takes the next message on an agent that does not need it (Claude
  * Code, agy; opencode only with a model served: `model`), else null (script.js keeps today's behaviour). active: the open agent chat (its own
  * agent); else agent mode (`mode`), a new chat (`newChat`), set up here, the settings' agent ("auto"/none on a pinned chat: the pinned
@@ -513,7 +513,7 @@ function boot() {
 
     // History rows of opencode chats: busy ones get a mark (one status call for all of them, every 5 s while visible).
     // A pinned chat (the lab manager) sits at the top of the chat history (Kyle 12-04). This browser has not opened it
-    // yet: a stand-in entry; a click starts a new chat with it ticked, and the passphrase as the first message opens it
+    // yet: a stand-in entry; a click starts a new chat with it ticked, and the right first message opens it
     // with its whole history.
     function pinnedEntry() {
         const list = doc.getElementById('history-list');
@@ -576,7 +576,7 @@ function boot() {
             try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }); } catch { r = null; }
             if (r && r.plain === true) return false;
             if (!r || !r.opencode) {
-                // the route did not answer: keep the message here, unsent -- it may be the passphrase, which must never
+                // the route did not answer: keep the message here, unsent -- it may be the gate phrase, which must never
                 // go on to the model as a plain first message
                 const i = doc.getElementById('user-prompt');
                 if (i) i.value = text;
@@ -609,7 +609,7 @@ function boot() {
     window.OcChat = OcChat;
     // The same page for everyone (2026-12-02): the chip is always there; whether a phrase opens anything is the server's
     // alone, and its answer to a miss and to "no gate here" is the same. Whether agent chats are SET UP here (folders +
-    // opencode: GET /api/oc/status, nothing about the passphrase) decides between the settings and the set-up steps.
+    // opencode: GET /api/oc/status, nothing about the gate) decides between the settings and the set-up steps.
     api('GET', '/api/oc/status').then((st) => { setup = st && typeof st === 'object' ? st : setup; }).catch(() => {}).finally(() => { chip(); pinnedEntry(); syncComposer(); });
     decorate();
 }

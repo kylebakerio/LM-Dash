@@ -308,8 +308,8 @@ function boot() {
     }
 
     // Open in opencode: a browser cannot open a terminal, so two ways -- the command for a terminal on this machine
-    // (lldash-cli opencode, set up as above), and this dashboard's agent chat in that folder (ui/occhat; its passphrase
-    // gate as always).
+    // (lldash-cli opencode, set up as above), and this dashboard's agent chat in that folder (ui/occhat; its gate
+    // as always).
     function openBlock() {
         const a = (catalog && catalog.agent) || {};
         const wrap = el('div', { class: 'sl-box', id: 'sl-open' });
@@ -347,7 +347,7 @@ function boot() {
         const fresh = document.getElementById('btn-new-chat');
         if (fresh) fresh.click();
         const input = document.getElementById('user-prompt');
-        if (input) { input.focus(); input.placeholder = 'Your request for the agent (a new agent chat asks for its passphrase first)'; }
+        if (input) { input.focus(); input.placeholder = 'Your request for the agent'; }
     }
 
     function savedBlock(running) {

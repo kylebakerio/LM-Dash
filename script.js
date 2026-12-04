@@ -2516,7 +2516,7 @@ function applyStoppedServerUI() {
 }
 
 // THE COMPOSER WITHOUT A MODEL SERVER (2026-12-04; Kyle was blocked: the Lab manager on Claude Code ticked, every card benchmarking,
-// "Waiting for server..." and no way to type the passphrase). When agent mode takes the next message on an agent that needs no model
+// "Waiting for server..." and no way to type a first message). When agent mode takes the next message on an agent that needs no model
 // server of the dashboard's (ui/occhat/index.js composerAgent: Claude Code, agy; opencode only with a model), the input stays enabled
 // with its own placeholder, whatever the engine's state; otherwise today's behaviour (enabled only while a model is loaded).
 function syncAgentComposer() {

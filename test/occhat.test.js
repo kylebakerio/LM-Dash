@@ -358,9 +358,9 @@ test('the view: queued messages listed under the thread; a lab wake with details
 // Kyle 12-04: the agent-chat gate is a SILENT handshake -- no visible UI text may hint that a passphrase exists.
 test('no user-visible chat string mentions a passphrase', () => {
     const fs = require('fs'), path = require('path');
-    for (const f of ['ui/occhat/index.js', 'script.js', 'index.html']) {
+    for (const f of ['ui/occhat/index.js', 'ui/simplelaunch/index.js', 'script.js', 'index.html']) {
         const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8')
-            .split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+            ;
         const lits = src.match(/'[^'\n]*'|"[^"\n]*"|`[^`]*`/g) || [];
         const bad = lits.filter((s) => /passphrase/i.test(s));
         assert.deepStrictEqual(bad, [], `${f}: ${bad.join(' | ')}`);
