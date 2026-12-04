@@ -745,7 +745,19 @@ function rowMatchers(e, g, board) {
     }
     return out;
 }
-function laneQueue(e, g, { rows = [], pausedLanes = new Set(), board = null, now = Date.now(), max = 100 } = {}) {
+/** A launch command cut to what describeRun reads (the program when it is a shim or queue-serve.sh + its config, -m/--model/--tag/-c and
+ *  their values): the page polls this answer every minute on a phone, and a whole command is ~600 bytes an item. */
+function slimCmd(cmd) {
+    const argv = String(cmd || '').match(/'[^']*'|"[^"]*"|\S+/g) || [];
+    const keep = [];
+    for (let i = 0; i < argv.length; i++) {
+        const t = argv[i];
+        if (/hipfire_shim\.py|queue-serve\.sh/.test(t)) { keep.push(t); if (argv[i + 1] != null) keep.push(argv[i + 1]); i++; continue; }
+        if (['-m', '--model', '--tag', '-c', '--ctx-size', '--max-context'].includes(t) && argv[i + 1] != null) { keep.push(t, argv[i + 1]); i++; }
+    }
+    return keep.join(' ') || null;
+}
+function laneQueue(e, g, { rows = [], pausedLanes = new Set(), board = null, now = Date.now(), max = 50, heldMax = 10 } = {}) {
     const Q = require('./queue'), { problemId } = require('./models');
     const ms = rowMatchers(e, g, board);
     const mineOf = (it) => { const l = [...new Set(ms.filter((m) => m.match(it.label)).map((m) => m.label))]; return l.length ? l : null; };
@@ -756,7 +768,7 @@ function laneQueue(e, g, { rows = [], pausedLanes = new Set(), board = null, now
     const view = (it, n) => {
         const env = it.env || {}, lvl = env.CODEBENCH_PROMPT_LEVEL || 'L2', tasks = (it.resolved_tasks && it.resolved_tasks.length ? it.resolved_tasks : it.tasks) || [];
         const c = clocks.get(it.id), h = it.est && Number.isFinite(Number(it.est.hours)) ? Number(it.est.hours) : null;
-        return { id: it.id, n, status: it.status, kind: it.kind || 'run', label: it.label || null, runner: it.runner || null, model: it.model || null, launch_cmd: it.launch_cmd || null,
+        return { id: it.id, n, status: it.status, kind: it.kind || 'run', label: it.label || null, runner: it.runner || null, model: it.model || null, launch_cmd: slimCmd(it.launch_cmd),
             shell_cmd: it.kind === 'shell' ? String(it.shell_cmd || '').split(/\s+/)[0] : null, env: Object.fromEntries(NAME_ENV.filter((k) => env[k] != null).map((k) => [k, env[k]])),
             problems: tasks.slice(0, 3).map((t) => (typeof t === 'string' ? problemId(t, lvl) : String(t))), nProblems: tasks.length,
             est_min: h == null ? null : Math.round(h * 600) / 10, starts_at: it.status === 'pending' && c && !pausedLanes.has(it.lane) ? c.starts_at : null, mine: mineOf(it) };
@@ -769,7 +781,7 @@ function laneQueue(e, g, { rows = [], pausedLanes = new Set(), board = null, now
         const pend = here.filter((r) => r.status === 'pending').sort(byPos), held = here.filter((r) => r.status === 'paused').sort(byPos);
         const heldMine = held.filter((r) => mineOf(r));
         return { lane, paused: pausedLanes.has(lane), running: here.filter((r) => r.status === 'running').map((r) => view(r, 0)),
-            next: pend.slice(0, max).map((r, i) => view(r, i + 1)), pending: pend.length, held: held.length, heldMine: heldMine.slice(0, max).map((r) => view(r, null)), heldMineTotal: heldMine.length };
+            next: pend.slice(0, max).map((r, i) => view(r, i + 1)), pending: pend.length, held: held.length, heldMine: heldMine.slice(0, heldMax).map((r) => view(r, null)), heldMineTotal: heldMine.length };
     }) };
 }
 let roQueue = null;

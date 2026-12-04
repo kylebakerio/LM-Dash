@@ -579,7 +579,7 @@ test('laneQueue: the lanes the experiment is in, their running and next pending 
     assert.equal(gpu.next[0].est_min, 15);
     assert.ok(Date.parse(gpu.next[1].starts_at) > Date.parse(gpu.next[0].starts_at), 'starts in lane order (the queue\'s own clock)');
     assert.equal(gpu.next[0].env.SECRET, undefined, 'only the env a run name reads');
-    assert.equal(gpu.next[0].launch_cmd, rows[1].launch_cmd, 'what describeRun reads to name the model');
+    assert.equal(gpu.next[0].launch_cmd, '-m /m/Qwen4-35B-A3B-UD-IQ4_XS.gguf -c 131072', 'only what describeRun reads to name the model');
     assert.deepEqual([gpu.held, gpu.heldMine.map((x) => [x.id, x.mine])], [2, [[4, ['Arm A']]]], 'held items apart: how many, this experiment\'s listed');
     // its queueing lanes are listed too; a paused lane says so and gives no start times
     const out2 = X.laneQueue({ ...e, queueing: { lanes: ['rocm'] } }, g, { rows, pausedLanes: new Set(['rocm']), now });
@@ -597,7 +597,7 @@ test('the lane queue table: per lane what runs now and the next 20 with a "more"
     const mk = (id, n, mine = null, extra = {}) => ({ id, n, status: 'pending', kind: 'run', label: `lbl-${id}`, runner: 'opencode', model: 'local-128k',
         launch_cmd: '/x/llama-server -m /m/Qwen4-35B-A3B-UD-IQ4_XS.gguf -c 131072', env: { CODEBENCH_PROMPT_LEVEL: 'L3' }, problems: [`t${id}@L3`], nProblems: 1, est_min: 15, starts_at: null, mine, ...extra });
     const lq = { lanes: [{ lane: 'local-gpu', paused: false, running: [{ ...mk(1, 0, ['Arm A']), status: 'running' }],
-        next: Array.from({ length: 24 }, (_, i) => mk(10 + i, i + 1, i === 1 ? ['Arm A'] : null)), pending: 30, held: 7, heldMine: [{ ...mk(99, 0, ['Arm B']), status: 'paused' }] }] };
+        next: Array.from({ length: 24 }, (_, i) => mk(10 + i, i + 1, i === 1 ? ['Arm A'] : null)), pending: 30, held: 7, heldMineTotal: 4, heldMine: [{ ...mk(99, 0, ['Arm B']), status: 'paused' }] }] };
     assert.equal(V.laneQueueHtml(null), '');
     assert.equal(V.laneQueueHtml({ lanes: [] }), '');
     const document = page();
@@ -611,6 +611,7 @@ test('the lane queue table: per lane what runs now and the next 20 with a "more"
         assert.match(rows[1].textContent, /t10@L3/); assert.match(rows[1].textContent, /15m/);
         assert.match(holder.querySelector('[data-lq-more]').textContent, /10 more/, '30 pending, 20 shown');
         assert.match(holder.textContent, /held: 7/); assert.match(holder.querySelector('[data-held]').textContent, /Arm B/);
+        assert.match(holder.querySelector('[data-held]').textContent, /3 more of this experiment's held/, 'held: the first few listed, the rest counted');
         const all = document.createElement('div'); all.innerHTML = V.laneQueueHtml(lq, { now: Date.now(), expanded: new Set(['local-gpu']) });
         assert.equal(all.querySelectorAll('[data-lq-table] tbody tr[data-item]').length, 1 + 24);
         assert.match(all.textContent, /6 more not listed/);
