@@ -11,6 +11,7 @@
 // Pure at load (no DOM access until createExperimentsView is called), so node tests can import it.
 import { esc, fmtDur, fmtDate, fmtN, xy, xyClass, statusChip, api, btn, th, td, setHtml, harnessLabel, scaffoldBit } from './util.js';
 import { wilson } from '../shared/leaderboard.js';
+import { describeRun } from './runname.js';
 
 const PAGE = 20;
 
@@ -269,6 +270,48 @@ function cardCountsHtml(e) {
     const arms = e.counts && e.counts.arms ? e.counts.arms : [];
     return arms.length ? `<div class="text-[11px] text-gray-400 flex flex-wrap gap-x-3 gap-y-0.5 mt-1" title="per arm: attempts passed / counted, problems run, upcoming and running runs">${arms.map((a) => `<span class="font-mono">${esc(armCountsText(a))}</span>`).join('')}</div>` : '';
 }
+/**
+ * THE LANE'S QUEUE on an experiment's page (2026-12-04; Kyle: "always only show 1 problem planned, because we're interleaving problems so
+ * often ... show the queue for the upcoming problems in the lane that it is in (which means the config model/row should show in that table
+ * now as well)"). lq: lib/experiments.js laneQueue (the grid answer's `laneQueue`). Per lane: what runs now, then the next LQ_SHOW pending
+ * items in lane order (a "more" shows the rest the answer lists), each with its config (runname.js describeRun: model, quant, context, prompt
+ * level, prompt + driver, the label's tag), its problem, the queue's estimate and its start; this experiment's own items marked with their
+ * row. Held (paused) items apart: how many, this experiment's listed. expanded: the lanes whose "more" is open.
+ */
+export const LQ_SHOW = 20;
+function lqMin(m) {
+    const v = Number(m);
+    if (m == null || !Number.isFinite(v)) return '';
+    return v < 59.5 ? `~${Math.max(1, Math.round(v))}m` : `~${Math.floor(Math.round(v) / 60)}h${String(Math.round(v) % 60).padStart(2, '0')}`;
+}
+function lqRowHtml(it, now) {
+    const d = describeRun(it);
+    const mine = it.mine && it.mine.length ? it.mine : null;
+    const where = it.status === 'running' ? '<span class="text-emerald-300">now</span>' : it.status === 'paused' ? '<span class="text-gray-500">held</span>' : esc(it.n);
+    const prob = it.problems && it.problems.length ? `${it.problems.slice(0, it.nProblems > 3 ? 1 : 3).join(', ')}${it.nProblems > 3 ? ` +${it.nProblems - 1}` : ''}` : it.kind !== 'run' ? it.kind : '';
+    const starts = it.starts_at ? Date.parse(it.starts_at) - now : null;
+    const when = starts == null ? '' : starts < 60000 ? 'next' : `in ${durText(starts / 1000)}`;
+    const cfg = `${mine ? `<span class="inline-block text-[10px] px-1 rounded bg-indigo-900 text-indigo-100 mr-1" title="this experiment's: its row">◀ ${esc(mine.join(' / '))}</span>` : ''}<span class="${mine ? 'text-gray-100' : 'text-gray-300'}">${esc(d.model || '')}</span>${d.chips.length ? ` <span class="text-gray-500">${esc(d.chips.filter((c) => !(it.problems || []).some((p) => String(p).startsWith(c))).join(' · '))}</span>` : ''}${d.tag ? ` <span class="text-gray-600">${esc(d.tag)}</span>` : ''}`;
+    return `<tr data-item="${esc(it.id)}"${mine ? ' data-mine class="bg-indigo-950/40"' : ''} title="${esc(`#${it.id} ${it.label || ''}`)}">
+        <td class="px-1.5 py-1 align-top text-right font-mono text-gray-400 whitespace-nowrap">${where}</td>
+        <td class="px-1.5 py-1 align-top min-w-0" style="overflow-wrap:anywhere">${cfg}</td>
+        <td class="px-1.5 py-1 align-top font-mono text-gray-300" style="overflow-wrap:anywhere">${esc(prob)}</td>
+        <td class="px-1.5 py-1 align-top text-right font-mono text-gray-400 whitespace-nowrap">${esc(lqMin(it.est_min))}${when ? `<div class="text-[10px] text-gray-500">${esc(when)}</div>` : ''}</td></tr>`;
+}
+export function laneQueueHtml(lq, { now = Date.now(), expanded = new Set() } = {}) {
+    if (!lq || !Array.isArray(lq.lanes) || !lq.lanes.length) return '';
+    const head = '<thead><tr class="text-[10px] uppercase tracking-wider text-gray-500"><th class="px-1.5 py-1 text-right font-normal">#</th><th class="px-1.5 py-1 text-left font-normal">Config (row)</th><th class="px-1.5 py-1 text-left font-normal">Problem</th><th class="px-1.5 py-1 text-right font-normal">Time</th></tr></thead>';
+    return lq.lanes.map((l) => {
+        const open = expanded.has(l.lane), shown = open ? l.next : l.next.slice(0, LQ_SHOW);
+        const rest = (l.pending || 0) - shown.length, listedRest = l.next.length - shown.length;
+        const more = !open && listedRest > 0 ? `<button type="button" class="text-[11px] text-indigo-300 hover:underline mt-1" data-lq-more="${esc(l.lane)}">show ${rest} more</button>`
+            : open && rest > 0 ? `<div class="text-[11px] text-gray-500 mt-1">… ${rest} more not listed</div>` : '';
+        const held = l.held ? `<div class="text-[11px] text-gray-400 mt-1.5" data-held>held: ${esc(l.held)} in this lane${l.heldMineTotal ? ` (${esc(l.heldMineTotal)} of this experiment's)` : ''}${l.heldMine && l.heldMine.length ? `<table class="w-full text-[11px] mt-0.5"><tbody>${l.heldMine.map((x) => lqRowHtml(x, now)).join('')}</tbody></table>` : ''}</div>` : '';
+        return `<div class="mt-2" data-lane-queue="${esc(l.lane)}"><div class="text-[11px] text-gray-300"><span class="font-mono">${esc(l.lane)}</span> <span class="text-gray-500">· ${esc(l.pending || 0)} pending${l.paused ? ' · <span class="text-amber-300">lane paused</span>' : ''}</span></div>
+            ${l.running.length || shown.length ? `<div class="overflow-x-auto"><table class="w-full text-[11px]" data-lq-table>${head}<tbody>${[...l.running, ...shown].map((x) => lqRowHtml(x, now)).join('')}</tbody></table></div>` : '<div class="text-[11px] text-gray-500">nothing running or pending</div>'}${more}${held}</div>`;
+    }).join('');
+}
+
 /** One experiment's page (#lab/experiments/<id>): everything, its log, and a host for its grid (or verify-on-fail's own view). */
 function detailHtml(e, now) {
     const para = (k, v, cls = 'text-gray-200') => (v ? `<div class="text-xs"><span class="text-[10px] uppercase tracking-wider text-gray-500">${k}</span> <span class="${cls} whitespace-pre-line">${esc(v)}</span></div>` : '');
@@ -287,7 +330,7 @@ function detailHtml(e, now) {
         ${errs.length ? `<div class="text-[11px] text-amber-300 mt-1">${errs.map((x) => `<div>⚠ ${esc(x)}</div>`).join('')}</div>` : ''}
         <div class="mt-2"><div class="text-[10px] uppercase tracking-wider text-gray-500 mb-0.5">Update log${e.log && e.log.count ? ` <span class="normal-case tracking-normal">(${e.log.count})</span>` : ''}</div>
             <div data-log class="overflow-y-auto" style="max-height:14rem">${logPanelHtml(e.log, now)}</div></div>
-        ${e.view === 'verify-on-fail' ? '<div class="mt-2 min-w-0" data-verify-host></div>' : e.grid ? '<div class="mt-3 min-w-0" data-grid-host></div>' : ''}
+        ${e.view === 'verify-on-fail' ? '<div class="mt-2 min-w-0" data-verify-host></div>' : e.grid ? `<div class="mt-3 min-w-0" data-grid-host></div><div class="mt-3 min-w-0" data-lq-wrap hidden><div class="text-[10px] uppercase tracking-wider text-gray-500">Up next in its lane</div><div class="text-[11px] text-gray-500">The lane's queue around this experiment's items (the grid shows only its own, and the auto-queue keeps few of them queued at once): its rows marked ◀; times are the queue's own estimates.</div><div data-lq-host></div></div>` : ''}
     </div>`;
 }
 
@@ -389,9 +432,19 @@ export function createExperimentsView(root, opts) {
         const j = await r.json().catch(() => null);
         if (!r.ok) throw new Error((j && j.error) || (r.status === 404 ? 'no grid for this experiment (the dashboard may need a restart)' : `HTTP ${r.status}`));
         if (!j || !Array.isArray(j.rows) || j.error) throw new Error((j && j.error) || 'no grid');
+        if (state.exp === id) { lqData = j.laneQueue || null; paintLq(); }   // the lane's queue rides on the grid's answer (2026-12-04)
         return j;
     };
-    function stopGrid() { const g = grid; grid = null; gridFor = null; if (g) g.stop(); }
+    let lqData = null;
+    const lqOpen = new Set();
+    function paintLq() {
+        const wrap = root.querySelector('[data-lq-wrap]'), host = root.querySelector('[data-lq-host]');
+        if (!wrap || !host) return;
+        const html = laneQueueHtml(lqData, { now: Date.now(), expanded: lqOpen });
+        wrap.hidden = !html; host.innerHTML = html;
+        host.querySelectorAll('[data-lq-more]').forEach((b) => b.addEventListener('click', () => { lqOpen.add(b.dataset.lqMore); paintLq(); }));
+    }
+    function stopGrid() { const g = grid; grid = null; gridFor = null; lqData = null; if (g) g.stop(); }
     async function mount(id) {
         const host = root.querySelector('[data-grid-host]');
         if (!host || gridFor === id) return;

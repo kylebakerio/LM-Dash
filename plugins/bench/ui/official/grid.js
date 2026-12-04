@@ -375,6 +375,9 @@ const CSS = `
 .og-ph .og-ct > span { display: flex; justify-content: space-between; gap: .3rem; max-width: 5rem; margin: 0 auto; }
 .og-ph .og-ct i { font-style: normal; font-weight: 400; color: var(--og-t3); } .og-ph .og-ct b { font-weight: 600; color: var(--og-t1); }
 .og-ph .og-comp { color: var(--og-time); }
+.og-ph .og-pts .og-diff { font-weight: 600; cursor: help; }
+.og-exp { margin: 1px 2px 2px; text-align: center; color: var(--og-t3); font: 9.5px/1.25 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; cursor: help; }
+.og-c.is-empty .og-exp { margin-top: 4px; }
 .og-t tbody th { position: sticky; left: 0; z-index: 1; background: var(--og-s1); text-align: left; font-weight: 400; padding: .5rem .6rem; min-width: 15.5rem; max-width: 17rem; }
 .og-t tbody tr.og-up th { box-shadow: inset 3px 0 0 var(--og-up); }
 .og-t tbody tr.og-pair td, .og-t tbody tr.og-pair th { border-bottom: 2px solid #3a3f4d; }
@@ -586,6 +589,29 @@ export function headTitle(p, set = null) {
         + (p.composite ? ` · ◆ composite: ${p.composite} bugs in one session; the cell shows bugs fixed/${p.composite}` : '')
         + worth + info;
 }
+// EXPECTATIONS (2026-12-04; Kyle: "the grid column labels should include the difficulty score of the given problem. the grid intersections
+// should include the expected odds of passing and the expected time to complete."): an experiment grid's problems carry their /100
+// difficulty and its band colour, its rows `expect` per problem { p, min, basis } (lib/experiments.js expectations: the Models page's fit
+// and the queue's own time estimate). A box shows its result first and the expectation under it, muted; an empty box the expectation alone.
+const BASIS_WORDS = { measured: 'this config\'s mean on the task', scaled: 'the task\'s mean over local runs, times this config\'s speed', config: 'this config\'s mean over its tasks', guess: 'a hand estimate' };
+export function fmtExpMin(min) {
+    const m = Number(min);
+    if (!Number.isFinite(m) || m < 0) return null;
+    if (m < 59.5) return `${Math.max(1, Math.round(m))}m`;
+    const h = Math.floor(Math.round(m) / 60), mm = Math.round(m) % 60;
+    return `${h}h${String(mm).padStart(2, '0')}`;
+}
+export function expHtml(r, p) {
+    const x = r && r.expect && r.expect[p.id];
+    if (!x) return '';
+    const odds = x.p != null && Number.isFinite(Number(x.p)) ? `~${Math.round(Number(x.p) * 100)}%` : null, t = fmtExpMin(x.min);
+    if (!odds && !t) return '';
+    const from = r.expectFrom || {};
+    const title = [odds ? `expected odds of passing ${odds.slice(1)}: ${from.odds ? `the ability of the Models-page row "${from.odds.label}"${from.odds.strength != null ? ` (strength ${from.odds.strength})` : ''}` : 'its Models-page row'} against this problem's difficulty${p.difficulty != null ? ` ${Math.round(p.difficulty)}` : ''} (the Live tasks table's odds)` : 'no odds: no Models-page row has a scored run of this config yet',
+        t ? `expected time ~${t}: the queue's estimate, ${BASIS_WORDS[x.basis] || x.basis || 'history'}${from.time ? '' : ' (this config has no runs of its own: the local mean)'}` : 'no time estimate'].join('\n');
+    return `<div class="og-exp" title="${esc(title)}">${esc([odds, t ? `~${t}` : null].filter(Boolean).join(' · '))}</div>`;
+}
+
 /** The whole table's HTML (no event wiring): rows in the grid's order, columns in the set's (completion order). running: per row
  *  { <problem id>: { since } } (the rows' own `running` when not given); now: the clock for "running · N min". */
 export function gridHtml(data, { running = null, now = Date.now(), open = null } = {}) {
@@ -595,7 +621,9 @@ export function gridHtml(data, { running = null, now = Date.now(), open = null }
     const set = data.set || { problems: [] };
     const head = set.problems.map((p) => {
         const pts = fmtPts(p), ipm = p.infoPerMin != null && Number.isFinite(Number(p.infoPerMin)) ? `${Number(p.infoPerMin).toFixed(3)}/min` : null;
-        const under = pts || ipm ? `<span class="og-pts">${pts ? `<span>${esc(pts)}</span>` : ''}${ipm ? `<span class="og-ipm">${esc(ipm)}</span>` : ''}</span>` : '';
+        const diff = p.difficulty != null && Number.isFinite(Number(p.difficulty))
+            ? `<span class="og-diff"${p.bandText ? ` style="color:${esc(p.bandText)}"` : ''} title="${esc(`difficulty ${Number(p.difficulty).toFixed(1)} / 100${p.band ? ` (${p.band})` : ''}: the strength at which a config has a 50/50 chance on it (the Models page's fit, as the Live tasks table shows it)`)}">d ${Math.round(Number(p.difficulty))}</span>` : '';
+        const under = pts || ipm || diff ? `<span class="og-pts">${diff}${pts ? `<span>${esc(pts)}</span>` : ''}${ipm ? `<span class="og-ipm">${esc(ipm)}</span>` : ''}</span>` : '';
         return `<th class="og-ph${p.level !== 'L2' ? ' og-l3' : ''}" title="${esc(headTitle(p, set))}"><div>${p.composite ? `<span class="og-comp" title="${esc(`composite: ${p.composite} bugs in one session; the cell shows bugs fixed/${p.composite}`)}">◆ </span>` : ''}${esc(p.level !== 'L2' ? p.task : p.id)}${p.level !== 'L2' ? ` <span class="og-dim">${esc(p.level)}</span>` : ''}</div>${under}${colTimesHtml(data.rows, p.id)}</th>`;
     }).join('');
     // GROUPS (2026-12-03, an experiment's arms by model, lib/experiments.js `group`): a header row where a group starts, and the stronger
@@ -610,8 +638,9 @@ export function gridHtml(data, { running = null, now = Date.now(), open = null }
             const list = (r.cells && r.cells[p.id]) || [];
             const now_ = run[p.id] ? runNowHtml(run[p.id], now) : '';
             const next = r.pending ? queueHtml(r.pending[p.id]) : '';
-            if (!list.length && !now_ && !next) return `<td class="og-c is-empty" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}: no counted attempt yet`)}"></td>`;
-            return `<td class="og-c" data-row="${i}" data-pid="${esc(p.id)}" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}${now_ ? ': running now' : ''}${next ? ': queued' : ''}: click for the run details`)}">${list.map(attemptHtml).join('')}${now_}${next}</td>`;
+            const exp = expHtml(r, p);
+            if (!list.length && !now_ && !next) return `<td class="og-c is-empty" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}: no counted attempt yet`)}">${exp}</td>`;
+            return `<td class="og-c" data-row="${i}" data-pid="${esc(p.id)}" title="${esc(`${r.model} (${r.arm || ''}) · ${p.id}${now_ ? ': running now' : ''}${next ? ': queued' : ''}: click for the run details`)}">${list.map(attemptHtml).join('')}${now_}${next}${exp}</td>`;
         }).join('');
         const sep = r.compare && !(data.rows[i - 1] && data.rows[i - 1].compare) ? `<tr class="og-sep"><th colspan="${set.problems.length + 1}"><span>${esc(data.compareNote || 'Non-local, for comparison')}</span></th></tr>` : '';
         return `${sep}${grp}<tr class="${r.compare ? 'og-cmp' : r.arm === 'upgraded' ? 'og-up' : ''}${pairEnd ? ' og-pair' : ''}${r.reference ? ' og-ref' : ''}"><th>${rowHeaderHtml(r, set, i, { compact, open: compact && isOpen(r) })}</th>${cells}</tr>`;

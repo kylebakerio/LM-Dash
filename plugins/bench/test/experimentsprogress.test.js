@@ -488,3 +488,133 @@ test('cards show the queueing hierarchy: P<priority> and the lanes, "not ready" 
     assert.match(V.queueBadgeHtml({ priority: 2, lanes: ['laptop-4090'], ready: false, feeder: 'queued' }), /P2 · laptop-4090 · not ready/);
     assert.match(V.queueBadgeHtml({ priority: 1, lanes: ['<x>'], ready: true }), /&lt;x&gt;/, 'escaped');
 });
+
+// 2026-12-04 (Kyle: "the grid column labels should include the difficulty score of the given problem. the grid intersections should
+// include the expected odds of passing and the expected time to complete."). lib/experiments.js expectations(): each column's /100
+// difficulty from the Models page's fit (lib/liveodds.js fitOf -- the Live tasks table's "difficulty"), each box's odds at its row's
+// ability in that fit (the row found by its batteries, as the Live table's "odds": leaderboard.js pSolve), and its expected time from
+// the queue's own estimate (lib/queue.js estimateItem over buildHistory: this config's mean on the task, else the task's local mean
+// scaled by this config's speed, else this config's mean).
+test('expectations: column difficulty from the Models-page fit, a box\'s odds at its row\'s ability there, its time from the queue\'s estimate', () => {
+    const Q = require('../lib/queue');
+    const A = new Map([['g1', { theta: 1.2, strength: 55 }]]);
+    A.taskDifficulty100 = new Map([['a', 47.26], ['b@L3', 71.4]]); A.taskDifficulty = new Map([['a', 0.1], ['b@L3', 1.3]]);
+    const fit = { adj: A, qAll: [{ key: 'g1', label: 'Model Q4 (row)', dirs: ['bat1', 'bat9'], q: { scored: 12 } }, { key: 'g2', dirs: ['other'], q: { scored: 3 } }] };
+    const L = { pSolve: (AA, th, pid) => (AA === A && th === 1.2 ? (pid === 'a' ? 0.6234 : 0.2) : null),
+        difficultyBand: (d) => (Math.round(d) < 60 ? { word: 'hard', text: '#fdba74' } : { word: 'very hard', text: '#fca5a5' }) };
+    const hist = Q.buildHistory([
+        { model_path: '/m/M-Q4.gguf', n_ctx: 131072, nothink: 0, runner: 'opencode', provider: 'local', task: 'a', n: 2, s: 480 },   // this config: a in 4 min
+        { model_path: '/m/M-Q4.gguf', n_ctx: 131072, nothink: 0, runner: 'opencode', provider: 'local', task: 'c', n: 1, s: 600 },
+        { model_path: '/m/Other.gguf', n_ctx: 131072, nothink: 0, runner: 'opencode', provider: 'local', task: 'b', n: 2, s: 2400 },   // b: the local mean
+        { model_path: '/m/Other.gguf', n_ctx: 131072, nothink: 0, runner: 'opencode', provider: 'local', task: 'c', n: 1, s: 1200 },
+    ]);
+    const grid = { set: { cap_s: 7200, problems: [{ id: 'a', task: 'a', level: 'L2' }, { id: 'b@L3', task: 'b', level: 'L3' }] },
+        rows: [{ entry: 'x', model: 'Model Q4', cells: { a: [{ dir: 'bat1', solved: true }] }, running: {}, pending: {} },
+            { entry: 'y', model: 'Queued only', cells: {}, running: {}, pending: { a: [{ lane: 'gpu', n: 1, item: 5 }] } }] };
+    const out = X.expectations(grid, { fit, L, hist, keyOf: (r) => (r.entry === 'x' ? Q.localKey('/m/M-Q4.gguf', 131072, false) : null) });
+    assert.deepEqual(out.set.problems.map((p) => [p.difficulty, p.band, p.bandText]), [[47.3, 'hard', '#fdba74'], [71.4, 'very hard', '#fca5a5']]);
+    const [x, y] = out.rows;
+    // (estimateItem's hours are rounded to 0.01 h: 36 s steps)
+    assert.deepEqual([x.expect.a.p, Math.round(x.expect.a.min), x.expect.a.basis], [0.623, 4, 'measured']);
+    // b: never run by this config -> the task's local mean (2400 s over 2 = 20 min) times this config's speed on the tasks both ran (c: 600 / ((600+1200)/2)... )
+    assert.equal(x.expect['b@L3'].p, 0.2); assert.equal(x.expect['b@L3'].basis, 'scaled');
+    const local = hist.get(Q.LOCAL_ALL), own = hist.get(Q.localKey('/m/M-Q4.gguf', 131072, false));
+    const ratio = (own.tasks.a + own.tasks.c) / (local.tasks.a + local.tasks.c);
+    assert.ok(Math.abs(x.expect['b@L3'].min - (local.tasks.b * ratio) / 60) <= 0.6, `${x.expect['b@L3'].min} vs ${(local.tasks.b * ratio) / 60}`);
+    assert.deepEqual(x.expectFrom, { odds: { label: 'Model Q4 (row)', strength: 55 }, time: Q.localKey('/m/M-Q4.gguf', 131072, false) });
+    // a row with no scored batteries: no odds (no Models-page row), the time from the local mean (ratio 1)
+    assert.equal(y.expect.a.p, null); assert.equal(y.expect.a.basis, 'scaled'); assert.equal(Math.round(y.expect.a.min), 4);
+    assert.deepEqual(y.expectFrom, { odds: null, time: null });
+    // nothing to read: the grid as it was
+    const bare = X.expectations({ set: { problems: [{ id: 'a' }] }, rows: [{ cells: {} }] }, {});
+    assert.equal(bare.set.problems[0].difficulty, undefined);
+});
+
+test('the grid draws a column\'s difficulty and each box\'s expected odds and time: result first, expectation second; an empty box shows the expectation alone', async () => {
+    const document = page();
+    try {
+        const G = await ui('official/grid.js');
+        const a = { n: 1, status: 'pass', solved: true, wall_s: 60, tokens_in: 1, tokens_out: 2, dir: 'd' };
+        const data = { kind: 'rows', compact: true, title: 'T', generatedAt: 1,
+            set: { id: 'rows', attempts: 3, problems: [{ id: 'p1', task: 'p1', level: 'L2', difficulty: 47.3, band: 'hard', bandText: '#fdba74' }, { id: 'p2', task: 'p2', level: 'L2' }] },
+            rows: [{ entry: 'r', model: 'Row', free: true, counted: 1, passes: 1, problemsRun: 1, problemsPassed: 1, cells: { p1: [a] }, running: {}, pending: {}, strength: null, noFit: true,
+                expect: { p1: { p: 0.623, min: 4, basis: 'measured' }, p2: { p: 0.2, min: 95, basis: 'scaled' } }, expectFrom: { odds: { label: 'Row Q4', strength: 55 }, time: 'm:x|1' } }] };
+        const holder = document.createElement('div'); holder.innerHTML = G.gridHtml(data);
+        const heads = holder.querySelectorAll('thead th.og-ph');
+        assert.match(heads[0].textContent, /d 47/); assert.match(heads[0].querySelector('.og-diff').getAttribute('style') || '', /#fdba74/);
+        assert.equal(heads[1].querySelector('.og-diff'), null, 'no difficulty: nothing drawn');
+        const [c1, c2] = holder.querySelectorAll('tbody td.og-c');
+        assert.ok(c1.querySelector('.og-a') && c1.lastElementChild.classList.contains('og-exp'), 'the result first, the expectation under it');
+        assert.equal(c1.querySelector('.og-exp').textContent, '~62% · ~4m');
+        assert.ok(c2.classList.contains('is-empty') && c2.querySelector('.og-exp').textContent === '~20% · ~1h35', 'an empty box: the expectation alone');
+        assert.match(c2.querySelector('.og-exp').getAttribute('title'), /Row Q4/);
+    } finally { done(); }
+});
+
+// 2026-12-04 (Kyle: "always only show 1 problem planned, because we're interleaving problems so often ... show the queue for the upcoming
+// problems in the lane that it is in (which means the config model/row should show in that table now as well)"). lib/experiments.js
+// laneQueue(): per lane this experiment's items are in (or its queueing lanes), what runs now, the next pending items in lane order (each
+// with its problem, its row when it is this experiment's, its estimate and start), and the lane's held items apart (this experiment's listed).
+test('laneQueue: the lanes the experiment is in, their running and next pending items in order, its own marked with their row, held apart', () => {
+    const now = Date.parse('2026-12-04T12:00:00Z');
+    const it = (id, lane, status, position, label, tasks, extra = {}) => ({ id, lane, status, position, kind: 'run', label, runner: 'opencode', model: 'local-128k',
+        launch_cmd: '/x/llama-server -m /m/Qwen4-35B-A3B-UD-IQ4_XS.gguf -c 131072', env: { CODEBENCH_PROMPT_LEVEL: 'L2', SECRET: 'no' }, tasks, est: { hours: 0.25 }, ...extra });
+    const rows = [
+        it(1, 'gpu', 'running', 1, 'expA-r1', ['t1'], { started_at: '2026-12-04T11:55:00Z' }),
+        it(2, 'gpu', 'pending', 2, 'other-x', ['t2'], { env: { CODEBENCH_PROMPT_LEVEL: 'L3' } }),
+        it(3, 'gpu', 'pending', 3, 'expA-r2', ['t3']),
+        it(4, 'gpu', 'paused', 4, 'expA-r3', ['t4']),
+        it(5, 'gpu', 'paused', 5, 'other-y', ['t5']),
+        it(6, 'rocm', 'pending', 1, 'other-z', ['t6']),
+        ...Array.from({ length: 25 }, (_, i) => it(100 + i, 'gpu', 'pending', 10 + i, `fill-${i}`, ['a', 'b', 'c'])),
+    ];
+    const e = { id: 'expA', grid: { arms: [{ label: 'Arm A', battery_like: ['expA-%'] }] }, queueing: null };
+    const g = { rows: [{ entry: 'expA:0', model: 'Arm A' }] };
+    const out = X.laneQueue(e, g, { rows, pausedLanes: new Set(), now });
+    assert.deepEqual(out.lanes.map((l) => l.lane), ['gpu'], 'only the lane its items are in');
+    const [gpu] = out.lanes;
+    assert.deepEqual(gpu.running.map((x) => [x.id, x.mine]), [[1, ['Arm A']]]);
+    assert.equal(gpu.pending, 27); assert.deepEqual(gpu.next.slice(0, 3).map((x) => [x.id, x.n, x.mine]), [[2, 1, null], [3, 2, ['Arm A']], [100, 3, null]]);
+    assert.deepEqual(gpu.next[0].problems, ['t2@L3']); assert.equal(gpu.next[2].nProblems, 3);
+    assert.equal(gpu.next[0].est_min, 15);
+    assert.ok(Date.parse(gpu.next[1].starts_at) > Date.parse(gpu.next[0].starts_at), 'starts in lane order (the queue\'s own clock)');
+    assert.equal(gpu.next[0].env.SECRET, undefined, 'only the env a run name reads');
+    assert.equal(gpu.next[0].launch_cmd, rows[1].launch_cmd, 'what describeRun reads to name the model');
+    assert.deepEqual([gpu.held, gpu.heldMine.map((x) => [x.id, x.mine])], [2, [[4, ['Arm A']]]], 'held items apart: how many, this experiment\'s listed');
+    // its queueing lanes are listed too; a paused lane says so and gives no start times
+    const out2 = X.laneQueue({ ...e, queueing: { lanes: ['rocm'] } }, g, { rows, pausedLanes: new Set(['rocm']), now });
+    assert.deepEqual(out2.lanes.map((l) => [l.lane, l.paused]), [['gpu', false], ['rocm', true]]);
+    assert.equal(out2.lanes[1].next[0].starts_at, null);
+    // an official entry's arm (its fresh prefixes) and an experiment with nothing queued
+    const board = { entries: [{ id: 'oe', fresh_prefixes: ['other-z'] }] };
+    const out3 = X.laneQueue({ id: 'b', grid: { arms: [{ label: 'Official', official_entry: 'oe' }] } }, { rows: [{ entry: 'b:0', model: 'Official', armLabel: 'pass 1' }] }, { rows, board, now });
+    assert.deepEqual(out3.lanes.map((l) => [l.lane, l.next[0].mine]), [['rocm', ['Official · pass 1']]]);
+    assert.deepEqual(X.laneQueue({ id: 'c', grid: { arms: [{ label: 'none', battery_like: ['zzz%'] }] } }, { rows: [] }, { rows, now }).lanes, []);
+});
+
+test('the lane queue table: per lane what runs now and the next 20 with a "more", each item\'s config and problem, this experiment\'s marked, held apart', async () => {
+    const V = await ui('benchmarks/experiments.js');
+    const mk = (id, n, mine = null, extra = {}) => ({ id, n, status: 'pending', kind: 'run', label: `lbl-${id}`, runner: 'opencode', model: 'local-128k',
+        launch_cmd: '/x/llama-server -m /m/Qwen4-35B-A3B-UD-IQ4_XS.gguf -c 131072', env: { CODEBENCH_PROMPT_LEVEL: 'L3' }, problems: [`t${id}@L3`], nProblems: 1, est_min: 15, starts_at: null, mine, ...extra });
+    const lq = { lanes: [{ lane: 'local-gpu', paused: false, running: [{ ...mk(1, 0, ['Arm A']), status: 'running' }],
+        next: Array.from({ length: 24 }, (_, i) => mk(10 + i, i + 1, i === 1 ? ['Arm A'] : null)), pending: 30, held: 7, heldMine: [{ ...mk(99, 0, ['Arm B']), status: 'paused' }] }] };
+    assert.equal(V.laneQueueHtml(null), '');
+    assert.equal(V.laneQueueHtml({ lanes: [] }), '');
+    const document = page();
+    try {
+        const holder = document.createElement('div'); holder.innerHTML = V.laneQueueHtml(lq, { now: Date.now() });
+        const rows = holder.querySelectorAll('[data-lq-table] tbody tr[data-item]');
+        assert.equal(rows.length, 1 + 20, 'what runs now + the next 20');
+        assert.match(rows[0].textContent, /now/); assert.match(rows[0].textContent, /Qwen4-35B-A3B/);
+        assert.ok(rows[2].hasAttribute('data-mine') && /Arm A/.test(rows[2].textContent), 'this experiment\'s own item: marked, its row named');
+        assert.ok(!rows[1].hasAttribute('data-mine'));
+        assert.match(rows[1].textContent, /t10@L3/); assert.match(rows[1].textContent, /15m/);
+        assert.match(holder.querySelector('[data-lq-more]').textContent, /10 more/, '30 pending, 20 shown');
+        assert.match(holder.textContent, /held: 7/); assert.match(holder.querySelector('[data-held]').textContent, /Arm B/);
+        const all = document.createElement('div'); all.innerHTML = V.laneQueueHtml(lq, { now: Date.now(), expanded: new Set(['local-gpu']) });
+        assert.equal(all.querySelectorAll('[data-lq-table] tbody tr[data-item]').length, 1 + 24);
+        assert.match(all.textContent, /6 more not listed/);
+        const p = document.createElement('div'); p.innerHTML = V.laneQueueHtml({ lanes: [{ ...lq.lanes[0], paused: true }] });
+        assert.match(p.textContent, /lane paused/);
+    } finally { done(); }
+});

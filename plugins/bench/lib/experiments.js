@@ -550,6 +550,80 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
         set: { id: 'rows', attempts, cap_s: cap, points: setPoints, order: list ? 'list' : rank ? 'info' : 'completed', problems }, rows, officialSet: null, scope: 'all', generatedAt: now, catalogAt: (catalog && catalog.generatedAt) || null };
 }
 
+/**
+ * EXPECTATIONS (2026-12-04; Kyle: "the grid column labels should include the difficulty score of the given problem. the grid intersections
+ * should include the expected odds of passing and the expected time to complete."). Nothing new is fitted or timed here:
+ *   difficulty  each column's /100 difficulty, band word and colour: the Models page's fit (lib/liveodds.js fitOf, the Live tasks table's
+ *               "difficulty" column): taskDifficulty100, the strength at which a config has a 50/50 chance on the problem
+ *   p           a box's odds: its row's ability in that same fit -- the Models-page row its batteries are filed under (autoqueue
+ *               floorGroup, as the Live table finds a battery's row) -- through leaderboard.js pSolve (the Live table's "odds"); null
+ *               for a row none of whose batteries has a scored run there yet
+ *   min         its expected minutes: the queue's own estimate (lib/queue.js estimateItem over buildHistory, what the lane clocks and
+ *               an item's ETA use): this config's mean on the task (measured), else the task's mean over local runs times this
+ *               config's speed (scaled), else this config's mean (config); capped at the set's cap. The config is the history key of
+ *               the row's runs (model file + context + thinking off), else of its queued items' launch commands
+ * deps: { fit (the Models-page fit), L (leaderboard.js: pSolve, difficultyBand), hist (buildHistory's map), keyOf(row, dirs) -> key }.
+ * -> the grid with problems[].difficulty / band / bandText and rows[].expect { pid: { p, min, basis } } + expectFrom { odds, time }.
+ */
+function expectations(grid, { fit = null, L = null, hist = null, keyOf = null } = {}) {
+    if (!grid || !grid.set || !Array.isArray(grid.set.problems) || !Array.isArray(grid.rows)) return grid;
+    const Q = require('./queue'), AQ = require('./autoqueue');
+    const A = fit && fit.adj ? fit.adj : null;
+    if (A && A.taskDifficulty100 && L && L.difficultyBand) for (const p of grid.set.problems) {
+        const d = A.taskDifficulty100.get(p.id);
+        if (d == null || !Number.isFinite(Number(d))) continue;
+        const b = L.difficultyBand(d) || {};
+        Object.assign(p, { difficulty: roundTo(d, 1), band: b.word || null, bandText: b.text || null });
+    }
+    if (!(A && L && L.pSolve) && !hist) return grid;
+    const local = hist ? hist.get(Q.LOCAL_ALL) || null : null, cap = Number(grid.set.cap_s) || 7200;
+    for (const r of grid.rows) {
+        if (!r || r.error) continue;
+        const dirs = new Set();
+        for (const l of Object.values(r.cells || {})) for (const a of l || []) if (a && a.dir) dirs.add(a.dir);
+        for (const x of Object.values(r.running || {})) if (x && x.dir) dirs.add(x.dir);
+        const g = A && dirs.size ? AQ.floorGroup(fit, dirs) : null;
+        const a = g ? A.get(g.key) : null, theta = a && a.theta != null ? a.theta : null;
+        let key = null;
+        try { key = keyOf ? keyOf(r, dirs) : null; } catch { key = null; }
+        const h = key && hist ? hist.get(key) || null : null;
+        r.expect = {};
+        for (const p of grid.set.problems) {
+            let pr = null;
+            try { pr = theta != null && L && L.pSolve ? L.pSolve(A, theta, p.id) : null; } catch { pr = null; }
+            let est = null;
+            if (hist) { try { est = Q.estimateItem({ tasks: [String(p.task || p.id).replace(/@.*$/, '')], total: 1, timeout_s: cap, hist: h, local }); } catch { est = null; } }
+            const min = est && Number.isFinite(est.hours) ? Math.round(est.hours * 600) / 10 : null;
+            const basis = !est ? null : est.measured_tasks ? 'measured' : est.scaled_tasks ? 'scaled' : est.config_tasks ? 'config' : est.basis;
+            if (pr == null && min == null) continue;
+            r.expect[p.id] = { p: pr == null ? null : roundTo(pr, 3), min, basis };
+        }
+        r.expectFrom = { odds: a ? { label: g.label || (g.m && g.m.display) || g.key, strength: a.strength != null ? roundTo(a.strength, 1) : null } : null, time: h ? key : null };
+    }
+    return grid;
+}
+/** The history key of a row (expectations' keyOf, over the lab's database): the most common one among its batteries' runs, else the first
+ *  its queued items' launch commands give (lib/queue.js historyKeys; $VARs unexpanded, so such an item gives none). */
+function rowHistoryKey(db, r, dirs) {
+    const Q = require('./queue');
+    if (dirs && dirs.size) {
+        const list = [...dirs].slice(0, 200);
+        const rows = db.prepare(`SELECT model_path, n_ctx, coalesce(launch_command LIKE '%--reasoning off%', 0) AS nothink, runner_model, effort, count(*) AS n FROM runs
+                                 WHERE battery IN (${list.map(() => '?').join(',')}) GROUP BY model_path, n_ctx, nothink, runner_model, effort ORDER BY n DESC`).all(...list);
+        for (const x of rows) {
+            if (x.model_path) return Q.localKey(x.model_path, x.n_ctx, x.nothink);
+            if (x.runner_model) return x.effort ? `c:${x.runner_model}|${x.effort}` : `c:${x.runner_model}`;
+        }
+    }
+    const ids = [...new Set(Object.values(r.pending || {}).flat().map((b) => b && b.item).filter((x) => Number.isInteger(x)))].slice(0, 20);
+    for (const id of ids) {
+        const it = db.prepare('SELECT id, lane, runner, model, launch_cmd, env_json FROM queue_items WHERE id = ?').get(id);
+        const keys = it ? Q.historyKeys(it, {}) : [];
+        if (keys.length) return keys[0];
+    }
+    return null;
+}
+
 /** A grid's counts per arm, for the list: { problems, arms: [{ label, done, passed, problems, solved, upcoming, running }] }. */
 function summary(g) {
     if (!g || !Array.isArray(g.rows)) return null;
@@ -643,6 +717,61 @@ function itemsOf(g) {
     }
     return (r) => ids.has(r.id) || (r.status === 'running' && dirs.has(r.label));
 }
+/**
+ * THE LANE'S QUEUE (2026-12-04; Kyle: "always only show 1 problem planned, because we're interleaving problems so often ... show the queue for
+ * the upcoming problems in the lane that it is in (which means the config model/row should show in that table now as well)"). The grid's gray
+ * boxes show only this experiment's own queued runs, and the auto-queue keeps one of them queued at a time; this is the lane around them.
+ * Lanes: those this experiment's items (running, pending or held) are in, then its queueing lanes. Per lane: what runs now, the pending items
+ * in lane order (n = place, up to `max`; `pending` = how many in all), and the held (paused) ones apart -- how many, this experiment's listed.
+ * Each item: what ui/benchmarks/runname.js describeRun reads to name its config (launch command, runner, model, the env it reads), its
+ * problems (task + prompt level, models.js problemId), the queue's estimate (est_min) and start (lib/queue.js laneClocks: none on a paused
+ * lane), and `mine`: the grid rows whose arm takes its label (model · arm), else null. rows: lib/queue.js list()'s running + pending.
+ */
+const NAME_ENV = ['CODEBENCH_PROMPT_LEVEL', 'CODEBENCH_SYSPROMPT', 'CODEBENCH_TASK_DRIVER', 'CODEBENCH_CLAUDE_EFFORT', 'CODEBENCH_CLAUDE_SCAFFOLD', 'CODEBENCH_ROW_VARIANT'];
+function rowMatchers(e, g, board) {
+    const out = [], arms = (e && e.grid && e.grid.arms) || [];
+    const entryOf = (id) => (board && Array.isArray(board.entries) ? board.entries.find((x) => x.id === id) : null);
+    for (const r of (g && g.rows) || []) {
+        if (!r || r.compare) continue;
+        let m = null;
+        const be = entryOf(r.entry);
+        if (be) m = entryMatcher(be);
+        else {
+            const k = /:(\d+)$/.exec(String(r.entry || '')), arm = k && String(r.entry).slice(0, -k[0].length) === String(e.id) ? arms[Number(k[1])] : null;
+            if (arm && arm.official_entry) { const oe = entryOf(arm.official_entry); m = oe ? entryMatcher(oe) : null; }
+            else if (arm) { try { m = armMatcher(arm); } catch { m = null; } }
+        }
+        if (m) out.push({ label: [r.model, r.armLabel || r.arm].filter(Boolean).join(' · '), match: m });
+    }
+    return out;
+}
+function laneQueue(e, g, { rows = [], pausedLanes = new Set(), board = null, now = Date.now(), max = 100 } = {}) {
+    const Q = require('./queue'), { problemId } = require('./models');
+    const ms = rowMatchers(e, g, board);
+    const mineOf = (it) => { const l = [...new Set(ms.filter((m) => m.match(it.label)).map((m) => m.label))]; return l.length ? l : null; };
+    const items = (rows || []).filter((r) => r && r.lane && (r.status === 'running' || r.status === 'pending' || r.status === 'paused'));
+    const live = items.filter((r) => r.status === 'running' || (r.status === 'pending' && !pausedLanes.has(r.lane)));
+    const byPos = (a, b) => (Number(a.position) - Number(b.position)) || (a.id - b.id);
+    const { clocks } = Q.laneClocks([...live.filter((r) => r.status === 'running'), ...live.filter((r) => r.status === 'pending').sort(byPos)], now);
+    const view = (it, n) => {
+        const env = it.env || {}, lvl = env.CODEBENCH_PROMPT_LEVEL || 'L2', tasks = (it.resolved_tasks && it.resolved_tasks.length ? it.resolved_tasks : it.tasks) || [];
+        const c = clocks.get(it.id), h = it.est && Number.isFinite(Number(it.est.hours)) ? Number(it.est.hours) : null;
+        return { id: it.id, n, status: it.status, kind: it.kind || 'run', label: it.label || null, runner: it.runner || null, model: it.model || null, launch_cmd: it.launch_cmd || null,
+            shell_cmd: it.kind === 'shell' ? String(it.shell_cmd || '').split(/\s+/)[0] : null, env: Object.fromEntries(NAME_ENV.filter((k) => env[k] != null).map((k) => [k, env[k]])),
+            problems: tasks.slice(0, 3).map((t) => (typeof t === 'string' ? problemId(t, lvl) : String(t))), nProblems: tasks.length,
+            est_min: h == null ? null : Math.round(h * 600) / 10, starts_at: it.status === 'pending' && c && !pausedLanes.has(it.lane) ? c.starts_at : null, mine: mineOf(it) };
+    };
+    const mineLanes = new Set(), heldLanes = new Set();
+    for (const it of items) if (mineOf(it)) (it.status === 'paused' ? heldLanes : mineLanes).add(it.lane);
+    const order = [...mineLanes, ...heldLanes, ...((e && e.queueing && e.queueing.lanes) || [])].filter((l, i, a) => l && a.indexOf(l) === i);
+    return { lanes: order.map((lane) => {
+        const here = items.filter((r) => r.lane === lane);
+        const pend = here.filter((r) => r.status === 'pending').sort(byPos), held = here.filter((r) => r.status === 'paused').sort(byPos);
+        const heldMine = held.filter((r) => mineOf(r));
+        return { lane, paused: pausedLanes.has(lane), running: here.filter((r) => r.status === 'running').map((r) => view(r, 0)),
+            next: pend.slice(0, max).map((r, i) => view(r, i + 1)), pending: pend.length, held: held.length, heldMine: heldMine.slice(0, max).map((r) => view(r, null)), heldMineTotal: heldMine.length };
+    }) };
+}
 let roQueue = null;
 /** The queue's active items with their estimates, read-only (lib/queue.js list(); its history read is kept a minute). */
 function queueEtaRows() {
@@ -708,14 +837,25 @@ async function answer(query, { catalog = null, L = null, db, board = OB.load(), 
         const k = `${e.id}|${armFits ? 'fits' : ''}`;
         if (kept.sig && kept.grids.has(k)) return kept.grids.get(k);
         cx = cx || context({ db, board, cfg, readers, catalog, exists });
-        const g = buildGrid(e, { cx, catalog, fit: fitFn, keepProblem, order, now, armFits });
+        let g = buildGrid(e, { cx, catalog, fit: fitFn, keepProblem, order, now, armFits });
+        // the grid's page (armFits): each column's difficulty, each box's expected odds and time (expectations, 2026-12-04)
+        if (armFits && g && !g.error) {
+            let mfit = null, hist = null;
+            try { mfit = catalog && L ? require('./liveodds').fitOf(catalog, q.tag || (catalog && catalog.generatedAt) || null, L) : null; } catch { mfit = null; }
+            try { hist = db ? require('./queue').buildHistory(db.prepare(require('./queue').HISTORY_SQL).all()) : null; } catch { hist = null; }
+            try { g = expectations(g, { fit: mfit, L, hist, keyOf: db ? (r, dirs) => rowHistoryKey(db, r, dirs) : null }); } catch (err) { console.error('experiments: expectations failed:', err.message); }
+        }
         if (kept.sig) kept.grids.set(k, g);
         return g;
     };
     if (q.id) {
         const e = reg.experiments.find((x) => x.id === q.id);
         if (!e || !e.grid) return { code: 404, body: JSON.stringify({ error: e ? 'this experiment has no grid' : 'no such experiment' }) };
-        return { code: 200, body: JSON.stringify(gridOf(e, true)) };   // the grid's page: every arm's strength
+        const g = gridOf(e, true);
+        // the lanes' queue around its own items (laneQueue, 2026-12-04): read fresh each time (the clocks move), never kept with the grid
+        let lq = null;
+        if (!g.error) { try { const er = etaRows ? etaRows() : queueEtaRows(); lq = laneQueue(e, g, { rows: er.rows, pausedLanes: er.pausedLanes, board, now }); } catch (err) { lq = { lanes: [], error: String((err && err.message) || err) }; } }
+        return { code: 200, body: JSON.stringify(lq ? { ...g, laneQueue: lq } : g) };   // the grid's page: every arm's strength
     }
     let er = null;   // the queue's items with their estimates, once per answer (none readable: no time remaining)
     try { er = etaRows ? etaRows() : queueEtaRows(); } catch { er = null; }
@@ -844,5 +984,5 @@ function setSummary(file, id, summary, at) {
     catch (err) { try { fs.rmSync(tmp, { force: true }); } catch { /* gone */ } throw err; }
 }
 
-module.exports = { FILE, LOG_FILE, LOG_CAP, STATUSES, ARMS_MAX, QUEUE_LANES, FEEDERS, normalise, load, checkEntries, ordered, likeRe, armMatcher, entryMatcher, universe, context, buildGrid, summary, listed, signature, answer,
+module.exports = { FILE, LOG_FILE, LOG_CAP, STATUSES, ARMS_MAX, QUEUE_LANES, FEEDERS, normalise, load, checkEntries, ordered, likeRe, armMatcher, entryMatcher, universe, context, buildGrid, expectations, rowHistoryKey, laneQueue, summary, listed, signature, answer,
     parseLog, loadLog, logKey, logView, appendLog, progressOf, etaFor, itemsOf, stateOf, runningOf };

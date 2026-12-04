@@ -125,6 +125,10 @@ function expandPreview(cmd, vars) {
  *  runner (effort is a 5x factor there: opus medium 155 s a task, xhigh 849 s); and LOCAL_ALL, every local
  *  opencode run of each task whatever the model -- what a task costs when this config has never run it. */
 const localKey = (model, ctx, nothink) => `m:${path.basename(String(model))}|${Number(ctx) || 0}${nothink ? '|nothink' : ''}`;
+// what buildHistory reads (estData below; the experiment grids' expected times read the same rows, 2026-12-04)
+const HISTORY_SQL = `SELECT model_path, n_ctx, coalesce(launch_command LIKE '%--reasoning off%', 0) AS nothink, runner, provider, runner_model, effort, task,
+                            count(*) AS n, sum(wall_s) AS s FROM runs
+                     WHERE coalesce(excluded, 0) = 0 AND wall_s IS NOT NULL GROUP BY model_path, n_ctx, nothink, runner, provider, runner_model, effort, task`;
 function buildHistory(rows) {
     const acc = new Map();
     const add = (key, r) => {
@@ -524,9 +528,7 @@ function createQueue(opts = {}) {
     function estData() {
         const now = Date.now();
         if (estCache && now - estCache.at < estTtl) return estCache;
-        const rows = open().prepare(`SELECT model_path, n_ctx, coalesce(launch_command LIKE '%--reasoning off%', 0) AS nothink, runner, provider, runner_model, effort, task,
-                                            count(*) AS n, sum(wall_s) AS s FROM runs
-                                     WHERE coalesce(excluded, 0) = 0 AND wall_s IS NOT NULL GROUP BY model_path, n_ctx, nothink, runner, provider, runner_model, effort, task`).all();
+        const rows = open().prepare(HISTORY_SQL).all();
         estCache = { at: now, hist: buildHistory(rows), vars: launchVars(), json: new Map(), sources: new Map(), items: new Map() };
         return estCache;
     }
@@ -1271,4 +1273,4 @@ function laneCardInfo(lanes, topology) {
     });
 }
 
-module.exports = { pidAlive, createQueue, handleApi, parseEnvFile, expandPreview, buildHistory, historyKeys, estimateItem, laneClocks, laneCardInfo, META_MAX, LOCAL_ALL, ENV_FILES, LANES, PLANNER_ENV, CLOUD_HOLD_NOTE };
+module.exports = { pidAlive, createQueue, handleApi, parseEnvFile, expandPreview, buildHistory, historyKeys, estimateItem, laneClocks, laneCardInfo, localKey, HISTORY_SQL, META_MAX, LOCAL_ALL, ENV_FILES, LANES, PLANNER_ENV, CLOUD_HOLD_NOTE };

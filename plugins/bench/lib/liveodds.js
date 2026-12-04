@@ -94,4 +94,4 @@ function liveOdds({ battery, tasks, level }, deps) {
     return out;
 }
 
-module.exports = { liveOdds, problemId, fieldsOf };
+module.exports = { liveOdds, problemId, fieldsOf, fitOf };   // fitOf: the experiment grids' difficulty and odds too (2026-12-04)
