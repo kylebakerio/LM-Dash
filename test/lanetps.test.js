@@ -421,3 +421,11 @@ test('slotsSample: an older build\'s fixed n_prompt_tokens gives the uncached to
     const s = lt.slotsSample({ prefill: { instTps: 410, progress: 0.5, nTokens: 2048, total: 4096, cached: 14238 }, gen: null, ctx: { busy: true } }, T0);
     assert.deepEqual([s.phase, s.read, s.readTotal, s.cached, s.progress, s.readOf], ['prefill', 2048, 4096, 14238, 0.5, 'new']);
 });
+
+// 2026-12-04: the hipfire lane was labelled "llama" -- codebench's hipfire shim answers /props for the harness (build_info
+// "hipfire v0.4.8 ...", engine "hipfire"); its /slots is llama-shaped, so it is sampled like llama, but it is named hipfire.
+test('engineOf names a hipfire shim hipfire (sampled through its llama-shaped /slots)', () => {
+    assert.equal(lt.engineOf({ build_info: 'hipfire v0.4.8 b5fd621d3c (gfx1100, rocm /data/opt/rocm-10.2.0)', engine: 'hipfire', model_path: '/data/models/hipfire/qwen3.8-27b.mq4-xts' }), 'hipfire');
+    assert.equal(lt.engineOf({ build_info: 'b12973-abc' }), 'llama');
+    assert.equal(lt.engineOf({ build_info: 'Strata 0.1.30' }), 'Strata');
+});

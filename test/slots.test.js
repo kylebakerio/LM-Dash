@@ -202,3 +202,52 @@ test('server4.js pollExternalSlots: a positional server\'s prefill never throws,
     assert.ok(!sent.some((l) => /^PREFILL_PROGRESS:(?:null|NaN)?:/.test(l || '')), 'no prefill line without a fraction');
     assert.ok(env.externalSource.prefillTps > 0, 'the rate still reaches the pages in the state frame');
 });
+
+// 2026-12-04: codebench's hipfire shim answers /slots in llama's shape from what it receives from hipfire (tools/
+// hipfire_shim.py header): is_processing, next_token[0].n_decoded, and the prompt counters only once hipfire's
+// `: prefill done/total` comments arrive (after 15 s of a committed stream; uncached tokens, cache 0), no n_ctx.
+const shimSlot = (o = {}) => ({ id: 0, id_task: 7, is_processing: true, next_token: [{ n_decoded: 0 }], ...o });
+const shimCounts = (done, total) => ({ n_prompt_tokens: total, n_prompt_tokens_processed: done, n_prompt_tokens_cache: 0 });
+test('a slot without prompt counters (the hipfire shim before its first prefill comment) reads with no counts; counts arriving later are no positional change', () => {
+    let st = null;
+    const step = (t, o) => { const out = stepSlots(st, [shimSlot(o)], t); st = out.state; return out; };
+    const a = step(0, {}), b = step(1000, {});
+    for (const o of [a, b]) {
+        assert.ok(o.read, 'a read in progress');
+        assert.deepEqual([o.read.nTokens, o.read.cached, o.read.total], [null, null, null], 'unknown, not "0 read"');
+        assert.equal(o.gen, null);
+    }
+    const c = step(15000, shimCounts(2048, 5000));
+    assert.equal(c.read.nTokens, 2048);
+    assert.notEqual(c.state.sem, 'positional', 'counters appearing is not n_prompt_tokens moving');
+    const d = step(16000, shimCounts(4096, 5000));
+    assert.equal(d.state.sem, 'fixed');
+    assert.deepEqual([d.read.nTokens, d.read.total, d.read.cached], [4096, 5000, 0]);
+    assert.ok(Math.abs(d.read.progress - 4096 / 5000) < 1e-9);
+    const g = step(17000, { ...shimCounts(4096, 5000), next_token: [{ n_decoded: 12 }] });
+    assert.equal(g.read, null); assert.equal(g.ctx, null, 'no n_ctx: no context claimed');
+    const g2 = step(18000, { ...shimCounts(4096, 5000), next_token: [{ n_decoded: 80 }] });
+    assert.equal(g2.gen.nDecoded, 80);
+});
+
+test('server4.js pollExternalSlots: a server whose /slots has no n_ctx (the hipfire shim) is busy while a request is in flight', async () => {
+    const server = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
+    const src = sliceFn(server, 'pollExternalSlots');
+    const steps = [[0, [shimSlot()]], [1000, [shimSlot({ next_token: [{ n_decoded: 30 }] })]], [2000, [shimSlot({ next_token: [{ n_decoded: 90 }] })]], [3000, [{ id: 0, id_task: 7, is_processing: false }]]];
+    let now = 0, k = 0;
+    const env = {
+        externalSource: null, externalSlotState: null,
+        EXTERNAL_SLOTS_PORT: 8080, EXTERNAL_SLOTS_POLL_MS: 1000, EXTERNAL_SLOTS_IDLE_POLL_MS: 5000,
+        externalSlotsEligible: () => true,
+        dropExternalSource: () => { env.externalSource = null; env.externalSlotState = null; return false; },
+        modelNameFromPath: () => 'qwen3.8-27b.mq4-xts', slotsModel: require('../lib/slots'),
+        plugins: { call() {} }, broadcastState() {},
+        AbortSignal: { timeout: () => undefined }, Date: { now: () => now },
+        fetch: async (url) => (String(url).endsWith('/props') ? { ok: true, json: async () => ({ model_path: '/m/q' }) } : { ok: true, json: async () => steps[k][1] }),
+    };
+    const poll = new Function('env', `with (env) { ${src}\n return pollExternalSlots; }`)(env);
+    const busy = [];
+    for (k = 0; k < steps.length; k++) { now = steps[k][0]; await poll(); busy.push(env.externalSource.busy); }
+    assert.deepEqual(busy, [true, true, true, false]);
+    assert.equal(env.externalSource.nCtx, null, 'no context size claimed');
+});

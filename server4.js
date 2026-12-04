@@ -2456,7 +2456,9 @@ async function pollExternalSlots() {
     // timings said 220-420), while its per-token gen rate lands within ~5-10%. The tap, when dialled, reports both exactly.
     if (out.finished) plugins.call('slots.finished', { finished: out.finished });   // the bench plugin's per-task t/s
     const wasBusy = externalSource.busy;
-    externalSource.busy = !!out.ctx?.busy;
+    // busy from the slot's context line, or -- a /slots with no n_ctx (codebench's hipfire shim, 2026-12-04) -- from the
+    // request the reducer is following
+    externalSource.busy = out.ctx ? !!out.ctx.busy : !!(out.state && out.state.req);
     externalSource.nCtx = out.ctx?.limit ?? externalSource.nCtx;
     externalSource.idTask = out.state.req ? out.state.req.taskId : externalSource.idTask;
     if (out.prefill && Number.isFinite(out.prefill.instTps)) externalSource.prefillTps = +out.prefill.instTps.toFixed(2);   // else keep the tap's last exact rate
