@@ -261,3 +261,22 @@ test('a wake message is a few lines: per lane what ended (outcomes) and what sti
     const d = ib.details(lines);
     assert.strictEqual(d.length, 63); assert.match(d[1], /ENDED 100 done local-gpu/);
 });
+
+// 2026-12-04: the feed's per-item DIGEST lines (sweeps/watchers/lab_item_digest.py) are what a wake reads first -- each one its own line
+// (clipped), the newest 6, the rest counted; never folded into "other".
+test('a wake lists the per-item digests (newest 6, the rest counted) under the per-lane lines', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'labdig-'));
+    const ib = I.createInbox({ file: path.join(root, 'i.jsonl'), cursorFile: path.join(root, 'c.json') });
+    const lines = [];
+    for (let i = 0; i < 8; i += 1) {
+        lines.push({ at: '2026-12-04T10:30:00Z', kind: 'ended', text: `ENDED ${200 + i} done local-gpu cand-${i} (pass 1/1)` });
+        lines.push({ at: '2026-12-04T10:30:00Z', kind: 'digest', text: `DIGEST ${200 + i} local-gpu Qwen4 128k L3 [driver-b5: B5] | t${i}@L3 pass targets 1/1 regr 0 | 5m00s in 1k out 1k tools 3` });
+    }
+    const text = ib.compose(lines);
+    assert.match(text, /local-gpu: 8 ended \(pass 8\)/);
+    assert.match(text, /\n- DIGEST 207 local-gpu Qwen4/); assert.match(text, /\n- DIGEST 202 /);
+    assert.doesNotMatch(text, /DIGEST 201 /, 'the newest 6');
+    assert.match(text, /\+2 more digests/);
+    assert.doesNotMatch(text, /other:/);
+    assert.ok(text.split('\n').length <= 12, text);
+});
