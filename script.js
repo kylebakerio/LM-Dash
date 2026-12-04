@@ -2813,6 +2813,12 @@ function readMaxSearches() {
     const el = document.getElementById('chat-max-searches');
     if (!el) return;
     try {
+        // 2026-12-04 (Kyle: "web calls should default to on, not off"): the box starts at -1 (unlimited); a 0 stored
+        // before that day is the old default, cleared once (chat_max_searches_v2), so web calls start on.
+        if (localStorage.getItem('chat_max_searches_v2') === null) {
+            if (localStorage.getItem('chat_max_searches') === '0') localStorage.removeItem('chat_max_searches');
+            localStorage.setItem('chat_max_searches_v2', '1');
+        }
         const saved = localStorage.getItem('chat_max_searches');
         if (saved !== null && saved !== '') el.value = saved;
     } catch { /* storage unavailable */ }

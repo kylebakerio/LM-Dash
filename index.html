@@ -1039,7 +1039,7 @@
                         </label>
                         <label class="composer-chip" title="Web calls per answer (searches and page fetches together): 0 = off, N = up to N, -1 = unlimited. When on, the model gets two tools: web_search (keyless DuckDuckGo, top 5 results with title, url and a short snippet) and web_fetch (reads one page: its readable text as markdown, capped at 12,000 characters; public sites only, never your LAN). Past the limit the model gets a 'limit reached' result and its next turn runs without the tools, so it answers from what it has.">
                             web calls
-                            <input type="number" id="chat-max-searches" min="-1" step="1" value="0" class="w-9 bg-transparent border-0 p-0 text-[11.5px] font-mono text-gray-200 text-center">
+                            <input type="number" id="chat-max-searches" min="-1" step="1" value="-1" class="w-9 bg-transparent border-0 p-0 text-[11.5px] font-mono text-gray-200 text-center">
                         </label>
                         <span id="input-token-count" class="text-[11px] text-gray-500 font-mono">~0 tokens</span>
                         <span id="status-indicator" class="text-xs text-indigo-300 hidden animate-pulse">Generating…</span>

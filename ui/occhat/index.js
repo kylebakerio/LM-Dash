@@ -28,16 +28,88 @@ export function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-// Escaped first, then fences / inline code / bold: the result can hold no tag the text did not get from here.
+// Escaped first, then fences / inline code / bold / pipe tables: the result can hold no tag the text did not get from here.
+const inlineMd = (s) => escapeHtml(s)
+    .replace(/`([^`\n]+)`/g, '<code class="oc-code">$1</code>')
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+// GFM pipe tables (2026-12-04, Kyle: "markdown tables aren't rendering correctly here"): a header row, a |---|:--:| rule
+// with as many cells, then body rows until a line without a pipe. Cells split on | (not \|); each is escaped like any text.
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+function tableCells(line) {
+    let s = line.trim();
+    if (s.startsWith('|')) s = s.slice(1);
+    if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+    return s.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+}
+function tableHtml(head, rule, rows) {
+    const aligns = tableCells(rule).map((c) => (c.startsWith(':') && c.endsWith(':') ? 'oc-ac' : c.endsWith(':') ? 'oc-ar' : null));
+    const cell = (tag, c, i) => `<${tag}${aligns[i] ? ` class="${aligns[i]}"` : ''}>${inlineMd(c)}</${tag}>`;
+    const n = head.length;
+    const fit = (r) => (r.length >= n ? r.slice(0, n) : [...r, ...Array(n - r.length).fill('')]);
+    return `<div class="oc-table-wrap"><table class="oc-table"><thead><tr>${head.map((c, i) => cell('th', c, i)).join('')}</tr></thead>`
+        + `<tbody>${rows.map((r) => `<tr>${fit(r).map((c, i) => cell('td', c, i)).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+function proseMd(p) {
+    const lines = p.split('\n');
+    const out = [];
+    let buf = [];
+    const flush = () => { if (buf.length) out.push(inlineMd(buf.join('\n')).replace(/\n/g, '<br>')); buf = []; };
+    for (let i = 0; i < lines.length; i++) {
+        const head = lines[i];
+        const rule = lines[i + 1];
+        if (head.includes('|') && rule !== undefined && TABLE_RULE.test(rule) && tableCells(head).length === tableCells(rule).length) {
+            const rows = [];
+            let j = i + 2;
+            while (j < lines.length && lines[j].includes('|') && lines[j].trim()) rows.push(tableCells(lines[j++]));
+            if (buf.length && buf[buf.length - 1] === '') buf.pop();   // the blank line before a table is the table's margin
+            flush();
+            out.push(tableHtml(tableCells(head), rule, rows));
+            i = j - 1;
+            if (lines[i + 1] === '') i++;   // and so is the blank line after it
+            continue;
+        }
+        buf.push(head);
+    }
+    flush();
+    return out.join('');
+}
 export function miniMarkdown(text) {
     const parts = String(text).split(/```/);
     return parts.map((p, i) => {
         if (i % 2) { const body = p.replace(/^[\w+-]*\n/, ''); return `<pre class="oc-pre"><code>${escapeHtml(body)}</code></pre>`; }
-        return escapeHtml(p)
-            .replace(/`([^`\n]+)`/g, '<code class="oc-code">$1</code>')
-            .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-            .replace(/\n/g, '<br>');
+        return proseMd(p);
     }).join('');
+}
+
+// THINKING PER AGENT (2026-12-04, Kyle: "it shows 'thinking on xhigh', but this need to vary per model"): the composer's
+// select lists what the chat's agent takes. Claude Code: its --effort levels (lib/ccserve.js EFFORTS); opencode: the
+// levels the dashboard's opencode config defines (GET /api/oc/chats/:id/config thinkLevels, lib/occonfig.js); another
+// agent: its own default only. null = a plain chat (the page's own list stays). The choice is kept per agent.
+export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const OC_LEVELS = ['xhigh', 'high', 'medium', 'low', 'off'];
+export function thinkingChoices(backend, levels = null) {
+    if (!backend) return null;
+    if (backend === 'claude') {
+        return { label: 'Effort', def: 'xhigh', title: 'Claude Code --effort, sent with each message (Claude default = no --effort flag)',
+            options: [{ value: '', label: 'Claude default' }, ...CLAUDE_EFFORTS.map((l) => ({ value: l, label: l }))] };
+    }
+    if (backend === 'opencode') {
+        const lv = (Array.isArray(levels) && levels.length ? levels : OC_LEVELS).filter((l) => l && l !== 'default');
+        return { label: 'Thinking', def: lv.includes('xhigh') ? 'xhigh' : '', title: 'Sent with each message as chat_template_kwargs (enable_thinking + reasoning_effort) for the served model\'s template',
+            options: [{ value: '', label: 'template default' }, ...lv.map((l) => ({ value: l, label: l === 'off' ? 'off' : `on · ${l}` }))] };
+    }
+    return { label: 'Thinking', def: '', title: `${backend}: its own default (no per-message level)`, options: [{ value: '', label: `${backend} default` }] };
+}
+// The agent the composer's next message goes to, for the thinking select: the open chat's, else agent mode's on a new
+// chat (composerAgent's choice, with or without a model server), else null (a plain chat).
+export function agentBackend({ mode = false, settings = {}, setup = {}, active = null, newChat = true } = {}) {
+    if (active && active.chat) return active.chat.backend || 'opencode';
+    if (!setup || setup.enabled === false || !mode || !newChat) return null;
+    const st = settings || {};
+    const pins = (setup && setup.pinned) || [];
+    const pinKey = st.pinned || (st.labManager ? 'lab' : null);
+    const pin = pinKey ? pins.find((p) => p.key === pinKey) : null;
+    return st.backend && st.backend !== 'auto' ? st.backend : pin ? (pin.backend || 'claude') : 'opencode';
 }
 
 export function ctxLine(state, window) {
@@ -61,6 +133,12 @@ const CSS = `
 .oc-text{line-height:1.55;word-break:break-word}
 .oc-pre{background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:8px;overflow-x:auto;font-family:var(--font-mono);font-size:12px;white-space:pre}
 .oc-code{font-family:var(--font-mono);font-size:12px;background:var(--surface-2);padding:0 3px;border-radius:3px}
+.oc-table-wrap{overflow-x:auto;margin:6px 0}
+.oc-table{border-collapse:collapse;font-size:12.5px}
+.oc-table th,.oc-table td{border:1px solid var(--border);padding:3px 8px;vertical-align:top;text-align:left}
+.oc-table th{background:var(--surface-2);font-weight:600}
+.oc-table tbody tr:nth-child(even){background:var(--surface-1)}
+.oc-table .oc-ar{text-align:right}.oc-table .oc-ac{text-align:center}
 .oc-fold{border:1px solid var(--border);border-radius:6px;background:var(--surface-1)}
 .oc-fold>summary{cursor:pointer;padding:4px 8px;font-size:12px;color:var(--text-3);font-family:var(--font-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .oc-fold[data-status=error]>summary{color:var(--bad)}
@@ -270,7 +348,48 @@ function boot() {
     const settings = () => ({ dir: '', ...lsGet(LS_SETTINGS, {}) });
     const thinking = () => { const v = (doc.getElementById('chat-thinking') || {}).value; return v || 'default'; };
     // the page's composer follows composerAgent (script.js ChatHost.syncComposer): after the status, a Save, a chat opened or left
-    const syncComposer = () => { try { if (window.ChatHost && typeof window.ChatHost.syncComposer === 'function') window.ChatHost.syncComposer(); } catch { /* the page's */ } };
+    // the composer's thinking select follows the agent the next message goes to (thinkingChoices / agentBackend, 2026-12-04)
+    const LS_THINK = 'occhat.thinking.';
+    let pageThinking = null;   // the page's own list, for a plain chat: { html, value, label, title }
+    let thinkingShown = null;  // what the select shows now: 'plain' | backend|levels
+    let thinkingFor = 'plain'; // whose choice a change is saved as
+    function syncThinking() {
+        const sel = doc.getElementById('chat-thinking');
+        if (!sel) return;
+        const lab = sel.closest('label');
+        const span = lab && lab.querySelector('span');
+        if (!pageThinking) {
+            pageThinking = { html: sel.innerHTML, value: sel.value, label: span ? span.textContent : 'Thinking', title: lab ? lab.title : '' };
+            sel.addEventListener('change', () => lsSet(LS_THINK + thinkingFor, sel.value));
+        }
+        let bk = null;
+        try {
+            bk = agentBackend({ mode: !!lsGet(LS_MODE, false), settings: settings(), setup, active,
+                newChat: !!(window.ChatHost && window.ChatHost.isNewChat && window.ChatHost.isNewChat()) });
+        } catch { bk = null; }
+        const levels = bk === 'opencode' && cfg && Array.isArray(cfg.thinkLevels) ? cfg.thinkLevels : null;
+        const key = bk ? `${bk}|${(levels || []).join(',')}` : 'plain';
+        if (key === thinkingShown) return;
+        thinkingShown = key;
+        thinkingFor = bk || 'plain';
+        const ch = thinkingChoices(bk, levels);
+        if (!ch) {
+            sel.innerHTML = pageThinking.html;
+            if (span) span.textContent = pageThinking.label;
+            if (lab) lab.title = pageThinking.title;
+        } else {
+            sel.replaceChildren(...ch.options.map((o) => { const op = doc.createElement('option'); op.value = o.value; op.textContent = o.label; return op; }));
+            if (span) span.textContent = ch.label;
+            if (lab) lab.title = ch.title;
+        }
+        const saved = lsGet(LS_THINK + thinkingFor, null);
+        const def = ch ? ch.def : pageThinking.value;
+        sel.value = saved != null && [...sel.options].some((o) => o.value === saved) ? saved : def;
+    }
+    const syncComposer = () => {
+        try { if (window.ChatHost && typeof window.ChatHost.syncComposer === 'function') window.ChatHost.syncComposer(); } catch { /* the page's */ }
+        try { syncThinking(); } catch { /* the select keeps what it shows */ }
+    };
 
     async function api(method, url, body) {
         const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
