@@ -5,7 +5,7 @@
 //
 // THE REGISTRY is a lab file beside the official board, logs/experiments.json (EXPERIMENTS_FILE overrides; never in the repo: its
 // text names the lab's batteries and experiments). The lab session writes it; this file only reads it:
-//   { "experiments": [ { "id": "<lowercase, - _ .>", "title", "status": "running" | "queued" | "done" | "stopped", "started": "<date>",
+//   { "experiments": [ { "id": "<lowercase, - _ .>", "title", "status": "running" | "queued" | "done" | "stopped" | "planned", "started": "<date>",
 //       "question", "method", "findings" (short, may be ""), "links": [ { "label", "url": "https://..." | "#<lab route>" } ],
 //       "view": "verify-on-fail" (a card that keeps its own view; optional),
 //       "grid": null | { "columns": "set:<official set>" | [ "task", "task@L3", ... ] | "from-arms", "attempts": <boxes per problem, default the
@@ -49,7 +49,7 @@ const RG = require('./rowsgrid');
 const QG = require('./queuegrid');
 
 const FILE = process.env.EXPERIMENTS_FILE || path.join(require('./core').ROOT_DIR, 'logs', 'experiments.json');
-const STATUSES = ['running', 'queued', 'done', 'stopped'];
+const STATUSES = ['running', 'queued', 'done', 'stopped', 'planned'];   // planned (2026-12-03): sketched, not queued; never active or waiting
 const VIEWS = new Set(['verify-on-fail']);
 const ID = /^[a-z0-9][a-z0-9_.-]{0,63}$/;
 const ARMS_MAX = 24, PATTERNS_MAX = 16, COLUMNS_MAX = 400, ATTEMPTS_MAX = 10;
@@ -544,6 +544,7 @@ function etaFor(rows, mine, { now = Date.now(), pausedLanes = new Set() } = {}) 
  * running now), waiting (runs queued, none running), held (only held runs left), idle (nothing queued); side: no grid, not on the queue.
  */
 function stateOf(e, p) {
+    if (e.status === 'planned') return 'planned';   // whatever the queue holds (Kyle 12-03: "sketch out the other experiments ... just as pending/paused/unqueued")
     if (e.status === 'done' || e.status === 'stopped') return e.status;
     if (!e.grid) return 'side';
     if (p && p.running > 0) return 'active';
@@ -641,7 +642,7 @@ async function answer(query, { catalog = null, L = null, db, board = OB.load(), 
     let er = null;   // the queue's items with their estimates, once per answer (none readable: no time remaining)
     try { er = etaRows ? etaRows() : queueEtaRows(); } catch { er = null; }
     const experiments = ordered(reg.experiments).map((e) => {
-        if (!e.grid) return { ...listed(e), counts: null, progress: null, eta: null, running: [], state: stateOf(e, null) };
+        if (!e.grid || e.status === 'planned') return { ...listed(e), counts: null, progress: null, eta: null, running: [], state: stateOf(e, null) };   // a plan: nothing counted
         try {
             const g = gridOf(e);
             if (g.error) return { ...listed(e), counts: null, countsError: g.error, progress: null, eta: null, running: [], state: stateOf(e, null) };

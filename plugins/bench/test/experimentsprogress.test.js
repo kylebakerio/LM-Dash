@@ -168,6 +168,25 @@ test('strength for every arm: a battery arm and an attempt-restricted arm are fi
     } finally { db.close(); }
 });
 
+test('planned experiments: a registry status of their own, never active or waiting whatever the queue holds, no percent or time in the list, last', async () => {
+    const reg = X.normalise({ experiments: [{ id: 'p-1', title: 'Planned', status: 'planned', question: 'Would it?', method: 'A sketch.', grid: null }, { id: 'r-1', title: 'Running', status: 'running', grid: null }] });
+    assert.deepEqual(reg.experiments.map((e) => [e.id, e.status, e.errors.length]), [['p-1', 'planned', 0], ['r-1', 'running', 0]]);
+    assert.deepEqual(X.ordered(reg.experiments).map((e) => e.id), ['r-1', 'p-1']);
+    assert.equal(X.stateOf({ status: 'planned', grid: { arms: [] } }, { done: 1, passed: 1, upcoming: 3, running: 1, held: 0, total: 4, pct: 25 }), 'planned', 'a matching running item makes it no less planned');
+    const { db, run, item } = fixture();
+    run('arm-a-1', 'p1'); item('arm-a-run', ['p2'], 'running'); db.close();
+    fs.writeFileSync(process.env.OFFICIAL_BOARD_FILE, JSON.stringify({ current: 's', sets: { s: { problems: ['p1'] } }, entries: [] }));
+    fs.writeFileSync(process.env.EXPERIMENTS_FILE, JSON.stringify({ experiments: [{ id: 'p-2', title: 'Planned with a grid', status: 'planned', question: 'Q', method: 'M', grid: { arms: [{ label: 'A', battery_like: ['arm-a-%'] }] } }] }));
+    const d = new (require('better-sqlite3'))(process.env.BENCH_DB, { readonly: true });
+    try {
+        const j = JSON.parse((await X.answer({}, { db: d, readers: READ, order: null, etaRows: () => ({ rows: [], pausedLanes: new Set() }), now: NOW })).body);
+        const e = j.experiments[0];
+        assert.deepEqual([e.state, e.progress, e.eta, e.running], ['planned', null, null, []]);
+        const g = JSON.parse((await X.answer({ id: 'p-2' }, { db: d, readers: READ, order: null })).body);
+        assert.equal(g.rows.length, 1, 'its grid still opens on its page');
+    } finally { d.close(); }
+});
+
 test('the queue can be read without a writer: createQueue({ readonly }) makes no table and refuses writes', () => {
     const f = path.join(TMP, 'ro.sqlite');
     const W = require('../lib/queue').createQueue({ dbPath: f, envFiles: [] });   // the schema, as the server's writer makes it
@@ -367,6 +386,34 @@ test('compact row headers: one line (label, ref, strength with its range or why 
         assert.equal((el2.innerHTML.match(/long setup text/g) || []).length, 2, 'a new grid opens as it was left');
         m2.stop();
         assert.doesNotMatch(G.gridHtml({ ...data, compact: false }), /og-chev/, 'the official grid\'s own page: as before');
+    } finally { done(); }
+});
+
+test('the cards page: planned experiments last, in their own section, muted, a "not queued" chip, their question and method sketch, no percent or time; a card opens its page', async () => {
+    const document = page();
+    const base = { links: [], errors: [], log: { count: 0, entries: [] }, eta: null, running: [] };
+    const list = { experiments: [
+        { ...base, id: 'plan', title: 'A plan', status: 'planned', state: 'planned', question: 'Would a stronger model catch it?', method: 'Sketch: ten failed runs reviewed.', grid: null, progress: null },
+        { ...base, id: 'run', title: 'Running', status: 'running', state: 'active', question: 'Q', method: 'M', grid: { arms: [] }, progress: { done: 1, passed: 1, upcoming: 2, running: 1, held: 0, total: 3, pct: 33 }, running: [{ lane: 'local-gpu', task: 't', since: null, dir: 'd' }] },
+        { ...base, id: 'old', title: 'Old', status: 'done', state: 'done', question: 'Q', method: 'M', grid: { arms: [] }, progress: { done: 2, passed: 2, upcoming: 0, running: 0, held: 0, total: 2, pct: 100 } },
+    ], errors: [], log: { other: { count: 0, entries: [] }, skipped: 0 } };
+    globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => structuredClone(list), headers: { get: () => null } });
+    try {
+        const V = await ui('benchmarks/experiments.js');
+        const root = document.getElementById('r');
+        const v = V.createExperimentsView(root, {});
+        cleanup = () => v.stop();
+        await v.show(null);
+        await until(() => root.querySelector('[data-section="planned"]'));
+        const sections = [...root.querySelectorAll('[data-section]')].map((x) => x.dataset.section);
+        assert.equal(sections[sections.length - 1], 'planned'); assert.match(root.querySelector('[data-section="planned"]').textContent, /Planned \(not queued\)/);
+        const card = root.querySelector('[data-exp="plan"]');
+        assert.equal(card.getAttribute('href'), '#lab/experiments/plan');
+        assert.match(card.textContent, /not queued/); assert.match(card.textContent, /Would a stronger model catch it\?/); assert.match(card.textContent, /Sketch: ten failed runs reviewed\./);
+        assert.doesNotMatch(card.textContent, /%|no queued runs| of \d+ runs|passed/); assert.ok(!card.querySelector('[data-bar]'));
+        assert.match(card.getAttribute('style'), /opacity/);
+        await v.show('plan');
+        assert.match(root.textContent, /Sketch: ten failed runs reviewed\./); assert.ok(root.querySelector('a[data-back]'));
     } finally { done(); }
 });
 
