@@ -24,7 +24,7 @@ test('a lane request: ticks of its lane, keyed rec:<item label>:<tap id>, the en
     const r = rs.createRecorder();
     r.begin('local-gpu', req(532), { ...ctx, devices: dev() }, T0);
     // another lane's records never reach this series
-    r.tick([lane({ phase: 'prefill', prefill: 610, prefillSrc: 'metrics', progress: 0.4, read: 265, total: 664, ctx: 93846, ctxMax: 131072 }),
+    r.tick([lane({ phase: 'prefill', prefill: 610, prefillSrc: 'metrics', progress: 0.4, read: 265, readTotal: 664, ctx: 93846, ctxMax: 131072 }),
         { lane: 'local-rocm1', phase: 'gen', gen: 30, genSrc: 'slots' }], () => dev(), T0 + 600);
     r.tick([lane({ phase: 'gen', gen: 121.3, genSrc: 'metrics', generated: 40, ctx: 94285, ctxMax: 131072 })], () => dev(), T0 + 1600);
     assert.equal(r.openCount(), 1);
@@ -197,4 +197,13 @@ test('browser: a lane row keeps its run id and detail; the modal shows the reaso
     assert.match(script, /renderExpandDetails\(row \|\| \{\}\);   \/\/ the row's details still show/);
     assert.match(script, /if \(d\.lane\) return renderLaneExpandDetails\(det, row\);/);
     assert.match(script, /label: 'Context \(% of n_ctx\)'/);
+});
+
+// 2026-12-04: a lane record's `total` is the bench plugin's battery task count (task 1 of 1), not the prompt's size --
+// every series stored before this had prefillTotal 1. The prompt's size to read is `readTotal`.
+test('a sample\'s prefillTotal is the engine\'s readTotal, never the battery\'s task count', () => {
+    const s = rs.sampleFromLane(lane({ phase: 'prefill', prefill: 556, prefillSrc: 'metrics', progress: 0.333, read: 3833, readTotal: 11500, cached: 19806, total: 1 }), null, T0);
+    assert.deepEqual([s.prefillPos, s.prefillTotal, s.prefillProgress], [3833, 11500, 0.333]);
+    const n = rs.sampleFromLane(lane({ phase: 'prefill', prefill: 1350, prefillSrc: 'slots', read: 3968, readTotal: null, total: 1 }), null, T0);
+    assert.equal(n.prefillTotal, undefined);
 });

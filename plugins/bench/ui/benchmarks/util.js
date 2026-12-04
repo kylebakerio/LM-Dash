@@ -416,11 +416,17 @@ export function createOpenChoices(cap = 5000) {
 // laneRates folds the lane's engine (llama-server GET /slots via lib/slots.js; Strata GET /metrics `live`) and its proxy
 // tap into one record per lane -- GET /api/lanes/live, the page's LLDash.lanes(). This turns one such
 // record into what the box shows; live.js draws it. Nothing here knows which engine it was.
-//   l:       the lane record (phase, gen, prefill, prefillSrc, read, total, generated, reqAgeMs, firstTokenMs, last*)
+//   l:       the lane record (phase, gen, prefill, prefillSrc, read, readTotal, cached, readOf, generated, reqAgeMs,
+//            firstTokenMs, last*)
 //   sinceMs: how long ago the browser got it (ages are added to it: no clock has to agree with the server's)
-//   seen:    this request's read, if it was watched ({read, total, tps}) -- shown once generation starts
+//   seen:    this request's read, if it was watched ({readTotal, readOf, tps}) -- shown once generation starts
 // -> null (nothing running) | { phase: 'prefill'|'gen'|'busy', pct: 0..100 or null (no total known: an animation, not a
 //    made-up fraction), text }
+// 2026-12-04 (Kyle: "is there no reliable way to get a loading bar that is accurate to show the completion rate of the
+// prompt processing?", after "14,796 / 1 tokens (100%)"): the fraction is the ENGINE's read / readTotal only. A lane
+// record's `total` is the bench battery's task count (task 1 of 1) and is never read here. readOf 'new' = the uncached
+// part (the cached prefix named apart), 'prompt' = positions in the whole prompt, cache included (lib/lanetps.js READ
+// SHAPE). No readTotal (llama.cpp's /slots has none; hipfire says nothing): no fraction, exact counts where there are.
 export function livePhase(l, sinceMs = 0, seen = null) {
     if (!l || !l.phase || l.phase === 'idle') return null;
     const f0 = (v) => Math.round(Number(v)).toLocaleString(), f1 = (v) => Number(v).toFixed(1);
@@ -429,15 +435,18 @@ export function livePhase(l, sinceMs = 0, seen = null) {
     const bits = [];
     if (l.phase === 'prefill') {
         const liveRate = pos(l.prefill) && (l.prefillSrc === 'slots' || l.prefillSrc === 'metrics');   // this request's own rate
-        const known = pos(l.total) && l.read != null;
-        const pct = known ? Math.max(0, Math.min(100, (Number(l.read) / Number(l.total)) * 100)) : null;
+        const known = pos(l.readTotal) && l.read != null;
+        const pct = known ? Math.max(0, Math.min(100, (Number(l.read) / Number(l.readTotal)) * 100)) : null;
+        const isNew = l.readOf === 'new';
         bits.push('reading the prompt');
-        if (known) bits.push(`${f0(l.read)} / ${f0(l.total)} tokens (${pct.toFixed(0)}%)`);
-        else if (pos(l.read)) bits.push(`${f0(l.read)} tokens read`);   // no prompt length from the engine (lib/slots.js `total`): no fraction
+        if (known) bits.push(isNew ? `${f0(l.read)} / ${f0(l.readTotal)} new tokens (${pct.toFixed(0)}%)`
+            : `${f0(l.read)} / ${f0(l.readTotal)} prompt tokens, cached part included (${pct.toFixed(0)}%)`);
+        else if (l.read != null && (pos(l.read) || isNew)) bits.push(`${f0(l.read)} ${isNew ? 'new ' : ''}tokens read`);   // no prompt length from the engine: no fraction
+        if (isNew && pos(l.cached)) bits.push(`${f0(l.cached)} cached`);
         if (liveRate) bits.push(`${f0(l.prefill)} t/s`);
         else if (pos(l.lastReadTps)) bits.push(`last read ran at ${f0(l.lastReadTps)} t/s`);
         const el = age(l.reqAgeMs); if (el != null) bits.push(fmtDur(el));
-        if (known && liveRate && Number(l.total) > Number(l.read)) bits.push(`~${fmtDur((Number(l.total) - Number(l.read)) / Number(l.prefill))} left`);
+        if (known && liveRate && Number(l.readTotal) > Number(l.read)) bits.push(`~${fmtDur((Number(l.readTotal) - Number(l.read)) / Number(l.prefill))} left`);
         return { phase: 'prefill', pct, text: bits.join(' · ') };
     }
     if (l.phase === 'gen') {
@@ -446,7 +455,7 @@ export function livePhase(l, sinceMs = 0, seen = null) {
         if (pos(l.gen)) bits.push(`${f1(l.gen)} t/s`);
         const total = age(l.reqAgeMs), first = l.firstTokenMs != null ? Number(l.firstTokenMs) / 1000 : null;
         if (total != null && first != null) bits.push(fmtDur(Math.max(0, total - first)));
-        if (seen && pos(seen.total)) bits.push(`prompt: ${f0(seen.total)} tokens${pos(seen.tps) ? ` at ${f0(seen.tps)} t/s` : ''}${first != null ? ` in ${fmtDur(first)}` : ''}`);
+        if (seen && pos(seen.readTotal)) bits.push(`prompt: ${f0(seen.readTotal)} ${seen.readOf === 'new' ? 'new ' : ''}tokens${pos(seen.tps) ? ` at ${f0(seen.tps)} t/s` : ''}${first != null ? ` in ${fmtDur(first)}` : ''}`);
         else if (first != null) bits.push(`first token after ${fmtDur(first)}`);
         return { phase: 'gen', pct: null, text: bits.join(' · ') };
     }

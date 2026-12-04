@@ -150,22 +150,69 @@ test('the prefill / generation strip: one formatter over the lanes record, which
     assert.equal(livePhase(null), null);
     assert.equal(livePhase({ phase: 'idle' }), null);
     // reading with the engine's own counters (Strata `metrics`, llama `slots`): a real fraction, a rate, time, what is left
-    const p = livePhase({ phase: 'prefill', read: 12288, total: 40960, prefill: 812, prefillSrc: 'metrics', reqAgeMs: 14000 }, 1000);
+    const p = livePhase({ phase: 'prefill', read: 12288, readTotal: 40960, readOf: 'new', prefill: 812, prefillSrc: 'metrics', reqAgeMs: 14000 }, 1000);
     assert.equal(p.phase, 'prefill'); assert.equal(Math.round(p.pct), 30);
-    assert.match(p.text, /reading the prompt · 12,288 \/ 40,960 tokens \(30%\) · 812 t\/s · 15s · ~35s left/);
+    assert.match(p.text, /reading the prompt · 12,288 \/ 40,960 new tokens \(30%\) · 812 t\/s · 15s · ~35s left/);
     // reading, no total from the engine (a first ubatch not in yet): no fraction (the strip animates instead), last rate named as such
     const q = livePhase({ phase: 'prefill', prefill: 729, prefillSrc: 'tap', lastReadTps: 729, reqAgeMs: 3000 });
     assert.equal(q.pct, null);
     assert.match(q.text, /reading the prompt · last read ran at 729 t\/s · 3s/);
     assert.doesNotMatch(q.text, /tokens/);
     // reading on a server that does not report the prompt length (lib/slots.js `total`, 2026-10-29): what it has read, no fraction, no "left"
-    const r = livePhase({ phase: 'prefill', read: 1254, total: null, prefill: 230, prefillSrc: 'slots', reqAgeMs: 5000 });
+    const r = livePhase({ phase: 'prefill', read: 1254, readTotal: null, prefill: 230, prefillSrc: 'slots', reqAgeMs: 5000 });
     assert.equal(r.pct, null);
     assert.match(r.text, /reading the prompt · 1,254 tokens read · 230 t\/s · 5s/);
     assert.doesNotMatch(r.text, /left|%/);
     // generating: tokens so far, rate, time since the first token, and this request's read when it was watched
-    const g = livePhase({ phase: 'gen', gen: 45.24, generated: 1234, reqAgeMs: 30000, firstTokenMs: 12000 }, 0, { read: 40960, total: 40960, tps: 812 });
+    const g = livePhase({ phase: 'gen', gen: 45.24, generated: 1234, reqAgeMs: 30000, firstTokenMs: 12000 }, 0, { read: 40960, readTotal: 40960, tps: 812 });
     assert.match(g.text, /generating · 1,234 tokens · 45\.2 t\/s · 18s · prompt: 40,960 tokens at 812 t\/s in 12s/);
     assert.match(livePhase({ phase: 'gen', gen: 30, reqAgeMs: 5000, firstTokenMs: 2000 }).text, /first token after 2s/);
     assert.match(livePhase({ phase: 'busy', lastPromptTps: 413, lastPromptN: 5161, lastPredTps: 24 }).text, /between requests · last read 413 t\/s \(5,161 tokens\) · last generation 24\.0 t\/s/);
+});
+
+// 2026-12-04 (Kyle, on the tablet: "is there no reliable way to get a loading bar that is accurate to show the completion
+// rate of the prompt processing?"). He saw "reading the prompt · 14,796 / 1 tokens (100%)" on a laptop lane: every lane
+// record's `total` was the battery's task count (task 1 of 1), which the plugin's lane record sets after the engine's
+// numbers. The strip now reads the engine's own `readTotal` and says which tokens it counts.
+test('the strip\'s fraction is the engine\'s read / readTotal, never the battery\'s task count, and says what it counts', async () => {
+    const { livePhase } = await import('../ui/benchmarks/util.js');
+    // the record Kyle saw: a task count of 1 and no prompt size -> no fraction, and never "/ 1"
+    const k = livePhase({ phase: 'prefill', read: 14796, total: 1, index: 1, prefill: 900, prefillSrc: 'metrics', reqAgeMs: 20000 });
+    assert.equal(k.pct, null);
+    assert.doesNotMatch(k.text, /\/ 1\b|100%/);
+    // PolyStrata: the uncached part, the cached prefix named apart
+    const p = livePhase({ phase: 'prefill', read: 3833, readTotal: 11500, cached: 19806, readOf: 'new', total: 1, prefill: 556, prefillSrc: 'metrics', reqAgeMs: 7000 });
+    assert.equal(Math.round(p.pct), 33);
+    assert.match(p.text, /^reading the prompt · 3,833 \/ 11,500 new tokens \(33%\) · 19,806 cached · 556 t\/s · 7s · ~14s left$/);
+    // llama.cpp: exact counts, no total on its /slots -> no fraction (the strip animates), no "left"
+    const l = livePhase({ phase: 'prefill', read: 3968, readTotal: null, cached: 56319, readOf: 'new', total: 1, prefill: 1350, prefillSrc: 'slots', reqAgeMs: 3000 });
+    assert.equal(l.pct, null);
+    assert.match(l.text, /^reading the prompt · 3,968 new tokens read · 56,319 cached · 1,350 t\/s · 3s$/);
+    // a Strata build that does not say what it reused: its positions, labelled as the whole prompt with the cache in it
+    const d = livePhase({ phase: 'prefill', read: 8192, readTotal: 20480, readOf: 'prompt', prefill: 900, prefillSrc: 'metrics', reqAgeMs: 9000 });
+    assert.equal(Math.round(d.pct), 40);
+    assert.match(d.text, /8,192 \/ 20,480 prompt tokens, cached part included \(40%\)/);
+    // nothing from the engine (hipfire behind its shim): no fraction, no token counts
+    const h = livePhase({ phase: 'prefill', prefill: 423, prefillSrc: 'tap', lastReadTps: 423, total: 1, reqAgeMs: 20000 });
+    assert.equal(h.pct, null);
+    assert.doesNotMatch(h.text, /tokens|%/);
+    // once generating: the read it watched, as new tokens
+    const g = livePhase({ phase: 'gen', gen: 40, generated: 50, total: 1, reqAgeMs: 30000, firstTokenMs: 21000 }, 0, { readTotal: 11500, readOf: 'new', tps: 556 });
+    assert.match(g.text, /prompt: 11,500 new tokens at 556 t\/s in 21s/);
+    assert.doesNotMatch(livePhase({ phase: 'gen', gen: 40, total: 1, reqAgeMs: 3000, firstTokenMs: 1000 }, 0, { total: 1 }).text, /prompt: 1 tokens/);
+});
+
+test('live.js: the prompt-read bar fills only from the engine\'s readTotal; with no total it is full-width moving stripes, never a partial fill', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'ui', 'benchmarks', 'live.js'), 'utf8');
+    assert.doesNotMatch(src, /l\.phase === 'prefill' && l\.total\b/, 'the battery\'s task count is no prompt size');
+    assert.match(src, /readTotal: l\.readTotal/);
+    // the indeterminate state: full width, striped; under reduced motion the stripes stand still but still fill the track
+    const indet = /\.lp-foot\.is-indet \.lp-fill\{([^}]*)\}/.exec(src);
+    assert.ok(indet, 'an is-indet rule for the fill');
+    assert.match(indet[1], /width:100%/);
+    assert.match(indet[1], /linear-gradient\(45deg/);
+    assert.match(indet[1], /animation:lp-stripes/);
+    assert.doesNotMatch(src, /is-indet \.lp-fill\{[^}]*width:3\d%/);
+    const reduced = /@media \(prefers-reduced-motion: reduce\)\{([^\n]*)\}/.exec(src);
+    assert.ok(reduced && !/width:\s*\d+%/.test(reduced[1]) , 'reduced motion stops the animation, not the full-width stripes');
 });

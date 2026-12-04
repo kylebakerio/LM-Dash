@@ -265,13 +265,13 @@ test('lastRead: the last prefill of >= 1000 tokens, kept through later small cac
 // 2026-10-22: the Live transcript's prefill / generation strip (ui/benchmarks/util.js livePhase) reads one shape for
 // both engines -- tokens read / to read while the prompt is read, tokens generated while generating -- and the
 // in-flight request's ages from the tap.
-test('engine samples carry read / total / generated in one shape, Strata and llama alike', () => {
+test('engine samples carry read / readTotal / generated in one shape, Strata and llama alike', () => {
     const s1 = lt.parseStrataLive({ live: { state: 'reading', prompt_read: 8192, prompt_total: 20480, prefill_tok_s_mean: 900 } }, T0);
-    assert.deepEqual([s1.phase, s1.read, s1.total, s1.prefill], ['prefill', 8192, 20480, 900]);
+    assert.deepEqual([s1.phase, s1.read, s1.readTotal, s1.prefill], ['prefill', 8192, 20480, 900]);
     const s2 = lt.parseStrataLive({ live: { state: 'generating', tok_s: 41.5, generated: 377 } }, T0);
     assert.deepEqual([s2.phase, s2.gen, s2.generated], ['gen', 41.5, 377]);
     const s3 = lt.slotsSample({ prefill: { instTps: 410, progress: 0.25, nTokens: 2048, total: 8192 }, gen: null }, T0);
-    assert.deepEqual([s3.phase, s3.read, s3.total], ['prefill', 2048, 8192]);
+    assert.deepEqual([s3.phase, s3.read, s3.readTotal], ['prefill', 2048, 8192]);
     const s4 = lt.slotsSample({ gen: { instTps: 30, nDecoded: 512 }, prefill: null }, T0);
     assert.deepEqual([s4.phase, s4.generated], ['gen', 512]);
 });
@@ -281,13 +281,13 @@ test('laneRates passes the counts through only from a fresh sample of the same p
     m.feed(req(1, T0), T0);
     const pre = m.rates(T0 + 4000);
     assert.deepEqual([pre.phase, pre.reqAgeMs, pre.firstTokenMs], ['prefill', 4000, null]);
-    const r1 = lt.laneRates(pre, { at: T0 + 4000, src: 'metrics', phase: 'prefill', gen: 0, prefill: 850, read: 4096, total: 10000 }, T0 + 4000);
-    assert.deepEqual([r1.read, r1.total, r1.generated, r1.reqAgeMs], [4096, 10000, null, 4000]);
+    const r1 = lt.laneRates(pre, { at: T0 + 4000, src: 'metrics', phase: 'prefill', gen: 0, prefill: 850, read: 4096, readTotal: 10000 }, T0 + 4000);
+    assert.deepEqual([r1.read, r1.readTotal, r1.generated, r1.reqAgeMs], [4096, 10000, null, 4000]);
     stream(m, 1, T0 + 9000, 5, 20);
     const gen = m.rates(T0 + 9300);
     assert.deepEqual([gen.phase, gen.reqAgeMs, gen.firstTokenMs], ['gen', 9300, 9000]);
     const r2 = lt.laneRates(gen, { at: T0 + 9300, src: 'slots', phase: 'gen', gen: 40, prefill: null, generated: 77 }, T0 + 9300);
-    assert.deepEqual([r2.generated, r2.read, r2.total], [77, null, null]);
+    assert.deepEqual([r2.generated, r2.read, r2.readTotal], [77, null, null]);
     const stale = lt.laneRates(gen, { at: T0, src: 'slots', phase: 'gen', gen: 40, prefill: null, generated: 77 }, T0 + 9300);
     assert.equal(stale.generated, null, 'a stale count would be another moment\'s');
     m.feed(end(1, T0 + 9500, tm({})), T0 + 9500);
@@ -317,13 +317,13 @@ test('feed() names the edges of a live request; replayed frames are none', () =>
 test('laneRates: an engine sample taken before the latest tap edge yields to the tap until the next sample', () => {
     const m = lt.createLaneMeter();
     m.feed(req(1, T0), T0);
-    const engPrefill = { at: T0 + 600, src: 'metrics', phase: 'prefill', gen: 0, prefill: 900, progress: 0.5, read: 500, total: 1000, ctx: 40500, ctxMax: 131072 };
+    const engPrefill = { at: T0 + 600, src: 'metrics', phase: 'prefill', gen: 0, prefill: 900, progress: 0.5, read: 500, readTotal: 1000, ctx: 40500, ctxMax: 131072 };
     let r = lt.laneRates(m.rates(T0 + 700), engPrefill, T0 + 700);
     assert.deepEqual([r.phase, r.prefill, r.prefillSrc, r.read, r.ctx, r.ctxMax], ['prefill', 900, 'metrics', 500, 40500, 131072]);
     // the first token streams at +1000; the engine's last word (+600) still says reading: the strip says generating now
     m.feed({ type: 'delta', id: 1, content: 'x'.repeat(10) }, T0 + 1000);
     r = lt.laneRates(m.rates(T0 + 1010), engPrefill, T0 + 1010);
-    assert.deepEqual([r.phase, r.read, r.total, r.progress, r.ctx], ['gen', null, null, null, null]);
+    assert.deepEqual([r.phase, r.read, r.readTotal, r.progress, r.ctx], ['gen', null, null, null, null]);
     assert.equal(r.ctxMax, 131072, 'the server\'s context size does not change with the request');
     // the engine's next sample (after the edge) speaks again
     r = lt.laneRates(m.rates(T0 + 1600), { at: T0 + 1600, src: 'metrics', phase: 'gen', gen: 61.8, prefill: null, generated: 30, ctx: 41030, ctxMax: 131072 }, T0 + 1600);
@@ -345,4 +345,79 @@ test('engine samples carry the context in use and the server\'s context size', (
     const g = lt.slotsSample({ gen: { instTps: 30, nDecoded: 512 }, prefill: null, ctx: { used: 30512, limit: 65536, busy: true } }, T0);
     assert.deepEqual([g.ctx, g.ctxMax], [30512, 65536]);
     assert.deepEqual([lt.slotsSample({ gen: null, prefill: null, ctx: { used: 30512, limit: 65536, busy: false } }, T0).ctx], [null]);
+});
+
+// 2026-12-04 (Kyle, on the tablet: "is there no reliable way to get a loading bar that is accurate to show the completion
+// rate of the prompt processing?"). Three faults, each read off GET /api/lanes/live on four lanes mid-read that night.
+// 1. Every lane record said `total: 1` -- the bench plugin's lane record spreads laneRates() and THEN adds its battery's
+//    task count under the same name (`index` / `total`: task 1 of 1), so the strip printed "14,796 / 1 tokens (100%)".
+//    The prompt's size is now `readTotal`, a name nothing else on a lane record uses.
+test('laneRates shares no field name with the battery context the plugin adds to a lane record (task / index / total)', () => {
+    const m = lt.createLaneMeter();
+    m.feed(req(1, T0), T0);
+    const r = lt.laneRates(m.rates(T0 + 3000), { at: T0 + 3000, src: 'metrics', phase: 'prefill', gen: 0, prefill: 556, progress: 0.333,
+        read: 3833, readTotal: 11500, cached: 19806, readOf: 'new' }, T0 + 3000);
+    for (const k of ['runner', 'task', 'index', 'total']) assert.ok(!(k in r), `laneRates must not set "${k}"`);
+    // the plugin's merge (plugins/bench/lib/lanes.js lanes(): {...laneRates(...), runner, task, index, total})
+    const rec = { ...r, runner: 'opencode', task: 'clubapp-bulk-upload-twice', index: 1, total: 1 };
+    assert.deepEqual([rec.read, rec.readTotal, rec.cached, rec.readOf, rec.progress, rec.total], [3833, 11500, 19806, 'new', 0.333, 1]);
+});
+
+// 2. Strata's PP lines (and so /metrics `prompt_read` / `prompt_total`) are POSITIONS: `PP <position reached> <prompt
+//    tokens>`, counting the cached prefix (Strata src/program/generate.cpp). PolyStrata 0.1.66 on the laptop lanes also
+//    says what this request reused (`reused`); its real samples, 0.5 s apart, 12-04: prompt_read 23639 -> 30825 of 31306
+//    with reused 19806, prefill_tok_s_mean 556 -> 487 = (read - reused) / time. The bar is the part to read.
+test('parseStrataLive: with `reused`, read / readTotal count only the uncached part, the cached prefix apart', () => {
+    const live = (o) => ({ engine: { version: '0.1.66', context: 131072 }, live: { state: 'reading', phase: 'reading the prompt', generated: 0, ...o } });
+    const s = lt.parseStrataLive(live({ prompt_tokens: 31306, prompt_read: 23639, prompt_total: 31306, reused: 19806, elapsed_s: 7.0, prefill_tok_s_mean: 555.6 }), T0);
+    assert.deepEqual([s.phase, s.read, s.readTotal, s.cached, s.readOf, s.prefill], ['prefill', 23639 - 19806, 31306 - 19806, 19806, 'new', 555.6]);
+    assert.ok(Math.abs(s.progress - (23639 - 19806) / (31306 - 19806)) < 1e-9, 'not the position fraction 23639 / 31306');
+    assert.ok(!('total' in s));
+    // before the first chunk is in: nothing read yet of what is known to be left (a 294-token turn on a 31.6k prefix)
+    const s0 = lt.parseStrataLive(live({ prompt_tokens: 31870, prompt_read: null, prompt_total: null, reused: 31576, elapsed_s: 0.4 }), T0);
+    assert.deepEqual([s0.read, s0.readTotal, s0.cached, s0.progress], [0, 294, 31576, 0]);
+    const s1 = lt.parseStrataLive(live({ prompt_tokens: 31870, prompt_read: 31869, prompt_total: 31870, reused: 31576, elapsed_s: 1.4 }), T0);
+    assert.deepEqual([s1.read, s1.readTotal], [293, 294]);
+    // `reused` is 0 for a moment as a request starts, before its cache match (sampled: 0 at 0.0 s, 31,926 at 0.5 s): no total yet
+    const st = lt.parseStrataLive(live({ prompt_tokens: 33117, prompt_read: null, prompt_total: null, reused: 0, elapsed_s: 0.0 }), T0);
+    assert.deepEqual([st.phase, st.read, st.readTotal, st.progress], ['prefill', null, null, null]);
+    // a real cold read (reused 0 once the request has run a second, or a chunk is in) is the whole prompt
+    const cold = lt.parseStrataLive(live({ prompt_tokens: 21000, prompt_read: 4096, prompt_total: 21000, reused: 0, elapsed_s: 2.0 }), T0);
+    assert.deepEqual([cold.read, cold.readTotal, cold.cached, cold.readOf], [4096, 21000, 0, 'new']);
+    // counters that do not fit together (a position below the reused prefix): the engine's positions as they are
+    const odd = lt.parseStrataLive(live({ prompt_tokens: 31306, prompt_read: 1000, prompt_total: 31306, reused: 19806, elapsed_s: 3 }), T0);
+    assert.deepEqual([odd.read, odd.readTotal, odd.cached, odd.readOf], [1000, 31306, null, 'prompt']);
+});
+
+test('parseStrataLive: a Strata build without `reused` keeps the engine\'s positions, marked as the whole prompt', () => {
+    const s = lt.parseStrataLive({ live: { state: 'reading', prompt_tokens: 20480, prompt_read: 8192, prompt_total: 20480, prefill_tok_s_mean: 900 } }, T0);
+    assert.deepEqual([s.read, s.readTotal, s.cached, s.readOf], [8192, 20480, null, 'prompt']);
+    assert.ok(Math.abs(s.progress - 0.4) < 1e-9);
+});
+
+// 3. llama.cpp (b12973, Avalon, every current build): /slots n_prompt_tokens is prompt.tokens.size(), the tokens queued
+//    into batches so far -- one batch AHEAD of n_prompt_tokens_processed -- not the prompt's length (server-context.cpp
+//    to_json; the batch loop pushes before it decodes). No total, but the counters are exact from the first poll of a
+//    request: it used to be phase 'busy' (no counters) until the processed counter had stepped twice, so a read of a few
+//    seconds never showed any. Real local-rocm1 sample, task 9437: n_prompt 80356, processed 0, cache 79679, decoded 0
+//    (the request read 1,193 tokens: "prompt eval ... / 1193 tokens" in its server log, not 80356 - 79679 = 677).
+test('slotsSample: a llama request\'s first poll is a read with exact counters, no total (positional n_prompt_tokens)', () => {
+    const { stepSlots } = require('../lib/slots');
+    const slot = (o) => ({ id: 0, n_ctx: 131072, is_processing: true, id_task: 9437, next_token: [{ n_decoded: 0 }], ...o });
+    let st = { req: null, last: null, sem: 'positional' };
+    const o1 = stepSlots(st, [slot({ n_prompt_tokens: 80356, n_prompt_tokens_processed: 0, n_prompt_tokens_cache: 79679 })], T0);
+    const s1 = lt.slotsSample(o1, T0);
+    assert.deepEqual([s1.phase, s1.gen, s1.prefill, s1.read, s1.readTotal, s1.cached, s1.progress], ['prefill', 0, null, 0, null, 79679, null]);
+    // the next poll, mid-read: still no total (the n_prompt_tokens - cache = 677 it shows is one batch, not the prompt)
+    const o2 = stepSlots(o1.state, [slot({ n_prompt_tokens: 80356, n_prompt_tokens_processed: 677, n_prompt_tokens_cache: 79679 })], T0 + 600);
+    const s2 = lt.slotsSample(o2, T0 + 600);
+    assert.deepEqual([s2.phase, s2.read, s2.readTotal, s2.cached, s2.progress, s2.readOf], ['prefill', 677, null, 79679, null, 'new']);
+    // decoding: a gen sample, as before
+    const o3 = stepSlots(o2.state, [slot({ n_prompt_tokens: 80890, n_prompt_tokens_processed: 1193, n_prompt_tokens_cache: 79679, next_token: [{ n_decoded: 18 }] })], T0 + 1200);
+    assert.equal(lt.slotsSample(o3, T0 + 1200).phase, 'gen');
+});
+
+test('slotsSample: an older build\'s fixed n_prompt_tokens gives the uncached total and its fraction', () => {
+    const s = lt.slotsSample({ prefill: { instTps: 410, progress: 0.5, nTokens: 2048, total: 4096, cached: 14238 }, gen: null, ctx: { busy: true } }, T0);
+    assert.deepEqual([s.phase, s.read, s.readTotal, s.cached, s.progress, s.readOf], ['prefill', 2048, 4096, 14238, 0.5, 'new']);
 });

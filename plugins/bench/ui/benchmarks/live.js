@@ -478,8 +478,11 @@ export function createLiveView(root, opts) {
     // Kyle: "when doing prefill, there should be an animation showing prefill is happening, and stats on generation and
     // on prefill should be right there, inline." One strip under whichever renderer fills the box (the live chat or the
     // transcript view), so neither carries a copy. Its words and fraction come from util.js livePhase over the lane's
-    // record (both engines, one shape: lib/lanetps.js laneRates); the bar is the engine's own read / total while the
+    // record (both engines, one shape: lib/lanetps.js laneRates); the bar is the engine's own read / readTotal while the
     // prompt is read -- moving stripes when the engine gives no total, never a timer -- and a pulse while generating.
+    // 2026-12-04 (Kyle, tablet: "is there no reliable way to get a loading bar that is accurate..."): with no total the
+    // bar is the WHOLE track in moving stripes (it was a 32% block sliding across, which reduced motion froze into a
+    // static 32% fill that read as a fraction); with reduced motion the stripes stand still but still fill the track.
     // The element persists and only its text and width change, so the animation runs on through the 1 s redraws.
     // A battery LL-Dash launched itself (no queue lane) falls back to the :8080 /slots status (`ext`): rates only.
     const phaseEl = document.createElement('div');
@@ -499,7 +502,7 @@ export function createLiveView(root, opts) {
 .lp-foot[hidden]{display:none}
 .lp-track{position:relative;height:4px;border-radius:9999px;background:rgb(var(--c-indigo-400) / 0.14);overflow:hidden;margin-bottom:.3rem}
 .lp-fill{position:absolute;inset:0 auto 0 0;width:0;border-radius:9999px;background:linear-gradient(90deg,rgb(var(--c-indigo-500)),rgb(var(--c-indigo-300)),rgb(var(--c-indigo-500)));background-size:200% 100%;animation:lp-sheen 1.1s linear infinite;transition:width .9s ease-out}
-.lp-foot.is-indet .lp-fill{width:32%;transition:none;animation:lp-slide 1.25s ease-in-out infinite,lp-sheen 1.1s linear infinite}
+.lp-foot.is-indet .lp-fill{width:100%;transition:none;background-color:rgb(var(--c-indigo-500) / 0.6);background-image:linear-gradient(45deg,rgb(255 255 255 / .3) 25%,transparent 25%,transparent 50%,rgb(255 255 255 / .3) 50%,rgb(255 255 255 / .3) 75%,transparent 75%,transparent);background-size:12px 12px;animation:lp-stripes .6s linear infinite}
 .lp-foot[data-phase=gen] .lp-track,.lp-foot[data-phase=busy] .lp-track{display:none}
 .lp-text{display:flex;align-items:center;gap:.4rem;font:500 10.5px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:#a3a3a3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lp-foot[data-phase=prefill] .lp-text{color:rgb(var(--c-indigo-200))}.lp-foot[data-phase=gen] .lp-text{color:#a7f3d0}
@@ -508,7 +511,7 @@ export function createLiveView(root, opts) {
 .lp-foot[data-phase=gen] .lp-dot{background:#34d399;animation:lp-pulse .7s ease-in-out infinite}
 .lp-words{overflow:hidden;text-overflow:ellipsis}
 @keyframes lp-sheen{from{background-position:200% 0}to{background-position:0 0}}
-@keyframes lp-slide{0%{transform:translateX(-110%)}100%{transform:translateX(330%)}}
+@keyframes lp-stripes{from{background-position:12px 0}to{background-position:0 0}}
 @keyframes lp-pulse{0%,100%{opacity:.35;transform:scale(.8)}50%{opacity:1;transform:scale(1.15)}}
 @media (prefers-reduced-motion: reduce){.lp-fill,.lp-dot{animation:none!important}}`;
         st.textContent = globalThis.ThemeCss ? globalThis.ThemeCss.withLight(css) : css;   // + its light-theme rules (ui/shared/themecss.js)
@@ -522,13 +525,16 @@ export function createLiveView(root, opts) {
         // remember this request's read while it happens, to name it once generation starts
         const sentAt = l && l.reqAgeMs != null ? Date.now() - hit.sinceMs - l.reqAgeMs : null;
         if (sentAt != null && (phaseSeen.at == null || Math.abs(sentAt - phaseSeen.at) > 2000)) phaseSeen = { at: sentAt, read: null };
-        if (l && l.phase === 'prefill' && l.total) phaseSeen.read = { read: l.read, total: l.total, tps: l.prefillSrc === 'slots' || l.prefillSrc === 'metrics' ? l.prefill : null };
+        // the engine's readTotal (2026-12-04): a lane record's `total` is its battery's task count, not the prompt's size
+        if (l && l.phase === 'prefill' && l.readTotal) phaseSeen.read = { read: l.read, readTotal: l.readTotal, readOf: l.readOf || null, tps: l.prefillSrc === 'slots' || l.prefillSrc === 'metrics' ? l.prefill : null };
         const p = livePhase(l, hit ? hit.sinceMs : 0, phaseSeen.read);
         if (!host || !p) { phaseEl.hidden = true; return; }
         ensurePhaseStyle();
         phaseEl.hidden = false;
         phaseEl.dataset.phase = p.phase;
         phaseEl.classList.toggle('is-indet', p.phase === 'prefill' && p.pct == null);
+        // no total: the inline width is cleared so the is-indet rule's full width applies; a determinate width is set
+        // in the same frame as the class, so a switch never shows a stale partial fill
         phaseEl.querySelector('.lp-fill').style.width = p.pct == null ? '' : `${p.pct.toFixed(1)}%`;
         const words = phaseEl.querySelector('.lp-words');
         if (words.textContent !== p.text) { words.textContent = p.text; phaseEl.title = p.text; }
