@@ -221,6 +221,15 @@ function entryNode(doc, e, waitId = null) {
 
 // The whole chat view into `root` (a container element). opts: {chat, model, tasks, onStop, onReply, onSettings,
 // onClose}. <details> left open stay open across renders (by key).
+// WHO is answering, in plain words (12-04, Kyle: "I am genuinely not sure if it's claude that responded or qwen")
+const AGENT_NAMES = { claude: 'Claude Code', opencode: 'opencode' };
+export function whoOf(chat, model) {
+    const b = (chat && chat.backend) || 'opencode';
+    if (b !== 'opencode') return AGENT_NAMES[b] || b;
+    const m = model ? String(model).split('/').pop().replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '') : '';
+    return `opencode${m ? ` · ${m}` : ''}`;
+}
+
 // the running times tick without a redraw (every second): a running tool's line and the busy chip
 export function tickTimes(root, now = Date.now()) {
     for (const sm of root.querySelectorAll('summary[data-oc-start]')) sm.textContent = `⚙ [running · ${M.elapsed(now - Number(sm.dataset.ocStart))}] ${sm.dataset.ocBase || ''}`;
@@ -234,7 +243,19 @@ export function renderView(root, state, opts = {}) {
     root.textContent = '';
     const view = el(doc, 'div', 'oc-view');
     const chat = opts.chat || {};
+    // ONE line by default (12-04, Kyle on the tablet: the strip ate the screen; "two places to select claude"): who is
+    // answering, what it is doing, Stop; everything else (agent, model, controls, folder, context) folds under "settings"
     const bar = el(doc, 'div', 'oc-bar');
+    const who = whoOf(chat, opts.model);
+    const whoChip = el(doc, 'span', 'oc-chip', `answering: ${who}`);
+    whoChip.setAttribute('data-oc-who', '');
+    const more = el(doc, 'details', 'oc-more');
+    more.dataset.key = 'oc-settings';
+    more.appendChild(el(doc, 'summary', null, 'settings'));
+    const row = el(doc, 'div', 'oc-bar');
+    more.appendChild(row);
+    {
+    const bar = row;
     bar.appendChild(el(doc, 'span', 'oc-chip', `📁 ${chat.dir || ''}`));
     if (opts.model) bar.appendChild(el(doc, 'span', 'oc-chip', String(opts.model).split('/').pop()));
     const s = chat.settings || {};
@@ -262,6 +283,8 @@ export function renderView(root, state, opts = {}) {
     } else bar.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'task driver' : 'no task driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
     const ctx = ctxLine(state, opts.window);
     if (ctx) bar.appendChild(el(doc, 'span', 'oc-chip', ctx));
+    }
+    bar.appendChild(whoChip);
     const busy = !!(state && state.busy);
     const chip = el(doc, 'span', `oc-chip${busy ? ' oc-busy' : ''}`, M.busyLine(state));
     chip.setAttribute('data-oc-busy', '');
@@ -269,6 +292,7 @@ export function renderView(root, state, opts = {}) {
     if (runTool && /^working · running /.test(chip.textContent)) { chip.dataset.ocStart = String(runTool.time.start); chip.dataset.ocTool = runTool.tool; }
     bar.appendChild(chip);
     if (busy && opts.onStop) { const b = el(doc, 'button', 'oc-btn oc-danger', 'Stop'); b.type = 'button'; b.onclick = opts.onStop; bar.appendChild(b); }
+    bar.appendChild(more);
     if (opts.onClose && !chat.pinned) { const b = el(doc, 'button', 'oc-btn', 'Forget'); b.type = 'button'; b.title = 'Remove this chat from the list (opencode keeps the session)'; b.onclick = opts.onClose; bar.appendChild(b); }
     view.appendChild(bar);
 
@@ -301,7 +325,16 @@ export function renderView(root, state, opts = {}) {
     if (!entries.length) msgs.appendChild(el(doc, 'div', 'oc-note', 'Type a request: the agent works in this directory (reads, edits, runs commands).'));
     // the tool a question is about: the last one still running while a permission question is open
     const waitId = ((state && state.permissions) || []).length ? ([...entries].reverse().find((x) => x.kind === 'tool' && x.status !== 'completed' && x.status !== 'error') || {}).id || null : null;
-    for (const e of entries) msgs.appendChild(entryNode(doc, e, waitId));
+    // each answer says which agent wrote it (the thread's records name it; the live turn is the one answering now)
+    let lastAgent = null;
+    for (const e of entries) {
+        if (e.kind === 'user') lastAgent = null;
+        else if (['text', 'tool', 'reasoning'].includes(e.kind)) {
+            const a = e.agent ? (AGENT_NAMES[e.agent] || e.agent) : who;
+            if (a !== lastAgent) { const n = el(doc, 'div', 'oc-note', `— ${a} —`); n.setAttribute('data-oc-agent', ''); msgs.appendChild(n); lastAgent = a; }
+        }
+        msgs.appendChild(entryNode(doc, e, waitId));
+    }
     // the owner's messages waiting for the running turn to end (2026-12-04: one turn at a time; never a second agent on the session)
     for (const q of chat.queued || []) { const n = el(doc, 'div', 'oc-note', `queued -- delivered when the current turn ends: ${q}`); n.setAttribute('data-oc-queued', ''); msgs.appendChild(n); }
     view.appendChild(msgs);
@@ -402,7 +435,9 @@ function boot() {
         const def = ch ? ch.def : pageThinking.value;
         sel.value = saved != null && [...sel.options].some((o) => o.value === saved) ? saved : def;
     }
+    let chipLabel = null;
     const syncComposer = () => {
+        try { if (chipLabel) chipLabel(); } catch { /* the chip's own */ }
         try { if (window.ChatHost && typeof window.ChatHost.syncComposer === 'function') window.ChatHost.syncComposer(); } catch { /* the page's */ }
         try { syncThinking(); } catch { /* the select keeps what it shows */ }
     };
@@ -502,13 +537,22 @@ function boot() {
         thinkingLabel.parentNode.insertBefore(wrap, thinkingLabel);
         const label = () => {
             if (!setup.enabled) { b.textContent = 'agent · set up'; return; }
+            // an agent chat open: the chip shows THAT chat (the server's state), and its settings live in the chat's strip
+            // -- never a second agent picker that can disagree with it (12-04)
+            if (active && active.chat && active.chat.id) { b.textContent = `agent · ${whoOf(active.chat, cfg && cfg.model && cfg.model.model)}`; return; }
             const st = settings();
             const pin = st.pinned && (setup.pinned || []).find((p) => p.key === st.pinned);
             b.textContent = !lsGet(LS_MODE, false) ? 'agent · off' : pin ? `agent · ${pin.title.toLowerCase()} · ${st.backend || 'opencode'}` : `agent · ${st.backend || 'opencode'}${st.dir ? ` · ${st.dir.split('/').pop()}` : ''}`;
         };
         label();
+        chipLabel = label;
         b.onclick = async () => {
             if (pop.classList.contains('oc-open')) { pop.classList.remove('oc-open'); return; }
+            if (active && active.chat && active.chat.id) {   // the open chat's settings: the strip's fold
+                const c = container(), d = c && c.querySelector('details[data-key="oc-settings"]');
+                if (d) { d.open = !d.open; if (d.open) d.scrollIntoView({ block: 'nearest' }); }
+                return;
+            }
             if (!setup.enabled) {   // not set up on this machine: the steps, nothing else
                 pop.textContent = '';
                 for (const line of setup.hint || ['Agent chats are not set up on this dashboard.']) pop.appendChild(el(doc, 'div', /^Steps|docs\//.test(line) ? 'oc-note' : null, line));

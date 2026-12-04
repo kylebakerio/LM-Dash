@@ -60,7 +60,10 @@ function promptRules(cfg) {
     for (const c of bash) { bashRules[c] = 'ask'; bashRules[`${c} *`] = 'ask'; }
     const editRules = { '*': 'allow' };
     for (const p of paths) editRules[`*${p.split('/').slice(-2).join('/')}/*`] = 'ask';
-    return { claude, opencode: { '*': 'allow', bash: bashRules, edit: editRules } };
+    // NO top-level '*' here (12-04, live check): opencode merges this over the global ~/.config/opencode/opencode.json, whose
+    // own keys (read, edit, webfetch, bash) keep their places and a new '*' lands LAST -- and the last matching rule wins,
+    // so '*': 'allow' overrode every ask (gh ran unasked). The permissions that ask by default are allowed by name instead.
+    return { claude, opencode: { external_directory: 'allow', doom_loop: 'allow', bash: bashRules, edit: editRules } };
 }
 
 // the yolo box says what each tier does (from the prompt list in force)
@@ -106,7 +109,7 @@ function toMessages(recs) {
             parts.push({ id: `${id}:t${k}`, type: 'tool', tool: m[1] || String(t), state: { status: /^error/.test(m[3] || '') ? 'error' : 'completed', title: m[2] || '', input: {}, error: /^error/.test(m[3] || '') ? m[3] : undefined } });
         });
         if (r.text) parts.push({ id: `${id}:x`, type: 'text', text: String(r.text) });
-        out.push({ info: { id, role: 'assistant', ...(r.error ? { error: r.error } : {}) }, parts });
+        out.push({ info: { id, role: 'assistant', ...(r.backend ? { agent: r.backend } : {}), ...(r.error ? { error: r.error } : {}) }, parts });
     });
     return out;
 }

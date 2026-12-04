@@ -169,7 +169,8 @@ test('the prompt list: Claude asks on git push / pkill / killall / gh / hf uploa
     assert.strictEqual(offLm.def.backendOptions('claude').permissions, 'allow', 'yolo off: claude runs all but the ask rules');
     assert.ok(offLm.def.backendOptions('claude').ask.includes('Bash(gh:*)'));
     const o = offLm.def.backendOptions('opencode').permission;
-    assert.strictEqual(o['*'], 'allow');
+    assert.ok(!('*' in o), 'no top-level "*": merged over the global config it lands last and overrides every ask');
+    assert.strictEqual(o.external_directory, 'allow');
     assert.strictEqual(o.bash['*'], 'allow');
     for (const k of ['git push', 'git push *', 'pkill *', 'gh *', 'hf upload *']) assert.strictEqual(o.bash[k], 'ask', k);
     assert.strictEqual(o.edit['*codebench/tasks/*'], 'ask');

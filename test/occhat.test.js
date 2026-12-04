@@ -396,3 +396,26 @@ test('states in words: running with its time (ticking), waiting for approval, do
     renderView(r3, { ...st(), busy: false, status: 'idle' }, { chat: CHAT });
     assert.strictEqual(r3.querySelector('[data-oc-busy]').textContent, 'idle');
 });
+
+// 12-04 (Kyle: "I am genuinely not sure if it's claude that responded or qwen ... two places to select claude"): one line says
+// who is answering; every answer is labelled with the agent that wrote it; the agent picker and controls fold under
+// "settings" (closed by default: the strip is one line on the tablet).
+test('who is answering, each answer labelled with its agent, settings folded into one place', async () => {
+    const { renderView, whoOf } = await load();
+    assert.strictEqual(whoOf({ backend: 'opencode' }, '/data/models/Q/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'), 'opencode · Qwen4-35B-A3B-UD-IQ4_XS');
+    assert.strictEqual(whoOf({ backend: 'claude' }, '/x/m.gguf'), 'Claude Code');
+    const st = { sessionID: 's', busy: false, status: 'idle', permissions: [], todos: [], diff: [], error: null, sent: [],
+        messages: [{ info: { id: 'u1', role: 'user' }, parts: [{ id: 'u1:0', type: 'text', text: 'one' }] },
+            { info: { id: 'a1', role: 'assistant', agent: 'opencode' }, parts: [{ id: 'a1:x', type: 'text', text: 'from qwen' }] },
+            { info: { id: 'u2', role: 'user' }, parts: [{ id: 'u2:0', type: 'text', text: 'two' }] },
+            { info: { id: 'a2', role: 'assistant' }, parts: [{ id: 'a2:x', type: 'text', text: 'from claude' }] }] };
+    const r = root();
+    const chat = { id: 'c'.repeat(32), dir: '/lab', pinned: 'lab', backend: 'claude', settings: {}, controls: [{ key: 'yolo', type: 'checkbox', label: 'yolo: nothing asks', value: true }] };
+    renderView(r, st, { chat, model: '/m/Qwen4.gguf', backends: [{ id: 'claude', name: 'Claude Code', available: true }, { id: 'opencode', name: 'opencode', available: true }], onBackend: () => {}, onControl: () => {} });
+    assert.strictEqual(r.querySelector('[data-oc-who]').textContent, 'answering: Claude Code');
+    assert.deepStrictEqual([...r.querySelectorAll('[data-oc-agent]')].map((x) => x.textContent), ['— opencode —', '— Claude Code —']);
+    const fold = r.querySelector('details[data-key="oc-settings"]');
+    assert.ok(fold && !fold.open, 'settings folded by default');
+    assert.ok(fold.querySelector('[data-oc-backend]') && fold.querySelector('[data-oc-control="yolo"]'), 'the agent picker and the controls live in the fold');
+    assert.strictEqual(r.querySelectorAll('[data-oc-backend]').length, 1, 'one agent picker');
+});
