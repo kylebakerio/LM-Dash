@@ -1,0 +1,225 @@
+'use strict';
+// Pinned agent chats (lib/ocsessions.js, 2026-12-04): a plugin's ONE long chat (the bench plugin's lab manager) in a
+// folder the plugin names (not under agentDirs). Its history is the plugin's thread, so switching its agent keeps the
+// same chat: the new backend's session is seeded, and turns are recorded to the thread. A dashboard without the plugin
+// offers none. Fakes only.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const C = require('../lib/occonfig.js');
+const S = require('../lib/ocsessions.js');
+
+class FakeServe {
+    constructor(o) { this.o = o; this.calls = []; this.listeners = new Set(); FakeServe.all.push(this); }
+    async start() { return 'x'; }
+    subscribe(dir, fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+    async createSession() { FakeServe.n += 1; return { id: `ses_${FakeServe.n}` }; }
+    async prompt(sid, dir, text, o = {}) {
+        this.calls.push(['prompt', sid, text, o.preamble || null]);
+        const busy = { type: 'session.status', properties: { sessionID: sid, status: { type: 'busy' } } };
+        for (const l of this.listeners) l(busy);
+        if (!FakeServe.hold) setTimeout(() => { for (const l of this.listeners) l({ type: 'session.idle', properties: { sessionID: sid } }); }, 5);
+    }
+    async abort() {}
+    async messages() { return []; }
+    async stop() { this.stopped = true; }
+    killNow() {}
+}
+FakeServe.all = []; FakeServe.n = 0; FakeServe.hold = false;
+
+function setup(over = {}) {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'labmgr-'));
+    const code = path.join(home, 'code'); fs.mkdirSync(path.join(code, 'p'), { recursive: true });
+    const labDir = path.join(home, 'lab', 'manager'); fs.mkdirSync(labDir, { recursive: true });
+    const p = C.agentPaths(home, {});
+    let t = 0;
+    const claude = [];
+    const mk = (extra = {}) => S.createManager({ home, paths: p, allowRoots: [code], ServeImpl: FakeServe, target: async () => ({ baseURL: 'http://127.0.0.1:1/v1', port: 1, ctx: 65536, model: 'm', engine: 'llama' }),
+        env: { PATH: '/bin', HOME: home }, sweepMs: 0, lab: { dir: labDir }, now: () => Date.now() + t,
+        altBackends: { claude: (o) => { const s = new FakeServe(o); claude.push(o); return s; } }, ...over, ...extra });
+    return { home, code, labDir, mk, claude, advance: (ms) => { t += ms; } };
+}
+
+// a plugin's definition, recording what the core asks of it
+function pinDef(labDir, over = {}) {
+    const thread = [];
+    const seen = { preludes: [], sent: [], starts: [], options: [], controls: [] };
+    const def = {
+        title: 'Lab manager', dir: () => labDir, settings: {},
+        history: () => thread.map((r, i) => (r.role === 'assistant' ? { info: { id: `t${i}`, role: 'assistant' }, parts: [{ id: `t${i}:x`, type: 'text', text: r.text }] }
+            : { info: { id: `t${i}`, role: 'user', ...(r.role === 'owner' ? { from: 'owner' } : {}) }, parts: [{ id: `t${i}:0`, type: 'text', text: r.text }] })),
+        record: (t) => thread.push(t),
+        prelude: (o) => { seen.preludes.push(o); return o.fresh ? `SEED(${o.backend})` : null; },
+        sent: (o) => seen.sent.push(o),
+        onStart: (o) => seen.starts.push(o),
+        backendOptions: (b) => { seen.options.push(b); return b === 'claude' ? { ask: ['Bash(gh:*)'] } : { permission: { '*': 'allow', bash: { '*': 'allow', 'gh *': 'ask' } } }; },
+        controls: () => [{ key: 'yolo', type: 'checkbox', label: 'yolo', value: true }],
+        control: (k, v) => seen.controls.push([k, v]),
+        ...over,
+    };
+    return { def, thread, seen };
+}
+
+function setup() {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pinned-'));
+    const code = path.join(home, 'code'); fs.mkdirSync(path.join(code, 'p'), { recursive: true });
+    const labDir = path.join(home, 'lab', 'manager'); fs.mkdirSync(labDir, { recursive: true });
+    const p = C.agentPaths(home, {});
+    let t = 0;
+    const claude = [];
+    const pins = new Map();
+    const mk = (extra = {}) => S.createManager({ home, paths: p, allowRoots: [code], ServeImpl: FakeServe, target: async () => ({ baseURL: 'http://127.0.0.1:1/v1', port: 1, ctx: 65536, model: 'm', engine: 'llama' }),
+        env: { PATH: '/bin', HOME: home }, sweepMs: 0, pins, now: () => Date.now() + t,
+        altBackends: { claude: (o) => { const s = new FakeServe(o); claude.push(o); return s; } }, ...extra });
+    return { home, code, labDir, mk, claude, pins, advance: (ms) => { t += ms; } };
+}
+const until = async (fn, ms = 3000) => { const t0 = Date.now(); while (!(await fn())) { if (Date.now() - t0 > ms) throw new Error('timeout'); await new Promise((r) => setTimeout(r, 10)); } };
+const idle = (serve, sid) => { for (const l of serve.listeners) l({ type: 'session.idle', properties: { sessionID: sid } }); };
+
+test('no plugin, no pinned chat: nothing offered, a gate pass naming one opens nothing', async () => {
+    const { mk } = setup();
+    const m = mk();
+    assert.deepStrictEqual(m.pinnedList(), []);
+    await assert.rejects(() => m.openPinned({ key: 'lab', owner: 'o' }), /no lab chat/);
+    assert.deepStrictEqual(await m.deliverPinned('lab', 'x'), { delivered: false, reason: 'no chat' });
+});
+
+test('the pinned folder opens only as the pinned chat (not under agentDirs); one chat, the owner moves; it never expires', async () => {
+    const { mk, labDir, pins, advance } = setup();
+    const m = mk();
+    const { def } = pinDef(labDir);
+    m.pin('lab', def);
+    assert.deepStrictEqual(m.pinnedList(), [{ key: 'lab', title: 'Lab manager' }]);
+    await assert.rejects(() => m.open({ dir: labDir, settings: {} }), /not under/);
+    const a = await m.openPinned({ key: 'lab', owner: 'phone' });
+    assert.strictEqual(a.dir, fs.realpathSync(labDir));
+    assert.strictEqual(a.pinned, 'lab');
+    assert.strictEqual(a.title, 'Lab manager');
+    assert.deepStrictEqual(a.controls, [{ key: 'yolo', type: 'checkbox', label: 'yolo', value: true }]);
+    const s = m.get(a.id).settings;
+    assert.strictEqual(s.driver, false); assert.strictEqual(s.prompt, false);
+    const b = await m.openPinned({ key: 'lab', owner: 'desk' });
+    assert.strictEqual(b.id, a.id);
+    assert.strictEqual(m.get(a.id).owner, 'desk');
+    advance(48 * 3600 * 1000);
+    m.sweep();
+    assert.ok(m.get(a.id), 'not forgotten after 12 h idle');
+    assert.strictEqual(await mk({ pins: new Map() }).load(a.id), null, 'a restart without the plugin: not reloaded');
+    const back = await mk().load(a.id);   // a restart: the plugin pins again
+    assert.ok(back && back.pinned === 'lab');
+});
+
+test('one thread across agents: a switch keeps the chat and its history, the new session is seeded once, turns are recorded', async () => {
+    const { mk, labDir, claude } = setup();
+    const m = mk();
+    const { def, thread, seen } = pinDef(labDir);
+    m.pin('lab', def);
+    const a = await m.openPinned({ key: 'lab', owner: 'o', backend: 'opencode' });
+    const oc = FakeServe.all[FakeServe.all.length - 1];
+    await m.prompt(a.id, 'what runs?');
+    assert.strictEqual(oc.calls[0][3], 'SEED(opencode)', 'a fresh session: the plugin\'s seed rides ahead of the first message');
+    await until(() => !m.get(a.id).state.busy);
+    await m.prompt(a.id, 'and now?');
+    assert.strictEqual(oc.calls[1][3], null, 'only the first message is seeded');
+    await until(() => !m.get(a.id).state.busy);
+    assert.deepStrictEqual(thread.filter((r) => r.role === 'owner').map((r) => r.text), ['what runs?', 'and now?']);
+    assert.ok(seen.sent.every((x) => x.ok));
+    // the switch (the chat's own route, or a gate pass naming another agent)
+    const b = await m.openPinned({ key: 'lab', owner: 'o', backend: 'claude' });
+    assert.strictEqual(b.id, a.id, 'the same chat');
+    assert.strictEqual(b.backend, 'claude');
+    assert.strictEqual(claude.length, 1);
+    assert.deepStrictEqual(claude[0].options, { ask: ['Bash(gh:*)'] }, 'the plugin\'s rules for that backend');
+    assert.strictEqual(oc.stopped, true, 'the old backend\'s process is let go');
+    const view = m.get(a.id).state.messages.map((x) => x.parts[0].text);
+    assert.ok(view.includes('what runs?') && view.includes('and now?'), 'the history stays on screen');
+    assert.ok(m.get(a.id).state.sent.includes('what runs?'), 'Kyle\'s own messages still show as his');
+    const cl = FakeServe.all[FakeServe.all.length - 1];
+    await m.prompt(a.id, 'carry on');
+    assert.strictEqual(cl.calls[0][3], 'SEED(claude)', 'the new agent is seeded from the thread');
+    assert.ok(thread.some((r) => r.role === 'note' && /switched to claude/.test(r.text)));
+    assert.deepStrictEqual(seen.starts.map((x) => x.backend), ['opencode', 'claude'], 'the plugin hears each backend start (its catch-up)');
+    await assert.rejects(() => m.switchBackend(a.id, 'agy'), /not in this version/);
+    const plain = await m.open({ dir: path.join(setup().code), settings: {} }).catch(() => null);
+    if (plain) await assert.rejects(() => m.switchBackend(plain.id, 'claude'), /only a pinned chat/);
+});
+
+test('deliverPinned: only when idle (busy / none -> kept); a wake is not shown as typed by Kyle; the turn is recorded as an event', async () => {
+    FakeServe.hold = true;
+    const { mk, labDir } = setup();
+    const m = mk();
+    const { def, thread } = pinDef(labDir);
+    m.pin('lab', def);
+    const c = await m.openPinned({ key: 'lab', owner: 'o' });
+    assert.deepStrictEqual(await m.deliverPinned('lab', '[lab event] one'), { delivered: true });
+    assert.deepStrictEqual(await m.deliverPinned('lab', '[lab event] two'), { delivered: false, reason: 'busy' });
+    assert.deepStrictEqual((await m.livePinned('lab')).busy, true);
+    assert.ok(!(m.get(c.id).state.sent || []).includes('[lab event] one'));
+    assert.strictEqual(thread[0].role, 'event');
+    FakeServe.hold = false;
+    idle(FakeServe.all[FakeServe.all.length - 1], m.get(c.id).sessionID);
+    assert.deepStrictEqual(await m.deliverPinned('lab', '[lab event] three'), { delivered: true });
+});
+
+test('askPinned: a question from outside the agent shows in the chat; only the chat\'s reply answers it; a timeout says so', async () => {
+    const { mk, labDir } = setup();
+    const m = mk();
+    const { def } = pinDef(labDir);
+    m.pin('lab', def);
+    const c = await m.openPinned({ key: 'lab', owner: 'o' });
+    const p = m.askPinned('lab', { title: 'labq: release a cloud item', detail: 'POST /api/queue/item/status {"id":1}' });
+    await until(() => m.get(c.id).state.permissions.length === 1);
+    const q = m.get(c.id).state.permissions[0];
+    assert.match(q.permission, /cloud item/);
+    await m.reply(c.id, q.id, 'once');
+    assert.strictEqual(await p, 'once');
+    assert.strictEqual(m.get(c.id).state.permissions.length, 0);
+    const keep = setTimeout(() => {}, 500);   // (the ask's own timer does not hold a process open)
+    assert.strictEqual(await m.askPinned('lab', { title: 'x', timeoutMs: 20 }), 'timeout');
+    clearTimeout(keep);
+    await m.control(c.id, 'yolo', false);
+});
+
+test('route: the gate pass with a pinned key opens/attaches it (labManager: true = the old page\'s lab); no folder from the browser', async (t) => {
+    const G = require('../lib/ocgate.js');
+    const R = require('../lib/ocroutes.js');
+    const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pinroute-')), 'gate.json');
+    G.setPassphrase(f, 'test phrase only, lab.');
+    const calls = [];
+    const manager = { roots: () => ['/c'], rebind() {}, info: () => ({}), pinnedList: () => [{ key: 'lab', title: 'Lab manager' }],
+        async open(o) { calls.push(['open', o]); return { id: 'a'.repeat(32) }; },
+        async openPinned(o) { calls.push(['openPinned', o]); return { id: 'b'.repeat(32), pinned: o.key }; } };
+    const parseBody = (req) => new Promise((r) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => r(b)); });
+    const routes = R.createRoutes({ manager, gate: G.createGate({ file: f }), parseBody, backends: () => [], target: async () => null });
+    const srv = http.createServer(async (req, res) => { if (await routes.handle(req, res)) return; res.writeHead(404); res.end(); });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    t.after(() => srv.close());
+    const base = `http://127.0.0.1:${srv.address().port}`;
+    const post = (b) => fetch(`${base}/api/oc/first`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json());
+    assert.deepStrictEqual(await post({ text: 'hi', settings: { pinned: 'lab' } }), { plain: true }, 'a miss opens nothing');
+    const j = await post({ text: 'test phrase only, lab.', settings: { pinned: 'lab', backend: 'claude', dir: '/etc' } });
+    assert.strictEqual(j.chat.pinned, 'lab');
+    assert.deepStrictEqual([calls[0][0], calls[0][1].key, calls[0][1].backend], ['openPinned', 'lab', 'claude']);
+    assert.ok(!('dir' in calls[0][1]) && !('dir' in (calls[0][1].settings || {})), 'the browser never names the folder');
+    await post({ text: 'test phrase only, lab.', settings: { labManager: true } });
+    assert.strictEqual(calls[1][1].key, 'lab');
+    const st = await (await fetch(`${base}/api/oc/status`)).json();
+    assert.deepStrictEqual(st.pinned, [{ key: 'lab', title: 'Lab manager' }]);
+});
+
+test('a bare tick (no agent named): the chat keeps its agent, else the plugin\'s default; the plugin may refuse a model server', async () => {
+    const { mk, labDir } = setup();
+    const m = mk();
+    const { def } = pinDef(labDir, { defaultBackend: () => 'claude', refuse: ({ backend, target }) => (backend === 'opencode' && !/Qwen4/.test(target.model) ? `not the lab manager's model (${target.model})` : null) });
+    m.pin('lab', def);
+    const a = await m.openPinned({ key: 'lab', owner: 'o' });
+    assert.strictEqual(a.backend, 'claude', 'the plugin\'s default agent');
+    await assert.rejects(() => m.switchBackend(a.id, 'opencode'), /not the lab manager's model \(m\)/);
+    assert.strictEqual(m.get(a.id).backend, 'claude', 'a refused switch changes nothing');
+    assert.deepStrictEqual((await m.livePinned('lab')).live, true);
+    const b = await m.openPinned({ key: 'lab', owner: 'o2' });
+    assert.strictEqual(b.backend, 'claude');
+});

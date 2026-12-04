@@ -148,7 +148,6 @@ const ocSessions = require('./lib/ocsessions');
 const ocGate = require('./lib/ocgate');
 const ocRoutesModel = require('./lib/ocroutes');
 const { CcServe, readToken: ccToken } = require('./lib/ccserve');   // 2026-12-04: Claude Code as an agent-chat backend
-const labInbox = require('./lib/labinbox');                          // 2026-12-04: lane events into the lab manager chat
 // 2026-12-02: the first-run setup page (GET /setup, /api/setup/*: this machine only -- lib/setup/routes.js localOnly)
 const setupRoutesModel = require('./lib/setup/routes');
 let setupRoutesInst = null;
@@ -2857,25 +2856,42 @@ function ocTarget() {
 }
 // Claude Code as an agent-chat backend (2026-12-04, lib/ccserve.js): its own token file (opencode.claudeTokenFile, default
 // ~/.config/ai-dashboard/claude-agent-token, made with `claude setup-token`); none = listed with that step, never the sign-in.
-// The lab manager (dashboard.config.json labManager: {dir, inbox, wake, minWakeMinutes, claudeModel, deny}): one pinned
-// chat in that folder (lib/ocsessions.js openLab), lane events from the inbox file delivered into it (lib/labinbox.js).
+// Its risky commands (git push, pkill, killall) ASK the owner in the chat (lib/ccpermit-mcp.js); a pinned chat's plugin
+// adds its own ask / deny rules and model (backendOptions).
 function agentBackends(o) {
     const home = os.homedir();
     const tilde = (f) => String(f).replace(/^~(?=\/|$)/, home);
-    const lm = (dashboardFile && dashboardFile.labManager) || {};
     const tokenFile = tilde(o.claudeTokenFile || '~/.config/ai-dashboard/claude-agent-token');
     const claudeBin = tilde(o.claudeBin || (fsSync.existsSync(path.join(home, '.local', 'bin', 'claude')) ? '~/.local/bin/claude' : 'claude'));
-    const deny = ['Bash(git push:*)', 'Bash(pkill:*)', 'Bash(killall:*)', ...(Array.isArray(lm.deny) ? lm.deny.map(String) : [])];
     const detector = ocSessions.createBackendDetector({ checks: { claude: () => (ccToken(tokenFile) ? null : `needs its own token: on this machine run "claude setup-token" and save the token to ${tokenFile} (chmod 600)`) } });
-    const altBackends = { claude: ({ dir, settings, env }) => new CcServe({ bin: claudeBin, cwd: dir, env, tokenFile, store: path.join(ocSessions.privateDir(home), 'claude-sessions'), deny, model: lm.claudeModel || null, permissions: settings.permissions }) };
-    const startInbox = (manager) => {
-        if (!lm.dir || !lm.inbox || lm.wake === false) return;
-        const inbox = labInbox.createInbox({ file: tilde(lm.inbox), cursorFile: path.join(ocSessions.privateDir(home), 'lab-inbox-cursor.json'), deliver: (t) => manager.deliver(t),
-            minIntervalMs: (Number(lm.minWakeMinutes) >= 0 ? Number(lm.minWakeMinutes) : 10) * 60000, log: (m) => console.log(`[lab] ${m}`) });
-        const t = setInterval(() => { inbox.tick().catch(() => {}); }, 30000);
-        if (t.unref) t.unref();
+    const strs = (a) => (Array.isArray(a) ? a.map(String) : []);
+    const altBackends = { claude: ({ dir, settings, env, options = {} }) => new CcServe({ bin: claudeBin, cwd: dir, env, tokenFile, store: path.join(ocSessions.privateDir(home), 'claude-sessions'),
+        ask: strs(options.ask), deny: strs(options.deny), model: options.model || null, permissions: options.permissions || settings.permissions }) };
+    return { altBackends, detector };
+}
+// PINNED CHATS (2026-12-04): a plugin's one long chat (the bench plugin's lab manager), registered through
+// ctx.agentChats().pin before or after the chats' manager exists (docs/plugins.md)
+const agentPins = new Map();
+function agentChatsService() {
+    const m = () => { ocRoutes(); return ocManager; };
+    return {
+        pin: (key, def) => { agentPins.set(key, def); if (ocManager) ocManager.pin(key, def); },
+        deliver: (key, text) => m().deliverPinned(key, text),
+        live: (key) => m().livePinned(key),
+        ask: (key, q) => m().askPinned(key, q),
     };
-    return { lab: lm.dir ? { dir: tilde(lm.dir) } : null, altBackends, detector, startInbox };
+}
+// A plugin's own dashboard.config.json key, written back (2026-12-04: the lab manager's GUI controls): the file is read
+// again, only that key replaced, written to a temporary file and renamed over it.
+async function updateConfigKey(key, value) {
+    if (typeof key !== 'string' || !key || ['plugins', 'llamaServerBuilds', 'remoteAccess', 'agentDirs', 'opencode'].includes(key)) throw new Error(`config key ${key} cannot be written by a plugin`);
+    const cur = JSON.parse(await fs.readFile(DASHBOARD_CONFIG_FILE, 'utf-8'));
+    cur[key] = value;
+    const tmp = `${DASHBOARD_CONFIG_FILE}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, `${JSON.stringify(cur, null, 2)}\n`);
+    await fs.rename(tmp, DASHBOARD_CONFIG_FILE);
+    dashboardFile = { ...dashboardFile, [key]: value };
+    return value;
 }
 function ocRoutes() {
     if (ocRoutesInst) return ocRoutesInst;
@@ -2883,10 +2899,9 @@ function ocRoutes() {
     // the folders agents may work in (dashboard.config.json agentDirs; none = agent chats off) and the agent's optional
     // files (dashboard.config.json "opencode": driver, systemPromptPlugin, prompt, sidebar, docsPlugin, driverVersion, bin)
     // a machine set up from the 8 GB kit names no "opencode": its agent chats get the kit's tested setup (lib/simplelaunch.js)
-    const ag = agentBackends(o);   // Claude Code + the lab manager (2026-12-04)
-    ocManager = ocSessions.createManager({ paths: simpleLaunch.agentPaths(ocConfig.agentPaths(os.homedir(), o), simpleKit()), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`), lab: ag.lab, altBackends: ag.altBackends });
+    const ag = agentBackends(o);   // Claude Code (2026-12-04)
+    ocManager = ocSessions.createManager({ paths: simpleLaunch.agentPaths(ocConfig.agentPaths(os.homedir(), o), simpleKit()), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`), pins: agentPins, altBackends: ag.altBackends });
     ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget, backends: () => ag.detector.list() });
-    ag.startInbox(ocManager);
     return ocRoutesInst;
 }
 
@@ -4641,6 +4656,9 @@ async function initServer() {
             allowLaunchBinary: (binary, config) => launchAllow.allowRuntime(binary, config),
             // the telemetry sampler held on until stop(): {samples() (the series so far), stop() (the series, once)}
             recordSamples: () => recordSamples(),
+            // agent chats (2026-12-04): a plugin's pinned chat ({pin, deliver, live, ask}) and its own config key written back
+            agentChats: () => agentChatsService(),
+            updateConfig: (key, value) => updateConfigKey(key, value),
         },
     });
     applyPluginTables();

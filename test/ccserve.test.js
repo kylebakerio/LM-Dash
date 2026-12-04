@@ -23,6 +23,28 @@ process.stdin.on('end', () => {
     const out = (o) => process.stdout.write(JSON.stringify(o) + '\\n');
     out({ type: 'system', subtype: 'init', session_id: sid, model: 'claude-test' });
     if (input.includes('hang')) { setInterval(() => {}, 1000); process.on('SIGINT', () => process.exit(130)); return; }
+    if (input.includes('git push')) {
+        // as claude does with --permission-prompt-tool: start the --mcp-config server, call its tool, obey the answer
+        const cfg = JSON.parse(argv[argv.indexOf('--mcp-config') + 1]).mcpServers.lldash;
+        const cp = require('child_process').spawn(cfg.command, cfg.args, { env: { ...process.env, ...cfg.env }, stdio: ['pipe', 'pipe', 'inherit'] });
+        let buf = '';
+        cp.stdout.on('data', (c) => {
+            buf += c;
+            let i;
+            while ((i = buf.indexOf('\\n')) >= 0) {
+                const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+                if (m.id === 1) cp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'approve', arguments: { tool_name: 'Bash', input: { command: 'git push origin main' }, tool_use_id: 'toolu_9' } } }) + '\\n');
+                if (m.id === 2) {
+                    const r = JSON.parse(m.result.content[0].text);
+                    out({ type: 'assistant', message: { id: 'msg_P', role: 'assistant', content: [{ type: 'text', text: 'permission: ' + r.behavior + (r.message ? ' (' + r.message + ')' : '') }] }, session_id: sid });
+                    out({ type: 'result', subtype: 'success', is_error: false, result: 'x', session_id: sid, usage: {} });
+                    cp.kill(); process.exit(0);
+                }
+            }
+        });
+        cp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake', version: '0' } } }) + '\\n');
+        return;
+    }
     out({ type: 'assistant', message: { id: 'msg_A', role: 'assistant', content: [{ type: 'thinking', thinking: 'let me look' }] }, session_id: sid });
     out({ type: 'assistant', message: { id: 'msg_A', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'ls' } }] }, session_id: sid });
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_1', content: 'a.txt\\nb.txt' }] }, session_id: sid });
@@ -138,5 +160,82 @@ test('an error result is the chat\'s error; abort stops the running turn (SIGINT
     await assert.rejects(() => s.prompt(id2, dir, 'second'), /still working/);
     await s.abort(id2, dir);
     await until(() => !c2.state().busy);
+    await s.stop();
+});
+
+// 2026-12-04 (Kyle: risky commands are a PROMPT list, not a block list): claude runs in its asking mode with the
+// dashboard's permission bridge (lib/ccpermit-mcp.js); what needs approval shows in the chat as Allow / Deny.
+test('permissions: asking mode + allow list + ask rules + the bridge; never --dangerously-skip-permissions; ask = no allow list', async () => {
+    const { mk, dir, calls } = setup();
+    const s = mk();
+    await s.start();
+    const { id } = await s.createSession(dir);
+    const c = collect(s, dir, id);
+    await s.prompt(id, dir, 'list the files');
+    await until(() => c.state().status === 'idle' && calls().length === 1);
+    const a = calls()[0].argv;
+    assert.ok(!a.includes('--dangerously-skip-permissions'), 'ask rules must reach the owner: no bypass mode');
+    assert.strictEqual(a[a.indexOf('--permission-mode') + 1], 'default');
+    assert.ok(a.slice(a.indexOf('--allowedTools') + 1).includes('Bash'), 'allow: the built-in tools are allowed');
+    const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
+    for (const r of ['Bash(git push:*)', 'Bash(pkill:*)', 'Bash(killall:*)']) assert.ok(settings.permissions.ask.includes(r), `${r} asks`);
+    assert.strictEqual(a[a.indexOf('--permission-prompt-tool') + 1], 'mcp__lldash__approve');
+    assert.ok(a.includes('--strict-mcp-config'));
+    const mcp = JSON.parse(a[a.indexOf('--mcp-config') + 1]).mcpServers.lldash;
+    assert.match(mcp.args[0], /ccpermit-mcp\.js$/);
+    assert.strictEqual(mcp.env.LLDASH_PERMIT_SID, id);
+    const { tokenFile, store, bin } = setup();
+    const askOnly = new CcServe({ bin, cwd: dir, tokenFile, store, env: {}, permissions: 'ask', ask: ['Bash(gh:*)'] });
+    await askOnly.start();
+    const b = askOnly.args('x');
+    assert.ok(!b.includes('--allowedTools'), 'ask: nothing pre-allowed, every non-read-only use asks');
+    assert.ok(JSON.parse(b[b.indexOf('--settings') + 1]).permissions.ask.includes('Bash(gh:*)'), 'a chat\'s own ask rules join the base ones');
+    await askOnly.stop(); await s.stop();
+});
+
+test('the bridge: a git push asks in the chat; Allow once lets it run, Deny refuses it; the question leaves the chat', async () => {
+    const { mk, dir } = setup();
+    const s = mk();
+    await s.start();
+    for (const [reply, want] of [['once', /permission: allow/], ['reject', /permission: deny \(the owner denied this in the dashboard\)/]]) {
+        const { id } = await s.createSession(dir);
+        const c = collect(s, dir, id);
+        await s.prompt(id, dir, 'please git push');
+        await until(() => c.state().permissions.length === 1, 8000);
+        const p = c.state().permissions[0];
+        assert.strictEqual(p.permission, 'Bash');
+        assert.match(M.permissionLine(p), /git push origin main/);
+        await s.replyPermission(p.id, dir, reply);
+        await until(() => c.state().status === 'idle' && c.seen.some((e) => e.type === 'session.idle'), 8000);
+        assert.strictEqual(c.state().permissions.length, 0, 'answered: the box goes');
+        assert.match(M.view(c.state()).filter((x) => x.kind === 'text').map((x) => x.text).join('\n'), want);
+    }
+    await assert.rejects(() => s.replyPermission('ccperm_nope', dir, 'once'), /already answered|expired/);
+    await s.stop();
+});
+
+test('the bridge: an unanswered question is denied after the timeout, with a note the agent sees', async () => {
+    const { bin, tokenFile, store, dir, home, rec } = setup();
+    const s = new CcServe({ bin, cwd: dir, tokenFile, store, env: { PATH: process.env.PATH, HOME: home, FAKE_REC: rec }, askTimeoutMs: 300 });
+    await s.start();
+    const { id } = await s.createSession(dir);
+    const c = collect(s, dir, id);
+    await s.prompt(id, dir, 'please git push');
+    await until(() => c.state().status === 'idle' && c.seen.some((e) => e.type === 'session.idle'), 8000);
+    assert.match(M.view(c.state()).filter((x) => x.kind === 'text').map((x) => x.text).join('\n'), /permission: deny \(no answer/);
+    assert.strictEqual(c.state().permissions.length, 0);
+    await s.stop();
+});
+
+test('a preamble (a pinned chat\'s seed) goes ahead of the message on stdin; the chat shows only the message', async () => {
+    const { mk, dir, calls } = setup();
+    const s = mk();
+    await s.start();
+    const { id } = await s.createSession(dir);
+    const c = collect(s, dir, id);
+    await s.prompt(id, dir, 'list the files', { preamble: '[context] STATE.md says hi' });
+    await until(() => c.state().status === 'idle' && calls().length === 1);
+    assert.match(calls()[0].input, /^\[context\] STATE\.md says hi[\s\S]*list the files$/);
+    assert.strictEqual(M.view(c.state())[0].text, 'list the files');
     await s.stop();
 });

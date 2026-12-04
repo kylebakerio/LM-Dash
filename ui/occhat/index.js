@@ -143,13 +143,34 @@ export function renderView(root, state, opts = {}) {
     bar.appendChild(el(doc, 'span', 'oc-chip', `📁 ${chat.dir || ''}`));
     if (opts.model) bar.appendChild(el(doc, 'span', 'oc-chip', String(opts.model).split('/').pop()));
     const s = chat.settings || {};
-    bar.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'task driver' : 'no task driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
+    if (chat.pinned) {
+        // a pinned chat (a plugin's, 2026-12-04: the lab manager): one thread whatever agent runs it -- its agent picker
+        // and the plugin's own controls (checkboxes, selects), saved on the dashboard
+        const bks = (opts.backends || []).filter((b) => b.available || b.id === chat.backend);
+        if (bks.length) {
+            const lab = el(doc, 'label', 'oc-chip', 'agent ');
+            const sel = el(doc, 'select', null);
+            for (const b of bks) { const o = el(doc, 'option', null, b.name); o.value = b.id; if (b.id === (chat.backend || 'opencode')) o.selected = true; sel.appendChild(o); }
+            sel.setAttribute('data-oc-backend', '');
+            sel.onchange = () => opts.onBackend && opts.onBackend(sel.value);
+            lab.appendChild(sel); bar.appendChild(lab);
+        }
+        for (const c of chat.controls || []) {
+            const lab = el(doc, 'label', 'oc-chip', '');
+            let input;
+            if (c.type === 'info') { lab.textContent = `${c.label}: ${c.value}`; lab.setAttribute('data-oc-control', c.key); bar.appendChild(lab); continue; }
+            if (c.type === 'checkbox') { input = el(doc, 'input', null); input.type = 'checkbox'; input.checked = !!c.value; input.onchange = () => opts.onControl && opts.onControl(c.key, input.checked); lab.appendChild(input); lab.appendChild(doc.createTextNode(` ${c.label}`)); }
+            else { input = el(doc, 'select', null); for (const [v, t] of c.options || []) { const o = el(doc, 'option', null, t); o.value = v; if (String(v) === String(c.value)) o.selected = true; input.appendChild(o); } input.onchange = () => opts.onControl && opts.onControl(c.key, input.value); lab.appendChild(doc.createTextNode(`${c.label} `)); lab.appendChild(input); }
+            input.setAttribute('data-oc-control', c.key);
+            bar.appendChild(lab);
+        }
+    } else bar.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'task driver' : 'no task driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
     const ctx = ctxLine(state, opts.window);
     if (ctx) bar.appendChild(el(doc, 'span', 'oc-chip', ctx));
     const busy = !!(state && state.busy);
     bar.appendChild(el(doc, 'span', `oc-chip${busy ? ' oc-busy' : ''}`, busy ? 'working…' : 'idle'));
     if (busy && opts.onStop) { const b = el(doc, 'button', 'oc-btn oc-danger', 'Stop'); b.type = 'button'; b.onclick = opts.onStop; bar.appendChild(b); }
-    if (opts.onClose) { const b = el(doc, 'button', 'oc-btn', 'Forget'); b.type = 'button'; b.title = 'Remove this chat from the list (opencode keeps the session)'; b.onclick = opts.onClose; bar.appendChild(b); }
+    if (opts.onClose && !chat.pinned) { const b = el(doc, 'button', 'oc-btn', 'Forget'); b.type = 'button'; b.title = 'Remove this chat from the list (opencode keeps the session)'; b.onclick = opts.onClose; bar.appendChild(b); }
     view.appendChild(bar);
 
     const side = el(doc, 'div', 'oc-side');
@@ -233,6 +254,9 @@ function boot() {
                 tasks: active.tasks, error: active.error,
                 onStop: () => api('POST', `/api/oc/chats/${active.chat.id}/abort`).catch((e) => { active.error = e.message; draw(); }),
                 onReply: (id, reply) => api('POST', `/api/oc/chats/${active.chat.id}/permission`, { requestId: id, reply }).catch((e) => { active.error = e.message; draw(); }),
+                backends: (cfg && cfg.backends) || setup.backends || [],
+                onControl: (key, value) => api('POST', `/api/oc/chats/${active.chat.id}/control`, { key, value }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
+                onBackend: (backend) => api('POST', `/api/oc/chats/${active.chat.id}/backend`, { backend }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
                 onClose: () => { const id = active.chat.id; api('DELETE', `/api/oc/chats/${id}`).catch(() => {}); if (window.ChatHost) window.ChatHost.forgetOc(id); OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); },
             });
         });
@@ -258,6 +282,7 @@ function boot() {
             else if (e.type === 'lldash.sent') active.state = { ...M.noteSent(active.state, e.text), busy: true };
             else if (e.type === 'lldash.error') active.error = e.error;
             else if (e.type === 'lldash.settings') active.chat = { ...active.chat, settings: e.settings };
+            else if (e.type === 'lldash.controls') active.chat = { ...active.chat, controls: e.controls };
             else if (active.state) active.state = M.reduce(active.state, e);
             if (e.type === 'session.idle' || e.type === 'todo.updated') refreshTasks();
             draw();
@@ -298,8 +323,8 @@ function boot() {
         const label = () => {
             if (!setup.enabled) { b.textContent = 'agent · set up'; return; }
             const st = settings();
-            const lab = st.labManager && setup.labManager;
-            b.textContent = !lsGet(LS_MODE, false) ? 'agent · off' : lab ? `agent · lab manager · ${st.backend || 'opencode'}` : `agent · ${st.backend || 'opencode'}${st.dir ? ` · ${st.dir.split('/').pop()}` : ''}`;
+            const pin = st.pinned && (setup.pinned || []).find((p) => p.key === st.pinned);
+            b.textContent = !lsGet(LS_MODE, false) ? 'agent · off' : pin ? `agent · ${pin.title.toLowerCase()} · ${st.backend || 'opencode'}` : `agent · ${st.backend || 'opencode'}${st.dir ? ` · ${st.dir.split('/').pop()}` : ''}`;
         };
         label();
         b.onclick = async () => {
@@ -324,22 +349,29 @@ function boot() {
         const sel = (opts, v) => { const s = el(doc, 'select', null); for (const [val, t] of opts) { const o = el(doc, 'option', null, t); o.value = val; if (String(v) === String(val)) o.selected = true; s.appendChild(o); } return s; };
         const chk = (v) => { const i = el(doc, 'input', null); i.type = 'checkbox'; i.checked = !!v; return i; };
         const mode = row('Agent mode for new chats', chk(lsGet(LS_MODE, false)));
-        // the lab manager (2026-12-04): the lab's own pinned agent chat, its folder set on the machine; offered only
-        // where the server has one (GET /api/oc/status labManager)
-        let labBox = null;
-        if (setup.labManager) { labBox = row('Lab manager (the lab\'s own agent; folder set on the machine)', chk(!!d.labManager)); labBox.setAttribute('data-oc-lab', ''); }
+        // pinned chats (2026-12-04, a plugin's: the lab manager): one long chat with its own folder and history, offered
+        // where the server has one (GET /api/oc/status pinned); ticked = the next chat attaches to it (its history opens)
+        let labBox = null, pinKey = null;
+        const pins = setup.pinned || (setup.labManager ? [{ key: 'lab', title: 'Lab manager' }] : []);
+        if (pins.length) {
+            pinKey = pins[0].key;
+            labBox = row(`${pins[0].title} (one long chat, its history kept whatever agent runs it; folder set on the machine)`, chk(d.pinned === pinKey || (d.labManager && pinKey === 'lab')));
+            labBox.setAttribute('data-oc-lab', '');
+        }
         const bks = (cfg && cfg.backends) || setup.backends || [{ id: 'opencode', name: 'opencode', available: true }];
         const bkLabel = (b) => `${b.name}${b.available ? (b.id === 'opencode' ? ' (local model)' : '') : b.note ? ' (needs set-up)' : b.installed ? ` ${b.version || ''} (not in this version)` : ' (not installed)'}`;
-        const backend = row('Agent', sel(bks.map((b) => [b.id, bkLabel(b)]), d.backend && (bks.find((b) => b.id === d.backend) || {}).available ? d.backend : 'opencode'));
+        // a pinned chat's agent is its own ("auto": the one it runs, else the plugin's default) unless one is picked here
+        const bkOpts = [...(labBox ? [['auto', 'auto (the lab manager keeps its own agent)']] : []), ...bks.map((b) => [b.id, bkLabel(b)])];
+        const bkNow = d.backend === 'auto' || (labBox && labBox.checked && !d.backend) ? 'auto' : d.backend && (bks.find((b) => b.id === d.backend) || {}).available ? d.backend : 'opencode';
+        const backend = row('Agent', sel(bkOpts, bkNow));
         backend.setAttribute('data-oc-backend', '');
-        for (const o of backend.options) o.disabled = !(bks.find((b) => b.id === o.value) || {}).available;
+        for (const o of backend.options) o.disabled = o.value !== 'auto' && !(bks.find((b) => b.id === o.value) || {}).available;
         for (const b of bks) if (b.note) pop.appendChild(el(doc, 'div', 'oc-note', `${b.name}: ${b.note}`));
         const dir = el(doc, 'input', null); dir.type = 'text'; dir.value = d.dir || ''; dir.placeholder = (cfg && cfg.roots && cfg.roots[0]) ? `${cfg.roots[0]}/…` : '/path/to/project';
         const dl = el(doc, 'datalist', null); dl.id = 'oc-dirs';
         for (const x of lsGet(LS_DIRS, [])) { const o = el(doc, 'option', null); o.value = x; dl.appendChild(o); }
         dir.setAttribute('list', 'oc-dirs');
         row('Directory', dir); pop.appendChild(dl);
-        if (labBox) { const sync = () => { dir.disabled = labBox.checked; }; labBox.onchange = sync; sync(); }
         const perms = row('Permissions', sel([['allow', 'allow everything'], ['ask', 'ask before edits / commands']], d.permissions || 'allow'));
         const info = cfg || setup;   // an open chat's config, else the dashboard's set-up answer (its defaults and labels)
         const driver = row(info.driver ? `Task driver (${info.driver})` : 'Task driver (none configured)', chk(d.driver === true));
@@ -350,14 +382,26 @@ function boot() {
         const agent = row('opencode agent', sel([['build', 'build'], ['plan', 'plan (read-only)']], d.agent || 'build'));
         const reserved = el(doc, 'input', null); reserved.type = 'number'; reserved.min = '0'; reserved.value = d.reserved || 22528; row('Compaction reserve', reserved);
         const win = el(doc, 'input', null); win.type = 'number'; win.min = '1024'; win.placeholder = cfg && cfg.model ? `server: ${cfg.model.ctx}` : 'server context'; win.value = d.window || ''; row('Window (blank = server)', win);
+        // Lab manager ticked = everything is filled in by the dashboard (Kyle 12-04: "let's have this auto filled in"):
+        // its folder, permissions (its own prompt list + yolo box), no task driver / prompt / docs, agent mode on
+        if (labBox) {
+            const own = [dir, perms, driver, prompt, docs, agent, reserved, win];
+            const was = own.map((x) => x.disabled);
+            // ticking it picks "auto" (a saved choice made with it ticked stays when the box is reopened)
+            const sync = (ticked) => {
+                own.forEach((x, i) => { x.disabled = labBox.checked || was[i]; });
+                if (labBox.checked) { mode.checked = true; if (ticked) { const a = [...backend.options].find((o) => o.value === 'auto'); if (a) a.selected = true; } }
+            };
+            labBox.onchange = () => sync(true); sync(!(d.pinned && d.backend));
+        }
         pop.appendChild(el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the composer's select, per message.` : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`));
         if (cfg && cfg.roots) pop.appendChild(el(doc, 'div', 'oc-note', `Directories under: ${cfg.roots.join(', ')}`));
         const save = el(doc, 'button', 'oc-btn', active ? 'Save (this chat: from its next message)' : 'Save');
         save.type = 'button';
         save.onclick = async () => {
-            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: backend.value, labManager: !!(labBox && labBox.checked) };
+            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: backend.value, pinned: labBox && labBox.checked ? pinKey : null };
             lsSet(LS_SETTINGS, s);
-            lsSet(LS_MODE, mode.checked);
+            lsSet(LS_MODE, mode.checked || !!s.pinned);
             if (s.dir) lsSet(LS_DIRS, [s.dir, ...lsGet(LS_DIRS, []).filter((x) => x !== s.dir)].slice(0, 10));
             if (active) {
                 const { dir: _d, ...rest } = s;
@@ -370,7 +414,35 @@ function boot() {
     }
 
     // History rows of opencode chats: busy ones get a mark (one status call for all of them, every 5 s while visible).
+    // A pinned chat (the lab manager) sits at the top of the chat history (Kyle 12-04). This browser has not opened it
+    // yet: a stand-in entry; a click starts a new chat with it ticked, and the passphrase as the first message opens it
+    // with its whole history.
+    function pinnedEntry() {
+        const list = doc.getElementById('history-list');
+        const pins = setup.pinned || [];
+        if (!list || !pins.length) return;
+        const p = pins[0];
+        if (list.querySelector(`[data-oc-pinned="${p.key}"]`)) return;
+        const wrap = el(doc, 'div', 'border border-indigo-700/60 rounded-md bg-gray-850 overflow-hidden');
+        const head = el(doc, 'div', 'p-2 cursor-pointer hover:bg-gray-800 text-indigo-300 font-medium flex justify-between items-center');
+        head.setAttribute('data-oc-pinned', p.key);
+        head.appendChild(el(doc, 'span', 'truncate min-w-0', `${p.title} · pinned`));
+        head.appendChild(el(doc, 'span', 'text-[10px] text-gray-500 shrink-0 ml-2', 'passphrase to open'));
+        head.onclick = () => {
+            lsSet(LS_SETTINGS, { ...settings(), pinned: p.key, backend: settings().backend === 'opencode' ? 'opencode' : 'auto' });
+            lsSet(LS_MODE, true);
+            OcChat.leave();
+            if (window.ChatHost) window.ChatHost.newChat();
+            const c = container();
+            if (c) { c.textContent = ''; c.appendChild(el(doc, 'div', 'oc-note', `${p.title}: type the passphrase as the first message; its whole thread opens.`)); }
+            const b = doc.getElementById('oc-chip'); if (b && b.onclick) { /* the label follows the settings */ }
+        };
+        wrap.appendChild(head);
+        list.insertBefore(wrap, list.firstChild);
+    }
+
     async function decorate() {
+        pinnedEntry();
         const heads = [...doc.querySelectorAll('[data-oc-id]')];
         if (!heads.length || doc.hidden) return;
         let st;
@@ -394,12 +466,14 @@ function boot() {
             }
             const host = window.ChatHost;
             if (!setup.enabled || !lsGet(LS_MODE, false) || !host || !host.isNewChat()) return false;
-            const { dir: dir0, labManager, ...rest0 } = settings();
-            const lab = !!(labManager && setup.labManager);
+            const { dir: dir0, labManager, pinned, ...rest0 } = settings();
+            const pinKey = pinned || (labManager ? 'lab' : null);
+            const lab = !!(pinKey && (setup.pinned || []).some((p) => p.key === pinKey));
             const { backend: bk, ...rest } = rest0;
             const dir = lab ? undefined : dir0;
-            if (lab) rest.labManager = true;
-            if (bk && bk !== 'opencode') rest.backend = bk;
+            if (lab) rest.pinned = pinKey;
+            if (bk && bk !== 'opencode' && bk !== 'auto') rest.backend = bk;
+            else if (lab && bk === 'opencode') rest.backend = 'opencode';
             let r;
             try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }); } catch { r = null; }
             if (r && r.plain === true) return false;
@@ -416,7 +490,7 @@ function boot() {
                 if (c) renderView(c, null, { chat: { dir, settings: rest }, error: r.error });
                 return true;
             }
-            host.adoptOc({ id: r.chat.id, dir: r.chat.dir, title: r.chat.title });
+            host.adoptOc({ id: r.chat.id, dir: r.chat.dir, title: r.chat.title, ...(r.chat.pinned ? { pinned: r.chat.pinned } : {}) });
             open(r.chat);
             return true;
         },
@@ -433,7 +507,7 @@ function boot() {
     // The same page for everyone (2026-12-02): the chip is always there; whether a phrase opens anything is the server's
     // alone, and its answer to a miss and to "no gate here" is the same. Whether agent chats are SET UP here (folders +
     // opencode: GET /api/oc/status, nothing about the passphrase) decides between the settings and the set-up steps.
-    api('GET', '/api/oc/status').then((st) => { setup = st && typeof st === 'object' ? st : setup; }).catch(() => {}).finally(() => chip());
+    api('GET', '/api/oc/status').then((st) => { setup = st && typeof st === 'object' ? st : setup; }).catch(() => {}).finally(() => { chip(); pinnedEntry(); });
     decorate();
 }
 

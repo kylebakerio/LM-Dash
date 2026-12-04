@@ -12,6 +12,7 @@
 //   - codebench (/api/codebench/*): runs, the Live view, transcripts, task pages, battery controls
 //   - the queue's lanes, live: Monitor / sidebar records (monitor.lanes), the live chat (/api/livechat*), per-task t/s,
 //     lane request series (telemetry.tick, slots.finished) and the public live snapshot
+//   - the lab manager (2026-12-04): the lab's one long agent chat, its thread, inbox and questions (/api/lab-manager/*)
 //   - llama-bench (/api/bench/*): the Bench tab's hardware benchmarks, a run or a matrix, its transcript (the `bench`
 //     event) and the telemetry recorded while it runs (ctx.recordSamples)
 // Config (dashboard.config.json): bench.codebenchRoot (default $CODEBENCH_ROOT, else ~/code/codebench).
@@ -33,7 +34,7 @@ exports.register = (ctx) => {
     const settings = () => ((ctx.config && ctx.config()) || {}).bench || {};
     const home = (p) => (p === '~' ? os.homedir() : String(p).startsWith('~/') ? path.join(os.homedir(), String(p).slice(2)) : p);
     const codebenchRoot = () => (settings().codebenchRoot ? home(settings().codebenchRoot) : process.env.CODEBENCH_ROOT || path.join(os.homedir(), 'code', 'codebench'));
-    ctx.configKeys(['bench']);
+    ctx.configKeys(['bench', 'labManager']);
 
     const queue = createQueueState({ dbPath: () => ctx.lib('db').DB_PATH });
     const runningItems = () => Object.values(queue.read().running || {});
@@ -184,6 +185,17 @@ exports.register = (ctx) => {
     require('./routes/experiments')(ctx, state);   // the Experiments page's registry and grids (2026-12-03)
     require('./routes/codebench')(ctx, state, lanes);
     require('./routes/lanes')(ctx, lanes);
+    // THE LAB MANAGER (2026-12-04, lib/labmanager.js): the lab's one long agent chat (a pinned chat of the core's agent
+    // chats), its thread, the lane feed's inbox + catch-up, its controls (yolo, check-in) and its questions for Kyle.
+    // Off unless dashboard.config.json labManager.dir names its folder (and the core offers agent chats).
+    if (typeof ctx.agentChats === 'function') {
+        const chats = ctx.agentChats();
+        const lm = require('./lib/labmanager').createLabManager({ config: ctx.config, saveConfig: (c) => ctx.updateConfig('labManager', c), chats,
+            logsDir: ctx.logsDir, log: (m) => console.log(`[lab] ${m}`) });
+        chats.pin(lm.KEY, lm.def);
+        ctx.timer('lab-manager-inbox', 30000, () => lm.tick());
+        require('./routes/labmanager')(ctx, lm);
+    }
     require('./routes/takeover')(ctx, takeover);
 
     const identity = createIdentity({ harnessDir: () => process.env.CODEBENCH_HARNESS || path.join(codebenchRoot(), 'harness'), warn: ctx.log.warn });

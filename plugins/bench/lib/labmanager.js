@@ -1,0 +1,265 @@
+'use strict';
+// THE LAB MANAGER (2026-12-04; Kyle: "lab manager functionality should be related to the lab ... its own separate
+// plugin"): the lab session's role as ONE long agent chat in the dashboard, whatever agent runs it.
+//
+// - THREAD: the canonical history lives here, in a JSONL file (labManager.thread, default
+//   logs/lab-manager/thread.jsonl; 0600, outside every repository): Kyle's messages, the event batches, each agent turn's
+//   text and one line per tool call, and agent switches. The chat shows it whatever backend runs now (the core's pinned
+//   chat: history()); a backend's own session is only its working copy.
+// - SEED: a fresh backend session (a switch from Claude Code to opencode on a local model, a restart) gets, ahead of its
+//   first message: STATE.md (the manager's running summary), one line per older turn, the last N turns in full, and the
+//   unread lane events. Every later message of Kyle's carries the events that arrived since (prelude).
+// - INBOX + CATCH-UP (lib/labinbox.js): the lane feed's events wait in the inbox; while an agent is live they go in by
+//   the WAKE mode (Kyle 12-04): "between tests" (default: after a lane finishes an item, or an alert, at most once per
+//   wakeMinutes, default 30), "scheduled" (every wakeMinutes), or off; when a backend starts (a Claude chat opened, a
+//   model launched or a lane taken over for opencode) everything unread goes in at once, a digest when long. The
+//   cursor is the thread's and moves only once the agent got the events.
+// - CONTROLS in the chat (saved to dashboard.config.json labManager): "yolo" (default on: act; off: every queue change
+//   asks Kyle first), the wake mode and its minutes; the local model shown (labManager.localModel: ONE named model Kyle
+//   picks, unset = the lab manager does not run on a local model at all).
+// - PROMPT LIST: the risky commands ASK Kyle in the chat (Claude Code: ask rules + the dashboard's permission bridge;
+//   opencode: its "ask" permission). The lab's own queue tool (sweeps/lab-manager/bin/labq) asks through
+//   POST /api/lab-manager/ask for what the lab's rules hold back (cloud runs, passes 2-3, BACKBURNER releases).
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { createInbox } = require('./labinbox');
+
+const KEY = 'lab';
+const WAKES = [['between', 'between tests: after a lane finishes an item (or an alert)'], ['scheduled', 'scheduled: every N minutes'], ['off', 'off: only when an agent starts, or with my messages']];
+const WAKE_MINUTES = [['10', '10 min'], ['30', '30 min'], ['60', '1 h'], ['120', '2 h'], ['240', '4 h'], ['480', '8 h']];
+// what asks Kyle instead of running (Kyle 12-04: a prompt list, not a block list); labManager.promptList replaces it
+const PROMPT_LIST = Object.freeze({
+    bash: ['git push', 'pkill', 'killall', 'gh', 'hf upload'],
+    paths: ['~/code/codebench/tasks', '~/code/codebench/harness/sysprompts'],
+});
+
+const home = (p) => String(p).replace(/^~(?=\/|$)/, os.homedir());
+
+// {mode: between | scheduled | off, minutes}: between = at most once per `minutes`, scheduled = every `minutes`
+function wakeOf(cfg) {
+    const mode = cfg.wake === false ? 'off' : WAKES.some(([k]) => k === cfg.wake) ? cfg.wake : 'between';
+    const n = Number(cfg.wakeMinutes);
+    return { mode, minutes: Number.isFinite(n) && n > 0 ? n : 30 };
+}
+
+// The prompt list as each backend's rules
+function promptRules(cfg) {
+    const pl = cfg.promptList && typeof cfg.promptList === 'object' ? cfg.promptList : PROMPT_LIST;
+    const bash = (Array.isArray(pl.bash) ? pl.bash : []).map(String).filter(Boolean);
+    const paths = (Array.isArray(pl.paths) ? pl.paths : []).map((p) => home(String(p)).replace(/\/+$/, '')).filter(Boolean);
+    const claude = [...bash.map((c) => `Bash(${c}:*)`), ...paths.flatMap((p) => ['Edit', 'Write', 'NotebookEdit'].map((t) => `${t}(/${p}/**)`))];
+    // opencode 1.18: the last matching pattern wins, '*' first; '*' in a pattern matches '/' too, and an edit outside
+    // the folder is named by a relative path, so a path is matched by its last two parts
+    const bashRules = { '*': 'allow' };
+    for (const c of bash) { bashRules[c] = 'ask'; bashRules[`${c} *`] = 'ask'; }
+    const editRules = { '*': 'allow' };
+    for (const p of paths) editRules[`*${p.split('/').slice(-2).join('/')}/*`] = 'ask';
+    return { claude, opencode: { '*': 'allow', bash: bashRules, edit: editRules } };
+}
+
+function createThread(file) {
+    const read = (max = 400) => {
+        let text;
+        try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
+        const out = [];
+        for (const l of text.split('\n')) { if (!l.trim()) continue; try { out.push(JSON.parse(l)); } catch { /* a torn line */ } }
+        return out.slice(-max);
+    };
+    const append = (rec) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.appendFileSync(file, `${JSON.stringify(rec)}\n`, { mode: 0o600 });
+    };
+    return { read, append, file };
+}
+
+const when = (at) => { const d = new Date(at); return Number.isNaN(d.getTime()) ? '' : `${d.toISOString().slice(5, 10)} ${d.toISOString().slice(11, 16)}Z`; };
+const who = (r) => (r.role === 'owner' ? 'Kyle' : r.role === 'event' ? 'lane feed' : r.role === 'note' ? 'note' : `manager (${r.backend || '?'})`);
+const clip = (s, n) => { const t = String(s || ''); return t.length > n ? `${t.slice(0, n)} [...]` : t; };
+
+// The thread as chat messages (the core's view of them)
+function toMessages(recs) {
+    const out = [];
+    recs.forEach((r, i) => {
+        const id = `thread_${i}_${Date.parse(r.at) || i}`;
+        if (r.role === 'owner' || r.role === 'event' || r.role === 'note') {
+            const text = r.role === 'note' ? `[${r.text}]` : String(r.text || '');
+            out.push({ info: { id, role: 'user', ...(r.role === 'owner' ? { from: 'owner' } : {}) }, parts: [{ id: `${id}:0`, type: 'text', text }] });
+            return;
+        }
+        const parts = [];
+        (r.tools || []).forEach((t, k) => {
+            const m = /^(.*?)(?::\s(.*?))?\s->\s(.*)$/.exec(String(t)) || [];
+            parts.push({ id: `${id}:t${k}`, type: 'tool', tool: m[1] || String(t), state: { status: /^error/.test(m[3] || '') ? 'error' : 'completed', title: m[2] || '', input: {}, error: /^error/.test(m[3] || '') ? m[3] : undefined } });
+        });
+        if (r.text) parts.push({ id: `${id}:x`, type: 'text', text: String(r.text) });
+        out.push({ info: { id, role: 'assistant', ...(r.error ? { error: r.error } : {}) }, parts });
+    });
+    return out;
+}
+
+// What a fresh backend session reads before its first message
+function seedText({ recs, stateText, threadFile, turns = 12, maxDigest = 4000, backend }) {
+    const conv = recs.filter((r) => r.role !== 'note');
+    const last = conv.slice(-turns);
+    const older = conv.slice(0, -turns);
+    const lines = [
+        `[Lab manager thread, automated context] You (${backend}) are taking over the ONE long-running lab manager thread. Earlier turns were run by the agents named in it; the dashboard keeps the whole thread in ${threadFile} (JSONL: grep it for anything older). Follow AGENTS.md as usual. This block is context, not a message from Kyle.`,
+    ];
+    if (stateText) lines.push('', '## STATE.md (your running summary: keep it current)', clip(stateText, 6000));
+    if (older.length) {
+        const dig = [];
+        let size = 0;
+        for (let i = older.length - 1; i >= 0; i -= 1) {
+            const r = older[i];
+            const l = `- ${when(r.at)} ${who(r)}: ${clip(String(r.text || (r.tools || []).join('; ')).replace(/\s+/g, ' '), 160)}`;
+            if (size + l.length > maxDigest) { dig.unshift(`- (${i + 1} older turns: see the thread file)`); break; }
+            dig.unshift(l); size += l.length + 1;
+        }
+        lines.push('', `## Earlier turns (one line each, ${older.length})`, ...dig);
+    }
+    if (last.length) {
+        lines.push('', `## The last ${last.length} turns`);
+        for (const r of last) {
+            lines.push('', `### ${who(r)}, ${when(r.at)}`, clip(r.text, 1500));
+            if (r.tools && r.tools.length) lines.push(`tools: ${clip(r.tools.join('; '), 600)}`);
+        }
+    }
+    return lines.join('\n');
+}
+
+function createLabManager({ config, saveConfig, chats, logsDir, now = Date.now, log = () => {} }) {
+    const cfg = () => ((config && config()) || {}).labManager || {};
+    const dir = () => (cfg().dir ? home(cfg().dir) : null);
+    const thread = () => createThread(home(cfg().thread || path.join(logsDir, 'lab-manager', 'thread.jsonl')));
+    const inbox = () => {
+        const c = cfg();
+        if (!c.inbox) return null;
+        const t = thread().file;
+        return createInbox({ file: home(c.inbox), cursorFile: t.replace(/\.jsonl$/, '') + '.inbox-cursor.json' });
+    };
+    const yolo = () => cfg().yolo !== false;
+    let pending = null;          // {end, text}: unread events riding on a message that has not reached the agent yet
+    let catchUp = true;          // a backend (re)started: deliver everything unread at once (also after a restart)
+    let lastWake = 0;
+
+    const def = {
+        title: 'Lab manager',
+        dir,
+        settings: { driver: false, prompt: false, docs: false, permissions: 'allow' },
+        history: () => toMessages(thread().read()),
+        record: (turn) => thread().append({ at: new Date(now()).toISOString(), ...turn }),
+        prelude: ({ automated, fresh, backend }) => {
+            const parts = [];
+            if (fresh) {
+                let stateText = '';
+                try { stateText = fs.readFileSync(path.join(dir(), 'STATE.md'), 'utf8'); } catch { /* none yet */ }
+                // the seed shows the turns before this one (this message was not recorded yet)
+                parts.push(seedText({ recs: thread().read(), stateText, threadFile: thread().file, turns: Number(cfg().seedTurns) || 12, backend }));
+            }
+            pending = null;
+            if (!automated) {
+                const ib = inbox();
+                const u = ib ? ib.unseen() : { lines: [] };
+                if (u.lines.length) {
+                    const text = ib.compose(u.lines, { catchUp: fresh }).replace('[lab event, automated]', '[lab events since the last turn, automated]');
+                    parts.push(text);
+                    pending = { end: u.end, text };
+                }
+            }
+            return parts.length ? parts.join('\n\n') : null;
+        },
+        sent: ({ ok }) => {
+            if (ok && pending != null) {
+                const ib = inbox();
+                if (ib) ib.commit(pending.end);
+                thread().append({ at: new Date(now()).toISOString(), role: 'event', text: pending.text });
+                catchUp = false;
+            }
+            pending = null;
+        },
+        onStart: () => { catchUp = true; },
+        backendOptions: (backend) => {
+            const rules = promptRules(cfg());
+            if (backend === 'opencode') return { permission: yolo() ? rules.opencode : { '*': 'allow', edit: 'ask', bash: 'ask', external_directory: 'ask' } };
+            return { ask: rules.claude, deny: Array.isArray(cfg().deny) ? cfg().deny : [], model: cfg().claudeModel || null, permissions: yolo() ? 'allow' : 'ask' };
+        },
+        controls: () => {
+            const w = wakeOf(cfg());
+            return [
+                { key: 'yolo', type: 'checkbox', label: 'yolo: act on the lab (off: every queue change and every command asks me first)', value: yolo() },
+                { key: 'wake', type: 'select', label: 'Wake', value: w.mode, options: WAKES },
+                { key: 'wakeMinutes', type: 'select', label: w.mode === 'scheduled' ? 'every' : 'at most every', value: String(w.minutes), options: WAKE_MINUTES },
+                { key: 'localModel', type: 'info', label: 'local model', value: cfg().localModel || 'not chosen (Claude only)' },
+            ];
+        },
+        control: async (key, value) => {
+            const c = { ...cfg() };
+            const v = String(value);
+            if (key === 'yolo') c.yolo = value === true || value === 'true';
+            else if (key === 'wake') {
+                if (!WAKES.some(([k]) => k === v)) throw new Error(`wake: one of ${WAKES.map(([k]) => k).join(', ')}`);
+                c.wake = v;
+            } else if (key === 'wakeMinutes') {
+                if (!WAKE_MINUTES.some(([k]) => k === v)) throw new Error(`wake minutes: one of ${WAKE_MINUTES.map(([k]) => k).join(', ')}`);
+                c.wakeMinutes = Number(v);
+            } else throw new Error(`no control ${key}`);
+            delete c.checkIn; delete c.minWakeMinutes;
+            await saveConfig(c);
+        },
+        // a bare tick of "Lab manager": its own agent (labManager.backend, default Claude Code)
+        defaultBackend: () => cfg().backend || 'claude',
+        // ONE named local model (Kyle 12-04): opencode runs the manager only on the model labManager.localModel names
+        refuse: ({ backend, target }) => {
+            if (backend !== 'opencode') return null;
+            const want = String(cfg().localModel || '').trim();
+            if (!want) return 'the lab manager\'s local model is not chosen yet (dashboard.config.json labManager.localModel names ONE model): use Claude Code, or set it';
+            const running = String((target && target.model) || '').split('/').pop();
+            return running.toLowerCase().includes(want.toLowerCase()) ? null : `the running model (${running || 'unknown'}) is not the lab manager's model (${want}): load it first`;
+        },
+    };
+
+    // Every 30 s: unread events into the chat when an agent is live (at the check-in interval; all at once on a start)
+    let ticking = false;
+    async function tick() {
+        if (ticking || !dir() || cfg().wake === false) return { delivered: false, reason: 'off' };
+        ticking = true;
+        try {
+            const ib = inbox();
+            if (!ib) return { delivered: false, reason: 'no inbox' };
+            const { lines, end } = ib.unseen();
+            if (!lines.length) return { delivered: false, reason: 'no events' };
+            const w = wakeOf(cfg());
+            const live = await chats.live(KEY);
+            if (!live.live) { catchUp = true; return { delivered: false, reason: live.reason || 'not live' }; }
+            if (live.busy) return { delivered: false, reason: 'busy' };
+            const due = catchUp || live.fresh;
+            if (!due) {
+                if (w.mode === 'off') return { delivered: false, reason: 'wake off' };
+                // between tests: an item finished (or an alert); starts and idle ticks ride along with the next one
+                if (w.mode === 'between' && !lines.some((e) => e.kind === 'ended' || e.kind === 'alert')) return { delivered: false, reason: 'no item finished' };
+                if (lastWake && now() - lastWake < w.minutes * 60 * 1000) return { delivered: false, reason: 'too soon' };
+            }
+            const r = await chats.deliver(KEY, ib.compose(lines, { catchUp: due }));
+            if (r && r.delivered) { ib.commit(end); lastWake = now(); catchUp = false; log(`${lines.length} event(s) delivered${due ? ' (catch-up)' : ''}`); }
+            return r || { delivered: false };
+        } catch (err) {
+            return { delivered: false, reason: err.message };
+        } finally { ticking = false; }
+    }
+
+    // labq's questions for Kyle (POST /api/lab-manager/ask): shown in the chat as Allow / Deny
+    const asks = new Map();   // id -> {state, title, at}
+    function ask({ title, detail, timeoutMs }) {
+        const id = `${now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+        asks.set(id, { state: 'pending', title, at: now() });
+        for (const [k, v] of asks) if (asks.size > 200 && v.state !== 'pending') asks.delete(k);
+        chats.ask(KEY, { title, detail, timeoutMs }).then((a) => { asks.get(id).state = a; }, (err) => { Object.assign(asks.get(id), { state: 'error', error: err.message }); });
+        return id;
+    }
+    const answer = (id) => asks.get(id) || null;
+
+    return { KEY, def, tick, ask, answer, enabled: () => !!dir(), yolo };
+}
+
+module.exports = { createLabManager, promptRules, seedText, toMessages, wakeOf, PROMPT_LIST, WAKES, WAKE_MINUTES };

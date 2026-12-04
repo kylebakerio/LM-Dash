@@ -5468,7 +5468,9 @@ function renderChatHistory() {
     const list = document.getElementById('history-list');
     list.innerHTML = '';
     
-    allChatSessions.sort((a,b) => b.id - a.id).forEach(session => {
+    // a pinned agent chat (the lab manager, 2026-12-04) first, then newest first
+    const pinnedOf = (x) => (x.oc && x.oc.pinned ? 1 : 0);
+    allChatSessions.sort((a,b) => pinnedOf(b) - pinnedOf(a) || b.id - a.id).forEach(session => {
         const date = new Date(parseInt(session.id)).toLocaleString();
         
         const wrapper = document.createElement('div');
@@ -5482,7 +5484,8 @@ function renderChatHistory() {
         if (session.oc) {
             // an opencode chat: its title / directory as text, never as HTML (the title is the agent's first request)
             header.dataset.ocId = session.oc.id;
-            header.querySelector('[data-oc-title]').textContent = `${session.oc.title || 'opencode'} · ${String(session.oc.dir || '').split('/').pop()}`;
+            header.querySelector('[data-oc-title]').textContent = session.oc.pinned ? `${session.oc.title || session.oc.pinned} · pinned` : `${session.oc.title || 'opencode'} · ${String(session.oc.dir || '').split('/').pop()}`;
+            if (session.oc.pinned) { header.dataset.ocPinned = session.oc.pinned; wrapper.className = 'border border-indigo-700/60 rounded-md bg-gray-850 overflow-hidden'; }
         }
         
         const msgList = document.createElement('div');

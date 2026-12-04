@@ -165,10 +165,10 @@ test('agent chats not set up here: the chip says "set up" and its panel lists th
     assert.deepStrictEqual(calls, [], 'nothing sent: a typed passphrase would only go on as a plain chat');
 });
 
-test('the lab manager (2026-12-04): offered when the server has one; ticked -> the first message asks for it with the chosen agent; no folder from the page', async () => {
+test('a pinned chat (2026-12-04, the bench plugin\'s lab manager): offered when the server has one; ticked -> the first message asks for it with the chosen agent; no folder from the page', async () => {
     const calls = [];
     const backends = [{ id: 'opencode', name: 'opencode', available: true }, { id: 'claude', name: 'Claude Code', installed: true, available: true }, { id: 'agy', name: 'Antigravity (agy)', installed: true, available: false }];
-    const p = await bootPage(routes(async (u, o) => { calls.push(JSON.parse(o.body)); return jsonRes({ plain: true }); }, undefined, async () => jsonRes({ enabled: true, hint: null, labManager: true, backends })));
+    const p = await bootPage(routes(async (u, o) => { calls.push(JSON.parse(o.body)); return jsonRes({ plain: true }); }, undefined, async () => jsonRes({ enabled: true, hint: null, pinned: [{ key: 'lab', title: 'Lab manager' }], backends })));
     const chip = p.document.getElementById('oc-chip');
     await chip.onclick();
     const pop = p.document.getElementById('oc-pop');
@@ -182,9 +182,43 @@ test('the lab manager (2026-12-04): offered when the server has one; ticked -> t
     await new Promise((r) => setTimeout(r, 10));
     assert.match(chip.textContent, /lab manager/);
     await p.window.OcChat.beforeSend('the phrase');
-    assert.strictEqual(calls[0].settings.labManager, true);
+    assert.strictEqual(calls[0].settings.pinned, 'lab');
     assert.strictEqual(calls[0].settings.backend, 'claude');
     assert.ok(!calls[0].settings.dir, 'the lab folder is the machine\'s, never the page\'s');
+});
+
+test('Lab manager ticked fills everything in (Kyle 12-04): its own fields off, agent mode on, the agent "auto" (not sent)', async () => {
+    const calls = [];
+    const backends = [{ id: 'opencode', name: 'opencode', available: true }, { id: 'claude', name: 'Claude Code', installed: true, available: true }];
+    const p = await bootPage(routes(async (u, o) => { calls.push(JSON.parse(o.body)); return jsonRes({ plain: true }); }, undefined, async () => jsonRes({ enabled: true, hint: null, pinned: [{ key: 'lab', title: 'Lab manager' }], backends })));
+    const chip = p.document.getElementById('oc-chip');
+    await chip.onclick();
+    const pop = p.document.getElementById('oc-pop');
+    const labBox = pop.querySelector('[data-oc-lab]');
+    labBox.checked = true; labBox.onchange();
+    const inputs = [...pop.querySelectorAll('input, select')].filter((x) => x !== labBox && !x.hasAttribute('data-oc-backend'));
+    const mode = inputs[0];
+    assert.ok(mode.checked, 'agent mode switched on');
+    assert.ok(inputs.slice(1).every((x) => x.disabled), 'directory, permissions, driver, prompt, docs, agent, reserve, window: filled in by the dashboard');
+    const sel = pop.querySelector('[data-oc-backend]');
+    assert.strictEqual([...sel.options].find((o) => o.selected).value, 'auto');
+    pop.querySelector('.oc-btn').onclick();
+    await new Promise((r) => setTimeout(r, 10));
+    await p.window.OcChat.beforeSend('the phrase');
+    assert.strictEqual(calls[0].settings.pinned, 'lab');
+    assert.ok(!('backend' in calls[0].settings), 'auto: the server keeps the chat\'s own agent');
+});
+
+test('the pinned chat sits at the top of the chat history: a stand-in until this browser has opened it', async () => {
+    const p = await bootPage(routes(async () => jsonRes({ plain: true }), undefined, async () => jsonRes({ enabled: true, hint: null, pinned: [{ key: 'lab', title: 'Lab manager' }] })));
+    const list = p.document.createElement('div'); list.id = 'history-list';
+    list.appendChild(p.document.createElement('div'));
+    p.document.body.appendChild(list);
+    p.window.OcChat.decorateHistory();
+    await new Promise((r) => setTimeout(r, 10));
+    const head = list.firstChild.querySelector('[data-oc-pinned="lab"]');
+    assert.ok(head, 'first in the list');
+    assert.match(head.textContent, /Lab manager · pinned/);
 });
 
 test('no lab manager on the server: no tick box', async () => {
@@ -192,4 +226,28 @@ test('no lab manager on the server: no tick box', async () => {
     const chip = p.document.getElementById('oc-chip');
     await chip.onclick();
     assert.strictEqual(p.document.getElementById('oc-pop').querySelector('[data-oc-lab]'), null);
+});
+
+test('a pinned chat\'s bar: its agent picker and the plugin\'s controls (checkbox, select) post their changes', async () => {
+    const { renderView } = await load();
+    const r = root();
+    const seen = [];
+    const chat = { id: 'x', dir: '/lab', pinned: 'lab', backend: 'claude', settings: {}, controls: [
+        { key: 'yolo', type: 'checkbox', label: 'yolo: act', value: true },
+        { key: 'checkIn', type: 'select', label: 'Check in', value: '10', options: [['events', 'on events'], ['10', 'every 10 min'], ['off', 'off']] }] };
+    const backends = [{ id: 'opencode', name: 'opencode', available: true }, { id: 'claude', name: 'Claude Code', available: true }, { id: 'agy', name: 'agy', available: false }];
+    renderView(r, null, { chat, backends, onControl: (k, v) => seen.push(['control', k, v]), onBackend: (b) => seen.push(['backend', b]) });
+    const yolo = r.querySelector('[data-oc-control="yolo"]');
+    assert.ok(yolo && yolo.checked, 'yolo shows its value');
+    yolo.checked = false; yolo.onchange();
+    const ci = r.querySelector('[data-oc-control="checkIn"]');
+    assert.deepStrictEqual([...ci.options].map((o) => o.value), ['events', '10', 'off']);
+    const bk = r.querySelector('[data-oc-backend]');
+    assert.deepStrictEqual([...bk.options].map((o) => o.value), ['opencode', 'claude'], 'only the agents that can run');
+    bk.onchange();
+    assert.deepStrictEqual(seen[0], ['control', 'yolo', false]);
+    assert.strictEqual(seen[1][0], 'backend');
+    const plain = root();
+    renderView(plain, null, { chat: { id: 'y', dir: '/p', settings: {} }, backends });
+    assert.strictEqual(plain.querySelector('[data-oc-backend]'), null, 'an ordinary chat keeps its agent');
 });

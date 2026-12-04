@@ -1,0 +1,246 @@
+'use strict';
+// The lab manager (lib/labmanager.js + lib/labinbox.js, 2026-12-04; Kyle: one long thread whatever agent runs it, a
+// background inbox the agent keeps up with or catches up on when it starts, a check-in interval and a yolo box in the
+// chat, risky commands asked rather than blocked). The core's pinned chat is faked here, except in the last test.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const L = require('../lib/labmanager.js');
+const I = require('../lib/labinbox.js');
+
+const DASH = process.env.LLDASH_DIR ? path.resolve(process.env.LLDASH_DIR) : path.resolve(__dirname, '..', '..', '..');
+
+function setup(cfgOver = {}) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'labmgr-'));
+    const dir = path.join(root, 'manager'); fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'STATE.md'), '# Lab manager state\nFocus: official-v1 Qwen4 rows.\n');
+    const inbox = path.join(root, 'inbox.jsonl');
+    let cfg = { dir, inbox, thread: path.join(root, 'thread.jsonl'), ...cfgOver };
+    const saved = [];
+    let t = 1e12;
+    const chats = { state: { live: true, busy: false, fresh: false }, delivered: [], asks: [],
+        async live() { return this.state; },
+        async deliver(key, text) { this.delivered.push(text); return { delivered: true }; },
+        ask(key, q) { this.asks.push(q); return new Promise((r) => { this.answer = r; }); } };
+    const lm = L.createLabManager({ config: () => ({ labManager: cfg }), saveConfig: async (c) => { saved.push(c); cfg = c; }, chats, logsDir: root, now: () => t });
+    const ev = (kind, text, at = '2026-12-04T14:00:00Z') => fs.appendFileSync(inbox, `${JSON.stringify({ at, kind, text })}\n`);
+    return { root, dir, inbox, lm, chats, saved, ev, cfg: () => cfg, advance: (ms) => { t += ms; } };
+}
+
+test('catch-up: the first live tick after a start delivers everything unread at once, whatever the wake mode; then the mode holds', async () => {
+    const { lm, chats, ev, advance } = setup({ wake: 'between', wakeMinutes: 60 });
+    assert.strictEqual((await lm.tick()).reason, 'no events');
+    ev('ended', 'ENDED 7425 done local-gpu official-v1-qwen4 (fail 1/1)');
+    chats.state = { live: false, reason: 'no model is running' };
+    assert.strictEqual((await lm.tick()).delivered, false, 'no agent live: the events wait');
+    chats.state = { live: true, busy: false, fresh: false };   // a model launched / a lane taken over / Claude opened
+    assert.strictEqual((await lm.tick()).delivered, true);
+    assert.match(chats.delivered[0], /^\[lab event, automated\] catch-up: 1 event/);
+    ev('started', 'STARTED 7426 local-gpu official-v1-qwen4');
+    advance(2 * 60 * 60 * 1000);
+    assert.strictEqual((await lm.tick()).reason, 'no item finished', 'between tests: a start alone waits');
+    ev('ended', 'ENDED 7426 done local-gpu official-v1-qwen4 (pass 1/1)');
+    assert.strictEqual((await lm.tick()).delivered, true, 'an item finished: in goes everything unread');
+    assert.match(chats.delivered[1], /^\[lab event, automated\] 2 events/);
+    assert.doesNotMatch(chats.delivered[1], /7425/, 'only the unread lines');
+    ev('ended', 'ENDED 7427 done local-gpu official-v1-qwen4 (fail 1/1)');
+    assert.strictEqual((await lm.tick()).reason, 'too soon', 'at most once per 60 min');
+    lm.def.onStart({ backend: 'opencode' });   // a backend (re)started: catch-up again
+    ev('alert', 'ALERT stall laptop-3060');
+    assert.strictEqual((await lm.tick()).delivered, true);
+});
+
+test('wake modes: between tests by default (30 min; an alert counts), scheduled (every N min, any events), off (only catch-up and Kyle\'s messages); busy waits', async () => {
+    const s = setup();
+    assert.deepStrictEqual(L.wakeOf({}), { mode: 'between', minutes: 30 }, 'the default (Kyle 12-04)');
+    s.ev('tick', 'TICK idle lanes: local-3060');
+    await s.lm.tick();   // the start's catch-up takes it
+    s.advance(31 * 60000);
+    s.ev('tick', 'TICK idle lanes: local-3060');
+    assert.strictEqual((await s.lm.tick()).reason, 'no item finished');
+    s.ev('alert', 'ALERT stall local-gpu');
+    assert.strictEqual((await s.lm.tick()).delivered, true, 'an alert wakes it too (the tick rides along)');
+    assert.match(s.chats.delivered[1], /TICK[\s\S]*ALERT/);
+    const sc = setup({ wake: 'scheduled', wakeMinutes: 120 });
+    sc.ev('started', 'STARTED 5 local-gpu a');
+    await sc.lm.tick();
+    sc.ev('started', 'STARTED 6 local-gpu b');
+    sc.advance(60 * 60000);
+    assert.strictEqual((await sc.lm.tick()).reason, 'too soon');
+    sc.advance(61 * 60000);
+    assert.strictEqual((await sc.lm.tick()).delivered, true, 'scheduled: any unread events, every 2 h');
+    const o = setup({ wake: 'off' });
+    o.ev('ended', 'ENDED 2 done local-gpu y');
+    await o.lm.tick();
+    o.ev('ended', 'ENDED 3 done local-gpu z');
+    o.advance(24 * 3600 * 1000);
+    assert.strictEqual((await o.lm.tick()).reason, 'wake off');
+    o.chats.state = { live: true, busy: true };
+    o.lm.def.onStart({});
+    assert.strictEqual((await o.lm.tick()).reason, 'busy');
+});
+
+test('Kyle\'s message carries the unread events (cursor moves only once it reached the agent); a fresh session gets the seed', async () => {
+    const { lm, ev, dir } = setup();
+    ev('ended', 'ENDED 7351 done local-rocm1 official-v1 (fail 1/1)');
+    let pre = lm.def.prelude({ automated: false, fresh: false, backend: 'claude' });
+    assert.match(pre, /lab events since the last turn[\s\S]*ENDED 7351/);
+    lm.def.sent({ ok: false });   // never reached the agent
+    pre = lm.def.prelude({ automated: false, fresh: false, backend: 'claude' });
+    assert.match(pre, /ENDED 7351/, 'still unread');
+    lm.def.sent({ ok: true });
+    assert.strictEqual(lm.def.prelude({ automated: false, fresh: false, backend: 'claude' }), null, 'read now');
+    lm.def.record({ role: 'owner', text: 'what failed overnight?' });
+    lm.def.record({ role: 'assistant', text: 'Two Qwen4 fails: clubapp pull-1000-row-cap.', tools: ['Bash: sqlite3 x -> done'], backend: 'claude' });
+    const seed = lm.def.prelude({ automated: true, fresh: true, backend: 'opencode' });
+    assert.match(seed, /You \(opencode\) are taking over the ONE long-running lab manager thread/);
+    assert.match(seed, /Focus: official-v1 Qwen4 rows/, 'STATE.md, the running summary');
+    assert.match(seed, /### Kyle[\s\S]*what failed overnight\?[\s\S]*### manager \(claude\)[\s\S]*clubapp[\s\S]*tools: Bash: sqlite3/);
+    assert.match(seed, new RegExp(path.join(path.dirname(dir), 'thread.jsonl').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'where the whole thread is');
+    assert.strictEqual(seed.split('ENDED 7351').length, 2, 'the events Kyle\'s message carried are in the thread once; an automated message carries its own');
+});
+
+test('the seed is compact: older turns one line each, the last N in full, capped', () => {
+    const recs = Array.from({ length: 40 }, (_, i) => ({ at: '2026-12-04T10:00:00Z', role: i % 2 ? 'assistant' : 'owner', backend: 'claude', text: `turn ${i} ${'y'.repeat(3000)}` }));
+    const seed = L.seedText({ recs, stateText: 'S', threadFile: '/t.jsonl', turns: 6, backend: 'claude' });
+    assert.match(seed, /Earlier turns \(one line each, 34\)/);
+    assert.match(seed, /The last 6 turns/);
+    assert.match(seed, /turn 39/);
+    assert.ok(seed.length < 6 * 1600 + 6000, `bounded (${seed.length})`);
+});
+
+test('the thread shows as the chat: Kyle\'s messages as his, events as follow-ups, the agent\'s text and tool lines', () => {
+    const msgs = L.toMessages([
+        { at: '2026-12-04T10:00:00Z', role: 'owner', text: 'hi' },
+        { at: '2026-12-04T10:01:00Z', role: 'event', text: '[lab event, automated] 1 event' },
+        { at: '2026-12-04T10:02:00Z', role: 'assistant', text: 'nothing to do', tools: ['Bash: ls -> done', 'Read: STATE.md -> error: gone'] },
+        { at: '2026-12-04T10:03:00Z', role: 'note', text: 'agent switched to opencode' }]);
+    assert.deepStrictEqual(msgs.map((m) => [m.info.role, m.info.from || null]), [['user', 'owner'], ['user', null], ['assistant', null], ['user', null]]);
+    assert.deepStrictEqual(msgs[2].parts.map((p) => [p.type, p.tool || null, p.state ? p.state.status : null]), [['tool', 'Bash', 'completed'], ['tool', 'Read', 'error'], ['text', null, null]]);
+});
+
+test('a long backlog is a digest: every result and alert, starts of items that ended dropped, counts per lane', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'labdigest-'));
+    const ib = I.createInbox({ file: path.join(root, 'i.jsonl'), cursorFile: path.join(root, 'c.json'), maxChars: 3000 });
+    const lines = [];
+    for (let i = 0; i < 30; i += 1) {
+        lines.push({ at: '2026-12-04T10:00:00Z', kind: 'started', text: `STARTED ${100 + i} local-gpu official-v1-qwen4-task-${i}` });
+        lines.push({ at: '2026-12-04T10:30:00Z', kind: 'ended', text: `ENDED ${100 + i} done local-gpu official-v1-qwen4-task-${i} (${i % 3 ? 'pass' : 'fail'} 1/1)` });
+    }
+    lines.push({ at: '2026-12-04T11:00:00Z', kind: 'started', text: 'STARTED 999 laptop-3060 still-running' });
+    lines.push({ at: '2026-12-04T11:00:00Z', kind: 'alert', text: 'ALERT stall laptop-4090' });
+    const text = ib.compose(lines, { catchUp: true });
+    assert.ok(text.length <= 3200, `${text.length}`);
+    assert.match(text, /digest: 31 started, 30 ended, 1 alert; ended per lane: local-gpu fail 10\/pass 20/);
+    assert.match(text, /ALERT stall laptop-4090/);
+    assert.match(text, /STARTED 999/, 'an item still running keeps its start');
+    assert.doesNotMatch(text, /STARTED 129 /, 'a start whose end is there is dropped');
+    assert.match(text, /ENDED 129/);
+});
+
+test('controls: yolo (default on), the wake mode and its minutes are saved to dashboard.config.json labManager; the local model is shown', async () => {
+    const { lm, saved, cfg } = setup({ minWakeMinutes: 10, checkIn: 10 });
+    const c0 = Object.fromEntries(lm.def.controls().map((c) => [c.key, c.value]));
+    assert.deepStrictEqual(c0, { yolo: true, wake: 'between', wakeMinutes: '30', localModel: 'not chosen (Claude only)' }, 'no yolo key = on; between tests, 30 min');
+    await lm.def.control('yolo', false);
+    await lm.def.control('wake', 'scheduled');
+    await lm.def.control('wakeMinutes', '120');
+    await assert.rejects(() => lm.def.control('wake', 'often'), /wake: one of/);
+    await assert.rejects(() => lm.def.control('wakeMinutes', '7'), /wake minutes: one of/);
+    await assert.rejects(() => lm.def.control('nope', 1), /no control/);
+    assert.strictEqual(saved.length, 3);
+    assert.deepStrictEqual([cfg().yolo, cfg().wake, cfg().wakeMinutes], [false, 'scheduled', 120]);
+    assert.ok(!('minWakeMinutes' in cfg()) && !('checkIn' in cfg()), 'the old keys go');
+    assert.strictEqual(lm.yolo(), false);
+    assert.strictEqual(lm.def.controls().find((c) => c.key === 'wakeMinutes').label, 'every');
+});
+
+test('ONE named local model (Kyle 12-04): unset = opencode refused with the reason; set = only that model; Claude is the default agent', () => {
+    const unset = setup().lm;
+    assert.strictEqual(unset.def.defaultBackend(), 'claude');
+    assert.match(unset.def.refuse({ backend: 'opencode', target: { model: '/m/Qwen4-35B-A3B-UD-IQ4_XS.gguf' } }), /local model is not chosen/);
+    assert.strictEqual(unset.def.refuse({ backend: 'claude', target: null }), null);
+    const set = setup({ localModel: 'Qwen4-35B-A3B-UD-IQ4_XS' }).lm;
+    assert.strictEqual(set.def.refuse({ backend: 'opencode', target: { model: '/m/Qwen4-35B-A3B-UD-IQ4_XS.gguf' } }), null);
+    assert.match(set.def.refuse({ backend: 'opencode', target: { model: '/m/Inkling-2-Mini-UD-IQ4_XS.gguf' } }), /not the lab manager's model/);
+});
+
+test('the prompt list: Claude asks on git push / pkill / killall / gh / hf upload and codebench tasks + sysprompts edits; opencode asks on the same; yolo off asks on everything', () => {
+    const { lm } = setup();
+    const c = lm.def.backendOptions('claude');
+    for (const r of ['Bash(git push:*)', 'Bash(pkill:*)', 'Bash(killall:*)', 'Bash(gh:*)', 'Bash(hf upload:*)', `Edit(/${os.homedir()}/code/codebench/tasks/**)`, `Write(/${os.homedir()}/code/codebench/harness/sysprompts/**)`]) assert.ok(c.ask.includes(r), r);
+    assert.strictEqual(c.permissions, 'allow');
+    const o = lm.def.backendOptions('opencode').permission;
+    assert.strictEqual(o['*'], 'allow');
+    assert.strictEqual(o.bash['*'], 'allow');
+    for (const k of ['git push', 'git push *', 'pkill *', 'gh *', 'hf upload *']) assert.strictEqual(o.bash[k], 'ask', k);
+    assert.strictEqual(o.edit['*codebench/tasks/*'], 'ask');
+    assert.strictEqual(o.edit['*harness/sysprompts/*'], 'ask');
+    assert.deepStrictEqual(Object.keys(o.bash)[0], '*', 'opencode: the last match wins, so "*" comes first');
+    const off = setup({ yolo: false }).lm;
+    assert.strictEqual(off.def.backendOptions('claude').permissions, 'ask');
+    assert.deepStrictEqual(off.def.backendOptions('opencode').permission, { '*': 'allow', edit: 'ask', bash: 'ask', external_directory: 'ask' });
+});
+
+test('opencode takes the prompt list as its permission config (the serve\'s config file)', () => {
+    const C = require(path.join(DASH, 'lib', 'occonfig.js'));
+    const perm = L.promptRules({}).opencode;
+    const cfg = C.buildConfig({ target: { baseURL: 'http://127.0.0.1:1/v1', ctx: 65536, model: 'm', port: 1 }, settings: { driver: false, prompt: false, permissions: 'allow' }, paths: C.agentPaths(os.tmpdir(), {}), permission: perm });
+    assert.deepStrictEqual(cfg.permission, perm);
+});
+
+test('labq\'s questions: asked in the chat, answered only there; the route reports the state', async () => {
+    const { lm, chats } = setup();
+    const id = lm.ask({ title: 'labq: release cloud item 6172', detail: 'POST ...' });
+    assert.strictEqual(lm.answer(id).state, 'pending');
+    assert.match(chats.asks[0].title, /cloud item 6172/);
+    chats.answer('reject');
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(lm.answer(id).state, 'reject');
+    assert.strictEqual(lm.answer('nope'), null);
+});
+
+test('with the core: switching the lab manager\'s agent keeps its thread and seeds the new one; the thread file is 0600', async () => {
+    const S = require(path.join(DASH, 'lib', 'ocsessions.js'));
+    const C = require(path.join(DASH, 'lib', 'occonfig.js'));
+    const { lm, root, dir } = setup({ localModel: 'm' });
+    const calls = [];
+    class Fake {
+        constructor(o) { this.o = o; this.ls = new Set(); }
+        async start() {} subscribe(d, fn) { this.ls.add(fn); return () => this.ls.delete(fn); }
+        async createSession() { return { id: `ses_${Math.random().toString(36).slice(2)}` }; }
+        async prompt(sid, d, text, o = {}) {
+            calls.push({ backend: this.o.options && this.o.options.ask ? 'claude' : 'opencode', text, preamble: o.preamble || null });
+            const emit = (e) => { for (const l of this.ls) l(e); };
+            emit({ type: 'session.status', properties: { sessionID: sid, status: { type: 'busy' } } });
+            setTimeout(() => {
+                emit({ type: 'message.updated', properties: { info: { id: `a${calls.length}`, sessionID: sid, role: 'assistant' } } });
+                emit({ type: 'message.part.updated', properties: { part: { id: `a${calls.length}:0`, sessionID: sid, messageID: `a${calls.length}`, type: 'text', text: `answer ${calls.length}` } } });
+                emit({ type: 'session.idle', properties: { sessionID: sid } });
+            }, 5);
+        }
+        async abort() {} async messages() { return []; } async stop() {} killNow() {}
+    }
+    const pins = new Map([['lab', lm.def]]);
+    const m = S.createManager({ home: root, paths: C.agentPaths(root, {}), allowRoots: [], ServeImpl: Fake, pins, sweepMs: 0, env: { PATH: '/bin', HOME: root },
+        target: async () => ({ baseURL: 'http://127.0.0.1:1/v1', port: 1, ctx: 65536, model: 'm', engine: 'llama' }), altBackends: { claude: (o) => new Fake(o) } });
+    const until = async (fn) => { const t0 = Date.now(); while (!fn()) { if (Date.now() - t0 > 3000) throw new Error('timeout'); await new Promise((r) => setTimeout(r, 10)); } };
+    const c = await m.openPinned({ key: 'lab', owner: 'o', backend: 'claude' });
+    assert.strictEqual(c.dir, fs.realpathSync(dir));
+    await m.prompt(c.id, 'status please');
+    await until(() => !m.get(c.id).state.busy);
+    await m.switchBackend(c.id, 'opencode');
+    await m.prompt(c.id, 'and you?');
+    await until(() => !m.get(c.id).state.busy);
+    assert.match(calls[1].preamble, /You \(opencode\) are taking over[\s\S]*### Kyle[\s\S]*status please[\s\S]*### manager \(claude\)[\s\S]*answer 1/);
+    const thread = fs.readFileSync(path.join(root, 'thread.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepStrictEqual(thread.map((r) => r.role), ['owner', 'assistant', 'note', 'owner', 'assistant']);
+    assert.strictEqual(fs.statSync(path.join(root, 'thread.jsonl')).mode & 0o777, 0o600);
+    const reopened = S.createManager({ home: root, paths: C.agentPaths(root, {}), allowRoots: [], ServeImpl: Fake, pins, sweepMs: 0, env: { PATH: '/bin', HOME: root },
+        target: async () => { throw new Error('no model is running'); }, altBackends: { claude: (o) => new Fake(o) } });
+    const back = await reopened.load(c.id);
+    assert.deepStrictEqual(back.state.messages.filter((x) => x.info.role !== 'assistant').map((x) => x.parts[0].text), ['status please', '[agent switched to opencode]', 'and you?'],
+        'after a restart the whole thread shows, even with no model to run opencode');
+});

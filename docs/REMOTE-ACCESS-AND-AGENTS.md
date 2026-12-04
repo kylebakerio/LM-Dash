@@ -161,8 +161,11 @@ off until you do the steps below.
    Code can run agent chats (agy cannot yet). Claude Code uses its OWN token, never your sign-in: run
    `claude setup-token` and save the token it prints to `~/.config/ai-dashboard/claude-agent-token` (`chmod 600`; another
    file: `"opencode": {"claudeTokenFile": "..."}`). Until that file exists the Agent picker shows Claude as needing set-up.
-   Optional: `"labManager": {"dir": "...", "inbox": "..."}` adds one pinned "Lab manager" chat in that folder (not under
-   `agentDirs`), fed with the lines a watcher appends to the inbox file.
+   A Claude chat asks you in the chat (Allow / Deny) before `git push`, `pkill` or `killall`, and before anything else
+   that needs approval; a question left unanswered for 30 minutes is denied.
+   With the bench plugin, `"labManager": {"dir": "...", "inbox": "...", "thread": "..."}` adds one pinned "Lab manager"
+   chat in that folder (not under `agentDirs`): one long thread whatever agent runs it, fed with the lines a watcher
+   appends to the inbox file. Its "yolo" box and check-in interval are in the chat itself.
 2. **Choose the folders agents may work in**, in `dashboard.config.json`:
 
    ```json
