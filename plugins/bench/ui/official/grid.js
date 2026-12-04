@@ -396,8 +396,10 @@ html[data-theme="light"] .og-q { background: rgba(100,116,139,.18); border-color
 .og-arm.og-reftag { color: var(--og-t2); background: var(--og-s1); }
 .og-t.og-compact tbody th { padding: .2rem .5rem; vertical-align: middle; }
 .og-cline { display: block; min-width: 0; cursor: pointer; }
-.og-cl1 { display: flex; align-items: center; gap: .25rem; white-space: nowrap; min-width: 0; }
-.og-cl1 .og-model { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1 1 auto; }
+/* a row title is never cut (2026-12-04, Kyle: "row titles cut." -- effort 0.4 / 0.99 rows read the same): it wraps in the column */
+.og-cl1 { display: flex; align-items: flex-start; gap: .25rem; min-width: 0; }
+.og-cl1 .og-model { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; min-width: 0; flex: 1 1 auto; }
+.og-cl1 .og-chev { line-height: 15.6px; }
 .og-cl2 { display: flex; align-items: center; gap: .45rem; white-space: nowrap; min-width: 0; overflow: hidden; padding-left: 1.05rem; margin-top: .1rem; color: var(--og-t2); font-size: 10.5px; }
 .og-cl2 .og-tags { flex: none; display: inline-flex; gap: .2rem; align-items: center; } .og-cl2 .og-arm { margin-left: 0; }
 .og-chev { flex: none; background: none; border: 0; padding: 0 .1rem; color: var(--og-t3); font-size: 10px; cursor: pointer; }
@@ -540,7 +542,8 @@ export function rowHeaderHtml(r, set, i = 0, { compact = false, open = false } =
         const sc = s ? `<b${hueAttr}>${esc(String(Math.round(s.strength)))}</b> <span>[${esc(lo == null ? '?' : String(Math.round(lo)))}–${esc(hi == null ? '?' : String(Math.round(hi)))}]</span>` : `<span>${esc(r.strengthNote || '—')}</span>`;
         const why = s ? st.title : r.strengthNote === 'n too small' ? 'Too few problems with attempts for a strength and its range.' : 'No strength for this row.';
         // two lines (Kyle 12-03: "The row title should be one line, those details should be the second line"): the name alone, full width
-        // (an ellipsis only when it cannot fit; the whole name on hover); under it, small and muted, ref / arm / (i), strength [range], pass k/n
+        // -- never cut: a title longer than the column wraps inside it (12-04, Kyle: "row titles cut.": the ellipsis hid the part that told
+        // rows apart, "(reasoning effort 0.4)" vs "0.99") --; under it, small and muted, ref / arm / (i), strength [range], pass k/n
         const line = `<div class="og-cline" data-line="${i}"><div class="og-cl1"><button type="button" class="og-chev" data-expand="${i}" aria-expanded="${open}" aria-label="${open ? 'hide' : 'show'} this row's details">${open ? '▾' : '▸'}</button><span class="og-model" title="${esc(r.model)}">${esc(r.model)}</span></div>`
             + `<div class="og-cl2"><span class="og-tags">${ref}${arm}${info}</span><span class="og-sc" title="${esc(why)}">${sc}</span><span class="og-pk" title="attempts passed / attempts shown">pass ${fmtNum(r.passes)}/${fmtNum(r.counted)}</span></div></div>`;
         if (r.error) return `${line}<div class="og-err">${esc(r.error)}</div>`;

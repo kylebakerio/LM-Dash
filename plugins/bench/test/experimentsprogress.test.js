@@ -447,3 +447,31 @@ test('one experiment\'s page: back to the cards, question, method, findings, lin
         v.stop();
     } finally { done(); }
 });
+
+// 2026-12-04 (Kyle, tablet, the official v1.1 grid: "row titles cut."): "Inkling 2 Mini UD-IQ4_XS, pilot (reas..." -- rows
+// that differ only in the cut part (effort 0.4 vs 0.99, plain vs upgraded pilots) could not be told apart. A row title is
+// never cut: it wraps inside the label column, its whole text on screen; the details stay the line under it.
+test('experiment grid row titles are never cut: the compact title wraps in its column, no ellipsis, no nowrap', async () => {
+    const css = fs.readFileSync(path.join(__dirname, '..', 'ui', 'official', 'grid.js'), 'utf8');
+    const rules = (sel) => (css.match(new RegExp(`[^{}]*${sel}[^{}]*\\{[^}]*\\}`, 'g')) || []);
+    const modelRules = rules('\\.og-model');
+    assert.ok(modelRules.length, 'rules for the row title');
+    for (const r of modelRules) assert.doesNotMatch(r, /text-overflow|white-space:\s*nowrap|-webkit-line-clamp/, r.trim());
+    const title = modelRules.find((r) => /\.og-cl1 \.og-model/.test(r));
+    assert.ok(title, 'a rule for the compact title');
+    assert.match(title, /white-space:\s*normal/); assert.match(title, /overflow-wrap:\s*anywhere/);
+    // the line it sits in may not clip or hold it on one line either
+    for (const r of rules('\\.og-cl1(?![\\w-])')) if (!/\.og-model/.test(r)) assert.doesNotMatch(r, /white-space:\s*nowrap|overflow:\s*hidden/, r.trim());
+    // and the whole title is in the cell, with the details still the line under it
+    const document = page();
+    try {
+        const G = await ui('official/grid.js');
+        const long = 'Inkling 2 Mini 262K, upgraded; only problems where 131K compacted (reasoning effort 0.4)';
+        const row = (model) => ({ entry: model, model, free: true, counted: 1, passes: 1, problemsRun: 1, problemsPassed: 1, cells: {}, running: {}, pending: {}, strength: null, noFit: true, strengthNote: 'n too small' });
+        const holder = document.createElement('div');
+        holder.innerHTML = G.gridHtml({ kind: 'rows', compact: true, title: 'T', generatedAt: 1, set: { id: 'rows', attempts: 3, problems: [{ id: 'p1', task: 'p1', level: 'L2' }] }, rows: [row(long)] });
+        const th = holder.querySelector('tbody th');
+        assert.equal(th.querySelector('.og-cl1 .og-model').textContent, long);
+        assert.ok(th.querySelector('.og-cl1').nextElementSibling.classList.contains('og-cl2'));
+    } finally { done(); }
+});
