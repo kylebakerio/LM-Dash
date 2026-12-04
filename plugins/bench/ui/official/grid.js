@@ -400,7 +400,8 @@ html[data-theme="light"] .og-q { background: rgba(100,116,139,.18); border-color
 .og-cl1 { display: flex; align-items: flex-start; gap: .25rem; min-width: 0; }
 .og-cl1 .og-model { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; min-width: 0; flex: 1 1 auto; }
 .og-cl1 .og-chev { line-height: 15.6px; }
-.og-cl2 { display: flex; align-items: center; gap: .45rem; white-space: nowrap; min-width: 0; overflow: hidden; padding-left: 1.05rem; margin-top: .1rem; color: var(--og-t2); font-size: 10.5px; }
+/* the details line wraps between its pieces too (each piece whole): on a phone "pass 39/46" was clipped off its end */
+.og-cl2 { display: flex; flex-wrap: wrap; align-items: center; column-gap: .45rem; row-gap: .1rem; white-space: nowrap; min-width: 0; padding-left: 1.05rem; margin-top: .1rem; color: var(--og-t2); font-size: 10.5px; }
 .og-cl2 .og-tags { flex: none; display: inline-flex; gap: .2rem; align-items: center; } .og-cl2 .og-arm { margin-left: 0; }
 .og-chev { flex: none; background: none; border: 0; padding: 0 .1rem; color: var(--og-t3); font-size: 10px; cursor: pointer; }
 .og-sc { flex: none; font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; cursor: help; }

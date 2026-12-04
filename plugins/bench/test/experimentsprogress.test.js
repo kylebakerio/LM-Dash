@@ -462,6 +462,9 @@ test('experiment grid row titles are never cut: the compact title wraps in its c
     assert.match(title, /white-space:\s*normal/); assert.match(title, /overflow-wrap:\s*anywhere/);
     // the line it sits in may not clip or hold it on one line either
     for (const r of rules('\\.og-cl1(?![\\w-])')) if (!/\.og-model/.test(r)) assert.doesNotMatch(r, /white-space:\s*nowrap|overflow:\s*hidden/, r.trim());
+    // the details line under it wraps between its pieces rather than clipping its end (pass k/n on a phone)
+    const l2 = rules('\\.og-cl2 (?=\\{)')[0];
+    assert.ok(l2, 'a rule for the details line'); assert.match(l2, /flex-wrap:\s*wrap/); assert.doesNotMatch(l2, /overflow:\s*hidden/);
     // and the whole title is in the cell, with the details still the line under it
     const document = page();
     try {
