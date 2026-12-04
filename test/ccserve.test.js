@@ -259,3 +259,30 @@ test('one turn per session: a second prompt while the first starts (or from a se
     await s.abort(id, dir);
     await s.stop(); await s2.stop();
 });
+
+// 12-04: a turn killed before the store recorded `started` (dashboard restart) left every later turn on --session-id,
+// which claude refuses ("Session ID ... is already in use"): resume whenever claude has the session file.
+test('claudeHasSession finds an existing claude session file under ~/.claude/projects/*/', () => {
+    const fs = require('fs'), os = require('os'), path = require('path');
+    const { claudeHasSession } = require('../lib/ccserve.js');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cchome-'));
+    const sid = '11111111-2222-3333-4444-555555555555';
+    assert.strictEqual(claudeHasSession(sid, home), false);
+    fs.mkdirSync(path.join(home, '.claude', 'projects', '-x-y'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.claude', 'projects', '-x-y', `${sid}.jsonl`), '{}\n');
+    assert.strictEqual(claudeHasSession(sid, home), true);
+});
+
+test('the session claim is released when a turn fails to start (its arguments throw): the next prompt runs', async () => {
+    const { mk, dir, calls } = setup();
+    const s = mk();
+    await s.start();
+    const { id } = await s.createSession(dir);
+    const args = s.args.bind(s);
+    s.args = () => { s.args = args; throw new Error('args broke'); };
+    await assert.rejects(() => s.prompt(id, dir, 'first'), /args broke/);
+    await s.prompt(id, dir, 'second');
+    await until(() => { try { return calls().length === 1; } catch { return false; } });
+    assert.strictEqual(calls()[0].input, 'second');
+    await s.stop();
+});
