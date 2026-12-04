@@ -157,8 +157,12 @@ off until you do the steps below.
    curl -fsSL https://opencode.ai/install | bash
    ```
 
-   The dashboard also notices Claude Code (`claude`) and Antigravity (`agy`) if they are installed. In this version,
-   only opencode can run agent chats.
+   The dashboard also notices Claude Code (`claude`) and Antigravity (`agy`) if they are installed. opencode and Claude
+   Code can run agent chats (agy cannot yet). Claude Code uses its OWN token, never your sign-in: run
+   `claude setup-token` and save the token it prints to `~/.config/ai-dashboard/claude-agent-token` (`chmod 600`; another
+   file: `"opencode": {"claudeTokenFile": "..."}`). Until that file exists the Agent picker shows Claude as needing set-up.
+   Optional: `"labManager": {"dir": "...", "inbox": "..."}` adds one pinned "Lab manager" chat in that folder (not under
+   `agentDirs`), fed with the lines a watcher appends to the inbox file.
 2. **Choose the folders agents may work in**, in `dashboard.config.json`:
 
    ```json
