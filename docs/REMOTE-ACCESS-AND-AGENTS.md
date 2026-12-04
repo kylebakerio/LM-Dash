@@ -165,7 +165,11 @@ off until you do the steps below.
    that needs approval; a question left unanswered for 30 minutes is denied.
    With the bench plugin, `"labManager": {"dir": "...", "inbox": "...", "thread": "..."}` adds one pinned "Lab manager"
    chat in that folder (not under `agentDirs`): one long thread whatever agent runs it, fed with the lines a watcher
-   appends to the inbox file. Its "yolo" box and check-in interval are in the chat itself.
+   appends to the inbox file. Its "yolo" box and wake mode are in the chat itself.
+   Every agent chat has a loop guard (the benchmark harness's rule): a reply that repeats the same block is stopped
+   with a note and nudged once; a second loop stops the turn (`"opencode": {"loopGuard": {"off": true}}` turns it off).
+   With a local model and none running, the settings offer to take over a lane or launch a saved profile
+   (`"opencode": {"launchProfile": "<saved profile>", "launchRamGiB": {"<saved profile>": 56}}` sets the default).
 2. **Choose the folders agents may work in**, in `dashboard.config.json`:
 
    ```json

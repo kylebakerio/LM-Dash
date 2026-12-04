@@ -178,7 +178,7 @@ test('a pinned chat (2026-12-04, the bench plugin\'s lab manager): offered when 
     const sel = pop.querySelector('[data-oc-backend]');
     assert.ok([...sel.options].find((o) => o.value === 'agy').disabled, 'a backend not available is not choosable');
     for (const o of sel.options) { if (o.value === 'claude') o.setAttribute('selected', ''); else o.removeAttribute('selected'); }   // (linkedom: select.value is read-only)
-    pop.querySelector('.oc-btn').onclick();
+    pop.querySelector('[data-oc-save]').onclick();
     await new Promise((r) => setTimeout(r, 10));
     assert.match(chip.textContent, /lab manager/);
     await p.window.OcChat.beforeSend('the phrase');
@@ -202,7 +202,7 @@ test('Lab manager ticked fills everything in (Kyle 12-04): its own fields off, a
     assert.ok(inputs.slice(1).every((x) => x.disabled), 'directory, permissions, driver, prompt, docs, agent, reserve, window: filled in by the dashboard');
     const sel = pop.querySelector('[data-oc-backend]');
     assert.strictEqual([...sel.options].find((o) => o.selected).value, 'auto');
-    pop.querySelector('.oc-btn').onclick();
+    pop.querySelector('[data-oc-save]').onclick();
     await new Promise((r) => setTimeout(r, 10));
     await p.window.OcChat.beforeSend('the phrase');
     assert.strictEqual(calls[0].settings.pinned, 'lab');
@@ -219,6 +219,40 @@ test('the pinned chat sits at the top of the chat history: a stand-in until this
     const head = list.firstChild.querySelector('[data-oc-pinned="lab"]');
     assert.ok(head, 'first in the list');
     assert.match(head.textContent, /Lab manager · pinned/);
+});
+
+test('a local-model agent is offered a lane to take over or a saved profile to launch, the default preselected, its RAM fit said', async () => {
+    const backends = [{ id: 'opencode', name: 'opencode', available: true }, { id: 'claude', name: 'Claude Code', available: true }];
+    const saved = { saved: [{ name: 'Qwen4 one XTX', runnable: true, status: 'ready' }, { name: 'Avalon FN', runnable: true, status: 'ready' }, { name: 'Gone', runnable: false, status: 'unavailable', reason: 'no file' }] };
+    const p = await bootPage(async (u, o) => (String(u) === '/api/oc/status' ? jsonRes({ enabled: true, hint: null, backends, pinned: [{ key: 'lab', title: 'Lab manager', launchProfile: 'Qwen4 one XTX' }], launch: { profile: 'Avalon FN', ramGiB: { 'Avalon FN': 56 }, ramFreeGiB: 40 } })
+        : String(u) === '/api/launch/simple' ? jsonRes(saved) : jsonRes({ plain: true })));
+    const started = [];
+    p.window.LaunchForm = { startProfileAs: async (n) => { started.push(n); return { ok: true }; } };
+    const chip = p.document.getElementById('oc-chip');
+    await chip.onclick();
+    const pop = p.document.getElementById('oc-pop');
+    await new Promise((r) => setTimeout(r, 10));
+    const offer = pop.querySelector('[data-oc-offer]');
+    assert.strictEqual(offer.getAttribute('data-oc-offer'), 'agent', 'an ordinary agent chat on opencode');
+    assert.ok(offer.querySelector('[data-oc-takeover]'), 'take over a lane');
+    const pick = offer.querySelector('[data-oc-launch]');
+    const sel = [...pick.options].find((o) => o.selected);
+    assert.strictEqual(sel.value, 'Avalon FN', 'the agent chats\' default');
+    assert.match(sel.textContent, /^\(default\)/);
+    assert.ok([...pick.options].find((o) => o.value === 'Gone').disabled, 'a profile that cannot run here is not offered');
+    assert.match(offer.textContent, /needs ~56 GiB of RAM; 40 GiB free now: does NOT fit/);
+    const go = [...offer.querySelectorAll('button')].find((b) => b.textContent === 'Launch');
+    await go.onclick();
+    assert.deepStrictEqual(started, ['Avalon FN']);
+    const lab = pop.querySelector('[data-oc-lab]');
+    lab.checked = true; lab.onchange();
+    const bk = pop.querySelector('[data-oc-backend]');
+    for (const o of bk.options) { if (o.value === 'opencode') o.setAttribute('selected', ''); else o.removeAttribute('selected'); }
+    bk.dispatchEvent(new p.window.Event('change'));
+    await new Promise((r) => setTimeout(r, 10));
+    const offer2 = pop.querySelector('[data-oc-offer]');
+    assert.strictEqual(offer2.getAttribute('data-oc-offer'), 'lab');
+    assert.ok(offer2.querySelector('[data-oc-launch]'));
 });
 
 test('no lab manager on the server: no tick box', async () => {

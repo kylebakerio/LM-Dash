@@ -392,12 +392,64 @@ function boot() {
                 own.forEach((x, i) => { x.disabled = labBox.checked || was[i]; });
                 if (labBox.checked) { mode.checked = true; if (ticked) { const a = [...backend.options].find((o) => o.value === 'auto'); if (a) a.selected = true; } }
             };
-            labBox.onchange = () => sync(true); sync(!(d.pinned && d.backend));
+            labBox.onchange = () => { sync(true); if (typeof drawOffer === 'function') drawOffer(); }; sync(!(d.pinned && d.backend));
         }
         pop.appendChild(el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the composer's select, per message.` : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`));
         if (cfg && cfg.roots) pop.appendChild(el(doc, 'div', 'oc-note', `Directories under: ${cfg.roots.join(', ')}`));
+        // The model a local-model agent runs on (Kyle 12-04: "offer to let me steal a lane for this, OR to launch a model of
+        // choice, with a default offered"): take over a lane (the Chat tab's lane cards: plan, confirm, Use in Chat), or
+        // start a saved profile through the launcher (its own card-busy and memory checks). Default: the lab manager's
+        // profile (labManager.launchProfile) / the agent chats' (opencode.launchProfile); the pick is remembered here.
+        const offer = el(doc, 'div', 'oc-offer');
+        pop.appendChild(offer);
+        const drawOffer = () => {
+            offer.textContent = '';
+            const lab = !!(labBox && labBox.checked);
+            if (backend.value !== 'opencode') return;
+            offer.setAttribute('data-oc-offer', lab ? 'lab' : 'agent');
+            const running = cfg && cfg.model ? String(cfg.model.model).split('/').pop() : null;
+            offer.appendChild(el(doc, 'div', 'oc-note', running ? `Model running: ${running}. Or:` : `No model is running: ${lab ? 'the lab manager' : 'the agent'} needs one.`));
+            const take = el(doc, 'button', 'oc-btn', 'Take over a lane…');
+            take.type = 'button'; take.setAttribute('data-oc-takeover', '');
+            take.title = 'The lanes and what each runs are listed above the chat: take one over (its item stops for continuance), then Use in Chat';
+            take.onclick = () => { pop.classList.remove('oc-open'); const le = doc.getElementById('lane-engines'); if (le && le.scrollIntoView) le.scrollIntoView({ block: 'start' }); };
+            offer.appendChild(take);
+            const pickKey = `${LS_SETTINGS}.launch.${lab ? 'lab' : 'agent'}`;
+            const def = lab ? ((setup.pinned || []).find((x) => x.key === pinKey) || {}).launchProfile : setup.launch && setup.launch.profile;
+            const pick = el(doc, 'select', null); pick.setAttribute('data-oc-launch', '');
+            const go = el(doc, 'button', 'oc-btn', 'Launch'); go.type = 'button';
+            const note = el(doc, 'div', 'oc-note', '');
+            const lbl = el(doc, 'label', null); lbl.appendChild(el(doc, 'span', null, 'or launch')); lbl.appendChild(pick); offer.appendChild(lbl); offer.appendChild(go); offer.appendChild(note);
+            const ramNote = () => {
+                const need = setup.launch && setup.launch.ramGiB ? Number(setup.launch.ramGiB[pick.value]) : NaN;
+                const free = setup.launch ? setup.launch.ramFreeGiB : null;
+                note.textContent = Number.isFinite(need) && free != null ? `needs ~${need} GiB of RAM; ${free} GiB free now${need > free ? ': does NOT fit (stop something first)' : ''}` : '';
+            };
+            pick.onchange = ramNote;
+            api('GET', '/api/launch/simple').then((j) => {
+                const saved = (j && j.saved) || [];
+                const want = lsGet(pickKey, null) || def;
+                for (const x of saved) {
+                    const o = el(doc, 'option', null, `${x.name === def ? '(default) ' : ''}${x.name}${x.runnable ? '' : ` (${x.status}${x.reason ? `: ${x.reason}` : ''})`}`);
+                    o.value = x.name; o.disabled = !x.runnable; if (x.name === want) o.selected = true;
+                    pick.appendChild(o);
+                }
+                if (!saved.length) note.textContent = 'No saved launch profiles.';
+                else ramNote();
+            }).catch((e) => { note.textContent = `launch profiles: ${e.message}`; });
+            go.onclick = async () => {
+                const name = pick.value;
+                if (!name || !window.LaunchForm) { note.textContent = 'the launcher is not on this page'; return; }
+                lsSet(pickKey, name);
+                note.textContent = `starting ${name}…`;
+                try { const r = await window.LaunchForm.startProfileAs(name); note.textContent = r && r.ok === false ? `not started: ${r.error || r.status}` : `started ${name}: it loads in the background`; }
+                catch (e) { note.textContent = `not started: ${e.message}`; }
+            };
+        };
+        backend.addEventListener('change', drawOffer);
+        drawOffer();
         const save = el(doc, 'button', 'oc-btn', active ? 'Save (this chat: from its next message)' : 'Save');
-        save.type = 'button';
+        save.type = 'button'; save.setAttribute('data-oc-save', '');
         save.onclick = async () => {
             const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: backend.value, pinned: labBox && labBox.checked ? pinKey : null };
             lsSet(LS_SETTINGS, s);

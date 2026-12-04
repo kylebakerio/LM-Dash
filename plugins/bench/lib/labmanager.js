@@ -128,7 +128,7 @@ function seedText({ recs, stateText, threadFile, turns = 12, maxDigest = 4000, b
     return lines.join('\n');
 }
 
-function createLabManager({ config, saveConfig, chats, logsDir, now = Date.now, log = () => {} }) {
+function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = null, now = Date.now, log = () => {} }) {
     const cfg = () => ((config && config()) || {}).labManager || {};
     const dir = () => (cfg().dir ? home(cfg().dir) : null);
     const thread = () => createThread(home(cfg().thread || path.join(logsDir, 'lab-manager', 'thread.jsonl')));
@@ -139,6 +139,18 @@ function createLabManager({ config, saveConfig, chats, logsDir, now = Date.now, 
         return createInbox({ file: home(c.inbox), cursorFile: t.replace(/\.jsonl$/, '') + '.inbox-cursor.json' });
     };
     const yolo = () => cfg().yolo !== false;
+    const auditFile = () => home(cfg().audit || path.join(path.dirname(thread().file), 'audit.jsonl'));
+    const alertsFile = () => home(cfg().alerts || path.join(path.dirname(path.dirname(thread().file)), 'lanewatch.alerts'));
+    // the model file a saved launch profile runs (the dashboard's logs/profiles.json), as a name stem: shards and .gguf off
+    const profileModel = (name) => {
+        if (!name) return null;
+        try {
+            const doc = JSON.parse(fs.readFileSync(profilesFile || path.join(logsDir, 'profiles.json'), 'utf8'));
+            const p = (doc.profiles || doc)[name];
+            const m = p && p.config && p.config.modelPath;
+            return m ? String(m).split('/').pop().replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '') : null;
+        } catch { return null; }
+    };
     let pending = null;          // {end, text}: unread events riding on a message that has not reached the agent yet
     let catchUp = true;          // a backend (re)started: deliver everything unread at once (also after a restart)
     let lastWake = 0;
@@ -190,7 +202,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, now = Date.now, 
                 { key: 'yolo', type: 'checkbox', label: 'yolo: act on the lab (off: every queue change and every command asks me first)', value: yolo() },
                 { key: 'wake', type: 'select', label: 'Wake', value: w.mode, options: WAKES },
                 { key: 'wakeMinutes', type: 'select', label: w.mode === 'scheduled' ? 'every' : 'at most every', value: String(w.minutes), options: WAKE_MINUTES },
-                { key: 'localModel', type: 'info', label: 'local model', value: cfg().localModel || 'not chosen (Claude only)' },
+                { key: 'localModel', type: 'info', label: 'local model', value: cfg().localModel || cfg().launchProfile || 'not chosen (Claude only)' },
             ];
         },
         control: async (key, value) => {
@@ -207,13 +219,26 @@ function createLabManager({ config, saveConfig, chats, logsDir, now = Date.now, 
             delete c.checkIn; delete c.minWakeMinutes;
             await saveConfig(c);
         },
+        // the loop guard fired (core): audited; a second loop in a turn (stopped) is raised as an alert line too
+        loop: (ev) => {
+            const line = { at: ev.at, backend: ev.backend, kind: 'loop-guard', action: ev.action, rule: ev.rule, span: ev.span, period: ev.period, repeats: ev.repeats, unit: String(ev.unit || '').slice(0, 200) };
+            try { fs.mkdirSync(path.dirname(auditFile()), { recursive: true }); fs.appendFileSync(auditFile(), `${JSON.stringify(line)}\n`); } catch (err) { log(`audit: ${err.message}`); }
+            if (ev.action === 'stopped') {
+                const d = new Date(ev.at);
+                const tz = (new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(d).find((x) => x.type === 'timeZoneName') || {}).value || '';
+                const stamp = `${d.toLocaleString('sv-SE').replace('T', ' ')}${tz ? ` ${tz}` : ''}`;   // the alerts file's own form
+                try { fs.appendFileSync(alertsFile(), `${stamp} LAB-MANAGER LOOP: the lab manager (${ev.backend}) looped again after the automatic nudge (a ${ev.period}-byte block ${ev.repeats}x); its turn is stopped -- Kyle's call\n`); } catch (err) { log(`alert: ${err.message}`); }
+            }
+        },
         // a bare tick of "Lab manager": its own agent (labManager.backend, default Claude Code)
         defaultBackend: () => cfg().backend || 'claude',
+        // its local model's saved launch profile (Kyle 12-04: offered with "take over a lane" when it runs on opencode)
+        launchProfile: () => cfg().launchProfile || null,
         // ONE named local model (Kyle 12-04): opencode runs the manager only on the model labManager.localModel names
         refuse: ({ backend, target }) => {
             if (backend !== 'opencode') return null;
-            const want = String(cfg().localModel || '').trim();
-            if (!want) return 'the lab manager\'s local model is not chosen yet (dashboard.config.json labManager.localModel names ONE model): use Claude Code, or set it';
+            const want = String(cfg().localModel || profileModel(cfg().launchProfile) || '').trim();
+            if (!want) return 'the lab manager\'s local model is not chosen yet (dashboard.config.json labManager.launchProfile names ONE saved launch profile): use Claude Code, or set it';
             const running = String((target && target.model) || '').split('/').pop();
             return running.toLowerCase().includes(want.toLowerCase()) ? null : `the running model (${running || 'unknown'}) is not the lab manager's model (${want}): load it first`;
         },

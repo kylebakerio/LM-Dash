@@ -2900,8 +2900,15 @@ function ocRoutes() {
     // files (dashboard.config.json "opencode": driver, systemPromptPlugin, prompt, sidebar, docsPlugin, driverVersion, bin)
     // a machine set up from the 8 GB kit names no "opencode": its agent chats get the kit's tested setup (lib/simplelaunch.js)
     const ag = agentBackends(o);   // Claude Code (2026-12-04)
-    ocManager = ocSessions.createManager({ paths: simpleLaunch.agentPaths(ocConfig.agentPaths(os.homedir(), o), simpleKit()), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`), pins: agentPins, altBackends: ag.altBackends });
-    ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget, backends: () => ag.detector.list() });
+    // the loop guard (2026-12-04): opencode.loopGuard overrides lib/loopguard.js's defaults ({off: true} = none); every
+    // trigger is logged to logs/agent-loop-guard.jsonl
+    const loopLog = (ev) => { console.log(`[opencode] loop guard ${ev.action} chat ${String(ev.chat).slice(0, 8)}: ${ev.period}-byte block x${ev.repeats}`); fsSync.appendFile(path.join(LOGS_DIR, 'agent-loop-guard.jsonl'), `${JSON.stringify({ ...ev, unit: String(ev.unit || '').slice(0, 200) })}\n`, () => {}); };
+    ocManager = ocSessions.createManager({ paths: simpleLaunch.agentPaths(ocConfig.agentPaths(os.homedir(), o), simpleKit()), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`), pins: agentPins, altBackends: ag.altBackends,
+        loopGuard: o.loopGuard && typeof o.loopGuard === 'object' ? o.loopGuard : {}, onLoop: loopLog });
+    // the agent chats' default model (dashboard.config.json opencode.launchProfile, a saved profile; launchRamGiB: {profile: GiB}
+    // the RAM it holds) and the free memory now: the page offers it, or a lane to take over, when no model runs (2026-12-04)
+    const launchInfo = () => { const f = (dashboardFile && dashboardFile.opencode) || {}; const free = memAvailableMib(); return { profile: f.launchProfile || null, ramGiB: f.launchRamGiB && typeof f.launchRamGiB === 'object' ? f.launchRamGiB : {}, ramFreeGiB: free == null ? null : Math.round(free / 102.4) / 10 }; };
+    ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget, backends: () => ag.detector.list(), launchInfo });
     return ocRoutesInst;
 }
 

@@ -165,6 +165,12 @@ test('ONE named local model (Kyle 12-04): unset = opencode refused with the reas
     const set = setup({ localModel: 'Qwen4-35B-A3B-UD-IQ4_XS' }).lm;
     assert.strictEqual(set.def.refuse({ backend: 'opencode', target: { model: '/m/Qwen4-35B-A3B-UD-IQ4_XS.gguf' } }), null);
     assert.match(set.def.refuse({ backend: 'opencode', target: { model: '/m/Inkling-2-Mini-UD-IQ4_XS.gguf' } }), /not the lab manager's model/);
+    // Kyle 12-04: the model is a saved launch profile (offered with "take over a lane"); its model file names it
+    const byProfile = setup({ launchProfile: 'opt · Qwen4 1 XTX' });
+    fs.writeFileSync(path.join(byProfile.root, 'profiles.json'), JSON.stringify({ profiles: { 'opt · Qwen4 1 XTX': { config: { modelPath: '/data/models/Qwen4-35B-A3B-GGUF/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf' } } } }));
+    assert.strictEqual(byProfile.lm.def.launchProfile(), 'opt · Qwen4 1 XTX');
+    assert.strictEqual(byProfile.lm.def.refuse({ backend: 'opencode', target: { model: '/x/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf' } }), null);
+    assert.match(byProfile.lm.def.refuse({ backend: 'opencode', target: { model: '/x/Qwen3.8-Flash-Next-Avalon-IQ3KS-00001-of-00033.gguf' } }), /not the lab manager's model \(Qwen4-35B-A3B-UD-IQ4_XS\)/);
 });
 
 test('the prompt list: Claude asks on git push / pkill / killall / gh / hf upload and codebench tasks + sysprompts edits; opencode asks on the same; yolo off asks on everything', () => {
