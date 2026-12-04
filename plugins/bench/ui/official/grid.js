@@ -394,7 +394,8 @@ html[data-theme="light"] .og-q { background: rgba(100,116,139,.18); border-color
 /* a reference row: muted by its text colour on a solid tint (the header cell is sticky: cells scrolled under it must never show through) */
 .og-t tbody tr.og-ref > th { background: var(--og-s2); color: var(--og-t2); } .og-t tbody tr.og-ref > th .og-model { color: var(--og-t2); }
 .og-arm.og-reftag { color: var(--og-t2); background: var(--og-s1); }
-.og-t.og-compact tbody th { padding: .2rem .5rem; vertical-align: middle; }
+/* the label column at its full width (a wrapping title and details line no longer push it there themselves: 12-04) */
+.og-t.og-compact tbody th { padding: .2rem .5rem; vertical-align: middle; min-width: 17rem; }
 .og-cline { display: block; min-width: 0; cursor: pointer; }
 /* a row title is never cut (2026-12-04, Kyle: "row titles cut." -- effort 0.4 / 0.99 rows read the same): it wraps in the column */
 .og-cl1 { display: flex; align-items: flex-start; gap: .25rem; min-width: 0; }
@@ -405,7 +406,7 @@ html[data-theme="light"] .og-q { background: rgba(100,116,139,.18); border-color
 .og-cl2 .og-tags { flex: none; display: inline-flex; gap: .2rem; align-items: center; } .og-cl2 .og-arm { margin-left: 0; }
 .og-chev { flex: none; background: none; border: 0; padding: 0 .1rem; color: var(--og-t3); font-size: 10px; cursor: pointer; }
 .og-sc { flex: none; font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; cursor: help; }
-@media (max-width: 640px) { .og-t.og-compact tbody th { min-width: 11rem; max-width: 13rem; } }
+@media (max-width: 640px) { .og-t.og-compact tbody th { min-width: 13rem; max-width: 13rem; } }
 .og-sc span { color: var(--og-t2); font-weight: 400; font-size: 10.5px; } .og-sc b.og-hue { color: hsl(var(--og-h) 88% 60%); }
 .og-pk { flex: none; color: var(--og-t3); font: 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .og-toggle { display: inline-flex; align-items: center; gap: .45rem; margin-left: auto; padding: .15rem 0; background: none; border: 0; color: var(--og-t2); font: inherit; font-size: 12px; cursor: pointer; }
