@@ -67,6 +67,26 @@ test('appending: the id must be in the registry, the text must be text; one line
     assert.deepEqual(JSON.parse(lines[1]), o); assert.equal(JSON.parse(lines[2]).at, '2026-12-03T08:00:00Z');
 });
 
+test('summaries: a log entry may carry a one-line summary (alone or with its text); appending one also sets the experiment\'s current summary in the registry, atomically, its formatting kept', () => {
+    const L = X.parseLog(line({ at: '2026-12-03T09:00:00Z', id: 'e-run', text: 'details', summary: 'B3 looks weaker than B2,\n  too early to tell', by: 'claude' })
+        + line({ at: '2026-12-03T09:10:00Z', id: 'e-run', summary: 'only a summary' }) + line({ at: '2026-12-03T09:20:00Z', id: 'e-run', text: 'x', summary: 7 }) + line({ at: '2026-12-03T09:30:00Z', id: 'e-run', text: '', summary: '' }));
+    assert.equal(L.skipped, 2, 'a summary that is not text, and an entry with neither text nor summary');
+    assert.deepEqual(L.entries.map((e) => [e.summary || null, e.text]), [['only a summary', ''], ['B3 looks weaker than B2, too early to tell', 'details']]);
+    const reg = path.join(TMP, 'sum-reg.json'), log = path.join(TMP, 'sum.jsonl');
+    fs.writeFileSync(reg, JSON.stringify({ experiments: [{ id: 'e-run', title: 'Running one', status: 'running', question: 'Q', unknownField: [1, 2] }, { id: 'e-done', title: 'Done one', status: 'done' }] }, null, 2) + '\n');
+    const o = X.appendLog({ id: 'e-run', text: 'the details', summary: 'an 80% chance the first run was lucky', file: log, registryFile: reg, now: Date.parse('2026-12-03T10:00:00Z') });
+    assert.deepEqual(o, { at: '2026-12-03T10:00:00Z', id: 'e-run', text: 'the details', by: 'claude', summary: 'an 80% chance the first run was lucky' });
+    const r = JSON.parse(fs.readFileSync(reg, 'utf8'));
+    assert.deepEqual(r.experiments[0], { id: 'e-run', title: 'Running one', status: 'running', question: 'Q', unknownField: [1, 2], summary: 'an 80% chance the first run was lucky', summary_at: '2026-12-03T10:00:00Z' }, 'every other field kept');
+    assert.deepEqual(r.experiments[1], { id: 'e-done', title: 'Done one', status: 'done' });
+    assert.match(fs.readFileSync(reg, 'utf8'), /^\{\n  "experiments": \[\n    \{\n      "id"/, '2-space JSON');
+    assert.deepEqual(fs.readdirSync(TMP).filter((f) => f.startsWith('sum-reg.json.')), [], 'no temporary file left');
+    X.appendLog({ id: 'e-done', summary: 'a summary alone', file: log, registryFile: reg });
+    assert.equal(JSON.parse(fs.readFileSync(reg, 'utf8')).experiments[1].summary, 'a summary alone');
+    assert.throws(() => X.appendLog({ id: 'e-run', text: '', summary: '', file: log, registryFile: reg }), /text or a summary/);
+    assert.throws(() => X.appendLog({ id: 'e-run', summary: 'x'.repeat(401), file: log, registryFile: reg }), /summary/);
+});
+
 test('the CLI: --id and the text (or stdin); a bad id is refused with nothing written; the line is printed', () => {
     fs.writeFileSync(process.env.EXPERIMENTS_FILE, JSON.stringify(REG));
     const f = process.env.EXPERIMENTS_LOG_FILE;
@@ -81,6 +101,10 @@ test('the CLI: --id and the text (or stdin); a bad id is refused with nothing wr
     assert.equal(b.status, 0, b.stderr);
     const got = fs.readFileSync(f, 'utf8').trim().split('\n').map((x) => JSON.parse(x));
     assert.deepEqual(got.map((x) => [x.id, x.text, x.by]), [['e-run', 'one two', 'claude'], ['e-done', 'from\nstdin', 'kyle']]);
+    fs.writeFileSync(process.env.EXPERIMENTS_FILE, JSON.stringify(REG));
+    const c = run(['--id', 'e-run', '--summary', 'a one-line takeaway']);
+    assert.equal(c.status, 0, c.stderr); assert.deepEqual([JSON.parse(c.stdout).summary, JSON.parse(c.stdout).text], ['a one-line takeaway', '']);
+    assert.equal(JSON.parse(fs.readFileSync(process.env.EXPERIMENTS_FILE, 'utf8')).experiments[0].summary, 'a one-line takeaway', 'the registry\'s current summary');
     assert.notEqual(run(['--id', 'e-run']).status, 0, 'no text: refused');
     assert.notEqual(run(['hello']).status, 0, 'no id: refused');
 });
@@ -117,6 +141,9 @@ test('GET /api/experiments carries each experiment\'s log (newest first, with it
     fs.appendFileSync(process.env.EXPERIMENTS_LOG_FILE, line({ at: '2026-12-03T10:00:00Z', id: 'e-run', text: 'new', by: 'kyle' }));
     const b = (await get('/api/experiments')).json;
     assert.deepEqual(b.experiments.find((e) => e.id === 'e-run').log.entries.map((e) => e.text), ['new', 'old']);
+    fs.appendFileSync(process.env.EXPERIMENTS_LOG_FILE, line({ at: '2026-12-03T11:00:00Z', id: 'e-run', summary: 'the latest takeaway', text: '' }));
+    const c = (await get('/api/experiments')).json.experiments.find((e) => e.id === 'e-run');
+    assert.deepEqual([c.summary, c.summary_at], ['the latest takeaway', '2026-12-03T11:00:00.000Z'], 'a summary in the log newer than the registry\'s is the current one');
     assert.equal(asks, n, 'the arms were not counted again for a log line');
 });
 
@@ -154,8 +181,8 @@ test('the page: an "all experiments" log above the cards (each entry tagged with
     globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
     const now = Date.now(), iso = (msAgo) => new Date(now - msAgo).toISOString();
     const list = { experiments: [
-        { id: 'e-run', title: 'Running one', status: 'running', question: 'Q', method: 'M', findings: '', links: [], errors: [], grid: null, counts: null,
-            log: { count: 3, entries: [{ at: iso(5 * 60e3), id: 'e-run', text: 'newest <b>x</b>\nline two', by: 'claude' }, { at: iso(3 * 3600e3), id: 'e-run', text: 'older', by: 'kyle' }] } },
+        { id: 'e-run', title: 'Running one', status: 'running', question: 'Q', method: 'M', findings: '', links: [], errors: [], grid: null, counts: null, summary: 'B looks stronger, too early to tell',
+            log: { count: 3, entries: [{ at: iso(5 * 60e3), id: 'e-run', text: 'newest <b>x</b>\nline two', by: 'claude', summary: 'leaning B' }, { at: iso(3 * 3600e3), id: 'e-run', text: 'older', by: 'kyle' }] } },
         { id: 'e-done', title: 'Done one', status: 'done', question: 'Q2', method: 'M2', findings: '', links: [], errors: [], grid: null, counts: null, log: { count: 0, entries: [] } },
     ], errors: [], log: { other: { count: 1, entries: [{ at: iso(60e3), id: 'gone', text: 'lost', by: 'claude' }] }, skipped: 2 } };
     globalThis.fetch = async (u) => ({ ok: true, status: 200, json: async () => structuredClone(String(u).startsWith('/api/experiments') ? list : { rows: [] }), headers: { get: () => null } });
@@ -171,6 +198,9 @@ test('the page: an "all experiments" log above the cards (each entry tagged with
         assert.deepEqual(tags.map((x) => x.dataset.goto), ['other', 'e-run', 'e-run'], 'newest first over every experiment; the unknown id under other');
         assert.deepEqual(tags.map((x) => x.getAttribute('href')), ['#lab/experiments/other', '#lab/experiments/e-run', '#lab/experiments/e-run']);
         assert.match(all.textContent, /Running one/); assert.match(all.textContent, /5 min ago/);
+        assert.equal(all.querySelector('[data-entry-summary]').textContent, 'leaning B', 'the stream shows the summary in bold first');
+        assert.ok(all.querySelector('[data-entry-summary]').tagName === 'B');
+        assert.match(root.querySelector('[data-exp="e-run"] [data-summary]').textContent, /B looks stronger, too early to tell/, 'the card: its current summary under the title');
         assert.match(root.textContent, /2 malformed log lines skipped/);
         assert.equal(root.querySelector('[data-exp="other"]').getAttribute('href'), '#lab/experiments/other');
         await v.show('e-run');
@@ -178,6 +208,8 @@ test('the page: an "all experiments" log above the cards (each entry tagged with
         assert.ok(/max-height:\s*14rem/.test(panel.getAttribute('style') || '') && panel.getAttribute('class').includes('overflow-y-auto'), 'a fixed height that scrolls (inline: the vendored CSS has no max-h-56)');
         assert.match(panel.innerHTML, /newest &lt;b&gt;x&lt;\/b&gt;/); assert.match(panel.textContent, /older/); assert.ok(panel.textContent.indexOf('newest') < panel.textContent.indexOf('older'));
         assert.match(panel.textContent, /2 of 3 shown/);
+        assert.match(root.querySelector('[data-summary]').textContent, /B looks stronger/, 'the current summary under the title');
+        assert.equal(panel.querySelector('li [data-entry-summary]').textContent, 'leaning B');
         await v.show('e-done');
         assert.match(root.querySelector('[data-log]').textContent, /No updates logged yet/);
         await v.show('other');

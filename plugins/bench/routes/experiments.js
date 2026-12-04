@@ -57,7 +57,12 @@ module.exports = function experimentRoutes(ctx, state) {
         if (merged.key === key) return merged.body;
         const list = JSON.parse(out.body), v = X.logView(X.loadLog(), X.load());
         const none = { count: 0, entries: [] };
-        const body = JSON.stringify({ ...list, ...(out.stale ? { stale: true } : {}), experiments: (list.experiments || []).map((e) => ({ ...e, log: v.byId[e.id] || none })),
+        // the current summary: the registry's, or a newer one posted in the log (an entry written by hand, not through the CLI)
+        const current = (e, log) => {
+            const x = ((log && log.entries) || []).find((y) => y.summary);
+            return x && (!e.summary_at || !(Date.parse(e.summary_at) >= Date.parse(x.at))) ? { summary: x.summary, summary_at: x.at } : {};
+        };
+        const body = JSON.stringify({ ...list, ...(out.stale ? { stale: true } : {}), experiments: (list.experiments || []).map((e) => { const log = v.byId[e.id] || none; return { ...e, ...current(e, log), log }; }),
             log: { other: v.other, skipped: v.skipped, count: v.count, cap: X.LOG_CAP } });
         merged = { key, body };
         return body;

@@ -142,7 +142,8 @@ const localTime = (iso) => { const d = new Date(iso); return Number.isFinite(d.g
 function entryHtml(x, now, tag = null) {
     const when = `<span class="text-gray-400" title="${esc(x.at)}">${esc(localTime(x.at))}</span> <span class="text-gray-500">· ${esc(ageText(now - Date.parse(x.at)))}</span>${x.by ? ` <span class="text-gray-500">· ${esc(x.by)}</span>` : ''}`;
     const goto = tag ? ` <a class="text-indigo-300 hover:underline" href="${esc(expHref(tag.id))}" data-goto="${esc(tag.id)}" title="open this experiment">${esc(tag.title)}</a>` : '';
-    return `<li class="py-1"><div class="text-[10px]">${when}${goto}</div><div class="text-xs text-gray-200 whitespace-pre-wrap break-words">${esc(x.text)}</div></li>`;
+    // a summary (2026-12-03): its one line in bold first, then the text
+    return `<li class="py-1"><div class="text-[10px]">${when}${goto}</div>${x.summary ? `<b data-entry-summary class="block text-xs text-gray-100 break-words">${esc(x.summary)}</b>` : ''}${x.text ? `<div class="text-xs text-gray-200 whitespace-pre-wrap break-words">${esc(x.text)}</div>` : ''}</li>`;
 }
 /** A scrolling log panel (14rem): newest first, a line under it when only the newest are shown. */
 export function logPanelHtml(log, now = Date.now(), { tags = null, empty = 'No updates logged yet.', limit = null } = {}) {
@@ -224,6 +225,8 @@ export function orderCards(list) {
     const startAt = (e) => (cardState(e) === 'waiting' && e.eta && e.eta.start && e.eta.start.at ? Date.parse(e.eta.start.at) : Infinity);
     return (list || []).map((e, i) => [e, i]).sort((a, b) => (rank(a[0]) - rank(b[0])) || (sub(a[0]) - sub(b[0])) || (startAt(a[0]) - startAt(b[0])) || (a[1] - b[1])).map(([e]) => e);
 }
+/** The experiment's current summary (2026-12-03, Kyle: "a one-line human readable summary ... should be bolded"): bold, under the title. */
+const summaryHtml = (e) => (e && e.summary ? `<div data-summary class="text-xs font-semibold text-gray-100 mt-1 break-words" title="${esc(e.summary_at ? `as of ${localTime(e.summary_at)}` : '')}">${esc(e.summary)}</div>` : '');
 /** A summary card (#lab/experiments): the whole card opens the experiment. */
 function summaryCardHtml(e, now) {
     const last = e.log && e.log.entries && e.log.entries[0];
@@ -232,6 +235,7 @@ function summaryCardHtml(e, now) {
     if (st === 'candidate') {   // a sketch: its question and method, nothing counted (Kyle 12-03: "just as pending/paused/unqueued or something")
         return `<a href="${esc(expHref(e.id))}" data-exp="${esc(e.id)}" data-state="candidate" class="block border border-dashed border-gray-800 hover:border-indigo-500 rounded-xl p-3 min-w-0" style="text-decoration:none;opacity:.72">
             <div class="flex items-center gap-2 min-w-0"><span class="text-sm font-semibold text-gray-200 truncate">${esc(e.title)}</span>${stateChip(st, e)}</div>
+            ${summaryHtml(e)}
             ${e.question ? `<div class="text-xs text-gray-300 mt-1" style="${clamp}" title="${esc(e.question)}">${esc(e.question)}</div>` : ''}
             ${e.method ? `<div class="text-[11px] text-gray-500 mt-1" style="${clamp.replace('-webkit-line-clamp:2', '-webkit-line-clamp:3')}" title="${esc(e.method)}">${esc(e.method)}</div>` : ''}
         </a>`;
@@ -244,11 +248,12 @@ function summaryCardHtml(e, now) {
     const held = st === 'held' && e.progress ? `<div class="text-[11px] text-amber-300">${e.progress.held} held — waiting for a release</div>` : '';
     return `<a href="${esc(expHref(e.id))}" data-exp="${esc(e.id)}" data-state="${esc(st)}" class="block border border-gray-800 hover:border-indigo-500 rounded-xl p-3 min-w-0" style="${style}">
         <div class="flex items-center gap-2 min-w-0">${live}<span class="text-sm font-semibold text-gray-100 truncate">${esc(e.title)}</span>${stateChip(st, e)}</div>
+        ${summaryHtml(e)}
         ${e.question ? `<div class="text-xs text-gray-300 mt-1" style="${clamp}" title="${esc(e.question)}">${esc(e.question)}</div>` : ''}
         ${runs}${waits}${held}
         ${progressHtml(e, now)}
         <div class="text-[10px] text-gray-500 mt-1">${e.started ? `started ${esc(e.started)}` : ''}${(e.errors || []).length || e.countsError ? ' · <span class="text-amber-300">⚠ see its page</span>' : ''}</div>
-        ${last ? `<div class="text-[11px] text-gray-400 mt-1 truncate" title="${esc(last.text)}"><span class="text-gray-500">${esc(ageText(now - Date.parse(last.at)))}:</span> ${esc(last.text.split('\n')[0])}</div>` : ''}
+        ${last ? `<div class="text-[11px] text-gray-400 mt-1 truncate" title="${esc(last.text || last.summary || '')}"><span class="text-gray-500">${esc(ageText(now - Date.parse(last.at)))}:</span> ${esc((last.text || last.summary || '').split('\n')[0])}</div>` : ''}
     </a>`;
 }
 /** A card's per-arm counts line ('' with none). */
@@ -266,6 +271,7 @@ function detailHtml(e, now) {
             <span class="text-sm font-semibold text-gray-100">${esc(e.title)}</span>${stateChip(cardState(e), e)}
             <span class="text-[10px] text-gray-500">${e.started ? `started ${esc(e.started)} · ` : ''}<span class="font-mono">${esc(e.id)}</span>${e.view === 'verify-on-fail' ? ' · <span class="text-yellow-300">not counted in mainline</span>' : ''}</span>
         </div>
+        ${summaryHtml(e)}
         <div data-progress>${progressHtml(e, now)}</div>
         <div class="space-y-1 mt-2">${para('Question', e.question)}${para('Method', e.method, 'text-gray-300')}${para('Findings', e.findings, 'text-emerald-200')}</div>
         ${links.length ? `<div class="text-xs mt-1 flex flex-wrap gap-x-3">${links.join('')}</div>` : ''}

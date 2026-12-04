@@ -168,8 +168,10 @@ function normalise(raw) {
         const view = VIEWS.has(x.view) ? x.view : null;
         if (x.view != null && !view) errors.push(`view ${JSON.stringify(x.view)} is not one this page has`);
         const grid = x.grid == null ? null : normaliseGrid(x.grid, errors);
+        // the current takeaway (2026-12-03): one bold line under the title, set by tools/experiments-log.js --summary (summary_at: when)
+        const summary = typeof x.summary === 'string' && x.summary.trim() ? x.summary.replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX) : null;
         out.experiments.push({ id, title, status, started: text(x.started, 40), question: text(x.question, 4000) || '', method: text(x.method, 8000) || '',
-            findings: text(x.findings, 4000) || '', links, view, grid, errors });
+            findings: text(x.findings, 4000) || '', summary, summary_at: summary ? text(x.summary_at, 40) : null, links, view, grid, errors });
     });
     return out;
 }
@@ -581,7 +583,7 @@ function queueEtaRows() {
 /** An experiment as the list shows it: no pattern, no path. */
 function listed(e) {
     const cols = !e.grid ? null : Array.isArray(e.grid.columns) ? `${e.grid.columns.length} listed problems` : e.grid.columns === 'from-arms' ? 'the arms\' problems' : `set ${e.grid.columns.slice(4)}`;
-    return { id: e.id, title: e.title, status: e.status, started: e.started, question: e.question, method: e.method, findings: e.findings, links: e.links, view: e.view, errors: e.errors,
+    return { id: e.id, title: e.title, status: e.status, started: e.started, question: e.question, method: e.method, findings: e.findings, summary: e.summary || null, summary_at: e.summary_at || null, links: e.links, view: e.view, errors: e.errors,
         grid: e.grid ? { columns: cols, official: !!e.grid.official_grid_rows, arms: e.grid.arms.map((a) => ({ label: a.label, note: a.note || null })) } : null };
 }
 
@@ -666,7 +668,7 @@ async function answer(query, { catalog = null, L = null, db, board = OB.load(), 
 // the later line first). GET /api/experiments carries each experiment's newest LOG_CAP entries and its count (routes/experiments.js, on the
 // server's thread: a log line never makes the worker count the arms again).
 const LOG_FILE = process.env.EXPERIMENTS_LOG_FILE || path.join(require('./core').ROOT_DIR, 'logs', 'experiments-log.jsonl');
-const LOG_CAP = 200, TEXT_MAX = 20000;
+const LOG_CAP = 200, TEXT_MAX = 20000, SUMMARY_MAX = 400;
 const BY = /^[A-Za-z0-9][A-Za-z0-9 _.@+-]{0,63}$/;
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/;
 
@@ -684,8 +686,10 @@ function parseLog(text) {
         const t = typeof o.at === 'string' && ISO.test(o.at.trim()) ? Date.parse(o.at.trim()) : NaN;
         const id = typeof o.id === 'string' ? o.id.trim() : '';
         const body = typeof o.text === 'string' ? o.text.replace(/\r\n?/g, '\n').trim() : '';
-        if (!Number.isFinite(t) || !id || id.length > 64 || CTRL.test(id) || !body || (o.by != null && typeof o.by !== 'string')) { skipped++; continue; }
-        out.push({ at: new Date(t).toISOString(), id, text: body.slice(0, TEXT_MAX), by: o.by && o.by.trim() ? o.by.trim().slice(0, 64) : null, n });
+        // summary (2026-12-03, Kyle: "a one-line human readable summary that shares the current suggestion from the experiment data"): one line
+        const sum = typeof o.summary === 'string' ? o.summary.replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX) : '';
+        if (!Number.isFinite(t) || !id || id.length > 64 || CTRL.test(id) || (!body && !sum) || (o.by != null && typeof o.by !== 'string') || (o.summary != null && typeof o.summary !== 'string')) { skipped++; continue; }
+        out.push({ at: new Date(t).toISOString(), id, text: body.slice(0, TEXT_MAX), by: o.by && o.by.trim() ? o.by.trim().slice(0, 64) : null, ...(sum ? { summary: sum } : {}), n });
     }
     out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : b.n - a.n));
     return { entries: out.map(({ n: _n, ...e }) => e), skipped };
@@ -721,20 +725,23 @@ function logView(L, reg, { cap = LOG_CAP } = {}) {
  * time (default now, to the second, UTC). One write on a file opened O_APPEND, so lines from writers at the same time never interleave;
  * a last line someone left without its newline gets one first. Throws (nothing written) when anything is wrong.
  */
-function appendLog({ id, text, by = 'claude', at = null, file = LOG_FILE, now = Date.now(), registry = null } = {}) {
-    const reg = registry || load();
+function appendLog({ id, text = '', summary = null, by = 'claude', at = null, file = LOG_FILE, registryFile = FILE, now = Date.now(), registry = null } = {}) {
+    const reg = registry || load(registryFile);
     const known = reg.experiments.map((e) => e.id);
     if (typeof id !== 'string' || !known.includes(id)) throw new Error(`no experiment ${id} in the registry (known: ${known.join(', ') || 'none'})`);
     const body = typeof text === 'string' ? text.replace(/\r\n?/g, '\n').trim() : '';
-    if (!body) throw new Error('the text is empty');
+    if (summary != null && typeof summary !== 'string') throw new Error('the summary must be text');
+    const sum = typeof summary === 'string' ? summary.replace(/\s+/g, ' ').trim() : '';
+    if (!body && !sum) throw new Error('an entry needs text or a summary');
     if (body.length > TEXT_MAX) throw new Error(`the text is longer than ${TEXT_MAX} characters`);
+    if (sum.length > SUMMARY_MAX) throw new Error(`the summary is longer than ${SUMMARY_MAX} characters (one line)`);
     if (typeof by !== 'string' || !BY.test(by)) throw new Error('by must be a short name (letters, digits, space, _ . @ + -)');
     let when;
     if (at != null) {
         if (typeof at !== 'string' || !ISO.test(at.trim()) || !Number.isFinite(Date.parse(at.trim()))) throw new Error('at must be an ISO time, e.g. 2026-12-03T09:40:00Z');
         when = new Date(Date.parse(at.trim())).toISOString().replace(/\.000Z$/, 'Z');
     } else when = new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z');
-    const entry = { at: when, id, text: body, by };
+    const entry = { at: when, id, text: body, by, ...(sum ? { summary: sum } : {}) };
     let lead = '';
     try {
         const st = fs.statSync(file);
@@ -746,7 +753,22 @@ function appendLog({ id, text, by = 'claude', at = null, file = LOG_FILE, now = 
     } catch { /* no file yet */ }
     const fd = fs.openSync(file, 'a');
     try { fs.writeSync(fd, `${lead}${JSON.stringify(entry)}\n`); } finally { fs.closeSync(fd); }
+    if (sum) {
+        try { setSummary(registryFile, id, sum, when); }
+        catch (err) { throw new Error(`the log line was written, but the registry's current summary was not set: ${err.message}`); }
+    }
     return entry;
+}
+/** The registry's current summary of one experiment (summary, summary_at), every other byte of meaning kept: read, set, written to a temporary
+ *  file beside it and renamed over it (an atomic replace), 2-space JSON. */
+function setSummary(file, id, summary, at) {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const e = raw && Array.isArray(raw.experiments) ? raw.experiments.find((x) => x && x.id === id) : null;
+    if (!e) throw new Error(`no experiment ${id} in ${path.basename(file)}`);
+    e.summary = summary; e.summary_at = at;
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    try { fs.writeFileSync(tmp, `${JSON.stringify(raw, null, 2)}\n`); fs.renameSync(tmp, file); }
+    catch (err) { try { fs.rmSync(tmp, { force: true }); } catch { /* gone */ } throw err; }
 }
 
 module.exports = { FILE, LOG_FILE, LOG_CAP, STATUSES, ARMS_MAX, normalise, load, checkEntries, ordered, likeRe, armMatcher, entryMatcher, universe, context, buildGrid, summary, listed, signature, answer,
