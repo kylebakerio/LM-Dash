@@ -64,9 +64,9 @@ test('floor: laneHours counts every pending + running item (any creator), not he
         { lane: 'L', status: 'paused', created_by: 'kyle', est: { hours: 50 } }, { lane: 'M', status: 'pending', est: { hours: 9 } }];
     assert.strictEqual(AQ.laneHours(active, 'L'), 4);
 });
-test('floor: floorEnv keeps the template env, drops what belongs to its own run, sets level / composite switch / docs off', () => {
+test('floor: floorEnv keeps the template env, drops what belongs to its own run, sets level / composite switch / docs on (12-04; was off)', () => {
     const env = { CODEBENCH_DEVICES: 'ROCm0', CODEBENCH_PROMPT_LEVEL: 'L3', CODEBENCH_CONTINUE_FROM: 'x', CODEBENCH_ALLOW_RERUN: '1', OPENCODE_CONFIG_CONTENT: '{}', LLAMA_ARG_CACHE_RAM: '2048' };
-    assert.deepStrictEqual(AQ.floorEnv(env), { CODEBENCH_DEVICES: 'ROCm0', LLAMA_ARG_CACHE_RAM: '2048', CODEBENCH_DOCS: 'off' });
+    assert.deepStrictEqual(AQ.floorEnv(env), { CODEBENCH_DEVICES: 'ROCm0', LLAMA_ARG_CACHE_RAM: '2048', CODEBENCH_DOCS: 'on' });
     assert.strictEqual(AQ.floorEnv(env, { level: 'L3' }).CODEBENCH_PROMPT_LEVEL, 'L3');
     assert.deepStrictEqual(JSON.parse(AQ.floorEnv(env, { composite: true }).OPENCODE_CONFIG_CONTENT), { tools: { task: false }, permission: { task: 'deny' } });
 });
@@ -280,7 +280,7 @@ test('floor: no gap left on the lane -> repeat rows, P(solve) closest to 0.5 fir
     assert.deepStrictEqual(r.items[2].odds, ['0.31', '0.14']);
     assert.deepStrictEqual(r.items[2].difficulty, ['3.00', '4.00']);   // the gap rows' shape too
     // the template's env through floorEnv, THEN the rerun permit (floorEnv strips the template's own)
-    assert.ok(r.items.every((x) => x.fields.env.CODEBENCH_ALLOW_RERUN === '1' && x.fields.env.CODEBENCH_DOCS === 'off' && !('CODEBENCH_CONTINUE_FROM' in x.fields.env)));
+    assert.ok(r.items.every((x) => x.fields.env.CODEBENCH_ALLOW_RERUN === '1' && x.fields.env.CODEBENCH_DOCS === 'on' && !('CODEBENCH_CONTINUE_FROM' in x.fields.env)));
     assert.strictEqual(r.items[0].fields.env.CODEBENCH_PROMPT_LEVEL, 'L3');
     assert.ok(!('CODEBENCH_PROMPT_LEVEL' in r.items[2].fields.env));
     assert.strictEqual(r.items[1].fields.timeout_s, 28800);   // composites: 8 h (Kyle 2026-11-25)

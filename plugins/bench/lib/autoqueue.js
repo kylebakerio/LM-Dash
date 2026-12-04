@@ -991,8 +991,25 @@ function floorEnv(env, { level = 'L2', composite = false } = {}) {
     if (level !== 'L2') out.CODEBENCH_PROMPT_LEVEL = level;
     // composites run with the task tool off, as every composite row since 10-18 (1105, 1217, 1229, 1230)
     if (composite) out.OPENCODE_CONFIG_CONTENT = JSON.stringify({ tools: { task: false }, permission: { task: 'deny' } });
-    out.CODEBENCH_DOCS = 'off';
+    out.CODEBENCH_DOCS = 'on';   // 2026-12-04 (Kyle 11-29: the offline docs on for every run, floors too; "never pin docs off unless he asks"); was 'off'
     return out;
+}
+// THE DOCS ARE NO CONFIG (2026-12-04; the official rows' rule since 11-29: one row with or without the offline docs). The identity (lib/configid)
+// files a docs-on run under its own prompt level (L2+docs), so the floor asks both: a problem scored, waiting or queued WITHOUT the docs is not
+// queued again WITH them, and a config's docs-off battery dirs still find its row.
+const floorDocsTwins = (env) => [{ ...(env || {}), CODEBENCH_DOCS: 'on' }, { ...(env || {}), CODEBENCH_DOCS: 'off' }];
+/** queue.draftGuard over the docs-on and docs-off identities of `fields`: the union of what each scored / waits on / has queued; key = the
+ *  first known (docs on first), null when neither is known. */
+function floorGuard(q, fields, tasks) {
+    const gs = floorDocsTwins(fields.env).map((env) => q.draftGuard({ ...fields, env }, tasks) || {});
+    const u = (k) => new Set(gs.flatMap((g) => [...(g[k] || [])]));
+    return { key: (gs.find((g) => g.key) || {}).key || null, scored: u('scored'), waiting: u('waiting'), queued: u('queued') };
+}
+/** Every battery dir a config's identity has a scored run in: L2 and L3, docs on and off (queue.draftDirs). */
+function floorDirs(q, fields) {
+    const dirs = new Set();
+    for (const level of ['L2', 'L3']) for (const env of floorDocsTwins(floorEnv(fields.env, { level }))) for (const d of q.draftDirs({ ...fields, env })) dirs.add(d);
+    return dirs;
 }
 /** Hours of work on `lane`: every pending + running item (held ones do not run), by the queue's estimate. */
 function laneHours(active, lane) {
@@ -1072,7 +1089,7 @@ function floorRepeats({ cands, need, F, q, lb, fit, meta, repTaken }) {
         for (const K of kinds.values()) {
             K.fields = { lane: cd.t.lane, runner: cd.t.runner, model: cd.t.model, launch_cmd: cd.t.launch_cmd, env: { ...floorEnv(cd.t.env, K), CODEBENCH_ALLOW_RERUN: '1' },
                 timeout_s: K.composite ? F.compositeTimeoutS : cd.t.timeout_s };
-            const gd = q.draftGuard(K.fields, K.list.map((x) => x.task));
+            const gd = floorGuard(q, K.fields, K.list.map((x) => x.task));   // docs on or off: one config (12-04)
             if (!gd.key) { K.list = []; out.skipped.push({ config: cd.c.id, tier: 'repeat', reason: `no identity for its ${K.level}${K.composite ? ' composite' : ''} rows: not queued` }); continue; }
             K.list = K.list.filter((x) => {
                 if (gd.waiting.has(x.task)) { n.waiting++; return false; }
@@ -1286,11 +1303,7 @@ function planFloor(deps) {
         fitCache = { lb, fit: lb.fitFor(shown.models, v.keepQ, v.keepT), meta: deps.catalog.taskMeta || {} };
         return fitCache;
     };
-    const dirsOf = (fields) => {   // every battery dir the config's identity has a scored run in, L2 and L3 alike
-        const dirs = new Set();
-        for (const level of ['L2', 'L3']) for (const d of q.draftDirs({ ...fields, env: floorEnv(fields.env, { level }) })) dirs.add(d);
-        return dirs;
-    };
+    const dirsOf = (fields) => floorDirs(q, fields);   // every battery dir the config's identity has a scored run in: L2 and L3, docs on and off
     const templateOf = (id) => {
         const r = q.get(Number(id));
         if (!r || r.kind !== 'run' || !r.launch_cmd) return null;
@@ -1387,7 +1400,7 @@ function planFloor(deps) {
                 const dropped = { scored: 0, waiting: 0, queued: 0 };
                 for (const K of kinds.values()) {
                     K.fields = { lane: cd.t.lane, runner: cd.t.runner, model: cd.t.model, launch_cmd: cd.t.launch_cmd, env: floorEnv(cd.t.env, K), timeout_s: K.composite ? F.compositeTimeoutS : cd.t.timeout_s };
-                    const gd = q.draftGuard(K.fields, K.list.map((x) => x.task));
+                    const gd = floorGuard(q, K.fields, K.list.map((x) => x.task));   // docs on or off: one config (12-04)
                     if (!gd.key) { K.list = []; rec.skipped.push({ config: cd.c.id, tier: T.tier, reason: `no identity for its ${K.level}${K.composite ? ' composite' : ''} rows: not queued` }); continue; }
                     K.list = K.list.filter((x) => {
                         if (gd.scored.has(x.task)) { dropped.scored++; return false; }
@@ -1579,7 +1592,7 @@ module.exports = {
     SETTINGS_FILE, BATCHES_FILE, DEFAULT_SETTINGS, DEFAULT_MODELS, DRYRUN_DIR, QUEUE_LANES,
     loadSettings, saveSettings, availability, withVariantKey, mergeModels, detectChain, pendingRuns, modelForLeg, generateQueueScript, generateCloudScript, enqueue, listBatches, parseExperiments, setQueue,
     expandFocus, plannerSettings, promptLevelTasks, promptTasksFor, plannerModelForLeg, plannerHours, planRefill, refill, startRefillTimer, plannerModules,
-    laneHours, floorEnv, launchWeights, planFloor, floor, leaderboardModule, floorGroup,
+    laneHours, floorEnv, floorDocsTwins, floorGuard, floorDirs, launchWeights, planFloor, floor, leaderboardModule, floorGroup,
     queueableExperiments, feedExperiments, expRefusal,   // the floor's experiment tier (2026-12-04)   // floorGroup: also lib/liveodds.js (the live view's odds)
     floorRepeats,   // the floor's repeat tier on its own: dry runs of what a lane would get once its gaps are gone (11-05)
 };

@@ -237,7 +237,7 @@ const LB = () => import(pathToFileURL(path.join(__dirname, '..', 'ui', 'shared',
 
 test('floor: floorEnv drops CODEBENCH_SEQUENTIAL (a floor row is a plain run of its tasks)', () => {
     const env = { CODEBENCH_DEVICES: 'ROCm1', CODEBENCH_SEQUENTIAL: '1', CODEBENCH_PROMPT_LEVEL: 'L3' };
-    assert.deepEqual(AQ.floorEnv(env), { CODEBENCH_DEVICES: 'ROCm1', CODEBENCH_DOCS: 'off' });
+    assert.deepEqual(AQ.floorEnv(env), { CODEBENCH_DEVICES: 'ROCm1', CODEBENCH_DOCS: 'on' });   // 12-04: floor rows run with the docs on
     assert.deepEqual(AQ.floorEnv(env, { level: 'L3', composite: true }).CODEBENCH_PROMPT_LEVEL, 'L3');
     assert.ok(!('CODEBENCH_SEQUENTIAL' in AQ.floorEnv(env, { composite: true })));
 });

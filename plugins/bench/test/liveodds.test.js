@@ -60,7 +60,7 @@ test('liveOdds: a fresh battery of a known config finds its row through the queu
     const r = O.liveOdds({ battery: 'new-battery', tasks: ['t2'], level: '' }, { catalog: {}, etag: 'e2', L: Ls, queue, item });
     assert.equal(r.row.label, 'Row 2');
     assert.ok(r.tasks.t2.p > 0 && r.tasks.t2.p < 1);
-    assert.deepEqual(seen, ['L2', 'L3'], 'both prompt levels of the config are looked up');
+    assert.deepEqual(seen, ['L2', 'L2', 'L3', 'L3'], 'both prompt levels of the config are looked up, each with the docs on and off (12-04: the docs are no config)');
     const none = O.liveOdds({ battery: 'never-ran', tasks: ['t2'], level: '' }, { catalog: {}, etag: 'e2', L: Ls, queue: null, item: null });
     assert.equal(none.row, null);
     assert.match(none.why, /no Models-page row/);

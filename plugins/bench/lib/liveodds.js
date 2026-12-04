@@ -50,7 +50,7 @@ function configDirs(battery, item, queue, etag) {
         const found = new Set();
         try {
             const f = fieldsOf(item);
-            for (const level of ['L2', 'L3']) for (const d of queue.draftDirs({ ...f, env: AQ.floorEnv(f.env, { level }) })) found.add(d);
+            for (const d of AQ.floorDirs(queue, f)) found.add(d);   // L2 and L3, docs on and off (12-04: the docs are no config)
         } catch { /* identity unknown: the battery's own dir only */ }
         dirMemo = { key, dirs: found };
     }

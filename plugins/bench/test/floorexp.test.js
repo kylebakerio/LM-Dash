@@ -185,3 +185,31 @@ test('fill-ins too: a floor config whose template runs a retired task driver is 
     assert.match(why('old'), /task driver v4\.3-2.*retired/);
     assert.doesNotMatch(why('new'), /retired/); assert.doesNotMatch(why('plain'), /retired/);
 });
+
+// DOCS ON (2026-12-04; Kyle 11-29: docs on for every run, official rows and floors too, "never pin docs off unless he asks"; the official rows'
+// rule: the docs are no config, one row either way). Floor rows run with the offline docs; what a config "has run" is its runs with OR without them.
+test('docs: floor rows run with the docs on; floorDocsTwins gives the env with docs on and off', () => {
+    assert.strictEqual(AQ.floorEnv({ CODEBENCH_DOCS: 'off' }).CODEBENCH_DOCS, 'on');
+    assert.deepStrictEqual(AQ.floorDocsTwins({ A: '1', CODEBENCH_DOCS: 'on' }).map((e) => e.CODEBENCH_DOCS), ['on', 'off']);
+});
+test('docs: a problem the config scored, waits on or has queued WITHOUT the docs is not queued again with them (the gap tiers; the repeat tier asks the same floorGuard); its docs-off dirs find its row', async () => {
+    const real = await LB();
+    const groups = [{ key: 'R', dirs: ['dR'], q: { scored: 3 }, tasks: { a: { attempts: 1, solved: true }, b: { attempts: 1, solved: true }, c: { attempts: 1, solved: true } } },
+        { key: 'C', dirs: ['dOff'], q: { scored: 0 }, tasks: {} }];
+    const L = { problemOf: real.problemOf, strengthRank: real.strengthRank, pSolve: real.pSolve, overviewView: () => ({ keepQ: null, keepT: null }), overviewCatalog: () => ({ models: [] }),
+        fitFor: () => ({ qAll: groups, adj: { get: () => ({ strength: 50, lo: 0.5 }), taskDifficulty: new Map([['a', 3], ['b', 2], ['c', 1]]), meanB: 0 } }) };
+    const items = { 1: T(1, 'local-gpu', 'REF-CMD'), 2: T(2, 'local-gpu', 'C-CMD') };
+    const seenDocs = new Set();
+    const q = { ...stubQueue(), get: (id) => items[id] || null,
+        draftDirs: (f) => new Set(f.launch_cmd === 'REF-CMD' ? ['dR'] : (f.env.CODEBENCH_DOCS === 'off' ? ['dOff'] : [])),
+        draftGuard: (f, tasks) => { seenDocs.add(f.env.CODEBENCH_DOCS); const off = f.env.CODEBENCH_DOCS === 'off';
+            return { key: off ? 'k-off' : 'k-on', scored: new Set(off ? ['a'] : []), waiting: new Set(off ? ['b'] : []), queued: new Set() }; } };
+    const settings = SETTINGS({ topUpHours: 100, lanes: { 'local-gpu': [{ id: 'cfg', template: 2 }] } });
+    const r = lane(await plan(q, [], new Map(), { settings, L, catalog: { taskMeta: { ...meta, c: { repo: 'club-app' } } } }), 'local-gpu');
+    assert.ok(seenDocs.has('on') && seenDocs.has('off'), 'both identities are asked');
+    const tasks = r.items.flatMap((x) => x.tasks);
+    assert.ok(!tasks.includes('a') && !tasks.includes('b'), `scored / waiting without the docs: not queued again (${tasks})`);
+    assert.ok(tasks.includes('c'));
+    assert.ok(r.items.every((x) => x.fields.env.CODEBENCH_DOCS === 'on'));
+    assert.ok(r.strength && Object.values(r.strength).some((s) => s.row === 'dOff'), 'the row found through its docs-off dirs');
+});
