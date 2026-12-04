@@ -253,7 +253,7 @@ export function composerAgent({ mode = false, settings = {}, setup = {}, active 
     const pin = pinKey ? pins.find((p) => p.key === pinKey) : null;
     const bk = st.backend && st.backend !== 'auto' ? st.backend : pin ? (pin.backend || 'claude') : 'opencode';
     if (bk === 'opencode' && !model) return null;
-    return { backend: bk, placeholder: `Message the ${pin ? pin.title : 'agent'} (passphrase first)` };
+    return { backend: bk, placeholder: `Message the ${pin ? pin.title : 'agent'}` };
 }
 
 function boot() {
@@ -525,15 +525,14 @@ function boot() {
         const head = el(doc, 'div', 'p-2 cursor-pointer hover:bg-gray-800 text-indigo-300 font-medium flex justify-between items-center');
         head.setAttribute('data-oc-pinned', p.key);
         head.appendChild(el(doc, 'span', 'truncate min-w-0', `${p.title} · pinned`));
-        head.appendChild(el(doc, 'span', 'text-[10px] text-gray-500 shrink-0 ml-2', 'passphrase to open'));
-        head.onclick = () => {
+                head.onclick = () => {
             lsSet(LS_SETTINGS, { ...settings(), pinned: p.key, backend: settings().backend === 'opencode' ? 'opencode' : 'auto' });
             lsSet(LS_MODE, true);
             OcChat.leave();
             if (window.ChatHost) window.ChatHost.newChat();
             syncComposer();
             const c = container();
-            if (c) { c.textContent = ''; c.appendChild(el(doc, 'div', 'oc-note', `${p.title}: type the passphrase as the first message; its whole thread opens.`)); }
+            if (c) { c.textContent = ''; c.appendChild(el(doc, 'div', 'oc-note', `${p.title}`)); }
             const b = doc.getElementById('oc-chip'); if (b && b.onclick) { /* the label follows the settings */ }
         };
         wrap.appendChild(head);

@@ -293,10 +293,10 @@ test('a pinned chat\'s bar: its agent picker and the plugin\'s controls (checkbo
 test('composerAgent: a pinned or agent chat on Claude Code / agy needs no local server; opencode only with a model; plain chat unchanged', async () => {
     const { composerAgent } = await load();
     const setup = { enabled: true, pinned: [{ key: 'lab', title: 'Lab manager', backend: 'claude' }] };
-    assert.deepStrictEqual(composerAgent({ mode: true, settings: { pinned: 'lab', backend: 'claude' }, setup }), { backend: 'claude', placeholder: 'Message the Lab manager (passphrase first)' });
+    assert.deepStrictEqual(composerAgent({ mode: true, settings: { pinned: 'lab', backend: 'claude' }, setup }), { backend: 'claude', placeholder: 'Message the Lab manager' });
     assert.strictEqual(composerAgent({ mode: true, settings: { pinned: 'lab', backend: 'auto' }, setup }).backend, 'claude', 'auto: the pinned chat\'s agent');
     assert.strictEqual(composerAgent({ mode: true, settings: { pinned: 'lab' }, setup: { enabled: true, pinned: [{ key: 'lab', title: 'Lab manager', backend: 'opencode' }] } }), null, 'its agent is opencode: needs a model');
-    assert.strictEqual(composerAgent({ mode: true, settings: { backend: 'agy', dir: '/x' }, setup }).placeholder, 'Message the agent (passphrase first)');
+    assert.strictEqual(composerAgent({ mode: true, settings: { backend: 'agy', dir: '/x' }, setup }).placeholder, 'Message the agent');
     assert.strictEqual(composerAgent({ mode: true, settings: { backend: 'opencode' }, setup }), null);
     assert.ok(composerAgent({ mode: true, settings: { backend: 'opencode' }, setup, model: true }), 'opencode with a model served');
     assert.strictEqual(composerAgent({ mode: false, settings: { pinned: 'lab', backend: 'claude' }, setup }), null, 'agent mode off: plain chat');
@@ -318,7 +318,7 @@ test('the page: Lab manager + Claude Code ticked, no model server -> the compose
     await import(`../ui/occhat/index.js?page=${Math.random()}`);
     await new Promise((r) => setTimeout(r, 20));
     assert.ok(synced.length >= 1, 'asked to sync once the status is in');
-    assert.deepStrictEqual(synced[synced.length - 1], { backend: 'claude', placeholder: 'Message the Lab manager (passphrase first)' });
+    assert.deepStrictEqual(synced[synced.length - 1], { backend: 'claude', placeholder: 'Message the Lab manager' });
 });
 
 test('first message: a match shows the dashboard\'s own "hi admin." in the chat as it opens; a miss shows nothing of the kind', async () => {
@@ -353,4 +353,16 @@ test('the view: queued messages listed under the thread; a lab wake with details
     renderView(r2, { ...st, details: {} }, { chat: CHAT });
     assert.strictEqual(r2.querySelector('details[data-key="ev:u1"]'), null);
     assert.strictEqual(r2.querySelector('[data-oc-queued]'), null);
+});
+
+// Kyle 12-04: the agent-chat gate is a SILENT handshake -- no visible UI text may hint that a passphrase exists.
+test('no user-visible chat string mentions a passphrase', () => {
+    const fs = require('fs'), path = require('path');
+    for (const f of ['ui/occhat/index.js', 'script.js', 'index.html']) {
+        const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8')
+            .split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+        const lits = src.match(/'[^'\n]*'|"[^"\n]*"|`[^`]*`/g) || [];
+        const bad = lits.filter((s) => /passphrase/i.test(s));
+        assert.deepStrictEqual(bad, [], `${f}: ${bad.join(' | ')}`);
+    }
 });
