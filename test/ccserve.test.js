@@ -210,6 +210,8 @@ test('the bridge: a git push asks in the chat; Allow once lets it run, Deny refu
         assert.strictEqual(c.state().permissions.length, 0, 'answered: the box goes');
         assert.match(M.view(c.state()).filter((x) => x.kind === 'text').map((x) => x.text).join('\n'), want);
     }
+    const logged = fs.readFileSync(path.join(s.store, 'permit-calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepStrictEqual(logged[0].keys, ['tool_name', 'input', 'tool_use_id'], 'the argument names claude sent (values never logged)');
     await assert.rejects(() => s.replyPermission('ccperm_nope', dir, 'once'), /already answered|expired/);
     await s.stop();
 });
