@@ -118,3 +118,30 @@ test('start fails clearly when opencode exits before it listens', async () => {
     const sv = new S.OcServe({ bin: 'opencode', cwd: '/work', env: {}, spawnImpl, password: 'p' });
     await assert.rejects(sv.start(), /exited.*bad config/s);
 });
+
+test('abort rejects pending question and permission requests for the session before aborting the session', async (t) => {
+    const calls = [];
+    const srv = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', (c) => { body += c; });
+        req.on('end', () => {
+            const u = new URL(req.url, 'http://x');
+            calls.push([req.method, u.pathname, body ? JSON.parse(body) : null]);
+            res.writeHead(200, { 'content-type': 'application/json' });
+            if (u.pathname === '/question' && req.method === 'GET') return res.end(JSON.stringify([{ id: 'q_1', sessionID: 'ses_1' }, { id: 'q_other', sessionID: 'ses_2' }]));
+            if (u.pathname === '/permission' && req.method === 'GET') return res.end(JSON.stringify([{ id: 'p_1', sessionID: 'ses_1' }, { id: 'p_other', sessionID: 'ses_2' }]));
+            res.end('true');
+        });
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    t.after(() => srv.close());
+    const sv = new S.OcServe({ bin: 'opencode', cwd: '/work', env: {}, spawnImpl: fakeSpawn(srv.address().port, { spawned: [], killed: [] }), password: 'pw-1' });
+    await sv.start();
+    await sv.abort('ses_1', '/work');
+    assert.deepStrictEqual(calls.filter(([m]) => m === 'POST'), [
+        ['POST', '/question/q_1/reject', null],
+        ['POST', '/permission/p_1/reply', { reply: 'reject' }],
+        ['POST', '/session/ses_1/abort', null],
+    ]);
+    await sv.stop();
+});

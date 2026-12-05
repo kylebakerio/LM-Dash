@@ -272,3 +272,19 @@ test('buildConfig: the interaction-mode plugin after the driver, started in the 
     assert.deepStrictEqual(C.checkPaths({ ...C.normalizeSettings({ mode: 'interactive' }), driver: false, prompt: false }, p), ['interaction mode asked for, but no interaction-mode plugin is configured']);
     assert.strictEqual(C.agentPaths('/h', { modePlugin: '~/m.js' }).modePlugin, '/h/m.js', 'a config can name one too');
 });
+
+test('buildConfig: serve mode disables the question tool (tools.question false + permission.question deny last); tui keeps it', () => {
+    const { p } = labHome();
+    const serveYolo = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, permissions: 'allow' }, paths: p, mode: 'serve' });
+    assert.deepStrictEqual(serveYolo.tools, { question: false });
+    assert.deepStrictEqual(serveYolo.permission, { '*': 'allow', question: 'deny' });
+    assert.strictEqual(Object.keys(serveYolo.permission).pop(), 'question', 'question last: beats "*": "allow"');
+    const serveDriver = C.buildConfig({ target: TARGET, settings: { driver: true, prompt: false, permissions: 'allow' }, paths: p, mode: 'serve' });
+    assert.deepStrictEqual(serveDriver.tools, { task: false, question: false });
+    assert.deepStrictEqual(serveDriver.permission, { '*': 'allow', task: 'deny', question: 'deny' });
+    const serveCustom = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false }, paths: p, mode: 'serve', permission: { '*': 'allow', question: 'allow' } });
+    assert.strictEqual(serveCustom.permission.question, 'deny', 'serve mode overrides even an explicit question allow');
+    assert.strictEqual(Object.keys(serveCustom.permission).pop(), 'question');
+    const tui = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, permissions: 'allow' }, paths: p, mode: 'tui' });
+    assert.ok(!tui.tools && !('question' in tui.permission), 'tui handles question interactively');
+});

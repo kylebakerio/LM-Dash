@@ -48,7 +48,7 @@ test('OcRunner: a serve-mode launch (yolo by default, the configured driver + pr
   assert.deepEqual({ ...RUNNER_DEFAULTS }, { docs: false, permissions: 'allow', agent: 'build' }, 'driver / prompt: on where configured');
   assert.equal(await r.start(), true);
   const cfg = JSON.parse(FakeServe.last.o.env.OPENCODE_CONFIG_CONTENT);
-  assert.deepEqual(cfg.permission, { '*': 'allow', task: 'deny' });
+  assert.deepEqual(cfg.permission, { '*': 'allow', task: 'deny', question: 'deny' });
   assert.ok(!cfg.provider.lldash.models['lldash-32k'].options, 'thinking default: no base level (the server template decides)');
   assert.equal(FakeServe.last.o.cwd, dir);
   await r.send('please run ls', { variant: 'low' });

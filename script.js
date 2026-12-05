@@ -2525,12 +2525,13 @@ function syncAgentComposer() {
     if (input.dataset.basePlaceholder == null) input.dataset.basePlaceholder = input.placeholder || '';
     let a = null;
     try { a = window.OcChat && typeof window.OcChat.composerAgent === 'function' ? window.OcChat.composerAgent() : null; } catch (e) { a = null; }
-    // the open agent chat works: Send reads "Stop" (words, not colour: e-ink; 12-04)
-    const busy = !!(a && window.OcChat && typeof window.OcChat.busy === 'function' && window.OcChat.busy());
+    // the open agent chat works: Send reads "Stop" (words, not colour: e-ink; 12-04), even if no local model is ready
+    const busy = !!(window.OcChat && typeof window.OcChat.busy === 'function' && window.OcChat.busy());
     const label = [...btn.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
     if (label) label.textContent = busy ? ' Stop ' : ' Send ';
     btn.dataset.ocStop = busy ? '1' : '';
     if (a) { input.disabled = false; btn.disabled = false; input.placeholder = a.placeholder; return; }
+    if (busy) { btn.disabled = false; return; }
     input.placeholder = input.dataset.basePlaceholder;
     if (!isModelLoaded && !isRequestInFlight()) { input.disabled = true; btn.disabled = true; }
 }

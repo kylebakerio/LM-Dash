@@ -75,7 +75,8 @@ test('open + prompt: yolo by default, the lab setup, a minimal env; the stream l
     assert.match(chat.id, /^[0-9a-f]{32}$/, 'an unguessable id: it is the chat\'s key');
     const sv = FakeServe.all[0];
     const cfg = JSON.parse(sv.o.env.OPENCODE_CONFIG_CONTENT);
-    assert.deepStrictEqual(cfg.permission, { '*': 'allow', task: 'deny' });
+    assert.deepStrictEqual(cfg.permission, { '*': 'allow', task: 'deny', question: 'deny' });
+    assert.strictEqual(cfg.tools.question, false);
     assert.strictEqual(cfg.plugin.length, 2);
     assert.strictEqual(sv.o.cwd, fs.realpathSync(a));
     assert.ok(!('SECRET_TOKEN' in sv.o.env), 'the dashboard\'s own env does not reach the agent');
@@ -314,7 +315,7 @@ test('without a task driver or prompt configured, a chat is plain opencode (the 
     const c = await m.open({ dir, settings: {} });
     const cfg = JSON.parse(FakeServe.all[0].o.env.OPENCODE_CONFIG_CONTENT);
     assert.ok(!cfg.plugin);
-    assert.deepStrictEqual(cfg.permission, { '*': 'allow' }, 'yolo by default');
+    assert.deepStrictEqual(cfg.permission, { '*': 'allow', question: 'deny' }, 'yolo by default, question disabled');
     assert.strictEqual(c.settings.driver, false);
 });
 
@@ -324,7 +325,7 @@ test('the owner\'s default permissions (dashboard.config.json opencode.permissio
     const dir = path.join(home, 'work'); fs.mkdirSync(dir);
     const m = S.createManager({ home, paths: C.agentPaths(home, {}), allowRoots: [dir], permissions: 'ask', ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0 });
     await m.open({ dir, settings: {} });
-    assert.deepStrictEqual(JSON.parse(FakeServe.all[0].o.env.OPENCODE_CONFIG_CONTENT).permission, { edit: 'ask', bash: 'ask', external_directory: 'ask' });
+    assert.deepStrictEqual(JSON.parse(FakeServe.all[0].o.env.OPENCODE_CONFIG_CONTENT).permission, { edit: 'ask', bash: 'ask', external_directory: 'ask', question: 'deny' });
 });
 
 // 2026-12-04 (Kyle typed "hello" while the lab manager's catch-up turn ran -> a second claude on the same session): one turn at a time
@@ -400,4 +401,28 @@ test('Stop by the owner leaves "[stopped by you]"; interrupt stops the running t
     const r = await m.prompt(chat.id, 'do this instead', null, { interrupt: true });
     assert.ok(!(r && (r.queued || r.injected)), 'not queued behind the running turn');
     assert.deepStrictEqual(sv.calls.filter((x) => x[0] === 'abort' || x[0] === 'prompt').map((x) => x[0] === 'prompt' ? x[3] : 'abort'), ['abort', 'abort', 'do this instead']);
+});
+
+test('Stop always ends a turn even when blocked on a tool that ignores abort (never emits session.idle), and unblocks queued messages', async () => {
+    FakeServe.all = [];
+    const { m, a } = setup({ abortWaitMs: 60 });
+    const chat = await m.open({ dir: a, settings: {} });
+    const sv1 = FakeServe.all[0];
+    // Simulate a turn hung waiting on a tool: abort() returns, but session.idle never fires.
+    sv1.abort = async (sid) => { sv1.calls.push(['abort', sid]); };
+    const c = m.get(chat.id);
+    c.turn = true;
+    c.state = { ...c.state, busy: true, status: 'busy', permissions: [{ id: 'p1', permission: 'question', patterns: [] }] };
+    const qRes = await m.prompt(chat.id, 'after stop');
+    assert.deepStrictEqual(qRes, { queued: true, ahead: 1 });
+    await m.abort(chat.id, { owner: true });
+    assert.strictEqual(sv1.stopped, true, 'wedged serve is stopped when no other chat is busy');
+    assert.strictEqual(c.state.busy, false, 'chat is no longer stuck busy');
+    assert.strictEqual(c.turn, false, 'turn lock is released');
+    assert.deepStrictEqual(c.state.permissions, [], 'stale permission prompt cleared');
+    assert.ok(M.view(c.state).some((x) => x.kind === 'user' && x.text === '[stopped by you]'));
+    // Queued message drains on a fresh serve.
+    await sleep(80);
+    assert.strictEqual(FakeServe.all.length, 2, 'fresh serve started for the drained message');
+    assert.ok(FakeServe.all[1].calls.some((x) => x[0] === 'prompt' && x[3] === 'after stop'));
 });
