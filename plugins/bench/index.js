@@ -179,7 +179,7 @@ exports.register = (ctx) => {
     require('./routes/posts')(ctx);
     require('./routes/sweeps')(ctx, llamaBench);
     require('./routes/llamabench')(ctx, llamaBench);
-    require('./routes/queue')(ctx, state);
+    require('./routes/queue')(ctx, state, takeover);
     require('./routes/models')(ctx, state);
     require('./routes/official')(ctx, state);
     require('./routes/experiments')(ctx, state);   // the Experiments page's registry and grids (2026-12-03)

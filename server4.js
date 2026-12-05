@@ -2927,9 +2927,11 @@ function simpleThinkingOf(cfg) {
 }
 
 // Stop the dashboard's own engine (POST /api/stop, and a plugin's ctx.stopEngine(): the Chat take-over gives a lane its
-// card back after 30 idle minutes, 2026-11-27).
+// card back after 30 idle minutes, 2026-11-27). Returns a Promise that resolves once BOTH the :8080 loopback bridge is
+// closed and the model process has exited (so resuming a lane afterwards never collides on :8080 or VRAM).
 function stopOwnEngine() {
-    if (attachedEngine) { detachEngine(); return; }   // an engine we did not start: let go of it, never kill it
+    if (attachedEngine) { detachEngine(); return Promise.resolve(); }   // an engine we did not start: let go of it, never kill it
+    const bridgeClosed = closeLoopbackBridge();
     serverState = 'stopping';
     broadcastState();
     // The master always runs as a directly-spawned process now -- no
@@ -2939,8 +2941,17 @@ function stopOwnEngine() {
     // clears shared state, once the process has actually exited. Nulling it here
     // first was the other half of the race that used to crash the whole process
     // (see dashboard-bugs1-analysis.md item 13).
+    let exited = Promise.resolve();
     if (llamaProcess) {
         const proc = llamaProcess;
+        exited = new Promise((resolve) => {
+            if (proc.exitCode != null || proc.signalCode != null) return resolve();
+            const done = () => { clearTimeout(guard); resolve(); };
+            const guard = setTimeout(done, 5000);
+            if (guard.unref) guard.unref();
+            proc.once('close', done);
+            proc.once('exit', done);
+        });
         try {
             proc.kill('SIGTERM');
         } catch { /* process may already be gone */ }
@@ -2959,6 +2970,7 @@ function stopOwnEngine() {
     // Drop the RPC forward once llama-server is gone -- unless a new
     // boot has claimed it in the meantime.
     setTimeout(() => { if (!llamaProcess && !launchPending) closeAllRpcTunnels(); }, 4000).unref();
+    return Promise.all([bridgeClosed, exited]).then(() => undefined);
 }
 
 // Use an engine this dashboard did not start (ctx.attachEngine). info: { port, model, modelPath, ctx, engine, command,
@@ -3121,9 +3133,13 @@ function ensureLoopbackBridge() {
 
 function closeLoopbackBridge() {
     if (loopbackBridge) {
-        try { loopbackBridge.close(); } catch {}
+        const b = loopbackBridge;
         loopbackBridge = null;
+        return new Promise((resolve) => {
+            try { b.close(() => resolve()); } catch { resolve(); }
+        });
     }
+    return Promise.resolve();
 }
 
 const server = http.createServer(async (req, res) => {
@@ -4510,7 +4526,7 @@ const server = http.createServer(async (req, res) => {
 
         // --- STOP SERVER ---
         else if (req.url === '/api/stop' && req.method === 'POST') {
-            stopOwnEngine();
+            await stopOwnEngine();
             res.writeHead(200, { 'Content-Type': 'application/json' });
             return res.end(JSON.stringify({ status: 'stopped' }));
         }

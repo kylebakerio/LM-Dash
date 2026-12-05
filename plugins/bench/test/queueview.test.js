@@ -349,3 +349,22 @@ test('queue view (10-26): "again" on a finished item asks for the top of its lan
     click(fin.querySelector('[data-hist="failed"]'));
     assert.equal(root.querySelector('[data-key="qv-finished"] [data-again="9"]'), null, 'a done item is not a failure');
 });
+
+test('queue view: a paused lane blocked by the dashboard model offers "Give card back" (stops model first, then resumes)', async (t) => {
+    const { root, server, view, restore, window } = await setup(); t.after(restore);
+    server.queue = lanesQueue({
+        lanes: [
+            { lane: 'local-gpu', paused: 1, alive: true, runner_state: 'paused', paused_by: 'ai-5b', note: 'manager on ROCm0', ownModelBlocks: true },
+            ...lanesQueue().lanes.slice(1),
+        ],
+    });
+    await view.refresh(true);
+    const col = root.querySelector('[data-col="local-gpu"]');
+    const gb = col.querySelector('[data-lane-giveback="local-gpu"]');
+    assert.ok(gb && /Give card back/.test(gb.textContent));
+    assert.equal(col.querySelector('[data-lane-resume="local-gpu"]'), null, 'bare Resume replaced so model is stopped first');
+    const asked = []; window.confirm = (m) => { asked.push(m); return true; };
+    click(gb); await settle();
+    assert.match(asked[0], /stops the dashboard's running model.*then resumes local-gpu/);
+    assert.deepEqual(server.posts, [['/api/lanes/giveback', { lane: 'local-gpu', stopModel: true }]]);
+});

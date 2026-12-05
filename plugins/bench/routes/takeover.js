@@ -39,6 +39,6 @@ module.exports = function takeoverRoutes(ctx, takeover) {
     ctx.route({ method: 'POST', path: '/api/lanes/giveback', handle: async (req, res) => {
         const b = await bodyJson(ctx, req, { fallback: {} }) || {};
         if (!b.lane) return json(res, 400, { ok: false, error: 'lane is required' }, noStore);
-        try { const r = takeover.giveBack(String(b.lane)); return json(res, r.ok ? 200 : 409, r, noStore); } catch (err) { return fail(res, err); }
+        try { const r = await takeover.handBack(String(b.lane), { stopModel: b.stopModel !== false }); return json(res, r.ok ? 200 : 409, r, noStore); } catch (err) { return fail(res, err); }
     } });
 };

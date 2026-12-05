@@ -329,8 +329,8 @@ function createTakeover(deps) {
         } else if (state === 'yours' && !kept && d.launchable) {
             out.push({ id: 'load', label: 'Load in Chat', style: 'primary', launch: `/api/lanes/takeover/launch?lane=${q}` });
         }
-        // giving back lets go of it in Chat first (detach); our own engine on the card is asked about (stopOwn)
-        out.push({ id: 'giveback', label: 'Give back', post: '/api/lanes/giveback', body: { lane }, stopOwn: !inChat(lane) });
+        // single "Give card back" action: stops the dashboard's model (and releases :8080) BEFORE resuming the lane
+        out.push({ id: 'giveback', label: 'Give card back', post: '/api/lanes/giveback', body: { lane }, stopOwn: !inChat(lane) });
         return out;
     }
 
@@ -358,6 +358,7 @@ function createTakeover(deps) {
         }
         for (const t of Object.values(st.lanes)) {
             if (seen.has(t.lane)) continue;
+            seen.add(t.lane);
             const kept = t.phase === 'free' ? handoverOf(t.lane) : null;
             const d = { ...(t.describe || {}), devices: t.devices || [] };
             out.push({
@@ -367,6 +368,31 @@ function createTakeover(deps) {
                 giveBackAt: t.phase === 'free' ? iso(idleSince(t) + idleMs()) : null, idleMinutes: Math.round(idleMs() / 60000),
                 queued: t.queued || [], actions: actionsFor(t.lane, t.phase === 'free' ? 'yours' : t.phase, d),
             });
+        }
+        // A paused lane whose card or :8080 proxy is held by the dashboard's own running model (e.g. local-gpu paused
+        // for the Lab manager without going through take-over): offer the same single "Give card back" action.
+        const ls = launchState() || {};
+        if (ls.ownServer) {
+            const ownArgv = tokenize(String(ls.command || ''));
+            const ownModel = modelName(lastFlag(ownArgv, ['-m', '--model'])) || null;
+            const ownDev = lastFlag(ownArgv, ['-dev', '--device']);
+            const ownDevices = ownDev ? String(ownDev).split(',').map((s) => s.trim()).filter(Boolean) : [];
+            for (const l of queue.lanes()) {
+                if (seen.has(l.lane)) continue;
+                const rt = (q.runtimes || {})[l.lane] || jparse(l.runtime_json) || {};
+                if (!ownModelBlocks(l, rt)) continue;
+                seen.add(l.lane);
+                const rec = recs.get(l.lane);
+                const devs = Array.isArray(rt.devices) && rt.devices.length ? rt.devices.map(String) : ownDevices;
+                out.push({
+                    id: l.lane, lane: l.lane, card: (rec && rec.gpu) || rt.gpu || null, where: 'here',
+                    engine: engineOf(programOf(ownArgv)).engine, model: ownModel || 'Chat model',
+                    devices: devs, item: null, kept: null, inChat: false, task: null, state: 'yours',
+                    since: l.paused_at || (ls.startedAt ? iso(ls.startedAt) : null), error: null,
+                    giveBackAt: null, queued: [],
+                    actions: [{ id: 'giveback', label: 'Give card back', style: 'primary', post: '/api/lanes/giveback', body: { lane: l.lane }, stopOwn: true }],
+                });
+            }
         }
         return out.sort((a, b) => String(a.lane).localeCompare(String(b.lane)));
     }
@@ -532,6 +558,51 @@ function createTakeover(deps) {
         return t ? { ok: true, note: `${r.reason}; the lane was left as it is` } : { ok: false, reason: r.reason };
     }
 
+    /** Whether the dashboard's own running model blocks this paused lane (same card, or :8080 loopback bridge). */
+    function ownModelBlocks(l, runtime = null) {
+        const ls = launchState() || {};
+        if (!ls.ownServer) return false;
+        if (!l || !l.paused || l.lane === CHAT_LANE || l.lane === 'cloud' || l.runner_state === 'stopped') return false;
+        const rt = runtime || ((readQueue() || {}).runtimes || {})[l.lane] || jparse(l.runtime_json) || {};
+        if (Number(rt.proxy_port) === 8080) return true;
+        const devs = Array.isArray(rt.devices) ? rt.devices.map(String).filter(Boolean) : [];
+        return devs.length > 0 && ownOn(devs);
+    }
+
+    /** Single "Give card back" action: ALWAYS stops the dashboard's own model (and waits for it + :8080 to close)
+     *  BEFORE resuming `lane`. Works for both taken-over lanes and lanes paused manually while Chat runs a model. */
+    async function handBack(lane, { stopModel = true } = {}) {
+        const t = st.lanes[lane];
+        if (t && t.phase === 'stopping') return { ok: false, reason: 'it is still stopping: wait for the continuation to be queued' };
+        let stoppedModel = false;
+        if (inChat(lane)) {
+            detachEngine(owner(lane));
+            stoppedModel = true;
+        } else if (stopModel && (launchState() || {}).ownServer) {
+            await stopEngine();
+            stoppedModel = true;
+        }
+        const note = stoppedModel ? 'card given back after stopping Chat model' : 'card given back';
+        if (t) {
+            const r = queue.releaseLane(lane, { actor: ACTOR, note });
+            delete st.lanes[lane];
+            save();
+            if (r.ok) return { ok: true, lane, stoppedModel, resumed: true };
+            const cur = queue.lanes().find((l) => l.lane === lane);
+            if (cur && cur.paused) {
+                queue.pauseLane(lane, false, { actor: 'dashboard', note });
+                return { ok: true, lane, stoppedModel, resumed: true };
+            }
+            return { ok: true, lane, stoppedModel, resumed: false, note: `${r.reason}; the lane was left as it is` };
+        }
+        const cur = queue.lanes().find((l) => l.lane === lane);
+        if (!cur) return { ok: false, reason: `no lane ${lane}` };
+        if (!cur.paused) return { ok: true, lane, stoppedModel, resumed: false, note: 'the lane is already running' };
+        if (cur.paused_by === ACTOR) queue.releaseLane(lane, { actor: ACTOR, note });
+        else queue.pauseLane(lane, false, { actor: 'dashboard', note });
+        return { ok: true, lane, stoppedModel, resumed: true };
+    }
+
     // ---- the idle give-back
     /** When this taken-over card was last in use: freed, our engine started, or Chat's last request or answer. */
     function idleSince(t) {
@@ -564,7 +635,7 @@ function createTakeover(deps) {
     // a take-over left stopping by a restart is followed again
     for (const t of Object.values(st.lanes)) if (t.phase === 'stopping') follow(t.lane);
 
-    return { records, plan, start, launch, attach, free, giveBack, checkIdle, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
+    return { records, plan, start, launch, attach, free, giveBack, handBack, ownModelBlocks, checkIdle, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
 }
 
 // ------------------------------------------------------------------ the dashboard's own engine holds its cards too

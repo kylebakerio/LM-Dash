@@ -137,14 +137,9 @@ async function launch(lane, a) {
     setUi(lane, { msg: `starting ${r.body.model || 'it'} on ${(r.body.devices || []).join(', ')}, port ${r.body.port}` });
 }
 
-async function giveBack(lane, a, { stopFirst }) {
-    if (stopFirst) {
-        setUi(lane, { mode: 'busy', msg: 'stopping your model…' });
-        const s = await post('/api/stop', {});
-        if (!s.ok) return setUi(lane, { mode: 'error', msg: s.body.error || 'your model did not stop' });
-    }
-    setUi(lane, { mode: 'busy', msg: 'giving it back…' });
-    const r = await post(a.post, a.body);
+async function giveBack(lane, a) {
+    setUi(lane, { mode: 'busy', msg: last.ownServer && a.stopOwn ? 'stopping your model, then resuming the lane…' : 'giving card back…' });
+    const r = await post(a.post, { ...(a.body || {}), ...(a.stopOwn ? { stopModel: true } : {}) });
     setUi(lane, r.body.ok ? null : { mode: 'error', msg: r.body.reason || r.body.error || 'it could not be given back' });
     refresh();
 }
@@ -156,8 +151,7 @@ async function runAction(lane, a) {
         const p = await getJson(a.plan);
         return setUi(lane, { mode: 'confirm', plan: p.body, action: a });
     }
-    if (a.stopOwn && last.ownServer) return setUi(lane, { mode: 'ask-stop', action: a });
-    if (a.stopOwn) return giveBack(lane, a, { stopFirst: false });
+    if (a.id === 'giveback' || a.stopOwn) return giveBack(lane, a);
     setUi(lane, { mode: 'busy', msg: 'working…' });
     const r = await post(a.post, a.body);
     setUi(lane, r.body.ok === false ? { mode: 'error', msg: r.body.refused || r.body.reason || r.body.error } : (r.body.note ? { msg: r.body.note } : null));
@@ -188,8 +182,7 @@ root?.addEventListener('click', async (ev) => {
             setUi(lane, r.body.ok ? null : { mode: 'error', msg: r.body.refused || r.body.error || 'refused' });
             return refresh();
         }
-        if (what === 'stop-giveback') return giveBack(lane, u.action, { stopFirst: true });
-        if (what === 'giveback-only') return giveBack(lane, u.action, { stopFirst: false });
+        if (what === 'stop-giveback' || what === 'giveback-only') return giveBack(lane, u.action);
     } catch (err) {
         setUi(lane, { mode: 'error', msg: err.message });
     }

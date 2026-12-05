@@ -4,7 +4,7 @@
 // Moved from server4.js (2026-11-26).
 const { json } = require('./http');
 
-module.exports = function queueRoutes(ctx, state) {
+module.exports = function queueRoutes(ctx, state, takeover = null) {
     const queueLib = require('../lib/queue');
     const autoqueueModel = require('../lib/autoqueue');
     const noStore = { 'Cache-Control': 'no-store' };
@@ -21,6 +21,9 @@ module.exports = function queueRoutes(ctx, state) {
         // `parked` (a paused lane with no runner, or one whose cards are not in this machine). Display only.
         if (out.code === 200 && out.body && Array.isArray(out.body.lanes)) {
             try { const topo = ctx.topology(); out.body.lanes = queueLib.laneCardInfo(out.body.lanes, topo); out.body.machine = topo.signature; } catch { /* the list as it was */ }
+            if (takeover && typeof takeover.ownModelBlocks === 'function') {
+                for (const l of out.body.lanes) if (takeover.ownModelBlocks(l)) l.ownModelBlocks = true;
+            }
         }
         return json(res, out.code, out.body, noStore);
     };

@@ -581,7 +581,8 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
             <div class="qv-col-title"><span class="qv-dot ${dot}"></span><span class="qv-lname">${esc(lane)}</span> ${state}</div>
             ${c ? `<div class="qv-col-card">${esc(c.label)}${c.remote ? ' · remote' : c.here === false ? ' · not in this machine' : ' · this machine'}</div>` : ''}
             <div class="qv-col-sum">${sum}</div>
-            <div class="qv-col-acts">${L.paused ? `<button type="button" class="qv-resume" data-lane-resume="${esc(lane)}" title="let the runner start this lane's next pending item">▶ Resume lane</button>`
+            <div class="qv-col-acts">${L.paused ? (L.ownModelBlocks ? `<button type="button" class="qv-resume" data-lane-giveback="${esc(lane)}" title="stop the dashboard's running model first (freeing :8080 and the card), then resume this lane">▶ Give card back</button>`
+                : `<button type="button" class="qv-resume" data-lane-resume="${esc(lane)}" title="let the runner start this lane's next pending item">▶ Resume lane</button>`)
                 : `<button type="button" class="${BTN}" data-lane-pause="${esc(lane)}" title="the running item carries on; nothing new starts">⏸ pause</button>`}
                 <button type="button" class="${BTN}" data-new="${esc(lane)}">＋ item</button></div>
             ${L.paused ? pausedHtml(L) : ''}
@@ -834,6 +835,10 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
             const lane = b.dataset.laneResume; const L = laneRow(lane) || {};
             const why = L.paused_by || L.note ? `\n\nPaused${L.paused_by ? ` by ${L.paused_by}` : ''}${L.paused_at ? ` ${clock(L.paused_at)}` : ''}${L.note ? `: ${L.note}` : ''}` : '';
             act('/api/queue/lane', { lane, paused: false }, `Resume lane ${lane}? The runner will start its next pending item.${why}`);
+        });
+        on('[data-lane-giveback]', (b) => {
+            const lane = b.dataset.laneGiveback;
+            act('/api/lanes/giveback', { lane, stopModel: true }, `Give card back to ${lane}? This stops the dashboard's running model (freeing :8080 and the card) first, then resumes ${lane}.`);
         });
         on('[data-new]', (b) => openForm(null, b.dataset.new));
         on('[data-edit]', (b) => openForm(Number(b.dataset.edit)));

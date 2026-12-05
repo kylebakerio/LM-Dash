@@ -431,3 +431,54 @@ test('takeover: "load" lets /api/start run the binary the lane was running (its 
     assert.strictEqual(l.ok, true);
     assert.deepStrictEqual(allowed, [AVALON[0], null], 'a llama-server lane: its binary; a Strata lane would add its config');
 });
+
+test('handBack: stops the dashboard model BEFORE resuming the lane (taken-over and manually-paused lanes, including :8080)', async () => {
+    const order = [];
+    const ls = { ownServer: true, startedAt: Date.now(), command: '/b/llama-server -m /m/Qwen4.gguf -dev ROCm0 --port 8097' };
+    const stopEngine = async () => {
+        order.push('stop:start');
+        await new Promise((r) => setTimeout(r, 25));
+        // Lane MUST still be paused until the model finishes stopping!
+        assert.strictEqual(q.lanes().find((l) => l.lane === 'local-gpu').paused, 1, 'lane stays paused while model is stopping');
+        ls.ownServer = false;
+        order.push('stop:done');
+    };
+    const dir = path.join(TMP, `w${++n}`); fs.mkdirSync(dir);
+    const q = createQueue({ dbPath: path.join(dir, 'bench.sqlite'), envFiles: [] });
+    q.pauseLane('local-gpu', true, { actor: 'ai-5b', note: 'paused for Lab manager on ROCm0' });
+    q.open().prepare("UPDATE queue_lanes SET runtime_json=?, runner_state='paused' WHERE lane='local-gpu'").run(JSON.stringify({ server_port: 18080, proxy_port: 8080 }));
+    q.pauseLane('local-3060', true, { actor: 'dashboard', note: 'no card' });
+    q.open().prepare("UPDATE queue_lanes SET runtime_json='{}', runner_state='stopped' WHERE lane='local-3060'").run();
+    q.pauseLane('local-rocm1', true, { actor: 'dashboard', note: 'other card' });
+    q.open().prepare("UPDATE queue_lanes SET runtime_json=?, runner_state='paused' WHERE lane='local-rocm1'").run(JSON.stringify({ server_port: 18082, proxy_port: 18382, devices: ['ROCm1'] }));
+    const tk = T.createTakeover({
+        queue: q,
+        readQueue: () => ({ running: {}, runtimes: { 'local-gpu': { server_port: 18080, proxy_port: 8080 }, 'local-rocm1': { server_port: 18082, proxy_port: 18382, devices: ['ROCm1'] } } }),
+        laneRecords: () => [], runTool: async () => ({}), tokenize: tokenizeCommand, stateFile: null,
+        launchState: () => ls, stopEngine, idleCheckMs: 3600000,
+    });
+    // Only local-gpu (proxy_port 8080) is blocked by our ROCm0 model; local-rocm1 (ROCm1) and stopped local-3060 are not.
+    const recs = tk.records();
+    assert.deepStrictEqual(recs.map((r) => r.lane), ['local-gpu']);
+    assert.strictEqual(recs[0].actions[0].label, 'Give card back');
+    assert.strictEqual(tk.ownModelBlocks(q.lanes().find((l) => l.lane === 'local-gpu')), true);
+    assert.strictEqual(tk.ownModelBlocks(q.lanes().find((l) => l.lane === 'local-rocm1')), false);
+    assert.strictEqual(tk.ownModelBlocks(q.lanes().find((l) => l.lane === 'local-3060')), false);
+
+    const res = await tk.handBack('local-gpu');
+    order.push('resumed:' + q.lanes().find((l) => l.lane === 'local-gpu').paused);
+    assert.deepStrictEqual(res, { ok: true, lane: 'local-gpu', stoppedModel: true, resumed: true });
+    assert.deepStrictEqual(order, ['stop:start', 'stop:done', 'resumed:0'], 'model stopped completely before lane resumed');
+
+    // If stopping the model fails, the lane must NOT be resumed.
+    ls.ownServer = true;
+    q.pauseLane('local-gpu', true, { actor: 'dashboard' });
+    const tkFail = T.createTakeover({
+        queue: q, readQueue: () => ({ running: {}, runtimes: {} }), laneRecords: () => [],
+        runTool: async () => ({}), tokenize: tokenizeCommand, stateFile: null,
+        launchState: () => ls, stopEngine: async () => { throw new Error('stop failed'); }, idleCheckMs: 3600000,
+    });
+    await assert.rejects(() => tkFail.handBack('local-gpu'), /stop failed/);
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-gpu').paused, 1, 'lane stayed paused on stop failure');
+    tk.stop(); tkFail.stop();
+});
