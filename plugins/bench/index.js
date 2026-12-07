@@ -171,7 +171,10 @@ exports.register = (ctx) => {
     const chatHold = takeoverModel.createChatHold(state.queue(), { log: (m) => console.warn(m) });
     ctx.hook('launch.started', (info) => chatHold.started(info));
     ctx.hook('launch.stopped', () => chatHold.stopped());
-    ctx.onStart(() => chatHold.clearStale(!!(ctx.launchState && ctx.launchState().ownServer)));
+    ctx.onStart(() => {
+        chatHold.clearStale(!!(ctx.launchState && ctx.launchState().ownServer));
+        try { takeover.reattach(); } catch (err) { console.warn(`[takeover] reattach: ${err.message}`); }
+    });
     ctx.hook('launch.lanes', () => { try { return takeover.records(); } catch (err) { console.warn(`[takeover] ${err.message}`); return []; } });
     ctx.hook('telemetry.tick', (args) => lanes.telemetryTick(args));
     ctx.hook('slots.finished', (args) => lanes.slotsFinished(args));
@@ -223,9 +226,27 @@ exports.register = (ctx) => {
     // Off unless dashboard.config.json labManager.dir names its folder (and the core offers agent chats).
     if (typeof ctx.agentChats === 'function') {
         const chats = ctx.agentChats();
-        const lm = require('./lib/labmanager').createLabManager({ config: ctx.config, saveConfig: (c) => ctx.updateConfig('labManager', c), chats,
-            logsDir: ctx.logsDir, log: (m) => console.log(`[lab] ${m}`) });
+        const laneMgrLib = require('./lib/lanemanager');
+        let lm = null;
+        const laneManager = laneMgrLib.createLaneManager({
+            config: () => (ctx.config() || {}).labManager || {},
+            queue: state.queue(),
+            readQueue: () => queue.read(),
+            launchState: () => (ctx.launchState ? ctx.launchState() : {}),
+            startProfile: laneMgrLib.createLoopbackStarter({ logsDir: ctx.logsDir, loopback: () => ctx.loopback() }),
+            stopEngine: () => (ctx.stopEngine ? ctx.stopEngine() : Promise.resolve()),
+            deliver: () => (lm ? lm.deliverNow() : Promise.resolve({ delivered: false, reason: 'not ready' })),
+            isBusy: async () => { const st = await chats.live('lab'); return !!(st && st.busy); },
+            abortTurn: () => (chats.abort ? chats.abort('lab') : Promise.resolve()),
+            log: (m) => console.log(m),
+        });
+        lm = require('./lib/labmanager').createLabManager({
+            config: ctx.config, saveConfig: (c) => ctx.updateConfig('labManager', c), chats,
+            logsDir: ctx.logsDir, pushNotify: ctx.pushNotify, laneManager, log: (m) => console.log(`[lab] ${m}`),
+        });
         chats.pin(lm.KEY, lm.def);
+        ctx.onStart(() => laneManager.recover());
+        ctx.onShutdown(() => laneManager.stop());
         ctx.timer('lab-manager-inbox', 30000, () => lm.tick());
         require('./routes/labmanager')(ctx, lm);
     }

@@ -21,4 +21,17 @@ module.exports = function labManagerRoutes(ctx, lm) {
         return a ? json(res, 200, { state: a.state, error: a.error || null }, noStore) : json(res, 404, { error: 'no such question' }, noStore);
     } });
     ctx.route({ method: 'GET', path: '/api/lab-manager/mode', handle: (req, res) => json(res, 200, { enabled: lm.enabled(), yolo: lm.yolo() }, noStore) });
+    ctx.route({ method: 'POST', path: '/api/lab-manager/notify', handle: async (req, res) => {
+        const b = await bodyJson(ctx, req, { fallback: {} }) || {};
+        if (typeof b.title !== 'string' || !b.title.trim()) return json(res, 400, { error: 'title is required' }, noStore);
+        const r = await lm.notify({
+            title: b.title.trim().slice(0, 160),
+            body: String(b.body || '').trim().slice(0, 1000),
+            urgency: ['very-low', 'low', 'normal', 'high'].includes(b.urgency) ? b.urgency : 'normal',
+            tag: typeof b.tag === 'string' && b.tag.trim() ? b.tag.trim().slice(0, 80) : 'lldash-lab',
+            url: typeof b.url === 'string' && b.url.startsWith('/') ? b.url.slice(0, 300) : '/#chat',
+            requireInteraction: !!b.requireInteraction || b.urgency === 'high',
+        });
+        return json(res, 200, r, noStore);
+    } });
 };

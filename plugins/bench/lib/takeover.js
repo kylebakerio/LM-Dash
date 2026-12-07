@@ -635,10 +635,45 @@ function createTakeover(deps) {
     const idleTimer = setInterval(checkIdle, deps.idleCheckMs ?? 60 * 1000);
     idleTimer.unref?.();
 
+    /** On dashboard start (2026-12-06): auto-reattach Chat to any live kept takeover engine so restarts don't orphan it. */
+    function reattach() {
+        const ls = launchState() || {};
+        if (ls.ownServer || ls.attached || ls.pending) return { ok: false, reason: 'already running' };
+        const candidates = [];
+        for (const l of queue.lanes() || []) {
+            if (!l || !l.paused || l.paused_by !== ACTOR) continue;
+            const h = handoverOf(l.lane);
+            if (!h) continue;
+            const t = st.lanes[l.lane];
+            if (t && t.phase !== 'free') continue;
+            const keptAt = Date.parse(h.kept_at || l.paused_at || '') || 0;
+            candidates.push({ lane: l.lane, row: l, h, t, keptAt });
+        }
+        if (!candidates.length) return { ok: false, reason: 'none' };
+        candidates.sort((a, b) => b.keptAt - a.keptAt);
+        const pick = candidates[0];
+        if (!pick.t) {
+            const rt = ((readQueue() || {}).runtimes || {})[pick.lane] || jparse(pick.row.runtime_json) || {};
+            const devs = Array.isArray(pick.row.held) && pick.row.held.length ? pick.row.held.map(String)
+                : (Array.isArray(pick.h.devices) ? pick.h.devices.map(String) : []);
+            st.lanes[pick.lane] = {
+                lane: pick.lane, itemId: pick.h.item_id || null, label: pick.h.label || null,
+                at: pick.h.kept_at || pick.row.paused_at || iso(now()), freedAt: pick.h.kept_at || iso(now()),
+                phase: 'free', devices: devs,
+                describe: { card: rt.gpu || null, where: 'here', engine: pick.h.engine || null, model: modelName(pick.h.model) || pick.h.model || null, ctx: Number(pick.h.ctx) || null, launchable: true },
+                snapshot: null, queued: [],
+            };
+            save();
+        }
+        const r = attach(pick.lane);
+        if (r.ok) log(`[takeover] auto-reattached ${pick.lane} (${pick.h.model || 'engine'}) on :${r.port}`);
+        return r.ok ? { ...r, lane: pick.lane } : r;
+    }
+
     // a take-over left stopping by a restart is followed again
     for (const t of Object.values(st.lanes)) if (t.phase === 'stopping') follow(t.lane);
 
-    return { records, plan, start, launch, attach, free, giveBack, handBack, ownModelBlocks, checkIdle, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
+    return { records, plan, start, launch, attach, reattach, free, giveBack, handBack, ownModelBlocks, checkIdle, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
 }
 
 // ------------------------------------------------------------------ the dashboard's own engine holds its cards too

@@ -115,6 +115,8 @@ const projectionModel = require('./lib/projection');   // 2026-11-21: the launch
 const ModelName = require('./ui/shared/modelname.js'); // model display names (split suffix dropped), shared with the browser and dash-cli
 const modelScan = require('./lib/modelscan');     // GET /api/models: the gguf files under the model roots (split models once, at their total size)
 const webFetch = require('./lib/webfetch');
+const webPushModel = require('./lib/webpush');
+const webPush = webPushModel.createStore({ log: (m) => console.warn(m) });
 // The Models catalog's prebuilt answer and the strength bootstrap it carries: plugins/bench/lib/state.js (2026-11-26).
 // The page's own JS/CSS under /v/<hash>/..., immutable and never stale (lib/assets.js, 2026-10-06).
 const appAssets = require('./lib/assets').createAssets(__dirname);
@@ -995,7 +997,7 @@ ${gateModel.GATE_PAGE_SCRIPT}
 const SITE_ICONS = new Set(['/favicon.ico', '/favicon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png']);
 // What a locked browser may also fetch (2026-11-27): the web app manifest, so the dashboard installs as an app (a PWA)
 // from its tunnel address. It names the app and its icons; nothing of the dashboard's state.
-const SITE_SHELL = new Set([...SITE_ICONS, '/manifest.webmanifest']);
+const SITE_SHELL = new Set([...SITE_ICONS, '/manifest.webmanifest', '/sw.js']);
 function tunnelGateResponse(req, res) {
     // Browsers hitting a page get the gate form; API/SSE clients get 401 JSON
     // (the CLI turns it into a password prompt). No dashboard bytes either way.
@@ -2880,6 +2882,7 @@ function agentChatsService() {
         deliver: (key, text, o) => m().deliverPinned(key, text, o),
         live: (key) => m().livePinned(key),
         ask: (key, q) => m().askPinned(key, q),
+        abort: (key) => m().abortPinned(key),
     };
 }
 // A plugin's own dashboard.config.json key, written back (2026-12-04: the lab manager's GUI controls): the file is read
@@ -3317,6 +3320,55 @@ const server = http.createServer(async (req, res) => {
                 res.writeHead(200, { 'Content-Type': 'application/manifest+json', 'Cache-Control': 'public, max-age=3600' });
                 return res.end(body);
             } catch { res.writeHead(404); return res.end('Not found'); }
+        }
+        // PWA service worker for Web Push notifications (2026-12-06)
+        else if (req.url.split('?')[0] === '/sw.js' && req.method === 'GET') {
+            try {
+                const body = await fs.readFile(path.join(__dirname, 'sw.js'));
+                res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'Service-Worker-Allowed': '/' });
+                return res.end(body);
+            } catch { res.writeHead(404); return res.end('Not found'); }
+        }
+        else if (req.url.split('?')[0] === '/api/push/vapid-key' && req.method === 'GET') {
+            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+            return res.end(JSON.stringify({ publicKey: webPush.publicKey(), count: webPush.count() }));
+        }
+        else if (req.url.split('?')[0] === '/api/push/subscribe' && req.method === 'POST') {
+            try {
+                const b = JSON.parse(await parseBody(req, 64 * 1024) || '{}');
+                const r = webPush.subscribe(b.subscription || b, { label: b.label || null });
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                return res.end(JSON.stringify(r));
+            } catch (err) {
+                res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                return res.end(JSON.stringify({ error: err.message }));
+            }
+        }
+        else if (req.url.split('?')[0] === '/api/push/unsubscribe' && req.method === 'POST') {
+            try {
+                const b = JSON.parse(await parseBody(req, 64 * 1024) || '{}');
+                const r = webPush.unsubscribe(String(b.endpoint || ''));
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                return res.end(JSON.stringify(r));
+            } catch (err) {
+                res.writeHead(400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                return res.end(JSON.stringify({ error: err.message }));
+            }
+        }
+        else if (req.url.split('?')[0] === '/api/push/test' && req.method === 'POST') {
+            try {
+                const b = JSON.parse(await parseBody(req, 64 * 1024) || '{}');
+                const r = await webPush.sendAll({
+                    title: String(b.title || 'LL-Dash').slice(0, 120),
+                    body: String(b.body || 'Push alerts are active for the Lab manager.').slice(0, 400),
+                    url: '/#chat', tag: 'lldash-test', urgency: 'normal',
+                });
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                return res.end(JSON.stringify(r));
+            } catch (err) {
+                res.writeHead(500, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+                return res.end(JSON.stringify({ error: err.message }));
+            }
         }
 
         // Strip the ?v=<mtime> cache-busting stamp the html handler adds before
@@ -4671,8 +4723,9 @@ async function initServer() {
             allowLaunchBinary: (binary, config) => launchAllow.allowRuntime(binary, config),
             // the telemetry sampler held on until stop(): {samples() (the series so far), stop() (the series, once)}
             recordSamples: () => recordSamples(),
-            // agent chats (2026-12-04): a plugin's pinned chat ({pin, deliver, live, ask}) and its own config key written back
+            // agent chats (2026-12-04): a plugin's pinned chat ({pin, deliver, live, ask, abort}) and its own config key written back
             agentChats: () => agentChatsService(),
+            pushNotify: (payload) => webPush.sendAll(payload),
             updateConfig: (key, value) => updateConfigKey(key, value),
         },
     });

@@ -27,6 +27,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { createInbox } = require('./labinbox');
+const { LANE_OPTIONS } = require('./lanemanager');
 
 const KEY = 'lab';
 const WAKES = [['between', 'between tests: after a lane finishes an item (or an alert)'], ['scheduled', 'scheduled: every N minutes'], ['off', 'off: only when an agent starts, or with my messages']];
@@ -144,7 +145,7 @@ function seedText({ recs, stateText, threadFile, turns = 12, maxDigest = 4000, b
     return lines.join('\n');
 }
 
-function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = null, now = Date.now, log = () => {} }) {
+function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = null, pushNotify = null, laneManager = null, now = Date.now, log = () => {} }) {
     const cfg = () => ((config && config()) || {}).labManager || {};
     const dir = () => (cfg().dir ? home(cfg().dir) : null);
     const thread = () => createThread(home(cfg().thread || path.join(logsDir, 'lab-manager', 'thread.jsonl')));
@@ -170,6 +171,34 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
     let pending = null;          // {end, text}: unread events riding on a message that has not reached the agent yet
     let catchUp = true;          // a backend (re)started: deliver everything unread at once (also after a restart)
     let lastWake = 0;
+
+    function lastEventAt() {
+        if (lastWake) return lastWake;
+        try {
+            const recs = thread().read(80);
+            for (let i = recs.length - 1; i >= 0; i--) {
+                if (recs[i] && recs[i].role === 'event' && recs[i].at) {
+                    const ms = Date.parse(recs[i].at);
+                    if (Number.isFinite(ms)) return ms;
+                }
+            }
+        } catch { /* ignore */ }
+        return 0;
+    }
+
+    async function notify({ title, body = '', urgency = 'normal', tag = 'lldash-lab', url = '/#chat', requireInteraction = false } = {}) {
+        const payload = { title: String(title || 'Lab manager').slice(0, 160), body: String(body || '').slice(0, 1000), urgency, tag, url, requireInteraction };
+        let res = { ok: false, sent: 0, failed: 0, removed: 0, total: 0, errors: ['push not configured'] };
+        if (typeof pushNotify === 'function') {
+            try { res = await pushNotify(payload); }
+            catch (err) { res = { ok: false, sent: 0, failed: 1, removed: 0, total: 0, errors: [err.message] }; }
+        }
+        try {
+            fs.mkdirSync(path.dirname(auditFile()), { recursive: true });
+            fs.appendFileSync(auditFile(), `${JSON.stringify({ at: new Date(now()).toISOString(), kind: 'push-notify', ...payload, sent: res.sent, failed: res.failed })}\n`);
+        } catch { /* ignore */ }
+        return res;
+    }
 
     const def = {
         title: 'Lab manager',
@@ -215,12 +244,18 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         },
         controls: () => {
             const w = wakeOf(cfg());
-            return [
+            const list = [
                 { key: 'yolo', type: 'checkbox', label: yoloLabel(cfg()), value: yolo() },
                 { key: 'wake', type: 'select', label: 'Wake', value: w.mode, options: WAKES },
                 { key: 'wakeMinutes', type: 'select', label: w.mode === 'scheduled' ? 'every' : 'at most every', value: String(w.minutes), options: WAKE_MINUTES },
                 { key: 'localModel', type: 'info', label: 'local model', value: cfg().localModel || cfg().launchProfile || 'not chosen (Claude only)' },
             ];
+            if (laneManager) {
+                const lmCfg = (cfg().laneManager && typeof cfg().laneManager === 'object') ? cfg().laneManager : {};
+                const curLane = typeof lmCfg.lane === 'string' && lmCfg.lane.trim() ? lmCfg.lane.trim() : 'off';
+                list.push({ key: 'laneBorrow', type: 'select', label: 'Between-runs GPU borrow', value: curLane, options: LANE_OPTIONS });
+            }
+            return list;
         },
         control: async (key, value) => {
             const c = { ...cfg() };
@@ -232,6 +267,10 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
             } else if (key === 'wakeMinutes') {
                 if (!WAKE_MINUTES.some(([k]) => k === v)) throw new Error(`wake minutes: one of ${WAKE_MINUTES.map(([k]) => k).join(', ')}`);
                 c.wakeMinutes = Number(v);
+            } else if (key === 'laneBorrow' && laneManager) {
+                if (!LANE_OPTIONS.some(([k]) => k === v)) throw new Error(`laneBorrow: one of ${LANE_OPTIONS.map(([k]) => k).join(', ')}`);
+                c.laneManager = { ...(c.laneManager && typeof c.laneManager === 'object' ? c.laneManager : {}), lane: v };
+                if (v === 'off' && typeof laneManager.cancelWait === 'function') laneManager.cancelWait();
             } else throw new Error(`no control ${key}`);
             delete c.checkIn; delete c.minWakeMinutes;
             await saveConfig(c);
@@ -245,6 +284,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
                 const tz = (new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(d).find((x) => x.type === 'timeZoneName') || {}).value || '';
                 const stamp = `${d.toLocaleString('sv-SE').replace('T', ' ')}${tz ? ` ${tz}` : ''}`;   // the alerts file's own form
                 try { fs.appendFileSync(alertsFile(), `${stamp} LAB-MANAGER LOOP: the lab manager (${ev.backend}) looped again after the automatic nudge (a ${ev.period}-byte block ${ev.repeats}x); its turn is stopped -- Kyle's call\n`); } catch (err) { log(`alert: ${err.message}`); }
+                notify({ title: 'Lab manager stopped (loop)', body: `${ev.backend} looped again after nudge (${ev.period}B x${ev.repeats}); turn stopped.`, urgency: 'high', tag: 'lab-loop', requireInteraction: true }).catch(() => {});
             }
         },
         // a bare tick of "Lab manager": its own agent (labManager.backend, default Claude Code)
@@ -255,6 +295,17 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         refuse: () => null,
     };
 
+    /** Deliver all unread inbox events right now (used by laneManager once it has loaded a local model). */
+    async function deliverNow() {
+        const ib = inbox();
+        if (!ib) return { delivered: false, reason: 'no inbox' };
+        const { lines, end } = ib.unseen();
+        if (!lines.length) return { delivered: false, reason: 'no events' };
+        const r = await chats.deliver(KEY, ib.compose(lines, { catchUp: true }), { details: ib.details ? ib.details(lines) : null });
+        if (r && r.delivered) { ib.commit(end); lastWake = now(); catchUp = false; log(`${lines.length} event(s) delivered (between-runs borrow)`); }
+        return r || { delivered: false };
+    }
+
     // Every 30 s: unread events into the chat when an agent is live (at the check-in interval; all at once on a start)
     let ticking = false;
     async function tick() {
@@ -264,10 +315,32 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
             const ib = inbox();
             if (!ib) return { delivered: false, reason: 'no inbox' };
             const { lines, end } = ib.unseen();
-            if (!lines.length) return { delivered: false, reason: 'no events' };
+            if (!lines.length) {
+                if (laneManager && laneManager.phase() === 'waiting') await laneManager.advance();
+                return { delivered: false, reason: 'no events' };
+            }
             const w = wakeOf(cfg());
             const live = await chats.live(KEY);
-            if (!live.live) { catchUp = true; return { delivered: false, reason: live.reason || 'not live' }; }
+            if (!live.live) {
+                catchUp = true;
+                // Lane manager mode: when opencode has no running model, borrow the configured lane between items.
+                if (laneManager && (!live.backend || live.backend === 'opencode')) {
+                    if (laneManager.phase() !== 'idle') {
+                        const b = await laneManager.maybeBorrow();
+                        return { delivered: false, reason: `lane-borrow:${b.phase || b.reason || 'active'}` };
+                    }
+                    if (w.mode !== 'off') {
+                        const wantBetween = w.mode !== 'between' || lines.some((e) => e.kind === 'ended' || e.kind === 'alert');
+                        const prev = lastEventAt();
+                        const intervalOk = !prev || now() - prev >= w.minutes * 60 * 1000;
+                        if (wantBetween && intervalOk) {
+                            const b = await laneManager.maybeBorrow();
+                            return { delivered: false, reason: b.borrowed ? `lane-borrow:${b.phase}` : (b.reason || live.reason || 'not live') };
+                        }
+                    }
+                }
+                return { delivered: false, reason: live.reason || 'not live' };
+            }
             if (live.busy) return { delivered: false, reason: 'busy' };
             const due = catchUp || live.fresh;
             if (!due) {
@@ -291,11 +364,12 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         asks.set(id, { state: 'pending', title, at: now() });
         for (const [k, v] of asks) if (asks.size > 200 && v.state !== 'pending') asks.delete(k);
         chats.ask(KEY, { title, detail, timeoutMs }).then((a) => { asks.get(id).state = a; }, (err) => { Object.assign(asks.get(id), { state: 'error', error: err.message }); });
+        notify({ title: 'Lab manager needs approval', body: title, urgency: 'high', tag: `lab-ask-${id}`, requireInteraction: true }).catch(() => {});
         return id;
     }
     const answer = (id) => asks.get(id) || null;
 
-    return { KEY, def, tick, ask, answer, enabled: () => !!dir(), yolo };
+    return { KEY, def, tick, deliverNow, ask, answer, notify, laneState: () => (laneManager ? laneManager.state() : null), enabled: () => !!dir(), yolo };
 }
 
 module.exports = { createLabManager, promptRules, seedText, toMessages, wakeOf, yoloLabel, PROMPT_LIST, WAKES, WAKE_MINUTES, ADD_DIRS };

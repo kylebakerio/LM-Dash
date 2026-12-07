@@ -793,6 +793,8 @@
             <!-- the chat engine's state, on every tab but Chat (which shows it in the launcher); a click opens the launcher
                  (2026-11-29, the redesign: "the top bar's engine pill opens the launcher as a drawer from any tab") -->
             <button type="button" id="topbar-engine" class="topbar-engine" title="The chat engine: open the launcher"><span class="dot"></span><span class="label">Chat engine</span></button>
+            <!-- PWA push notifications toggle (ui/shared/push.js, 2026-12-06) -->
+            <button type="button" id="push-toggle" class="icon-btn theme-toggle" title="Enable Lab manager push alerts"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3a4.5 4.5 0 00-4.5 4.5v2.6c0 .7-.3 1.4-.8 1.9l-.7.7h12l-.7-.7a2.7 2.7 0 01-.8-1.9V7.5A4.5 4.5 0 0010 3z"/><path d="M8.3 15a2 2 0 003.4 0"/></svg><span data-push-label>Alerts</span></button>
             <!-- Auto / Dark / Light / E-ink, kept per device (ui/shared/themepref.js) -->
             <button type="button" id="theme-toggle" data-theme-toggle class="icon-btn theme-toggle" title="Theme"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="6.5"/><path d="M10 3.5a6.5 6.5 0 010 13z" fill="currentColor" stroke="none"/></svg><span data-theme-label>Auto</span></button>
             <button type="button" id="toggle-right-sidebar" title="Collapse/expand the telemetry sidebar" class="icon-btn"></button>
@@ -1360,6 +1362,7 @@
     <script src="./vendor/purify.min.js"></script> <!-- DOMPurify 3.4.18 (vendor/VENDOR.md): safemd.js's second stage -->
     <script src="./ui/shared/safemd.js"></script> <!-- model markdown, sanitized (2026-12-02); before script.js, which reads globalThis.SafeMarkdown -->
     <script src="./ui/shared/composerkeys.js"></script> <!-- the chat composer's keys: Enter sends, Shift+Enter a newline (2026-12-04, Kyle); before script.js, which reads globalThis.ComposerKeys -->
+    <script src="./ui/shared/push.js"></script> <!-- PWA Web Push alerts for Lab manager (2026-12-06) -->
     <script src="./script.js"></script>
     <script src="./ui/shared/sidegroups.js"></script> <!-- launch-sidebar group state + header summaries -->
     <!-- plugin:scripts -->

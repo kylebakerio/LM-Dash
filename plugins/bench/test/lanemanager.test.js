@@ -1,0 +1,191 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { createQueue } = require('../lib/queue');
+const LM = require('../lib/lanemanager');
+const Lab = require('../lib/labmanager');
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lldash-lanemgr-'));
+let seq = 0;
+
+function makeQueue() {
+    const dir = path.join(TMP, `q${++seq}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const q = createQueue({ dbPath: path.join(dir, 'bench.sqlite'), envFiles: [] });
+    q.open().prepare("INSERT OR IGNORE INTO queue_lanes (lane, paused, runtime_json) VALUES ('local-rocm1', 0, ?)").run(JSON.stringify({ devices: ['ROCm1'], gpu: 'RX 7900 XTX #2' }));
+    q.open().prepare("INSERT OR IGNORE INTO queue_lanes (lane, paused, runtime_json) VALUES ('local-gpu', 0, ?)").run(JSON.stringify({ devices: ['ROCm0'], gpu: 'RX 7900 XTX #1' }));
+    return { dir, q };
+}
+
+test('adaptProfileConfig rewrites -dev and avoids port 8080', () => {
+    const out = LM.adaptProfileConfig({
+        rawCommand: '/b/llama-server -m /m/q.gguf --port 8080 -dev ROCm1 -c 131072',
+        devices: [{ id: 'ROCm1', share: 100 }],
+    }, ['ROCm0']);
+    assert.ok(out.rawCommand.includes('-dev ROCm0'));
+    assert.ok(!out.rawCommand.includes('-dev ROCm1'));
+    assert.ok(out.rawCommand.includes('--port 8097'));
+    assert.deepStrictEqual(out.devices, [{ id: 'ROCm0', share: 100 }]);
+});
+
+test('lane manager waits for running item to finish, launches model, delivers wake, stops model BEFORE releasing lane', async () => {
+    const { q } = makeQueue();
+    let running = { 'local-rocm1': { id: 101, env: { CODEBENCH_DEVICES: 'ROCm1' } } };
+    const ls = { state: 'stopped', ownServer: false, attached: null, pending: false };
+    let busy = false;
+    const events = [];
+
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'qwen4-profile', laneManager: { lane: 'local-rocm1', maxMinutes: 10 } }),
+        queue: q,
+        readQueue: () => ({ running, runtimes: { 'local-rocm1': { devices: ['ROCm1'] }, 'local-gpu': { devices: ['ROCm0'] } } }),
+        launchState: () => ls,
+        startProfile: async (prof, devs) => {
+            events.push(`start:${prof}:${devs.join(',')}`);
+            ls.ownServer = true;
+            ls.state = 'ready';
+            return { ok: true };
+        },
+        stopEngine: async () => {
+            // Lane MUST still be paused while stopping engine so next benchmark never overlaps!
+            assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 1);
+            events.push('stopEngine');
+            ls.ownServer = false;
+            ls.state = 'stopped';
+        },
+        deliver: async () => {
+            events.push('deliver');
+            busy = true;
+            setTimeout(() => { busy = false; }, 30);
+            return { delivered: true };
+        },
+        isBusy: async () => busy,
+        pollMs: 10,
+        waitPollMs: 10000,
+    });
+
+    // Item is running: maybeBorrow arms lane (paused_by='lab-manager') and waits without launching
+    const r1 = await mgr.maybeBorrow();
+    assert.strictEqual(r1.borrowed, true);
+    assert.strictEqual(r1.phase, 'waiting');
+    const laneRow1 = q.lanes().find((l) => l.lane === 'local-rocm1');
+    assert.strictEqual(laneRow1.paused, 1);
+    assert.strictEqual(laneRow1.paused_by, 'lab-manager');
+    assert.deepStrictEqual(laneRow1.held, ['ROCm1']);
+    assert.deepStrictEqual(events, [], 'did not launch while benchmark item was still running');
+
+    // Running item finishes -> advance launches, delivers, waits for turn end, stops engine, releases lane
+    running = {};
+    await mgr.advance();
+    for (let i = 0; i < 60 && mgr.phase() !== 'idle'; i++) await new Promise((r) => setTimeout(r, 15));
+
+    assert.strictEqual(mgr.phase(), 'idle');
+    assert.deepStrictEqual(events, ['start:qwen4-profile:ROCm1', 'deliver', 'stopEngine']);
+    const laneRow2 = q.lanes().find((l) => l.lane === 'local-rocm1');
+    assert.strictEqual(laneRow2.paused, 0, 'lane returned to benchmarks');
+    assert.deepStrictEqual(laneRow2.held || [], []);
+    mgr.stop();
+});
+
+test('lane manager enforces hard wall cap, aborts stuck turn, and still returns the card', async () => {
+    const { q } = makeQueue();
+    let t = 1_000_000;
+    const ls = { state: 'stopped', ownServer: false, attached: null, pending: false };
+    let busy = false;
+    let aborted = 0;
+    let stoppedEngine = 0;
+
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'qwen4-profile', laneManager: { lane: 'local-rocm1', maxMinutes: 2 } }),
+        queue: q,
+        readQueue: () => ({ running: {}, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: () => ls,
+        startProfile: async () => { ls.ownServer = true; ls.state = 'ready'; return { ok: true }; },
+        stopEngine: async () => { stoppedEngine += 1; ls.ownServer = false; ls.state = 'stopped'; },
+        deliver: async () => { busy = true; return { delivered: true }; },
+        isBusy: async () => { t += 60 * 1000; return busy; },
+        abortTurn: async () => { aborted += 1; busy = false; },
+        now: () => t,
+        pollMs: 5,
+    });
+
+    await mgr.maybeBorrow();
+    for (let i = 0; i < 60 && mgr.phase() !== 'idle'; i++) await new Promise((r) => setTimeout(r, 10));
+
+    assert.strictEqual(mgr.phase(), 'idle');
+    assert.strictEqual(aborted, 1, 'stuck turn aborted at wall cap');
+    assert.strictEqual(stoppedEngine, 1, 'engine stopped after abort');
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'lane returned even after wall cap');
+    mgr.stop();
+});
+
+test('startup recover() immediately releases any stale lab-manager hold without touching takeover holds', () => {
+    const { q } = makeQueue();
+    q.holdLane('local-rocm1', ['ROCm1'], { actor: 'lab-manager', note: 'stale hold' });
+    q.holdLane('local-gpu', ['ROCm0'], { actor: 'takeover', note: 'Kyle takeover' });
+
+    const mgr = LM.createLaneManager({ queue: q });
+    const released = mgr.recover();
+    assert.deepStrictEqual(released, ['local-rocm1']);
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0);
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-gpu').paused, 1, 'takeover hold untouched');
+    mgr.stop();
+});
+
+test('labmanager triggers laneManager borrow on ENDED event when opencode has no running model, and pushes on ask/notify', async () => {
+    const { dir, q } = makeQueue();
+    const labDir = path.join(dir, 'lab');
+    fs.mkdirSync(labDir, { recursive: true });
+    const inboxFile = path.join(dir, 'inbox.jsonl');
+    const threadFile = path.join(dir, 'thread.jsonl');
+    fs.writeFileSync(inboxFile, `${JSON.stringify({ at: new Date().toISOString(), kind: 'ended', id: 7642, lane: 'laptop-4090', label: 'qwen4-test', status: 'done' })}\n`);
+
+    let cfgObj = {
+        labManager: {
+            dir: labDir, inbox: inboxFile, thread: threadFile,
+            wake: 'between', wakeMinutes: 60, launchProfile: 'qwen4-profile',
+            laneManager: { lane: 'local-rocm1', maxMinutes: 10 },
+        },
+    };
+    const pushes = [];
+    let borrowed = 0;
+    const fakeLaneMgr = {
+        phase: () => 'idle',
+        maybeBorrow: async () => { borrowed += 1; return { borrowed: true, phase: 'waiting', lane: 'local-rocm1' }; },
+        advance: async () => ({ phase: 'idle' }),
+        cancelWait: () => {},
+        state: () => ({ phase: 'idle' }),
+    };
+    const lm = Lab.createLabManager({
+        config: () => cfgObj,
+        saveConfig: async (c) => { cfgObj = { ...cfgObj, labManager: c }; },
+        chats: {
+            live: async () => ({ live: false, reason: 'no model is running', backend: 'opencode' }),
+            deliver: async () => ({ delivered: true }),
+            ask: () => new Promise(() => {}),
+        },
+        logsDir: dir,
+        pushNotify: async (p) => { pushes.push(p); return { ok: true, sent: 1, failed: 0, removed: 0, total: 1 }; },
+        laneManager: fakeLaneMgr,
+    });
+
+    const r = await lm.tick();
+    assert.strictEqual(borrowed, 1, 'triggered lane borrow when opencode had no model and an ENDED event arrived');
+    assert.strictEqual(r.reason, 'lane-borrow:waiting');
+
+    // Control laneBorrow is exposed and updates config
+    const ctrl = lm.def.controls().find((c) => c.key === 'laneBorrow');
+    assert.strictEqual(ctrl.value, 'local-rocm1');
+    await lm.def.control('laneBorrow', 'off');
+    assert.strictEqual(cfgObj.labManager.laneManager.lane, 'off');
+
+    // notify() and ask() both dispatch push notifications
+    await lm.notify({ title: 'Lane crashed', body: 'local-gpu died', urgency: 'high' });
+    lm.ask({ title: 'Release cloud run?', detail: 'POST /api/queue/items', timeoutMs: 60000 });
+    assert.strictEqual(pushes.length, 2);
+    assert.strictEqual(pushes[0].title, 'Lane crashed');
+    assert.strictEqual(pushes[1].title, 'Lab manager needs approval');
+});

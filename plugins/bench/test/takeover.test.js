@@ -488,3 +488,36 @@ test('handBack: stops the dashboard model BEFORE resuming the lane (taken-over a
     assert.strictEqual(q.lanes().find((l) => l.lane === 'local-gpu').paused, 1, 'lane stayed paused on stop failure');
     tk.stop(); tkFail.stop();
 });
+
+test('reattach: auto-attaches a live kept takeover engine on startup (even without takeover.json)', () => {
+    const dir = path.join(TMP, `w${++n}`); fs.mkdirSync(dir);
+    const q = createQueue({ dbPath: path.join(dir, 'bench.sqlite'), envFiles: [] });
+    q.holdLane('local-rocm1', ['ROCm1'], { actor: 'takeover', note: 'taken over' });
+    const handover = {
+        pid: 42424, port: 18082, item_id: 7642, label: 'avalon-item',
+        model: 'Qwen3.8-Flash-Next-Avalon-IQ3KS', ctx: 262144, engine: 'avalon/llama-server',
+        launch_cmd: '/b/llama-server -m /m/Avalon.gguf --port 18082',
+        kept_at: '2026-12-07T04:35:29Z', devices: ['ROCm1'],
+    };
+    q.open().prepare("UPDATE queue_lanes SET handover_json=?, runtime_json=? WHERE lane='local-rocm1'")
+        .run(JSON.stringify(handover), JSON.stringify({ gpu: 'RX 7900 XTX #2', devices: ['ROCm1'] }));
+    let attached = null;
+    const tk = T.createTakeover({
+        queue: q, readQueue: () => ({ running: {}, runtimes: { 'local-rocm1': { gpu: 'RX 7900 XTX #2', devices: ['ROCm1'] } } }),
+        laneRecords: () => [], runTool: async () => ({}), tokenize: tokenizeCommand, stateFile: null,
+        launchState: () => ({ ownServer: false, attached, pending: false }),
+        attachEngine: (info) => { attached = info; },
+        kill: (pid, sig) => { if (pid !== 42424 || sig !== 0) throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' }); },
+        idleCheckMs: 3600000,
+    });
+    const r = tk.reattach();
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(r.lane, 'local-rocm1');
+    assert.strictEqual(r.port, 18082);
+    assert.strictEqual(attached.port, 18082);
+    assert.strictEqual(attached.owner, 'takeover:local-rocm1');
+    assert.strictEqual(attached.model, 'Qwen3.8-Flash-Next-Avalon-IQ3KS');
+    // Calling reattach again while already attached is a no-op
+    assert.deepStrictEqual(tk.reattach(), { ok: false, reason: 'already running' });
+    tk.stop();
+});
