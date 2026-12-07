@@ -31,8 +31,9 @@ test('every HTML entry point links them', () => {
 test('the dashboard answers a plain /favicon.ico before its gate', () => {
     const server = fs.readFileSync(path.join(DASH, 'server4.js'), 'utf8');
     assert.match(server, /const SITE_ICONS = new Set\(\['\/favicon\.ico', '\/favicon\.svg', '\/apple-touch-icon\.png', '\/icon-192\.png', '\/icon-512\.png'\]\)/);
-    // (2026-11-27) the gate lets the icons and the web app manifest through: SITE_SHELL
-    assert.match(server, /const SITE_SHELL = new Set\(\[\.\.\.SITE_ICONS, '\/manifest\.webmanifest'\]\)/);
+    // (2026-11-27) the gate lets the icons and the web app manifest through: SITE_SHELL; (2026-12-06, f7a3a55: Web Push) and the
+    // service worker, /sw.js (it shows a pushed alert; nothing of the dashboard's state)
+    assert.match(server, /const SITE_SHELL = new Set\(\[\.\.\.SITE_ICONS, '\/manifest\.webmanifest', '\/sw\.js'\]\)/);
     assert.match(server, /!tunnelAuthenticated\(req\) && !\(req\.method === 'GET' && SITE_SHELL\.has\(req\.url\.split\('\?'\)\[0\]\)\)/);
     for (const f of ICONS) assert.match(`/${f}`, /^\/(?:vendor\/)?[\w.-]+\.(js|css|map|ico|png|svg)$/, `${f}: the dashboard's static route serves it`);
 });

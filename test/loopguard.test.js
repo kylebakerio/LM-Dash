@@ -128,10 +128,15 @@ test('the lab manager: each trigger audited; a stop raised as an alert line in t
     const thread = path.join(root, 'logs', 'lab-manager', 'thread.jsonl');
     const lm = L.createLabManager({ config: () => ({ labManager: { dir: root, thread } }), saveConfig: async () => {}, chats: {}, logsDir: root });
     const ev = { at: '2026-12-04T10:00:00Z', backend: 'opencode', rule: LG.rule(), span: 70000, period: 1236, repeats: 56.6, unit: UNIT };
+    const auditOf = () => fs.readFileSync(path.join(root, 'logs', 'lab-manager', 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     lm.def.loop({ ...ev, action: 'nudged' });
     assert.ok(!fs.existsSync(path.join(root, 'logs', 'lanewatch.alerts')), 'a nudge is not an alert');
+    assert.deepStrictEqual(auditOf().filter((a) => a.kind === 'push-notify'), [], 'nor a push');
     lm.def.loop({ ...ev, action: 'stopped' });
-    const audit = fs.readFileSync(path.join(root, 'logs', 'lab-manager', 'audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.deepStrictEqual(audit.map((a) => [a.kind, a.action]), [['loop-guard', 'nudged'], ['loop-guard', 'stopped']]);
+    const audit = auditOf();
+    assert.deepStrictEqual(audit.filter((a) => a.kind === 'loop-guard').map((a) => [a.kind, a.action]), [['loop-guard', 'nudged'], ['loop-guard', 'stopped']]);
+    // (2026-12-06, f7a3a55: Web Push alerts) a stop is also pushed, and each push audited -- here push is not configured: sent 0
+    assert.deepStrictEqual(audit.filter((a) => a.kind === 'push-notify').map((a) => [a.tag, a.urgency, a.sent]), [['lab-loop', 'high', 0]]);
+    assert.strictEqual(audit.length, 3);
     assert.match(fs.readFileSync(path.join(root, 'logs', 'lanewatch.alerts'), 'utf8'), /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d.* LAB-MANAGER LOOP: .*looped again after the automatic nudge/);
 });
