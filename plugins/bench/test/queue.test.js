@@ -703,6 +703,22 @@ test('laneCardInfo: lanes carry their cards on this machine; idle leftovers are 
     // bad input never throws: the lane comes back with an empty card
     assert.deepStrictEqual(laneCardInfo([{ lane: 'x', runtime_json: '{not json' }], two)[0].card, { label: null, here: null, remote: false });
     assert.deepStrictEqual(laneCardInfo(null, two), []);
+
+    // local-gpu with no runtime devices infers its card from its items (ROCm0 -> "RX 7900 XTX #1", not "2x RX 7900 XTX")
+    const inferred1 = laneCardInfo([lane('local-gpu', { server_port: 18080, proxy_port: 8080 })], two, {
+        running: [{ lane: 'local-gpu', status: 'running', launch_cmd: '/b/llama-server -m q.gguf -dev ROCm0', env_json: '{"CODEBENCH_DEVICES":"ROCm0"}' }],
+        pending: [], history: [],
+    });
+    assert.strictEqual(inferred1[0].card.label, 'RX 7900 XTX #1');
+    // pending / recent items work when idle too; a 2-card item still shows "2x RX 7900 XTX"
+    const inferredPend = laneCardInfo([lane('local-gpu', { server_port: 18080 })], two, {
+        running: [], pending: [{ lane: 'local-gpu', status: 'pending', launch_cmd: '/b/llama-server -dev ROCm0' }], history: [],
+    });
+    assert.strictEqual(inferredPend[0].card.label, 'RX 7900 XTX #1');
+    const inferredTwo = laneCardInfo([lane('local-gpu', { server_port: 18080 })], two, {
+        running: [{ lane: 'local-gpu', status: 'running', launch_cmd: '/b/llama-server -dev ROCm0,ROCm1' }], pending: [], history: [],
+    });
+    assert.strictEqual(inferredTwo[0].card.label, '2x RX 7900 XTX');
 });
 
 // ---------------------------------------------------------------- config identity (lib/configid.js, 2026-10-15)

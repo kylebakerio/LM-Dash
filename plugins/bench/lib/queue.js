@@ -1262,12 +1262,57 @@ function handleApi(q, { method, path: p, query, body }, deps = {}) {
  *           this machine does not have. The UI folds those away; they are still there, with their note.
  * Pure: lanes as list() returns them, topology from lib/topology.js build().
  */
-function laneCardInfo(lanes, topology) {
+function itemDeviceIds(it) {
+    if (!it || typeof it !== 'object') return [];
+    let env = it.env && typeof it.env === 'object' ? it.env : null;
+    if (!env && it.env_json) { try { env = JSON.parse(it.env_json); } catch { env = null; } }
+    let ids = String((env && env.CODEBENCH_DEVICES) || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (!ids.length && it.launch_cmd) {
+        const toks = String(it.launch_cmd).match(/'[^']*'|"[^"]*"|\S+/g) || [];
+        const raw = [];
+        for (let i = 0; i < toks.length; i++) {
+            const t = toks[i];
+            if ((t === '-dev' || t === '--device') && i + 1 < toks.length) { raw.push(toks[i + 1]); i++; }
+            else if (t.startsWith('--device=')) raw.push(t.slice('--device='.length));
+            else if (t.startsWith('-dev=')) raw.push(t.slice('-dev='.length));
+        }
+        ids = raw.join(',').split(',').map((s) => s.replace(/['"]/g, '').trim()).filter(Boolean);
+    }
+    return ids.filter((id) => id && id !== 'none');
+}
+
+function laneItemDevices(lane, ctx) {
+    if (!ctx || typeof ctx !== 'object') return [];
+    const byLane = (arr) => (Array.isArray(arr) ? arr.filter((i) => i && i.lane === lane) : []);
+    const collect = (arr) => [...new Set(arr.flatMap(itemDeviceIds))];
+    const running = collect(byLane(ctx.running));
+    if (running.length) return running;
+    const pend = byLane(ctx.pending);
+    const activePend = collect(pend.filter((i) => i.status === 'pending'));
+    if (activePend.length) return activePend;
+    const heldPend = collect(pend.filter((i) => i.status === 'paused'));
+    if (heldPend.length) return heldPend;
+    for (const h of byLane(ctx.history)) {
+        const ids = itemDeviceIds(h);
+        if (ids.length) return ids;
+    }
+    return [];
+}
+
+function laneCardInfo(lanes, topology, itemsCtx = null) {
     const { laneCards } = require('./core').lib('topology');
     return (lanes || []).map((l) => {
         let rt = {};
         try { rt = JSON.parse(l.runtime_json || '{}') || {}; } catch { rt = {}; }
-        const c = laneCards(l.lane, rt, topology);
+        // A local lane whose runtime_json publishes no `devices` (like local-gpu, whose items pass `-dev ROCm0`)
+        // would otherwise read as every card on this machine ("2x RX 7900 XTX"). Infer its card(s) from its own
+        // running / pending / held / recent items when available (2026-12-06).
+        let effRt = rt;
+        if (/^local\b/.test(String(l.lane || '')) && (!Array.isArray(rt.devices) || !rt.devices.length) && itemsCtx) {
+            const inferred = laneItemDevices(l.lane, itemsCtx);
+            if (inferred.length) effRt = { ...rt, devices: inferred };
+        }
+        const c = laneCards(l.lane, effRt, topology);
         const absent = c.here === false && !c.remote;
         return { ...l, card: { label: c.label, here: c.here, remote: c.remote }, parked: !!((l.paused && !l.alive) || absent) };
     });
