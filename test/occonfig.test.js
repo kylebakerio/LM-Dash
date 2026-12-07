@@ -91,6 +91,15 @@ test('buildConfig: a window override, a reserve override and the agent mode', ()
     assert.throws(() => C.buildConfig({ target: TARGET, settings: { window: 200000 }, paths: p }), /larger than the server/);
 });
 
+test('buildConfig aliases standard lldash-*k keys onto the live model entry so switching 128k <-> 256k sessions never throws ProviderModelNotFoundError', () => {
+    const { p } = labHome();
+    const cfg = C.buildConfig({ target: { ...TARGET, ctx: 262144 }, settings: { driver: false, prompt: false }, paths: p });
+    assert.strictEqual(cfg.model, 'lldash/lldash-256k');
+    assert.strictEqual(Object.keys(cfg.provider.lldash.models)[0], 'lldash-256k');
+    assert.deepStrictEqual(cfg.provider.lldash.models['lldash-128k'].limit, { context: 262144, input: 262144, output: 262144 });
+    assert.strictEqual(C.compactsAt(cfg), 262144 - 22528);
+});
+
 test('buildConfig: thinking -- every level is a variant, and the chosen level is the base options', () => {
     const { p } = labHome();
     const tui = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, thinking: 'low' }, paths: p, mode: 'tui' });

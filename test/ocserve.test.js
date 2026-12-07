@@ -100,6 +100,21 @@ test('the calls a chat needs, each with basic auth and the directory', async (t)
     await sv.stop();
 });
 
+test('prompt_async sends configured model {providerID, modelID} from OPENCODE_CONFIG_CONTENT so switching context sizes works on existing sessions', async (t) => {
+    const fo = await fakeOpencode(); t.after(() => fo.srv.close());
+    const sv = new S.OcServe({
+        bin: 'opencode', cwd: '/work',
+        env: { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: 'lldash/lldash-256k' }) },
+        spawnImpl: fakeSpawn(fo.port, { spawned: [], killed: [] }), password: 'pw-1',
+    });
+    await sv.start();
+    await sv.prompt('ses_1', '/work', 'hi', { variant: 'high' });
+    const req = fo.calls.find((c) => /prompt_async/.test(c.url));
+    assert.deepStrictEqual(req.body.model, { providerID: 'lldash', modelID: 'lldash-256k' });
+    assert.strictEqual(req.body.variant, 'high');
+    await sv.stop();
+});
+
 test('a refused reply is an error that says so (a wrong password, a gone session)', async (t) => {
     const fo = await fakeOpencode(); t.after(() => fo.srv.close());
     const sv = new S.OcServe({ bin: 'opencode', cwd: '/work', env: {}, spawnImpl: fakeSpawn(fo.port, { spawned: [], killed: [] }), password: 'wrong' });
