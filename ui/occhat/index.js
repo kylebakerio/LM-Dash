@@ -858,6 +858,7 @@ function boot() {
     let setup = { enabled: true, hint: null };   // GET /api/oc/status
     let active = null;   // { chat, state, es, tasks, error }
     let pending = false;
+    const unlockedPins = new Set();   // pinned chats unlocked in THIS page session via /api/oc/first
     const container = () => doc.getElementById('chat-container');
     const settings = () => ({ dir: '', ...lsGet(LS_SETTINGS, {}) });
     const thinking = () => { const v = (doc.getElementById('chat-thinking') || {}).value; return v || 'default'; };
@@ -1281,32 +1282,15 @@ function boot() {
         agentFields.appendChild(save);
     }
 
-    // History rows of opencode chats: busy ones get a mark (one status call for all of them, every 5 s while visible).
-    // A pinned chat (the lab manager) sits at the top of the chat history (Kyle 12-04). This browser has not opened it
-    // yet: a stand-in entry; a click starts a new chat with it ticked, and the right first message opens it
-    // with its whole history.
+    // Pinned chats (the lab manager) must NOT appear in chat history before passing the gate in this page session
+    // (Kyle 2026-12-06): only after entering the passphrase in a new chat does the current chat turn into the Lab manager.
     function pinnedEntry() {
         const list = doc.getElementById('history-list');
-        const pins = setup.pinned || [];
-        if (!list || !pins.length) return;
-        const p = pins[0];
-        if (list.querySelector(`[data-oc-pinned="${p.key}"]`)) return;
-        const wrap = el(doc, 'div', 'border border-indigo-700/60 rounded-md bg-gray-850 overflow-hidden');
-        const head = el(doc, 'div', 'p-2 cursor-pointer hover:bg-gray-800 text-indigo-300 font-medium flex justify-between items-center');
-        head.setAttribute('data-oc-pinned', p.key);
-        head.appendChild(el(doc, 'span', 'truncate min-w-0', `${p.title} · pinned`));
-                head.onclick = () => {
-            lsSet(LS_SETTINGS, { ...settings(), pinned: p.key, backend: settings().backend === 'opencode' ? 'opencode' : 'auto' });
-            lsSet(LS_MODE, true);
-            OcChat.leave();
-            if (window.ChatHost) window.ChatHost.newChat();
-            syncComposer();
-            const c = container();
-            if (c) { c.textContent = ''; c.appendChild(el(doc, 'div', 'oc-note', `${p.title}`)); }
-            const b = doc.getElementById('oc-chip'); if (b && b.onclick) { /* the label follows the settings */ }
-        };
-        wrap.appendChild(head);
-        list.insertBefore(wrap, list.firstChild);
+        if (!list) return;
+        for (const elNode of [...list.querySelectorAll('[data-oc-pinned]')]) {
+            const key = elNode.getAttribute('data-oc-pinned');
+            if (!unlockedPins.has(key)) (elNode.parentNode || elNode).remove();
+        }
     }
 
     async function decorate() {
@@ -1375,6 +1359,7 @@ function boot() {
                 if (c) renderView(c, null, { chat: { dir, settings: rest }, error: r.error, greeting: r.greeting || null });
                 return true;
             }
+            if (r.chat && r.chat.pinned) unlockedPins.add(r.chat.pinned);
             host.adoptOc({ id: r.chat.id, dir: r.chat.dir, title: r.chat.title, ...(r.chat.pinned ? { pinned: r.chat.pinned } : {}) });
             open(r.chat);
             if (active && r.greeting) { active.greeting = String(r.greeting); draw(); }
@@ -1394,6 +1379,7 @@ function boot() {
         },
         onDrawerToggle(open) { if (open) syncDrawerPanel(); },
         decorateHistory() { decorate(); },
+        isPinnedUnlocked: (key) => unlockedPins.has(key),
         isActive: () => !!active,
         // does agent mode take the next message without the dashboard's model server (composerAgent)? -> { backend, placeholder } | null
         composerAgent: () => composerAgent({ mode: !!lsGet(LS_MODE, false), settings: settings(), setup, active,

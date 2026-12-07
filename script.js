@@ -5597,18 +5597,27 @@ function dedupeOcSessions(list, keepId) {
     return list.filter((s) => { const k = keyOf(s); return !k || best.get(k) === s; });
 }
 
+function persistChatHistory(list) {
+    // Never persist pinned chats (Lab manager) across page reloads: they only appear in history after unlocking in this session.
+    const clean = (list || []).filter((s) => !(s && s.oc && s.oc.pinned));
+    localStorage.setItem('cluster_chat_history', JSON.stringify(clean));
+}
+
 function renderChatHistory() {
     const list = document.getElementById('history-list');
     list.innerHTML = '';
     const deduped = dedupeOcSessions(allChatSessions, currentSessionId);
     if (deduped.length !== allChatSessions.length) {
         allChatSessions = deduped;
-        try { localStorage.setItem('cluster_chat_history', JSON.stringify(allChatSessions)); } catch (e) { /* quota: still on screen */ }
+        try { persistChatHistory(allChatSessions); } catch (e) { /* quota: still on screen */ }
     }
     
-    // a pinned agent chat (the lab manager, 2026-12-04) first, then newest first
+    // a pinned agent chat (the lab manager, 2026-12-04) first, then newest first -- shown only once unlocked in this session
     const pinnedOf = (x) => (x.oc && x.oc.pinned ? 1 : 0);
     allChatSessions.sort((a,b) => pinnedOf(b) - pinnedOf(a) || b.id - a.id).forEach(session => {
+        if (session.oc && session.oc.pinned && !(window.OcChat && typeof window.OcChat.isPinnedUnlocked === 'function' && window.OcChat.isPinnedUnlocked(session.oc.pinned))) {
+            return;
+        }
         const date = new Date(parseInt(session.id)).toLocaleString();
         
         const wrapper = document.createElement('div');
@@ -5687,19 +5696,19 @@ window.ChatHost = {
     adoptOc(oc) {
         const x = allChatSessions.find((y) => y.id === currentSessionId);
         if (x) x.oc = oc; else allChatSessions.push({ id: currentSessionId, messages: [], oc });
-        try { localStorage.setItem('cluster_chat_history', JSON.stringify(allChatSessions)); } catch (e) { /* quota: still on screen */ }
+        try { persistChatHistory(allChatSessions); } catch (e) { /* quota: still on screen */ }
         renderChatHistory();
     },
     updateOc(id, patch) {
         const x = allChatSessions.find((y) => y.oc && y.oc.id === id);
         if (!x) return;
         Object.assign(x.oc, patch);
-        try { localStorage.setItem('cluster_chat_history', JSON.stringify(allChatSessions)); } catch (e) { /* quota */ }
+        try { persistChatHistory(allChatSessions); } catch (e) { /* quota */ }
         renderChatHistory();
     },
     forgetOc(id) {
         allChatSessions = allChatSessions.filter((y) => !(y.oc && y.oc.id === id));
-        try { localStorage.setItem('cluster_chat_history', JSON.stringify(allChatSessions)); } catch (e) { /* quota */ }
+        try { persistChatHistory(allChatSessions); } catch (e) { /* quota */ }
         renderChatHistory();
     },
     newChat: () => document.getElementById('btn-new-chat').click(),
@@ -5720,13 +5729,13 @@ function saveChatSession() {
         allChatSessions.push(session);
     }
     try {
-        localStorage.setItem('cluster_chat_history', JSON.stringify(allChatSessions));
+        persistChatHistory(allChatSessions);
     } catch (e) {
         // If we still exceed quota (old data from before the strip), wipe and retry
         if (e.name === 'QuotaExceededError') {
             console.warn('Chat history exceeded localStorage quota; trimming old sessions.');
             while (allChatSessions.length > 1) allChatSessions.shift();
-            try { localStorage.setItem('cluster_chat_history', JSON.stringify(allChatSessions)); } catch(e2) {
+            try { persistChatHistory(allChatSessions); } catch(e2) {
                 console.warn('Still over quota after trim; clearing history.', e2.message);
                 localStorage.removeItem('cluster_chat_history');
             }
@@ -5738,7 +5747,7 @@ function saveChatSession() {
 try {
     const saved = localStorage.getItem('cluster_chat_history');
     if (saved) {
-        allChatSessions = JSON.parse(saved);
+        allChatSessions = JSON.parse(saved).filter((s) => !(s && s.oc && s.oc.pinned));
         // Strip any media from previously-loaded sessions (may have been
         // saved before the strip fix, or from a different client version --
         // including the old `.images` field name from before media kinds).

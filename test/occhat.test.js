@@ -208,16 +208,20 @@ test('Lab manager ticked fills everything in (Kyle 12-04): its own fields off, a
     assert.ok(!('backend' in calls[0].settings), 'auto: the server keeps the chat\'s own agent');
 });
 
-test('the pinned chat sits at the top of the chat history: a stand-in until this browser has opened it', async () => {
-    const p = await bootPage(routes(async () => jsonRes({ plain: true }), undefined, async () => jsonRes({ enabled: true, hint: null, pinned: [{ key: 'lab', title: 'Lab manager' }] })));
+test('pinned chat does not appear in chat history before passing the gate; unlocks only after /api/oc/first adopts it', async () => {
+    const chat = { id: 'e'.repeat(32), dir: '/lab', title: 'Lab manager', pinned: 'lab', settings: {} };
+    const p = await bootPage(routes(async () => jsonRes({ opencode: true, chat }), undefined, async () => jsonRes({ enabled: true, hint: null, pinned: [{ key: 'lab', title: 'Lab manager' }] })));
     const list = p.document.createElement('div'); list.id = 'history-list';
     list.appendChild(p.document.createElement('div'));
     p.document.body.appendChild(list);
     p.window.OcChat.decorateHistory();
     await new Promise((r) => setTimeout(r, 10));
-    const head = list.firstChild.querySelector('[data-oc-pinned="lab"]');
-    assert.ok(head, 'first in the list');
-    assert.match(head.textContent, /Lab manager · pinned/);
+    assert.strictEqual(list.querySelector('[data-oc-pinned="lab"]'), null, 'no Lab manager stand-in shown in history before passphrase');
+    assert.strictEqual(p.window.OcChat.isPinnedUnlocked('lab'), false);
+    assert.strictEqual(await p.window.OcChat.beforeSend('the phrase'), true);
+    assert.strictEqual(p.window.OcChat.isPinnedUnlocked('lab'), true, 'unlocked after passing the gate');
+    assert.strictEqual(p.adopted[0].pinned, 'lab');
+    p.window.OcChat.leave();
 });
 
 test('a local-model agent is offered a lane to take over or a saved profile to launch, the default preselected, its RAM fit said', async () => {
