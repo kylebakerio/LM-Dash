@@ -167,7 +167,7 @@ function boot() {
                 r = await F.start();
             }
             if (r && !r.ok) prog = r.declined ? { ...prog, phase: 'idle' } : refused(prog, /^running$/i.test(String(r.error)) ? 'A model is already running: Stop it first.' : r.error);
-            else applyThinking();
+            else { if (r && r.note) prog = { ...prog, note: r.note }; applyThinking(); }
         } finally { busy = false; draw(); }
     }
 
@@ -282,6 +282,7 @@ function boot() {
         const line = (dot, text) => el('div', { class: 'sl-status' }, el('span', { class: `sl-dot ${dot}` }), el('span', { text }));
         if (p.phase === 'starting' || p.phase === 'loading') {
             box.appendChild(line('sl-busy', `${p.phase === 'loading' ? 'Loading the model' : 'Starting'}${p.profile ? ` (${p.profile})` : ''}… ${seconds(p, Date.now())} s`));
+            if (p.note) box.appendChild(el('div', { class: 'sl-note', text: p.note }));
             box.appendChild(el('div', { class: 'sl-note', text: 'A large model can take a few minutes. The Server logs below show what it is doing.' }));
         } else if (p.phase === 'stopping') {
             box.appendChild(line('sl-busy', 'Stopping…'));
@@ -292,6 +293,7 @@ function boot() {
         } else if (p.phase === 'ready') {
             const name = String(p.model || (lastFrame && lastFrame.model) || '').split('/').pop();
             box.appendChild(line('sl-ok', `Ready${name ? `: ${name}` : ''}`));
+            if (p.note) box.appendChild(el('div', { class: 'sl-note', text: p.note }));
             box.appendChild(el('div', { class: 'sl-url', text: p.url || '' }));
             box.appendChild(el('div', { class: 'sl-row' },
                 el('button', { type: 'button', class: 'btn btn-go btn-sm', id: 'sl-open-btn', text: openBox ? 'Hide' : 'Open in opencode', onclick: () => { openBox = !openBox; if (openBox) loadOcStatus(); drawStatus(); } }),

@@ -4419,6 +4419,28 @@ const server = http.createServer(async (req, res) => {
                         code: 'UNAVAILABLE_HERE', availability: gate }));
                 }
             }
+            // Identical cards (e.g. two RX 7900 XTX) are interchangeable (2026-12-06): when a non-forced llama-server
+            // launch names a busy card (or one owned by an active unpaused lane) and an identical card is idle/taken over,
+            // run on the idle card instead and say which. If no identical card is free, fall through to 409 CARD_BUSY.
+            let pickedCardNote = null;
+            if (!body.force && config.engine !== 'strata' && config.engine !== 'kit') {
+                try {
+                    const pickTopo = currentTopology(/(^|\/)llama-server$/.test(String(command || '')) ? command : null);
+                    const allBusy = plugins.call('launch.busyCards', pickTopo);
+                    const hints = plugins.call('launch.cardHints', pickTopo);
+                    const picked = launchGuard.pickIdleCards({ command, args, devices: plan && plan.devices, topology: pickTopo, busy: allBusy, hints });
+                    if (picked && picked.moved) {
+                        args = picked.args;
+                        if (plan && Array.isArray(plan.devices)) plan = { ...plan, devices: picked.devices };
+                        if (Array.isArray(config.devices)) config = { ...config, devices: picked.devices };
+                        if (config.specDraftDevice && picked.idMap[config.specDraftDevice]) {
+                            config = { ...config, specDraftDevice: picked.idMap[config.specDraftDevice] };
+                        }
+                        pickedCardNote = picked.note;
+                        console.log(`[start] ${pickedCardNote}`);
+                    }
+                } catch (err) { console.warn(`[start] idle-card pick skipped: ${err.message}`); }
+            }
             // A queue item is on a card this launch needs: say so instead of taking its VRAM (2026-10-10). The
             // caller confirms and repeats the request with force: true.
             if (!body.force) {
@@ -4468,6 +4490,7 @@ const server = http.createServer(async (req, res) => {
             currentVision = visionModel.fromArgs(command, args, config);
             console.log('LAUNCHING:', currentLaunchCommand);
             broadcastState('', 'LAUNCH CMD: ' + currentLaunchCommand);   // shows in chat as an "error"-style banner
+            if (pickedCardNote) broadcastState('', 'CARD: ' + pickedCardNote);
 
             if (config.readyBy === 'health') watchHealthUntilReady(llamaProcessGeneration + 1);
             try {
@@ -4488,7 +4511,7 @@ const server = http.createServer(async (req, res) => {
             }
 
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ status: 'launching' }));
+            return res.end(JSON.stringify({ status: 'launching', ...(pickedCardNote ? { note: pickedCardNote } : {}) }));
         }
 
         // --- STOP SERVER ---

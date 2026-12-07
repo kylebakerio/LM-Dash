@@ -1994,7 +1994,7 @@ function postLaunch(config, risk) {
     // The flags are sent on the request only; neither is saved with the config.
     const attempt = (flags) => post({ ...config, ...flags }).then(async (res) => {
         if (res.status !== 409) {
-            if (res.ok) return { ok: true, status: res.status };
+            if (res.ok) { const j = await res.json().catch(() => ({})); return { ok: true, status: res.status, note: j.note || null }; }
             const e = await res.json().catch(() => ({}));
             return { ok: false, status: res.status, error: e.error || `HTTP ${res.status}`, code: e.code || null };
         }

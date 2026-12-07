@@ -54,7 +54,7 @@ function modelOf(catalog, key) { return ((catalog && catalog.models) || []).find
 // ---------------------------------------------------------------- progress
 // The status stream (/api/status frames: state, error, model, launchConfig, launchCommand) as the launch's progress.
 // phase: idle | starting | loading | ready | failed | stopping.
-const BANNER = /^(LAUNCH CMD|LOAD WARNING):/;
+const BANNER = /^(LAUNCH CMD|LOAD WARNING|CARD):/;
 
 function serverUrl(launchConfig, launchCommand) {
     const n = Number(launchConfig && launchConfig.port);
@@ -65,7 +65,7 @@ function serverUrl(launchConfig, launchCommand) {
 }
 
 function started(p, profile, now) {
-    return { ...(p || {}), phase: 'starting', profile, since: now, error: null, sawActive: false, url: null };
+    return { ...(p || {}), phase: 'starting', profile, since: now, error: null, note: null, sawActive: false, url: null };
 }
 
 function refused(p, error) { return { ...(p || {}), phase: 'failed', error: String(error || 'not started') }; }
@@ -87,7 +87,7 @@ function progress(p, data, now) {
         // stopped while starting or loading: the launch failed (with the reason it gave, when it gave one)
         if ((prev.phase === 'starting' || prev.phase === 'loading') && prev.sawActive) return { ...out, phase: 'failed', error: out.error || 'the model server stopped before it was ready (see Server logs)' };
         if (prev.phase === 'starting') return out;   // Start was just clicked: the stream has not moved yet
-        return { ...out, phase: 'idle', url: null, error: null };
+        return { ...out, phase: 'idle', url: null, error: null, note: null };
     }
     return out;
 }

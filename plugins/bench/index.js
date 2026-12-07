@@ -83,6 +83,39 @@ exports.register = (ctx) => {
         return busy.concat(launchGuard.keptCards(kept, topology));
     });
 
+    // Which local cards are reserved for Chat (taken over), paused, or owned by an active unpaused lane with work
+    // (lib/launchguard.js pickIdleCards, 2026-12-06): lets single-card launches pick the idle XTX automatically.
+    ctx.hook('launch.cardHints', (topology) => {
+        const out = { takenOverKeys: [], pausedKeys: [], activeKeys: [] };
+        try {
+            const topo = core.lib('topology');
+            const qStore = require('./lib/state').queue();
+            const q = queue.read();
+            const c = qStore.counts();
+            const takenOver = new Set(), paused = new Set(), active = new Set();
+            for (const l of qStore.lanes() || []) {
+                if (!l || !/^local\b/.test(String(l.lane || ''))) continue;
+                const rt = (q.runtimes && q.runtimes[l.lane]) || {};
+                let ids = Array.isArray(l.held) && l.held.length ? l.held.map(String)
+                    : (Array.isArray(rt.devices) && rt.devices.length ? rt.devices.map(String) : []);
+                if (!ids.length && l.lane === 'local-gpu') ids = ['ROCm0'];
+                const keys = [...topo.cardKeysOf(topology, ids)];
+                if (!keys.length) continue;
+                const lc = (c.lanes && c.lanes[l.lane]) || {};
+                if (l.paused) {
+                    const target = l.paused_by === 'takeover' ? takenOver : paused;
+                    for (const k of keys) target.add(k);
+                } else if (l.alive && (lc.running > 0 || lc.pending > 0)) {
+                    for (const k of keys) active.add(k);
+                }
+            }
+            out.takenOverKeys = [...takenOver];
+            out.pausedKeys = [...paused];
+            out.activeKeys = [...active];
+        } catch { /* best-effort hints */ }
+        return out;
+    });
+
     // What the bench modules are told about this dashboard (moved from server4.js, 2026-11-26):
     //  - lib/codebench.js's live updates go out as the status stream's named `codebench` event, and the Live view names
     //    device ids after the card they are on in THIS machine (the cached device listings: never a probe)
