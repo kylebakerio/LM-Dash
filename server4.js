@@ -3150,8 +3150,12 @@ function becomeReady() {
     }
     broadcastState();
     refreshVisionFromProps();
-    // this build loads this model (2026-12-07): the model's known-good build, for the launcher's next pick
-    try { if (currentLaunchConfig && currentLaunchConfig.modelPath && (currentLaunchBuild || currentLaunchBinary)) buildCompat.recordOutcome(MODEL_BUILDS_FILE, { modelPath: currentLaunchConfig.modelPath, build: currentLaunchBuild || currentLaunchBinary, ok: true }); } catch { /* best effort */ }
+    try { noteReady(); } catch { /* best effort: never in the way of ready */ }
+}
+// Ready (2026-12-07): this build loads this model -- the model's known-good build, for the launcher's next pick; and a
+// relaunch after a restart is done.
+function noteReady() {
+    if (currentLaunchConfig && currentLaunchConfig.modelPath && (currentLaunchBuild || currentLaunchBinary)) buildCompat.recordOutcome(MODEL_BUILDS_FILE, { modelPath: currentLaunchConfig.modelPath, build: currentLaunchBuild || currentLaunchBinary, ok: true });
     if (ownEngine.status().state === 'starting') ownEngine.setStatus({ state: 'done', error: null });
 }
 // Ready by GET /health = 200 on the launch's own port (2026-11-27): for an engine whose log has no "model loaded" line.
