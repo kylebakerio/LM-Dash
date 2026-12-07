@@ -445,3 +445,20 @@ test('onActivity and hasBusyOpencode track active opencode chats so takeover idl
     assert.strictEqual(m.hasBusyOpencode(), false, 'idle after abort');
     await m.stopAll();
 });
+
+// 12-07 (Kyle: "it says that card is generating, yet I haven't been able to access the lab agent transcript"): after a
+// restart a chat is not in memory until asked; the page's event stream subscribed with get() only, got nothing (no
+// snapshot, no events) and stayed blank while sends (which load the chat) still worked.
+test('subscribe loads a chat that is not in memory yet: the snapshot still arrives', async () => {
+    FakeServe.all = [];
+    const { m, a, home, p } = setup();
+    const c = await m.open({ dir: a, settings: {} });
+    await m.stopAll();
+    const m2 = S.createManager({ home, paths: p, allowRoots: [path.join(home, 'code')], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0 });
+    assert.strictEqual(m2.get(c.id), null, 'not in memory');
+    const got = [];
+    m2.subscribe(c.id, (e) => got.push(e.type));
+    for (let i = 0; i < 50 && !got.length; i += 1) await new Promise((r) => setTimeout(r, 10));
+    assert.deepStrictEqual(got.slice(0, 1), ['lldash.snapshot']);
+    assert.ok(m2.get(c.id), 'loaded by the subscription');
+});
