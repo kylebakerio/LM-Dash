@@ -172,7 +172,8 @@ exports.register = (ctx) => {
     ctx.hook('launch.started', (info) => chatHold.started(info));
     ctx.hook('launch.stopped', () => chatHold.stopped());
     ctx.onStart(() => {
-        chatHold.clearStale(!!(ctx.launchState && ctx.launchState().ownServer));
+        const ls0 = (ctx.launchState && ctx.launchState()) || {};
+        chatHold.clearStale(!!ls0.ownServer, { relaunch: !!ls0.relaunch });
         try { takeover.reattach(); } catch (err) { console.warn(`[takeover] reattach: ${err.message}`); }
     });
     ctx.hook('launch.lanes', () => { try { return takeover.records(); } catch (err) { console.warn(`[takeover] ${err.message}`); return []; } });

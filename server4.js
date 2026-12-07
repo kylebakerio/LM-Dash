@@ -3090,7 +3090,8 @@ function launchCardIds(command, args, devices) {
     } catch { return []; }
 }
 function launchStarted(command, args, devices, config) {
-    try { plugins.call('launch.started', { devices: launchCardIds(command, args, devices), port: portFromLaunchCommand(), engine: (config && config.engine) || null, command: formatCommand(command, args) }); }
+    try { plugins.call('launch.started', { devices: launchCardIds(command, args, devices), port: portFromLaunchCommand(), engine: (config && config.engine) || null, command: formatCommand(command, args),
+        pid: llamaProcess && llamaProcess.pid ? llamaProcess.pid : null, model: (config && (config.model || config.modelPath)) || null }); }
     catch (err) { console.warn(`launch.started: ${err.message}`); }
 }
 function launchStopped() {

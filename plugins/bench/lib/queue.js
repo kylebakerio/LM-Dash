@@ -790,6 +790,19 @@ function createQueue(opts = {}) {
         ev(null, lane, actor, 'hold-lane', { devices: held, ...(note ? { note } : {}) });
         return lanes().find((l) => l.lane === lane);
     }
+    /** Publish a live engine on a lane row (2026-12-07: the dashboard's own engine on row `chat`, lib/takeover.js
+     *  createChatHold). The runners read every row's handover_json (codebench queue_runner handover_of): its pid is
+     *  never stopped by them, its cards are busy for every lane, and the RAM gate counts its memory -- so a Flash-Next
+     *  item on the other card waits while Chat runs Flash-Next. `h` needs a pid. */
+    function setHandover(lane, h, { actor = 'chat' } = {}) {
+        if (!ID.test(lane || '')) throw new Error('bad lane');
+        if (!h || !(Number(h.pid) > 0)) throw new Error('a handover needs a pid');
+        const d = open();
+        d.prepare('INSERT OR IGNORE INTO queue_lanes (lane, paused) VALUES (?, 0)').run(lane);
+        d.prepare('UPDATE queue_lanes SET handover_json=? WHERE lane=?').run(JSON.stringify(h), lane);
+        ev(null, lane, actor, 'set-handover', { pid: Number(h.pid), port: h.port || null });
+        return true;
+    }
     /** The engine a take-over's item left running is gone (stopped for Chat's own model): forget it, so the runner's
      *  give-back finds nothing to stop. Only the `pid` it names. */
     function clearHandover(lane, pid, { actor = 'takeover' } = {}) {
@@ -1214,7 +1227,7 @@ function createQueue(opts = {}) {
     }
 
     function close() { if (db) { db.close(); db = null; } }
-    return { open, list, get, insert, update, reorder, move, duplicate, setStatus, control, pauseLane, holdLane, releaseLane, clearHandover, lanes, preview, resolveSource, failedSet,
+    return { open, list, get, insert, update, reorder, move, duplicate, setStatus, control, pauseLane, holdLane, releaseLane, setHandover, clearHandover, lanes, preview, resolveSource, failedSet,
         presets, launchVars, insertBatch, counts, dropScored, scoredAtConfig, pendingAtConfig, pendingForPlanner, draftGuard, draftDirs, lastFinished, estimateDraft, freeLabel, setMeta, runningFor, close, dbPath };
 }
 

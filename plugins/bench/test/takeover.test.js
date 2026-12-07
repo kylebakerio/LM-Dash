@@ -358,6 +358,44 @@ test('the dashboard\'s own engine holds its cards for the runners while it runs,
     assert.deepStrictEqual(q.lanes().find((l) => l.lane === 'chat').held, []);
 });
 
+// 2026-12-07: the engine is published on the chat row too (handover_json), so the runners' RAM gate counts it -- a Flash-Next
+// item on the other card used to start beside Chat's Flash-Next (nothing counted the dashboard's engine); a pending
+// relaunch after a restart keeps the hold (the engine is coming back on those cards)
+test('the chat hold publishes the engine (pid, port, model, cards) for the runners\' RAM gate, clears it on stop, and keeps it for a relaunch', () => {
+    const dir = path.join(TMP, `w${++n}`); fs.mkdirSync(dir);
+    const q = createQueue({ dbPath: path.join(dir, 'bench.sqlite'), envFiles: [] });
+    const h = T.createChatHold(q);
+    assert.strictEqual(h.started({ devices: ['ROCm0'], pid: 4242, port: 8097, model: 'Big-IQ3KS.gguf', engine: null }), true);
+    let chat = q.lanes().find((l) => l.lane === 'chat');
+    assert.deepStrictEqual(chat.held, ['ROCm0']);
+    assert.strictEqual(chat.handover.pid, 4242);
+    assert.strictEqual(chat.handover.port, 8097);
+    assert.deepStrictEqual(chat.handover.devices, ['ROCm0']);
+    assert.strictEqual(chat.handover.chat, true);
+    // the runner reads exactly this: SELECT lane, handover_json ... WHERE handover_json IS NOT NULL, pid > 0
+    const raw = q.open().prepare("SELECT handover_json FROM queue_lanes WHERE lane='chat'").get();
+    assert.ok(JSON.parse(raw.handover_json).pid > 0);
+    assert.strictEqual(h.stopped(), true);
+    chat = q.lanes().find((l) => l.lane === 'chat');
+    assert.strictEqual(chat.handover, null, 'stopped: nothing published');
+    assert.strictEqual(chat.paused, 0);
+    // a relaunch pending after a restart: the hold stays until the engine is back (or the relaunch gives up)
+    h.started({ devices: ['ROCm1'], pid: 4343, port: 8097 });
+    assert.strictEqual(h.clearStale(false, { relaunch: true }), false);
+    assert.deepStrictEqual(q.lanes().find((l) => l.lane === 'chat').held, ['ROCm1']);
+    assert.strictEqual(h.clearStale(false), true);
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'chat').handover, null);
+    // the launcher's kept-engine list skips a dead pid (a hold left by a dashboard that died)
+    h.started({ devices: ['ROCm1'], pid: 4444 });
+    assert.deepStrictEqual(T.keptEngines(q, { alive: () => false }), []);
+    assert.deepStrictEqual(T.keptEngines(q, { alive: () => true }).map((k) => [k.lane, k.devices, k.pid]), [['chat', ['ROCm1'], 4444]]);
+});
+
+test('reattach waits while the dashboard brings its own engine back', () => {
+    const tk = T.createTakeover({ queue: { lanes: () => [] }, readQueue: () => ({}), laneRecords: () => [], stateFile: null, launchState: () => ({ relaunch: true }), idleCheckMs: 1e9 });
+    try { assert.deepStrictEqual(tk.reattach(), { ok: false, reason: 'the dashboard is bringing its own engine back' }); } finally { tk.stop(); }
+});
+
 test('takeover: a script engine as /proc shows it (python3 <script>) is the script, not the interpreter', () => {
     assert.strictEqual(T.programOf(['/usr/bin/python3', '/c/tools/hipfire_shim.py', '-m', 'x']), '/c/tools/hipfire_shim.py');
     assert.strictEqual(T.programOf(['/c/tools/hipfire_shim.py', '-m', 'x']), '/c/tools/hipfire_shim.py');

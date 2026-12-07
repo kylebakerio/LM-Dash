@@ -639,6 +639,7 @@ function createTakeover(deps) {
     function reattach() {
         const ls = launchState() || {};
         if (ls.ownServer || ls.attached || ls.pending) return { ok: false, reason: 'already running' };
+        if (ls.relaunch) return { ok: false, reason: 'the dashboard is bringing its own engine back' };
         const candidates = [];
         for (const l of queue.lanes() || []) {
             if (!l || !l.paused || l.paused_by !== ACTOR) continue;
@@ -681,19 +682,32 @@ function createTakeover(deps) {
 // held_devices gating"). While the dashboard's own engine runs, queue_lanes row `chat` is paused and holds its cards
 // (the core's launch.started: physical ids, ROCm<n> / CUDA<n>), so no lane starts an item on them; launch.stopped lets
 // them go. clearStale() at start: a hold left by a dashboard that died with its engine.
+// 2026-12-07: the engine itself is published on the row too (queue_lanes.handover_json {pid, port, model, devices}): the
+// runners' RAM gate counts every row's handover (codebench queue_runner ram_conflict) and nothing else counts the
+// dashboard's engine -- so a Flash-Next item on the other card started beside Chat's Flash-Next (56 GB + 54-68 GB of the
+// desktop's 94). Published, it is a RAM-heavy holder: such an item waits ("held by ... chat"), a light one never does. The
+// runners never stop a handover's pid, and its cards are busy for every lane (as the hold already makes them).
+// A pending relaunch after a dashboard restart (the core's launchState().relaunch) keeps the hold: the engine is coming
+// back on those cards, and a lane must not start an item there in between.
 const CHAT_LANE = 'chat';
 function createChatHold(queue, { log = () => {} } = {}) {
     return {
-        started({ devices } = {}) {
+        started({ devices, pid, port, model, engine } = {}) {
             const ids = (Array.isArray(devices) ? devices : []).map(String).filter((d) => /^[\w.:-]{1,64}$/.test(d));
             if (!ids.length) return false;
-            try { queue.holdLane(CHAT_LANE, ids, { actor: CHAT_LANE, note: "the dashboard's own engine (Chat)" }); return true; }
+            try { queue.holdLane(CHAT_LANE, ids, { actor: CHAT_LANE, note: "the dashboard's own engine (Chat)" }); }
             catch (err) { log(`[chat-hold] ${err.message}`); return false; }
+            if (Number(pid) > 0 && typeof queue.setHandover === 'function') {
+                try { queue.setHandover(CHAT_LANE, { pid: Number(pid), port: Number(port) || null, model: model || null, engine: engine || null, devices: ids, kept_at: new Date().toISOString(), chat: true }, { actor: CHAT_LANE }); }
+                catch (err) { log(`[chat-hold] handover: ${err.message}`); }
+            }
+            return true;
         },
         stopped() {
+            try { if (typeof queue.clearHandover === 'function') queue.clearHandover(CHAT_LANE, null, { actor: CHAT_LANE }); } catch (err) { log(`[chat-hold] ${err.message}`); }
             try { return queue.releaseLane(CHAT_LANE, { actor: CHAT_LANE }).ok; } catch (err) { log(`[chat-hold] ${err.message}`); return false; }
         },
-        clearStale(ownServer) { return ownServer ? false : this.stopped(); },
+        clearStale(ownServer, { relaunch = false } = {}) { return ownServer || relaunch ? false : this.stopped(); },
     };
 }
 
