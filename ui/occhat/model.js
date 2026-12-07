@@ -137,23 +137,72 @@
 
     function noteSent(st, text) { return { ...st, sent: (st.sent || []).concat([String(text)]).slice(-50) }; }
 
-    // A flat list for renderers: {kind: user|reasoning|text|tool|error, ...}. A user message whose text this client
-    // did not send is the task driver's (or opencode's own) follow-up: from 'followup'.
+    function isCompactionAssistant(info) {
+        return !!(info && (info.mode === 'compaction' || info.summary === true || info.agent === 'compaction'));
+    }
+
+    function msgCreatedMs(m) {
+        const t = m && m.info && m.info.time && Number(m.info.time.created);
+        return Number.isFinite(t) && t > 0 ? t : null;
+    }
+
+    // A flat list for renderers: {kind: user|reasoning|text|tool|compaction|error, ...}. A user message whose text this
+    // client did not send is the task driver's (or opencode's own) follow-up: from 'followup'. Compaction trigger +
+    // assistant summary pair into ONE `compaction` entry from the moment compaction starts (including prefill).
     function view(st) {
         const out = [];
         const sent = new Set(st.sent || []);
-        for (const m of st.messages) {
+        const msgs = st.messages || [];
+        const pushCompaction = (id, compPart, asstMsg, lastIdx) => {
+            const parts = (asstMsg && asstMsg.parts) || [];
+            const info = (asstMsg && asstMsg.info) || {};
+            const reasoning = parts.filter((x) => x.type === 'reasoning' && x.text).map((x) => x.text).join('\n');
+            const text = parts.filter((x) => x.type === 'text' && x.text && !x.synthetic).map((x) => x.text).join('\n');
+            const finished = Boolean(info.finish || info.error || parts.some((x) => x.type === 'step-finish') || lastIdx < msgs.length - 1 || !st.busy);
+            const startedAt = (compPart && compPart.time && Number(compPart.time.start)) || msgCreatedMs(asstMsg) || null;
+            out.push({
+                kind: 'compaction',
+                id,
+                status: finished ? 'completed' : 'running',
+                auto: !!(compPart && compPart.auto),
+                reasoning,
+                text,
+                ...(startedAt ? { startedAt } : {}),
+            });
+            if (info.error) out.push({ kind: 'error', id: info.id + ':err', text: errText(info.error) });
+        };
+        for (let mi = 0; mi < msgs.length; mi += 1) {
+            const m = msgs[mi];
             if (m.info.role === 'user') {
-                const text = m.parts.filter((x) => x.type === 'text' && !x.synthetic).map((x) => x.text || '').join('\n');
+                const compPart = (m.parts || []).find((x) => x.type === 'compaction');
+                const text = (m.parts || []).filter((x) => x.type === 'text' && !x.synthetic).map((x) => x.text || '').join('\n');
+                if (compPart && !text) {
+                    const next = msgs[mi + 1];
+                    if (next && next.info && next.info.role === 'assistant' && isCompactionAssistant(next.info)) {
+                        const created = msgCreatedMs(m);
+                        const cp = created && !(compPart.time && compPart.time.start) ? { ...compPart, time: { start: created } } : compPart;
+                        pushCompaction(compPart.id || m.info.id, cp, next, mi + 1);
+                        mi += 1;
+                    } else {
+                        const created = msgCreatedMs(m);
+                        const cp = created && !(compPart.time && compPart.time.start) ? { ...compPart, time: { start: created } } : compPart;
+                        pushCompaction(compPart.id || m.info.id, cp, null, mi);
+                    }
+                    continue;
+                }
                 if (!text) continue;
                 const det = st.details && Array.isArray(st.details[text]) ? st.details[text] : null;   // a lab wake's raw lines (2026-12-04)
                 out.push({ kind: 'user', id: m.info.id, text, from: sent.has(text) ? 'you' : 'followup', ...(det ? { details: det } : {}) });
                 continue;
             }
+            if (isCompactionAssistant(m.info)) {
+                pushCompaction(m.info.id, null, m, mi);
+                continue;
+            }
             const agent = m.info.agent || null;   // a pinned thread's record names its agent (12-04)
             const n0 = out.length;
-            for (const x of m.parts) {
-                if (x.type === 'reasoning' && x.text) out.push({ kind: 'reasoning', id: x.id, text: x.text });
+            for (const x of m.parts || []) {
+                if (x.type === 'reasoning' && x.text) out.push({ kind: 'reasoning', id: x.id, text: x.text, ...(x.time && x.time.end ? { ended: true } : {}) });
                 else if (x.type === 'text' && x.text && !x.synthetic) out.push({ kind: 'text', id: x.id, text: x.text });
                 else if (x.type === 'tool') {
                     const s = x.state || {};
@@ -206,6 +255,9 @@
             }
         }
         const last = v[v.length - 1];
+        if (last && last.kind === 'compaction' && last.status === 'running') {
+            return last.startedAt ? `working · compacting ${elapsed(now - last.startedAt)}` : 'working · compacting';
+        }
         return last && last.kind === 'reasoning' ? 'working · thinking' : last && last.kind === 'text' ? 'working · writing' : 'working';
     }
 

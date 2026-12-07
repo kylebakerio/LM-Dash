@@ -426,3 +426,22 @@ test('Stop always ends a turn even when blocked on a tool that ignores abort (ne
     assert.strictEqual(FakeServe.all.length, 2, 'fresh serve started for the drained message');
     assert.ok(FakeServe.all[1].calls.some((x) => x[0] === 'prompt' && x[3] === 'after stop'));
 });
+
+test('onActivity and hasBusyOpencode track active opencode chats so takeover idle give-back does not kill the server mid-chat', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-act-'));
+    const proj = path.join(tmp, 'proj'); fs.mkdirSync(proj);
+    let activity = 0;
+    const m = S.createManager({
+        home: tmp, allowRoots: [tmp], target: async () => ({ baseURL: 'http://127.0.0.1:8097/v1', ctx: 131072, model: 'm' }),
+        ServeImpl: class extends FakeServe { async prompt() { /* stays busy until abort */ } },
+        onActivity: () => { activity += 1; }, sweepMs: 0, abortWaitMs: 60,
+    });
+    const chat = await m.open({ dir: proj });
+    assert.strictEqual(m.hasBusyOpencode(), false);
+    await m.prompt(chat.id, 'hello');
+    assert.ok(activity >= 1, 'onActivity fired on prompt');
+    assert.strictEqual(m.hasBusyOpencode(), true, 'busy opencode chat reported');
+    await m.abort(chat.id, { owner: true });
+    assert.strictEqual(m.hasBusyOpencode(), false, 'idle after abort');
+    await m.stopAll();
+});

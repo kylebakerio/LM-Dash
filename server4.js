@@ -2905,7 +2905,8 @@ function ocRoutes() {
     // trigger is logged to logs/agent-loop-guard.jsonl
     const loopLog = (ev) => { console.log(`[opencode] loop guard ${ev.action} chat ${String(ev.chat).slice(0, 8)}: ${ev.period}-byte block x${ev.repeats}`); fsSync.appendFile(path.join(LOGS_DIR, 'agent-loop-guard.jsonl'), `${JSON.stringify({ ...ev, unit: String(ev.unit || '').slice(0, 200) })}\n`, () => {}); };
     ocManager = ocSessions.createManager({ paths: simpleLaunch.agentPaths(ocConfig.agentPaths(os.homedir(), o), simpleKit()), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`), pins: agentPins, altBackends: ag.altBackends,
-        loopGuard: o.loopGuard && typeof o.loopGuard === 'object' ? o.loopGuard : {}, onLoop: loopLog });
+        loopGuard: o.loopGuard && typeof o.loopGuard === 'object' ? o.loopGuard : {}, onLoop: loopLog,
+        onActivity: (c) => { if (!c || (c.backend || 'opencode') === 'opencode') lastChatAt = Date.now(); } });
     // the agent chats' default model (dashboard.config.json opencode.launchProfile, a saved profile; launchRamGiB: {profile: GiB}
     // the RAM it holds) and the free memory now: the page offers it, or a lane to take over, when no model runs (2026-12-04)
     const launchInfo = () => { const f = (dashboardFile && dashboardFile.opencode) || {}; const free = memAvailableMib(); return { profile: f.launchProfile || null, ramGiB: f.launchRamGiB && typeof f.launchRamGiB === 'object' ? f.launchRamGiB : {}, ramFreeGiB: free == null ? null : Math.round(free / 102.4) / 10 }; };
@@ -4655,7 +4656,8 @@ async function initServer() {
             loopback: () => ({ port: PORT, session: INTERNAL_SESSION }),
             // what the dashboard is running: its own server's state, a launch starting
             // (2026-11-27) + when Chat last used it, when it was started, and its command (the take-over's idle give-back)
-            launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending, lastChatAt: lastChatAt || null,
+            launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending,
+                lastChatAt: (ocManager && ocManager.hasBusyOpencode && ocManager.hasBusyOpencode()) ? Date.now() : (lastChatAt || null),
                 startedAt: (llamaProcess || attachedEngine) ? (serverStartedAt || null) : null, command: llamaProcess ? (currentLaunchCommand || null) : null,
                 attached: attachedEngine ? { ...attachedEngine } : null }),
             // Chat on an engine the dashboard did not start, and letting go of it (only its owner's)

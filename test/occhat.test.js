@@ -196,10 +196,9 @@ test('Lab manager ticked fills everything in (Kyle 12-04): its own fields off, a
     const pop = p.document.getElementById('oc-pop');
     const labBox = pop.querySelector('[data-oc-lab]');
     labBox.checked = true; labBox.onchange();
-    const inputs = [...pop.querySelectorAll('input, select')].filter((x) => x !== labBox && !x.hasAttribute('data-oc-backend'));
-    const mode = inputs[0];
-    assert.ok(mode.checked, 'agent mode switched on');
-    assert.ok(inputs.slice(1).every((x) => x.disabled), 'directory, permissions, driver, prompt, docs, agent, reserve, window: filled in by the dashboard');
+    const inputs = [...pop.querySelectorAll('input, select')].filter((x) => !x.hasAttribute('data-oc-mode') && !x.hasAttribute('data-oc-backend'));
+    assert.ok(labBox.checked, 'Lab manager mode selected in ternary toggle');
+    assert.ok(inputs.every((x) => x.disabled), 'directory, permissions, driver, prompt, docs, agent, reserve, window: filled in by the dashboard');
     const sel = pop.querySelector('[data-oc-backend]');
     assert.strictEqual([...sel.options].find((o) => o.selected).value, 'auto');
     pop.querySelector('[data-oc-save]').onclick();
@@ -349,6 +348,14 @@ test('the view: queued messages listed under the thread; a lab wake with details
     assert.ok(fold, 'the raw lines folded'); assert.match(fold.querySelector('summary').textContent, /show events \(3\)/);
     assert.ok(!fold.open, 'closed by default');
     assert.match(r.querySelector('[data-oc-queued]').textContent, /queued -- delivered when the current turn ends: hello/);
+    // While busy, a queued message exposes an inline "Send now" button (no browser confirm dialog)
+    let sentNow = 0;
+    const rb = root();
+    renderView(rb, { ...st, busy: true, status: 'busy' }, { chat: { ...CHAT, queued: ['hello'] }, onStop: () => { sentNow += 1; } });
+    const snBtn = rb.querySelector('[data-oc-queued] [data-oc-send-now]');
+    assert.ok(snBtn && snBtn.textContent === 'Send now');
+    snBtn.onclick();
+    assert.strictEqual(sentNow, 1);
     const r2 = root();
     renderView(r2, { ...st, details: {} }, { chat: CHAT });
     assert.strictEqual(r2.querySelector('details[data-key="ev:u1"]'), null);
@@ -418,4 +425,132 @@ test('who is answering, each answer labelled with its agent, settings folded int
     assert.ok(fold && !fold.open, 'settings folded by default');
     assert.ok(fold.querySelector('[data-oc-backend]') && fold.querySelector('[data-oc-control="yolo"]'), 'the agent picker and the controls live in the fold');
     assert.strictEqual(r.querySelectorAll('[data-oc-backend]').length, 1, 'one agent picker');
+});
+
+test('live thinking: collapsed row shows inline single-line token tail, DOM node stays identical across deltas so collapse/expand works', async () => {
+    const { renderView } = await load();
+    const r = root();
+    let st = M.initial('s1', { sent: ['hi'] });
+    st = M.reduce(st, { type: 'session.status', properties: { sessionID: 's1', status: { type: 'busy' } } });
+    st = M.reduce(st, { type: 'message.updated', properties: { info: { id: 'm1', sessionID: 's1', role: 'assistant', agent: 'build' } } });
+    st = M.reduce(st, { type: 'message.part.updated', properties: { part: { id: 'r1', sessionID: 's1', messageID: 'm1', type: 'reasoning', text: 'First line\nsecond line' } } });
+    renderView(r, st, { chat: CHAT, model: '/m/Qwen4.gguf', onStop: () => {} });
+    const fold1 = r.querySelector('details[data-key="r1"]');
+    const sum1 = fold1.querySelector('summary');
+    assert.strictEqual(sum1.querySelector('.oc-think-meta').textContent, 'thinking · 22 chars');
+    assert.strictEqual(sum1.querySelector('[data-oc-tail]').textContent, 'First line second line', 'newlines flattened to single inline tail');
+    assert.strictEqual(r.querySelector('[data-oc-agent]').textContent, '— opencode · Qwen4 —', 'internal build mode uses real agent label');
+
+    // User opens the fold while streaming, then more deltas arrive -> SAME <details> node kept open
+    fold1.open = true;
+    st = M.reduce(st, { type: 'message.part.delta', properties: { sessionID: 's1', messageID: 'm1', partID: 'r1', field: 'text', delta: ' more tokens' } });
+    renderView(r, st, { chat: CHAT, model: '/m/Qwen4.gguf', onStop: () => {} });
+    const fold2 = r.querySelector('details[data-key="r1"]');
+    assert.strictEqual(fold2, fold1, 'same <details> DOM node patched in place');
+    assert.strictEqual(fold2.open, true, 'open state preserved across streaming deltas');
+    assert.strictEqual(fold2.querySelector('[data-oc-tail]').textContent, 'First line second line more tokens');
+
+    // User collapses it again while streaming -> stays collapsed
+    fold2.open = false;
+    st = M.reduce(st, { type: 'message.part.delta', properties: { sessionID: 's1', messageID: 'm1', partID: 'r1', field: 'text', delta: ' end' } });
+    renderView(r, st, { chat: CHAT, model: '/m/Qwen4.gguf', onStop: () => {} });
+    assert.strictEqual(r.querySelector('details[data-key="r1"]').open, false);
+
+    // Once idle, inline tail clears so settled thinking row stays clean
+    st = M.reduce(st, { type: 'session.idle', properties: { sessionID: 's1' } });
+    renderView(r, st, { chat: CHAT, model: '/m/Qwen4.gguf', onStop: () => {} });
+    assert.strictEqual(r.querySelector('details[data-key="r1"] [data-oc-tail]'), null);
+});
+
+test('compaction renders live during prefill with ticking timer, styles like thinking, and updates in place on completion', async () => {
+    const { renderView, tickTimes } = await load();
+    const t0 = Date.now() - 12000;
+    const r = root();
+    let st = M.initial('s2');
+    st = M.reduce(st, { type: 'session.status', properties: { sessionID: 's2', status: { type: 'busy' } } });
+    st = M.reduce(st, { type: 'message.updated', properties: { info: { id: 'cu', sessionID: 's2', role: 'user', time: { created: t0 } } } });
+    st = M.reduce(st, { type: 'message.part.updated', properties: { part: { id: 'cp', sessionID: 's2', messageID: 'cu', type: 'compaction', auto: true } } });
+    renderView(r, st, { chat: CHAT, onStop: () => {} });
+    const fold = r.querySelector('details.oc-fold-compact');
+    assert.ok(fold, 'compaction fold rendered immediately during prefill');
+    assert.strictEqual(fold.dataset.status, 'running');
+    assert.match(fold.querySelector('.oc-think-meta').textContent, /^compacting context · 1[23]s$/);
+    assert.match(r.querySelector('[data-oc-busy]').textContent, /^working · compacting 1[23]s$/);
+    tickTimes(r, t0 + 35000);
+    assert.strictEqual(fold.querySelector('.oc-think-meta').textContent, 'compacting context · 35s');
+    assert.strictEqual(r.querySelector('[data-oc-busy]').textContent, 'working · compacting 35s');
+
+    // Summary streams in and finishes
+    st = M.reduce(st, { type: 'message.updated', properties: { info: { id: 'ca', sessionID: 's2', role: 'assistant', mode: 'compaction', summary: true, agent: 'compaction', finish: 'stop' } } });
+    st = M.reduce(st, { type: 'message.part.updated', properties: { part: { id: 'ct', sessionID: 's2', messageID: 'ca', type: 'text', text: '**Summary** done' } } });
+    st = M.reduce(st, { type: 'session.idle', properties: { sessionID: 's2' } });
+    renderView(r, st, { chat: CHAT });
+    assert.strictEqual(r.querySelector('details.oc-fold-compact'), fold, 'same compaction fold patched in place');
+    assert.strictEqual(fold.dataset.status, 'completed');
+    assert.match(fold.querySelector('.oc-think-meta').textContent, /^compacted context · 16 chars$/);
+    assert.ok(fold.querySelector('.oc-compact-body strong'), 'compaction summary markdown rendered');
+});
+
+test('renderMarkdown uses SafeMarkdown + marked when loaded (headings, lists, italics, tables) and strips scripts; system notes drop task driver prefix', async () => {
+    const vm = require('vm');
+    const { window, document } = parseHTML('<html><body></body></html>');
+    const ctx = { window, document, DOMParser: window.DOMParser, globalThis: {} };
+    ctx.globalThis = ctx;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'vendor', 'marked.min.js'), 'utf8'), ctx);
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'ui', 'shared', 'safemd.js'), 'utf8'), ctx);
+    const prevSM = globalThis.SafeMarkdown, prevMK = globalThis.marked;
+    globalThis.SafeMarkdown = ctx.SafeMarkdown;
+    globalThis.marked = ctx.marked;
+    try {
+        const { renderView } = await load();
+        const r = root();
+        const st = { sessionID: 's3', busy: false, status: 'idle', permissions: [], todos: [], diff: [], error: null, sent: [],
+            messages: [
+                { info: { id: 'u1', role: 'user' }, parts: [{ id: 'u1:0', type: 'text', text: '[stopped by you]' }] },
+                { info: { id: 'a1', role: 'assistant' }, parts: [{ id: 'a1:0', type: 'text', text: '## Results\n\n- *italic* item\n\n<script>alert(1)</script>' }] },
+            ] };
+        renderView(r, st, { chat: CHAT });
+        assert.strictEqual(r.querySelector('.oc-user').textContent, '[stopped by you]', 'no misleading task driver prefix on [stopped by you]');
+        assert.ok(r.querySelector('.oc-text.prose h2'), 'heading rendered');
+        assert.ok(r.querySelector('.oc-text.prose ul li em'), 'list and italic rendered');
+        assert.strictEqual(r.querySelectorAll('script').length, 0, 'script stripped');
+    } finally {
+        if (prevSM === undefined) delete globalThis.SafeMarkdown; else globalThis.SafeMarkdown = prevSM;
+        if (prevMK === undefined) delete globalThis.marked; else globalThis.marked = prevMK;
+    }
+});
+
+test('ternary mode toggle (Chat | Agent | Lab) mounts immediately in #composer-mode-slot and active chat settings mount into settingsHost', async () => {
+    const { renderView } = await load();
+    const { document } = parseHTML('<html><body><div id="c"></div><div id="slot"></div></body></html>');
+    const c = document.getElementById('c');
+    const slot = document.getElementById('slot');
+    const chat = { id: 'd'.repeat(32), dir: '/lab', pinned: 'lab', backend: 'opencode', settings: {}, controls: [{ key: 'yolo', type: 'checkbox', label: 'yolo', value: true }] };
+    renderView(c, null, { chat, settingsHost: slot, backends: [{ id: 'opencode', name: 'opencode', available: true }] });
+    assert.ok(slot.querySelector('[data-oc-backend]'), 'agent picker mounted in attached drawer settingsHost');
+    assert.ok(slot.querySelector('[data-oc-control="yolo"]'), 'lab controls mounted in attached drawer settingsHost');
+    assert.strictEqual(c.querySelector('details[data-key="oc-settings"]').style.display, 'none', 'top bar settings fold hidden when attached drawer host is active');
+
+    // Full page boot with #composer-mode-slot mounts ternary toggle synchronously before /api/oc/status resolves
+    const { window: w2, document: d2 } = parseHTML('<html><head></head><body><div id="composer-card"><div id="composer-drawer" hidden><div id="composer-agent-slot"></div></div><textarea id="user-prompt"></textarea><div id="composer-mode-slot"></div><label><select id="chat-thinking"><option value="low" selected>low</option></select></label></div><div id="chat-container"></div></body></html>');
+    const store = new Map();
+    Object.assign(globalThis, {
+        window: w2, document: d2, localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) },
+        fetch: async () => jsonRes({ enabled: true, hint: null, pinned: [{ key: 'lab', title: 'Lab manager', backend: 'opencode' }], backends: [{ id: 'opencode', name: 'opencode', available: true }] }),
+        requestAnimationFrame: (f) => setTimeout(f, 0), EventSource: class { close() {} },
+    });
+    w2.ChatHost = { isNewChat: () => true, isModelLoaded: () => true, setDrawerOpen() {}, adoptOc() {}, updateOc() {}, forgetOc() {}, newChat() {}, syncComposer() {} };
+    await import(`../ui/occhat/index.js?ternary=${Math.random()}`);
+    assert.ok(d2.querySelector('#composer-mode-slot [data-oc-mode="chat"]'), 'Chat segment mounted immediately');
+    assert.ok(d2.querySelector('#composer-mode-slot [data-oc-mode="agent"]'), 'Agent segment mounted immediately');
+    await new Promise((r) => setTimeout(r, 20));
+    const labBtn = d2.querySelector('#composer-mode-slot [data-oc-mode="lab"]');
+    assert.ok(labBtn, 'Lab segment shown once status reports pinned lab');
+    labBtn.onclick();
+    assert.strictEqual(JSON.parse(store.get('occhat.mode')), true);
+    assert.strictEqual(JSON.parse(store.get('occhat.settings')).pinned, 'lab');
+    assert.deepStrictEqual(w2.OcChat.composerAgent(), { backend: 'opencode', placeholder: 'Message the Lab manager' }, 'composerAgent sees loaded model via ChatHost.isModelLoaded()');
+    d2.querySelector('#composer-mode-slot [data-oc-mode="chat"]').onclick();
+    assert.strictEqual(JSON.parse(store.get('occhat.mode')), false);
+    assert.strictEqual(w2.OcChat.composerAgent(), null);
 });

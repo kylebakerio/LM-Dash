@@ -16,13 +16,15 @@
         return 'send';
     }
 
-    /** Enter in `input` sends through `button` (only while the button is enabled; never a stray newline). */
+    /** Enter in `input` sends through `button` (only while the button is enabled; never a stray newline, and never Stop on an empty input). */
     function wire(input, button) {
         if (!input || !button) return;
         input.addEventListener('keydown', (e) => {
             if (composerKeyAction(e) !== 'send') return;
             e.preventDefault();
-            if (!button.disabled) button.click();
+            if (button.disabled) return;
+            if (button.dataset && button.dataset.ocStop === '1' && !String(input.value || '').trim()) return;
+            button.click();
         });
     }
 

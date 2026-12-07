@@ -128,6 +128,25 @@ test('pickIdleCards: never moves onto a different GPU model or touches a 2-XTX l
     assert.deepStrictEqual(r2, { moved: false, noFreeIdentical: true });
 });
 
+test('pickIdleCards: moves off busy ROCm1 onto empty ROCm0 even when ROCm0 belongs to an active unpaused lane', () => {
+    const busy = guard.busyCards(
+        [{ id: 7100, lane: 'local-rocm1', label: 'avalon', launch_cmd: '/b/llama-server -dev ROCm1' }],
+        { 'local-rocm1': { devices: ['ROCm1'] } },
+        twoXtx
+    );
+    const r = guard.pickIdleCards({
+        command: '/b/llama-server',
+        args: ['-m', '/m/qwen4.gguf', '-dev', 'ROCm1'],
+        devices: [{ id: 'ROCm1', name: XTX, share: 100 }],
+        topology: twoXtx,
+        busy,
+        hints: { takenOverKeys: [], pausedKeys: [], activeKeys: ['amd radeon rx 7900 xtx#1', 'amd radeon rx 7900 xtx#2'] },
+    });
+    assert.ok(r && r.moved, 'empty ROCm0 is chosen over busy ROCm1');
+    assert.deepStrictEqual(r.idMap, { ROCm1: 'ROCm0' });
+    assert.deepStrictEqual(r.args, ['-m', '/m/qwen4.gguf', '-dev', 'ROCm0']);
+});
+
 test('pickIdleCards: leaves launch untouched when requested card is already free and no lane conflict', () => {
     const r = guard.pickIdleCards({
         command: '/b/llama-server',

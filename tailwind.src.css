@@ -573,14 +573,83 @@
         border: 1px solid var(--border-strong);
         border-radius: 12px;
         transition: border-color .15s ease, box-shadow .15s ease;
+        min-width: 0;
+        max-width: 100%;
+        overflow: hidden;
     }
     .composer:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px rgb(var(--c-indigo-400) / 0.12); }
     .composer textarea:focus, .composer textarea:hover { box-shadow: none !important; border-color: transparent !important; }
+    /* Single-line when inactive & empty; expands cleanly while focused or containing text. */
+    .composer-input {
+        display: block;
+        min-height: 36px;
+        max-height: 36px;
+        overflow-y: hidden;
+        transition: min-height .12s ease;
+    }
+    .composer:focus-within .composer-input,
+    .composer.has-text .composer-input {
+        min-height: 56px;
+        max-height: 32vh;
+        overflow-y: auto;
+    }
+    .composer-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        padding: 4px 10px 8px;
+        min-width: 0;
+    }
+    .composer-mode-slot { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+    .composer-secondary {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        min-width: 0;
+    }
+    .composer-cog.is-open { color: var(--accent); background: var(--accent-soft); }
+    .composer-drawer {
+        border-bottom: 1px solid var(--border);
+        background: var(--surface-2);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        max-height: min(56vh, 30rem);
+        overflow-y: auto;
+        overflow-x: hidden;
+        box-sizing: border-box;
+    }
+    .composer-drawer[hidden] { display: none !important; }
+    .composer-drawer-sec { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; }
+    .composer-drawer-sec:empty { display: none; }
+    .composer-drawer-row { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+    .composer-drawer-field { display: flex; flex-direction: column; gap: 3px; flex: 1 1 11rem; min-width: 0; font-size: 11px; color: var(--text-3); }
+    .composer-drawer-field input {
+        width: 100%; min-width: 0; box-sizing: border-box;
+        background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px;
+        padding: 4px 8px; font-size: 12px; color: var(--text-1);
+    }
+    .composer-drawer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; justify-content: flex-end; }
+    @media (max-width: 767px) {
+        .composer-toolbar { padding: 3px 8px 6px; gap: 5px 6px; }
+        .composer-secondary { display: none; }
+        .composer.is-drawer-open .composer-secondary {
+            display: flex;
+            flex-basis: 100%;
+            order: -1;
+            padding: 4px 0 8px;
+            border-bottom: 1px solid var(--border);
+        }
+    }
     .composer-chip {
         display: inline-flex; align-items: center; gap: 0.4rem;
         height: 28px; padding: 0 0.6rem; border-radius: 999px;
         background: var(--surface-2); border: 1px solid var(--border);
         font-size: 11.5px; color: var(--text-3); white-space: nowrap;
+        max-width: 100%; min-width: 0; box-sizing: border-box;
     }
     .composer-chip:hover { border-color: var(--border-strong); }
     .composer-chip input:focus { box-shadow: none !important; }

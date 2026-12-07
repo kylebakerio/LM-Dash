@@ -37,8 +37,19 @@ function page(disabled = false) {
         input.dispatchEvent(e);
         return e.defaultPrevented;
     };
-    return { press, clicks: () => clicks };
+    return { input, btn, press, clicks: () => clicks };
 }
+
+test('wired: Enter on an empty input never clicks Stop on an active agent turn', () => {
+    const p = page(false);
+    p.btn.dataset.ocStop = '1';
+    p.input.value = '';
+    assert.strictEqual(p.press({}), true, 'no stray newline');
+    assert.strictEqual(p.clicks(), 0, 'empty Enter while Stop does not abort');
+    p.input.value = 'update';
+    assert.strictEqual(p.press({}), true);
+    assert.strictEqual(p.clicks(), 1, 'non-empty Enter submits');
+});
 
 test('wired: Enter clicks Send once (no newline); Shift+Enter and a composing Enter leave the textarea alone', () => {
     const p = page();

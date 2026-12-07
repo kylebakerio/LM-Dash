@@ -86,3 +86,39 @@ test('parseSSE splits frames and keeps the partial tail', () => {
     const r2 = M.parseSSE(r.rest + ':2}\n\n: ping\n\n', []);
     assert.deepStrictEqual(r2.events, [{ b: 2 }]);
 });
+
+test('compaction is visible immediately during prefill, streams reasoning+summary into one entry, and settles when finished', () => {
+    const t0 = 1796611824827;
+    let st = M.initial(SID, { sent: ['status?'] });
+    st = M.reduce(st, { type: 'session.status', properties: { sessionID: SID, status: { type: 'busy' } } });
+    // 1. Trigger user compaction message arrives -> visible immediately while prefilling
+    st = M.reduce(st, { type: 'message.updated', properties: { info: { id: 'mc_u', sessionID: SID, role: 'user', time: { created: t0 } } } });
+    st = M.reduce(st, { type: 'message.part.updated', properties: { part: { id: 'pc_0', sessionID: SID, messageID: 'mc_u', type: 'compaction', auto: true } } });
+    let v = M.view(st);
+    assert.strictEqual(v.length, 1);
+    assert.strictEqual(v[0].kind, 'compaction');
+    assert.strictEqual(v[0].id, 'pc_0');
+    assert.strictEqual(v[0].status, 'running');
+    assert.strictEqual(M.busyLine(st, t0 + 18000), 'working · compacting 18s');
+
+    // 2. Paired assistant compaction message starts (still 0 parts during prefill) -> keeps the same entry id
+    st = M.reduce(st, { type: 'message.updated', properties: { info: { id: 'mc_a', sessionID: SID, role: 'assistant', mode: 'compaction', summary: true, agent: 'compaction', time: { created: t0 + 30 } } } });
+    v = M.view(st);
+    assert.strictEqual(v.length, 1);
+    assert.strictEqual(v[0].id, 'pc_0');
+    assert.strictEqual(v[0].status, 'running');
+
+    // 3. Compaction reasoning and summary text stream in
+    st = M.reduce(st, { type: 'message.part.updated', properties: { part: { id: 'pc_r', sessionID: SID, messageID: 'mc_a', type: 'reasoning', text: 'Summarizing...' } } });
+    st = M.reduce(st, { type: 'message.part.updated', properties: { part: { id: 'pc_t', sessionID: SID, messageID: 'mc_a', type: 'text', text: '## Objective\n- Report results' } } });
+    v = M.view(st);
+    assert.strictEqual(v.length, 1);
+    assert.strictEqual(v[0].status, 'running');
+    assert.strictEqual(v[0].reasoning, 'Summarizing...');
+    assert.strictEqual(v[0].text, '## Objective\n- Report results');
+
+    // 4. Compaction finishes
+    st = M.reduce(st, { type: 'message.updated', properties: { info: { id: 'mc_a', sessionID: SID, role: 'assistant', mode: 'compaction', summary: true, agent: 'compaction', finish: 'stop' } } });
+    v = M.view(st);
+    assert.strictEqual(v[0].status, 'completed');
+});

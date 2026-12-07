@@ -81,6 +81,24 @@ export function miniMarkdown(text) {
     }).join('');
 }
 
+// Full safe markdown (marked + allowlist + DOMPurify via ui/shared/safemd.js) when loaded in the browser; falls back to
+// miniMarkdown in bare environments/tests. Tables are wrapped so wide tables scroll inside the answer instead of widening the page.
+export function renderMarkdown(text) {
+    const sm = globalThis.SafeMarkdown;
+    const mk = globalThis.marked;
+    if (sm && typeof sm.render === 'function' && mk && typeof mk.parse === 'function') {
+        const html = sm.render(text);
+        return html.replace(/<table\b/g, '<div class="oc-table-wrap"><table class="oc-table"').replace(/<\/table>/g, '</table></div>');
+    }
+    return miniMarkdown(text);
+}
+
+// Live single-line tail for a collapsed thinking or compaction row: collapses whitespace to spaces so it never wraps.
+export function liveTail(text, maxChars = 240) {
+    const flat = String(text || '').replace(/\s+/g, ' ').trim();
+    return flat.length > maxChars ? flat.slice(-maxChars) : flat;
+}
+
 // THINKING PER AGENT (2026-12-04, Kyle: "it shows 'thinking on xhigh', but this need to vary per model"): the composer's
 // select lists what the chat's agent takes. Claude Code: its --effort levels (lib/ccserve.js EFFORTS); opencode: the
 // levels the dashboard's opencode config defines (GET /api/oc/chats/:id/config thinkLevels, lib/occonfig.js); another
@@ -120,42 +138,73 @@ export function ctxLine(state, window) {
 }
 
 const CSS = `
-.oc-view{display:flex;flex-direction:column;gap:10px;max-width:56rem;margin:0 auto;width:100%;font-size:13.5px;color:var(--text-1)}
-.oc-bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius)}
-.oc-chip{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border:1px solid var(--border-strong);border-radius:999px;font-size:11.5px;color:var(--text-2);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.oc-view{display:flex;flex-direction:column;gap:10px;max-width:56rem;margin:0 auto;width:100%;min-width:0;box-sizing:border-box;font-size:13.5px;color:var(--text-1)}
+.oc-bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius);max-width:100%;min-width:0;box-sizing:border-box}
+.oc-chip{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border:1px solid var(--border-strong);border-radius:999px;font-size:11.5px;color:var(--text-2);white-space:nowrap;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
 .oc-chip.oc-busy{border-color:var(--accent-line);color:var(--accent)}
+.oc-more{max-width:100%;min-width:0}
+.oc-more>summary{cursor:pointer;font-size:11.5px;color:var(--text-2);padding:2px 6px;user-select:none}
+.oc-more[open]{flex-basis:100%;width:100%}
+.oc-more>.oc-bar{position:static;margin-top:6px;width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+.oc-more .oc-chip{white-space:normal;overflow-wrap:anywhere;border-radius:8px;padding:4px 8px;flex-wrap:wrap;max-width:100%;min-width:0;overflow:visible}
+.oc-more .oc-chip select,.oc-more .oc-chip input{max-width:100%;min-width:0}
 .oc-btn{font-size:11.5px;padding:2px 10px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface-2);color:var(--text-1);cursor:pointer}
 .oc-btn:hover{border-color:var(--accent-line)}
 .oc-btn.oc-danger{color:var(--bad)}
-.oc-msgs{display:flex;flex-direction:column;gap:8px}
-.oc-user{align-self:flex-end;max-width:85%;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:8px 12px;white-space:pre-wrap;word-break:break-word}
+.oc-msgs{display:flex;flex-direction:column;gap:8px;min-width:0;max-width:100%}
+.oc-user{align-self:flex-end;max-width:85%;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:8px 12px;white-space:pre-wrap;word-break:break-word;box-sizing:border-box}
 .oc-user.oc-followup{align-self:stretch;max-width:100%;background:transparent;border-style:dashed;color:var(--text-3);font-size:12px}
-.oc-text{line-height:1.55;word-break:break-word}
-.oc-pre{background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:8px;overflow-x:auto;font-family:var(--font-mono);font-size:12px;white-space:pre}
+.oc-text{line-height:1.55;word-break:break-word;overflow-wrap:anywhere;min-width:0;max-width:100%}
+.oc-text.prose{font-size:13.5px;line-height:1.6}
+.oc-text.prose pre{background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:8px;overflow-x:auto;font-family:var(--font-mono);font-size:12px}
+.oc-text.prose table{width:auto;min-width:0}
+.oc-pre{background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:8px;overflow-x:auto;font-family:var(--font-mono);font-size:12px;white-space:pre;max-width:100%;box-sizing:border-box}
 .oc-code{font-family:var(--font-mono);font-size:12px;background:var(--surface-2);padding:0 3px;border-radius:3px}
-.oc-table-wrap{overflow-x:auto;margin:6px 0}
+.oc-table-wrap{overflow-x:auto;margin:6px 0;max-width:100%}
 .oc-table{border-collapse:collapse;font-size:12.5px}
 .oc-table th,.oc-table td{border:1px solid var(--border);padding:3px 8px;vertical-align:top;text-align:left}
 .oc-table th{background:var(--surface-2);font-weight:600}
 .oc-table tbody tr:nth-child(even){background:var(--surface-1)}
 .oc-table .oc-ar{text-align:right}.oc-table .oc-ac{text-align:center}
-.oc-fold{border:1px solid var(--border);border-radius:6px;background:var(--surface-1)}
-.oc-fold>summary{cursor:pointer;padding:4px 8px;font-size:12px;color:var(--text-3);font-family:var(--font-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.oc-fold{border:1px solid var(--border);border-radius:6px;background:var(--surface-1);min-width:0;max-width:100%;box-sizing:border-box}
+.oc-fold>summary{cursor:pointer;padding:4px 8px;font-size:12px;color:var(--text-3);font-family:var(--font-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none}
+.oc-fold-think>summary{display:flex;align-items:baseline;gap:8px;overflow:hidden;white-space:nowrap;text-overflow:clip}
+.oc-think-meta{flex:0 0 auto;white-space:nowrap}
+.oc-think-tail{flex:1 1 auto;min-width:0;overflow:hidden;white-space:nowrap;display:flex;justify-content:flex-end;color:var(--text-muted);opacity:.82;font-size:11.5px}
+.oc-think-tail>span{flex:0 0 auto;margin-right:auto;white-space:pre}
+.oc-fold-think[open]>summary .oc-think-tail{display:none}
+.oc-fold-compact{border-left:3px solid var(--accent-line)}
+.oc-fold-compact[data-status=running]{border-color:var(--accent-line)}
+.oc-compact-body{padding:4px 10px 10px;font-size:12.5px;color:var(--text-2);line-height:1.5;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .oc-fold[data-status=error]>summary{color:var(--bad)}
 .oc-fold[data-status=running]>summary,.oc-fold[data-status=pending]>summary{color:var(--accent)}
 .oc-fold .oc-pre{margin:0 8px 8px;max-height:360px;overflow:auto}
-.oc-think{white-space:pre-wrap;color:var(--text-muted);font-size:12px;padding:0 8px 8px}
-.oc-perm{border:1px solid var(--warn);border-radius:var(--radius);padding:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.oc-err{color:var(--bad);font-size:12px}
-.oc-side{display:flex;flex-direction:column;gap:6px}
+.oc-think{white-space:pre-wrap;color:var(--text-muted);font-size:12px;padding:0 8px 8px;overflow-wrap:anywhere}
+.oc-perm{border:1px solid var(--warn);border-radius:var(--radius);padding:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:100%;box-sizing:border-box}
+.oc-err{color:var(--bad);font-size:12px;overflow-wrap:anywhere}
+.oc-side{display:flex;flex-direction:column;gap:6px;min-width:0;max-width:100%}
 .oc-list{margin:0;padding:0 8px 8px 22px;font-size:12px;color:var(--text-2)}
 .oc-add{color:var(--good)} .oc-del{color:var(--bad)}
-.oc-pop{position:absolute;bottom:100%;left:0;margin-bottom:6px;z-index:30;width:min(26rem,92vw);background:var(--surface-1);border:1px solid var(--border-strong);border-radius:var(--radius);padding:10px;display:none;flex-direction:column;gap:8px;font-size:12px;color:var(--text-2);box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.oc-pop{position:absolute;bottom:100%;left:0;margin-bottom:6px;z-index:30;width:min(26rem,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:min(75vh,36rem);overflow-y:auto;overflow-x:hidden;box-sizing:border-box;background:var(--surface-1);border:1px solid var(--border-strong);border-radius:var(--radius);padding:10px;display:none;flex-direction:column;gap:8px;font-size:12px;color:var(--text-2);box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .oc-pop.oc-open{display:flex}
-.oc-pop label{display:flex;align-items:center;gap:8px;justify-content:space-between}
-.oc-pop input[type=text],.oc-pop input[type=number],.oc-pop select{background:var(--surface-2);border:1px solid var(--border);border-radius:5px;color:var(--text-1);padding:2px 6px;font-size:12px;min-width:0;flex:1;max-width:16rem}
-.oc-note{color:var(--text-muted);font-size:11px}
+.oc-pop label{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap;min-width:0}
+.oc-pop label>span{min-width:0;overflow-wrap:anywhere;flex:1 1 8rem}
+.oc-pop input[type=text],.oc-pop input[type=number],.oc-pop select{background:var(--surface-2);border:1px solid var(--border);border-radius:5px;color:var(--text-1);padding:2px 6px;font-size:12px;min-width:0;flex:1 1 9rem;max-width:100%;box-sizing:border-box}
+.oc-note{color:var(--text-muted);font-size:11px;overflow-wrap:anywhere}
 .oc-greet{align-self:flex-start;background:var(--surface-2,#1f2937);color:var(--text-1);border-radius:.6rem;padding:.35rem .7rem;margin:.25rem 0;font-size:13px}
+.oc-seg{display:inline-flex;align-items:center;padding:2px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);gap:2px;max-width:100%;box-sizing:border-box}
+.oc-seg-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;padding:2px 8px;border-radius:6px;font-size:11.5px;font-weight:500;color:var(--text-3);cursor:pointer;white-space:nowrap;user-select:none;border:1px solid transparent;background:transparent}
+.oc-seg-btn:hover{color:var(--text-1)}
+.oc-seg-btn.is-on{color:var(--text-1);background:var(--surface-1);border-color:var(--border-strong);font-weight:600}
+.oc-seg-btn input[type=radio]{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.oc-drawer-form{display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--text-2);min-width:0;max-width:100%}
+.oc-drawer-form label{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap;min-width:0}
+.oc-drawer-form label>span{min-width:0;overflow-wrap:anywhere;flex:1 1 8rem}
+.oc-drawer-form input[type=text],.oc-drawer-form input[type=number],.oc-drawer-form select{background:var(--surface-1);border:1px solid var(--border);border-radius:5px;color:var(--text-1);padding:3px 6px;font-size:12px;min-width:0;flex:1 1 9rem;max-width:100%;box-sizing:border-box}
+.oc-drawer-active{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:0;max-width:100%}
+.oc-drawer-active .oc-chip{white-space:normal;overflow-wrap:anywhere;border-radius:8px;padding:4px 8px;flex-wrap:wrap;max-width:100%;min-width:0;overflow:visible}
+.oc-drawer-active .oc-chip select,.oc-drawer-active .oc-chip input{max-width:100%;min-width:0}
+@media (max-width:767px){.oc-seg-btn{padding:2px 6px;font-size:11px}}
 `;
 
 // ---------------------------------------------------------------- rendering (DOM-generic: tests use linkedom)
@@ -190,39 +239,218 @@ function patchNode(doc, patch) {
     return p;
 }
 
-// One entry of M.view -> its node (built fresh; the caller keeps <details> open state by key).
-function entryNode(doc, e, waitId = null) {
+// System/automated bracketed lines ([stopped by you], [loop guard: ...], [agent switched to ...], [lab event...]) are
+// never labeled "task driver:".
+const NON_DRIVER_RE = /^\[(?:stopped by you|loop guard:|agent switched to |lab events?)/i;
+
+function followupText(e, chat) {
+    if (e.from !== 'followup') return e.text;
+    const hasDriver = !!(chat && chat.settings && chat.settings.driver);
+    if (!hasDriver && NON_DRIVER_RE.test(String(e.text || ''))) return e.text;
+    if (NON_DRIVER_RE.test(String(e.text || ''))) return e.text;
+    return `task driver: ${e.text}`;
+}
+
+function setTail(doc, summary, tailText) {
+    let wrap = summary.querySelector('.oc-think-tail');
+    if (!tailText) {
+        if (wrap) wrap.remove();
+        return;
+    }
+    if (!wrap) {
+        wrap = el(doc, 'span', 'oc-think-tail');
+        wrap.setAttribute('data-oc-tail', '');
+        wrap.appendChild(el(doc, 'span', null, tailText));
+        summary.appendChild(wrap);
+    } else {
+        const inner = wrap.firstChild || wrap.appendChild(el(doc, 'span', null, ''));
+        if (inner.textContent !== tailText) inner.textContent = tailText;
+    }
+}
+
+function patchReasoningNode(doc, d, e, live) {
+    const metaText = `thinking · ${e.text.length.toLocaleString()} chars`;
+    const sm = d.querySelector('summary');
+    const meta = sm.querySelector('.oc-think-meta');
+    if (meta.textContent !== metaText) meta.textContent = metaText;
+    setTail(doc, sm, live ? liveTail(e.text) : '');
+    const body = d.querySelector('.oc-think');
+    if (body._ocRaw !== e.text) { body.textContent = e.text; body._ocRaw = e.text; }
+}
+
+function patchCompactionNode(doc, d, e, now) {
+    const running = e.status === 'running';
+    d.dataset.status = running ? 'running' : 'completed';
+    if (!d._ocCompactStart) d._ocCompactStart = e.startedAt || now;
+    const startMs = e.startedAt || d._ocCompactStart;
+    const totalChars = (e.text ? e.text.length : 0) + (e.reasoning ? e.reasoning.length : 0);
+    const sm = d.querySelector('summary');
+    const meta = sm.querySelector('.oc-think-meta');
+    if (running && totalChars === 0) {
+        meta.textContent = `compacting context · ${M.elapsed(now - startMs)}`;
+        meta.dataset.ocCompactStart = String(startMs);
+    } else {
+        delete meta.dataset.ocCompactStart;
+        meta.textContent = running
+            ? `compacting context · ${totalChars.toLocaleString()} chars`
+            : totalChars ? `compacted context · ${totalChars.toLocaleString()} chars` : 'compacted context';
+    }
+    const streamSource = e.text || e.reasoning || '';
+    setTail(doc, sm, running && streamSource ? liveTail(streamSource) : '');
+    const sig = `${running ? 1 : 0}|${e.reasoning || ''}|${e.text || ''}`;
+    if (d._ocSig !== sig) {
+        d._ocSig = sig;
+        const body = d.querySelector('.oc-compact-wrap');
+        body.textContent = '';
+        if (e.reasoning) body.appendChild(el(doc, 'div', 'oc-think', e.reasoning));
+        if (e.text) {
+            const md = el(doc, 'div', 'oc-compact-body prose');
+            md.innerHTML = renderMarkdown(e.text);
+            body.appendChild(md);
+        }
+        if (!e.reasoning && !e.text) {
+            body.appendChild(el(doc, 'div', 'oc-think', running ? 'Compacting conversation history so the session can continue within the context window…' : 'Context compacted.'));
+        }
+    }
+}
+
+function patchToolNode(doc, f, e, waitId, now) {
+    const waiting = e.id === waitId;
+    const base = M.toolLine({ ...e, status: 'x' }).replace(/ -> x$/, '');
+    const t0 = e.time && Number(e.time.start);
+    const running = t0 && e.status !== 'completed' && e.status !== 'error' && !waiting;
+    const outStr = e.output ? String(e.output).slice(0, 20000) : '';
+    const diffStr = (e.metadata && e.metadata.diff) ? String(e.metadata.diff) : '';
+    const errStr = e.error ? String(e.error) : '';
+    const inStr = JSON.stringify(e.input, null, 2);
+    const sig = `${e.status}|${waiting ? 1 : 0}|${base}|${t0 || ''}|${inStr.length}|${diffStr.length}|${outStr.length}|${errStr}`;
+    f.dataset.status = e.status;
+    const sm = f.querySelector('summary');
+    if (running) { sm.dataset.ocStart = String(t0); sm.dataset.ocBase = base; }
+    else { delete sm.dataset.ocStart; delete sm.dataset.ocBase; }
+    const sumText = `⚙ [${M.toolState(e, now, waiting)}] ${base}`;
+    if (sm.textContent !== sumText) sm.textContent = sumText;
+    if (f._ocSig !== sig) {
+        f._ocSig = sig;
+        const body = f.querySelector('.oc-tool-body');
+        body.textContent = '';
+        body.appendChild(preNode(doc, inStr));
+        if (diffStr) body.appendChild(patchNode(doc, diffStr));
+        if (outStr) body.appendChild(preNode(doc, outStr));
+        if (errStr) body.appendChild(el(doc, 'div', 'oc-err', errStr));
+    }
+}
+
+// Create or patch one entry of M.view. Reusing the existing node keeps <details> open/closed state and prevents click loss
+// while streaming tokens at high speed.
+function createEntryNode(doc, e, waitId, opts, live, now) {
     if (e.kind === 'user' && e.details && e.details.length) {
-        // a compact lab wake (2026-12-04): its digest, the raw lines folded (they never went to the agent)
-        const d = el(doc, 'div', 'oc-user oc-followup', e.text);
+        const d = el(doc, 'div', 'oc-user oc-followup');
+        d.appendChild(el(doc, 'div', 'oc-wake-text', e.text));
         d.appendChild(foldNode(doc, `ev:${e.id}`, `show events (${e.details.length})`, (b) => b.appendChild(preNode(doc, e.details.join('\n')))));
+        d._ocRaw = `${e.text}|${e.details.length}`;
         return d;
     }
-    if (e.kind === 'user') return el(doc, 'div', `oc-user${e.from === 'followup' ? ' oc-followup' : ''}`, e.from === 'followup' ? `task driver: ${e.text}` : e.text);
-    if (e.kind === 'text') { const d = el(doc, 'div', 'oc-text'); d.innerHTML = miniMarkdown(e.text); return d; }
-    if (e.kind === 'reasoning') return foldNode(doc, e.id, `thinking · ${e.text.length.toLocaleString()} chars`, (d) => d.appendChild(el(doc, 'div', 'oc-think', e.text)));
+    if (e.kind === 'user') {
+        const txt = followupText(e, opts && opts.chat);
+        const d = el(doc, 'div', `oc-user${e.from === 'followup' ? ' oc-followup' : ''}`, txt);
+        d._ocRaw = txt;
+        return d;
+    }
+    if (e.kind === 'text') {
+        const d = el(doc, 'div', 'oc-text prose');
+        d.innerHTML = renderMarkdown(e.text);
+        d._ocRaw = e.text;
+        return d;
+    }
+    if (e.kind === 'reasoning') {
+        const d = el(doc, 'details', 'oc-fold oc-fold-think');
+        d.dataset.key = e.id;
+        const sm = el(doc, 'summary', null);
+        sm.appendChild(el(doc, 'span', 'oc-think-meta', ''));
+        d.appendChild(sm);
+        d.appendChild(el(doc, 'div', 'oc-think', ''));
+        patchReasoningNode(doc, d, e, live);
+        return d;
+    }
+    if (e.kind === 'compaction') {
+        const d = el(doc, 'details', 'oc-fold oc-fold-think oc-fold-compact');
+        d.dataset.key = `compact:${e.id}`;
+        const sm = el(doc, 'summary', null);
+        sm.appendChild(el(doc, 'span', 'oc-think-meta', ''));
+        d.appendChild(sm);
+        d.appendChild(el(doc, 'div', 'oc-compact-wrap'));
+        patchCompactionNode(doc, d, e, now);
+        return d;
+    }
     if (e.kind === 'tool') {
-        // its state in words first (12-04, e-ink: colour alone was unreadable); a running one's time ticks (tickTimes)
-        const base = M.toolLine({ ...e, status: 'x' }).replace(/ -> x$/, '');
-        const f = foldNode(doc, e.id, `⚙ [${M.toolState(e, Date.now(), e.id === waitId)}] ${base}`, (d) => {
-            d.appendChild(preNode(doc, JSON.stringify(e.input, null, 2)));
-            if (e.metadata && e.metadata.diff) d.appendChild(patchNode(doc, e.metadata.diff));
-            if (e.output) d.appendChild(preNode(doc, String(e.output).slice(0, 20000)));
-            if (e.error) d.appendChild(el(doc, 'div', 'oc-err', String(e.error)));
-        });
-        f.dataset.status = e.status;
-        const t0 = e.time && Number(e.time.start);
-        if (t0 && e.status !== 'completed' && e.status !== 'error' && e.id !== waitId) { const sm = f.querySelector('summary'); sm.dataset.ocStart = String(t0); sm.dataset.ocBase = base; }
+        const f = el(doc, 'details', 'oc-fold');
+        f.dataset.key = e.id;
+        f.appendChild(el(doc, 'summary', null, ''));
+        f.appendChild(el(doc, 'div', 'oc-tool-body'));
+        patchToolNode(doc, f, e, waitId, now);
         return f;
     }
-    if (e.kind === 'error') return el(doc, 'div', 'oc-err', e.text);
+    if (e.kind === 'error') {
+        const d = el(doc, 'div', 'oc-err', e.text);
+        d._ocRaw = e.text;
+        return d;
+    }
     return el(doc, 'div', null, '');
 }
 
+function patchEntryNode(doc, node, e, waitId, opts, live, now) {
+    if (e.kind === 'reasoning') { patchReasoningNode(doc, node, e, live); return; }
+    if (e.kind === 'compaction') { patchCompactionNode(doc, node, e, now); return; }
+    if (e.kind === 'tool') { patchToolNode(doc, node, e, waitId, now); return; }
+    if (e.kind === 'text') {
+        if (node._ocRaw !== e.text) { node.innerHTML = renderMarkdown(e.text); node._ocRaw = e.text; }
+        return;
+    }
+    if (e.kind === 'user' && !(e.details && e.details.length)) {
+        const txt = followupText(e, opts && opts.chat);
+        if (node._ocRaw !== txt) { node.textContent = txt; node._ocRaw = txt; }
+        return;
+    }
+    if (e.kind === 'error') {
+        if (node._ocRaw !== e.text) { node.textContent = e.text; node._ocRaw = e.text; }
+    }
+}
+
+// Reconcile children of `parent` against `specs` ([{key, kind, create, patch}]): preserves existing DOM nodes by key so
+// open/closed <details> and live user clicks never get wiped out on token updates.
+function reconcileList(parent, specs) {
+    const byKey = new Map();
+    for (const ch of [...parent.children]) {
+        const k = ch.dataset && ch.dataset.entryKey;
+        if (k) byKey.set(k, ch);
+    }
+    const want = new Set(specs.map((s) => s.key));
+    for (const ch of [...parent.children]) {
+        const k = ch.dataset && ch.dataset.entryKey;
+        if (!k || !want.has(k)) ch.remove();
+    }
+    for (let i = 0; i < specs.length; i += 1) {
+        const sp = specs[i];
+        let node = byKey.get(sp.key);
+        if (node && node.dataset.entryKind === sp.kind) {
+            if (sp.patch) sp.patch(node);
+        } else {
+            if (node) node.remove();
+            node = sp.create();
+            node.dataset.entryKey = sp.key;
+            node.dataset.entryKind = sp.kind;
+        }
+        const cur = parent.children[i] || null;
+        if (cur !== node) parent.insertBefore(node, cur);
+    }
+}
+
 // The whole chat view into `root` (a container element). opts: {chat, model, tasks, onStop, onReply, onSettings,
-// onClose}. <details> left open stay open across renders (by key).
+// onClose}. Existing DOM nodes are patched in place so <details> stay interactive while streaming.
 // WHO is answering, in plain words (12-04, Kyle: "I am genuinely not sure if it's claude that responded or qwen")
 const AGENT_NAMES = { claude: 'Claude Code', opencode: 'opencode' };
+const INTERNAL_MODES = new Set(['build', 'plan', 'compaction']);
 export function whoOf(chat, model) {
     const b = (chat && chat.backend) || 'opencode';
     if (b !== 'opencode') return AGENT_NAMES[b] || b;
@@ -230,131 +458,332 @@ export function whoOf(chat, model) {
     return `opencode${m ? ` · ${m}` : ''}`;
 }
 
-// the running times tick without a redraw (every second): a running tool's line and the busy chip
+// the running times tick without a redraw (every second): a running tool's line, compaction prefill, and the busy chip
 export function tickTimes(root, now = Date.now()) {
     for (const sm of root.querySelectorAll('summary[data-oc-start]')) sm.textContent = `⚙ [running · ${M.elapsed(now - Number(sm.dataset.ocStart))}] ${sm.dataset.ocBase || ''}`;
+    for (const m of root.querySelectorAll('summary [data-oc-compact-start]')) m.textContent = `compacting context · ${M.elapsed(now - Number(m.dataset.ocCompactStart))}`;
     for (const c of root.querySelectorAll('[data-oc-busy][data-oc-start]')) c.textContent = `working · running ${c.dataset.ocTool || ''} ${M.elapsed(now - Number(c.dataset.ocStart))}`;
+    for (const c of root.querySelectorAll('[data-oc-busy][data-oc-compact-start]')) c.textContent = `working · compacting ${M.elapsed(now - Number(c.dataset.ocCompactStart))}`;
+}
+
+function wireScroll(root) {
+    if (root._ocScrollWired || typeof root.addEventListener !== 'function') return;
+    root._ocScrollWired = true;
+    root._ocStickBottom = true;
+    root.addEventListener('scroll', () => {
+        if (root._ocProgScroll) return;
+        const gap = root.scrollHeight - root.scrollTop - root.clientHeight;
+        root._ocStickBottom = gap < 48;
+    }, { passive: true });
+}
+
+function ensureSkeleton(root, doc) {
+    let view = [...(root.children || [])].find((c) => c.dataset && c.dataset.ocRoot === '1');
+    if (view) return view;
+    root.textContent = '';
+    view = el(doc, 'div', 'oc-view');
+    view.dataset.ocRoot = '1';
+    const bar = el(doc, 'div', 'oc-bar');
+    bar.dataset.ocPart = 'bar';
+    const whoChip = el(doc, 'span', 'oc-chip', '');
+    whoChip.setAttribute('data-oc-who', '');
+    const busyChip = el(doc, 'span', 'oc-chip', '');
+    busyChip.setAttribute('data-oc-busy', '');
+    const stopBtn = el(doc, 'button', 'oc-btn oc-danger', 'Stop');
+    stopBtn.type = 'button'; stopBtn.dataset.ocStopBtn = '1';
+    const more = el(doc, 'details', 'oc-more');
+    more.dataset.key = 'oc-settings';
+    more.appendChild(el(doc, 'summary', null, 'settings'));
+    const moreRow = el(doc, 'div', 'oc-bar');
+    moreRow.dataset.ocSettingsRow = '1';
+    more.appendChild(moreRow);
+    const forgetBtn = el(doc, 'button', 'oc-btn', 'Forget');
+    forgetBtn.type = 'button'; forgetBtn.dataset.ocForgetBtn = '1';
+    forgetBtn.title = 'Remove this chat from the list (opencode keeps the session)';
+    bar.append(whoChip, busyChip, stopBtn, more, forgetBtn);
+
+    const side = el(doc, 'div', 'oc-side');
+    side.dataset.ocPart = 'side';
+    const msgs = el(doc, 'div', 'oc-msgs');
+    msgs.dataset.ocPart = 'msgs';
+    const perms = el(doc, 'div', 'oc-perms');
+    perms.dataset.ocPart = 'perms';
+    const errs = el(doc, 'div', 'oc-errs');
+    errs.dataset.ocPart = 'errs';
+    view.append(bar, side, msgs, perms, errs);
+    root.appendChild(view);
+    return view;
 }
 
 export function renderView(root, state, opts = {}) {
     const doc = root.ownerDocument;
-    const openKeys = new Set([...root.querySelectorAll('details[data-key]')].filter((d) => d.open).map((d) => d.dataset.key));
-    const atBottom = !root.scrollHeight || root.scrollHeight - root.scrollTop - root.clientHeight < 40;
-    root.textContent = '';
-    const view = el(doc, 'div', 'oc-view');
+    const now = Date.now();
+    wireScroll(root);
+    const hadView = !![...(root.children || [])].find((c) => c.dataset && c.dataset.ocRoot === '1');
+    const gapBefore = root.scrollHeight ? (root.scrollHeight - root.scrollTop - root.clientHeight) : 0;
+    const shouldStick = !hadView || !root.scrollHeight || (typeof root._ocStickBottom === 'boolean' ? (root._ocStickBottom || gapBefore < 48) : gapBefore < 48);
+
+    const view = ensureSkeleton(root, doc);
     const chat = opts.chat || {};
-    // ONE line by default (12-04, Kyle on the tablet: the strip ate the screen; "two places to select claude"): who is
-    // answering, what it is doing, Stop; everything else (agent, model, controls, folder, context) folds under "settings"
-    const bar = el(doc, 'div', 'oc-bar');
+    const bar = [...view.children].find((c) => c.dataset.ocPart === 'bar');
+    const side = [...view.children].find((c) => c.dataset.ocPart === 'side');
+    const msgs = [...view.children].find((c) => c.dataset.ocPart === 'msgs');
+    const permsBox = [...view.children].find((c) => c.dataset.ocPart === 'perms');
+    const errsBox = [...view.children].find((c) => c.dataset.ocPart === 'errs');
+
+    // ---- top bar + settings fold (patched in place so settings stays open & interactive while streaming)
     const who = whoOf(chat, opts.model);
-    const whoChip = el(doc, 'span', 'oc-chip', `answering: ${who}`);
-    whoChip.setAttribute('data-oc-who', '');
-    const more = el(doc, 'details', 'oc-more');
-    more.dataset.key = 'oc-settings';
-    more.appendChild(el(doc, 'summary', null, 'settings'));
-    const row = el(doc, 'div', 'oc-bar');
-    more.appendChild(row);
-    {
-    const bar = row;
-    bar.appendChild(el(doc, 'span', 'oc-chip', `📁 ${chat.dir || ''}`));
-    if (opts.model) bar.appendChild(el(doc, 'span', 'oc-chip', String(opts.model).split('/').pop()));
-    const s = chat.settings || {};
-    if (chat.pinned) {
-        // a pinned chat (a plugin's, 2026-12-04: the lab manager): one thread whatever agent runs it -- its agent picker
-        // and the plugin's own controls (checkboxes, selects), saved on the dashboard
-        const bks = (opts.backends || []).filter((b) => b.available || b.id === chat.backend);
-        if (bks.length) {
-            const lab = el(doc, 'label', 'oc-chip', 'agent ');
-            const sel = el(doc, 'select', null);
-            for (const b of bks) { const o = el(doc, 'option', null, b.name); o.value = b.id; if (b.id === (chat.backend || 'opencode')) o.selected = true; sel.appendChild(o); }
-            sel.setAttribute('data-oc-backend', '');
-            sel.onchange = () => opts.onBackend && opts.onBackend(sel.value);
-            lab.appendChild(sel); bar.appendChild(lab);
-        }
-        for (const c of chat.controls || []) {
-            const lab = el(doc, 'label', 'oc-chip', '');
-            let input;
-            if (c.type === 'info') { lab.textContent = `${c.label}: ${c.value}`; lab.setAttribute('data-oc-control', c.key); bar.appendChild(lab); continue; }
-            if (c.type === 'checkbox') { input = el(doc, 'input', null); input.type = 'checkbox'; input.checked = !!c.value; input.onchange = () => opts.onControl && opts.onControl(c.key, input.checked); lab.appendChild(input); lab.appendChild(doc.createTextNode(` ${c.label}`)); }
-            else { input = el(doc, 'select', null); for (const [v, t] of c.options || []) { const o = el(doc, 'option', null, t); o.value = v; if (String(v) === String(c.value)) o.selected = true; input.appendChild(o); } input.onchange = () => opts.onControl && opts.onControl(c.key, input.value); lab.appendChild(doc.createTextNode(`${c.label} `)); lab.appendChild(input); }
-            input.setAttribute('data-oc-control', c.key);
-            bar.appendChild(lab);
-        }
-    } else bar.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'task driver' : 'no task driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
-    const ctx = ctxLine(state, opts.window);
-    if (ctx) bar.appendChild(el(doc, 'span', 'oc-chip', ctx));
-    }
-    bar.appendChild(whoChip);
-    const busy = !!(state && state.busy);
-    const chip = el(doc, 'span', `oc-chip${busy ? ' oc-busy' : ''}`, M.busyLine(state));
-    chip.setAttribute('data-oc-busy', '');
-    const runTool = busy && !((state && state.permissions) || []).length ? [...M.view(state)].reverse().find((x) => x.kind === 'tool' && x.status !== 'completed' && x.status !== 'error' && x.time && x.time.start) : null;
-    if (runTool && /^working · running /.test(chip.textContent)) { chip.dataset.ocStart = String(runTool.time.start); chip.dataset.ocTool = runTool.tool; }
-    bar.appendChild(chip);
-    if (busy && opts.onStop) { const b = el(doc, 'button', 'oc-btn oc-danger', 'Stop'); b.type = 'button'; b.onclick = opts.onStop; bar.appendChild(b); }
-    bar.appendChild(more);
-    if (opts.onClose && !chat.pinned) { const b = el(doc, 'button', 'oc-btn', 'Forget'); b.type = 'button'; b.title = 'Remove this chat from the list (opencode keeps the session)'; b.onclick = opts.onClose; bar.appendChild(b); }
-    view.appendChild(bar);
+    const whoChip = bar.querySelector('[data-oc-who]');
+    const whoText = `answering: ${who}`;
+    if (whoChip.textContent !== whoText) whoChip.textContent = whoText;
 
-    const side = el(doc, 'div', 'oc-side');
-    const tasks = (opts.tasks && opts.tasks.tasks) || [];
-    if (tasks.length) side.appendChild(foldNode(doc, 'tasks', `task driver · ${tasks.filter((t) => t.status === 'done').length}/${tasks.length} tasks done`, (d) => {
-        const ul = el(doc, 'ol', 'oc-list');
-        for (const t of tasks) ul.appendChild(el(doc, 'li', null, `${t.status === 'done' ? '✓' : t.status === 'open' ? '•' : '–'} ${t.title}`));
-        d.appendChild(ul);
-    }));
-    const todos = (state && state.todos) || [];
-    if (todos.length) side.appendChild(foldNode(doc, 'todos', `todo · ${todos.filter((t) => t.status === 'completed').length}/${todos.length}`, (d) => {
-        const ul = el(doc, 'ul', 'oc-list');
-        for (const t of todos) ul.appendChild(el(doc, 'li', null, `${t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '•' : '·'} ${t.content}`));
-        d.appendChild(ul);
-    }));
-    const diff = (state && state.diff) || [];
-    if (diff.length) side.appendChild(foldNode(doc, 'diff', `files changed · ${diff.length}`, (d) => {
-        for (const f of diff) {
-            const name = f.file || f.path || '?';
-            d.appendChild(foldNode(doc, `diff:${name}`, `${name}  +${f.additions || 0} -${f.deletions || 0}`, (dd) => { if (f.patch) dd.appendChild(patchNode(doc, f.patch)); }));
-        }
-    }));
-    if (side.childNodes.length) view.appendChild(side);
-
-    const msgs = el(doc, 'div', 'oc-msgs');
-    // the dashboard's own reply to a gate match (2026-12-04, Kyle: "hi admin." -- no model asked), first in the chat it opened
-    if (opts.greeting) { const g = el(doc, 'div', 'oc-greet', String(opts.greeting)); g.setAttribute('data-oc-greeting', ''); msgs.appendChild(g); }
     const entries = state ? M.view(state) : [];
-    if (!entries.length) msgs.appendChild(el(doc, 'div', 'oc-note', 'Type a request: the agent works in this directory (reads, edits, runs commands).'));
-    // the tool a question is about: the last one still running while a permission question is open
+    const busy = !!(state && state.busy);
+    const busyChip = bar.querySelector('[data-oc-busy]');
+    const busyClass = `oc-chip${busy ? ' oc-busy' : ''}`;
+    if (busyChip.className !== busyClass) busyChip.className = busyClass;
+    const busyText = M.busyLine(state, now);
+    if (busyChip.textContent !== busyText) busyChip.textContent = busyText;
+    const runTool = busy && !((state && state.permissions) || []).length ? [...entries].reverse().find((x) => x.kind === 'tool' && x.status !== 'completed' && x.status !== 'error' && x.time && x.time.start) : null;
+    const runCompact = busy && entries.length && entries[entries.length - 1].kind === 'compaction' && entries[entries.length - 1].status === 'running' ? entries[entries.length - 1] : null;
+    if (runTool && /^working · running /.test(busyText)) {
+        busyChip.dataset.ocStart = String(runTool.time.start);
+        busyChip.dataset.ocTool = runTool.tool;
+        delete busyChip.dataset.ocCompactStart;
+    } else if (runCompact && /^working · compacting/.test(busyText)) {
+        if (!busyChip._ocCompactStart) busyChip._ocCompactStart = runCompact.startedAt || now;
+        busyChip.dataset.ocCompactStart = String(runCompact.startedAt || busyChip._ocCompactStart);
+        delete busyChip.dataset.ocStart;
+        delete busyChip.dataset.ocTool;
+    } else {
+        delete busyChip.dataset.ocStart;
+        delete busyChip.dataset.ocTool;
+        delete busyChip.dataset.ocCompactStart;
+        busyChip._ocCompactStart = null;
+    }
+
+    const stopBtn = bar.querySelector('[data-oc-stop-btn]') || bar._ocStopBtn;
+    const showStop = !!(busy && opts.onStop);
+    if (stopBtn) {
+        stopBtn.onclick = showStop ? opts.onStop : null;
+        if (showStop && !stopBtn.parentNode) bar.insertBefore(stopBtn, bar.querySelector('details.oc-more'));
+        else if (!showStop && stopBtn.parentNode) stopBtn.remove();
+        bar._ocStopBtn = stopBtn;
+    }
+
+    const forgetBtn = bar.querySelector('[data-oc-forget-btn]') || bar._ocForgetBtn;
+    const showForget = !!(opts.onClose && !chat.pinned);
+    if (forgetBtn) {
+        forgetBtn.onclick = showForget ? opts.onClose : null;
+        if (showForget && !forgetBtn.parentNode) bar.appendChild(forgetBtn);
+        else if (!showForget && forgetBtn.parentNode) forgetBtn.remove();
+        bar._ocForgetBtn = forgetBtn;
+    }
+
+    const more = bar.querySelector('details.oc-more');
+    const hostRow = opts.settingsHost || null;
+    const moreRow = hostRow || more.querySelector('[data-oc-settings-row]');
+    more.style.display = hostRow ? 'none' : '';
+    const ctx = ctxLine(state, opts.window);
+    const bks = (opts.backends || []).filter((b) => b.available || b.id === chat.backend);
+    const settingsSig = JSON.stringify([chat.id, chat.dir, chat.pinned, chat.backend, opts.model, ctx, chat.settings, chat.controls, bks.map((b) => [b.id, b.name]), !!hostRow]);
+    if (moreRow._ocSig !== settingsSig) {
+        moreRow._ocSig = settingsSig;
+        moreRow.textContent = '';
+        const target = hostRow ? el(doc, 'div', 'oc-drawer-active') : moreRow;
+        if (hostRow) moreRow.appendChild(target);
+        target.appendChild(el(doc, 'span', 'oc-chip', `📁 ${chat.dir || ''}`));
+        if (opts.model) target.appendChild(el(doc, 'span', 'oc-chip', String(opts.model).split('/').pop()));
+        const s = chat.settings || {};
+        if (chat.pinned) {
+            if (bks.length) {
+                const lab = el(doc, 'label', 'oc-chip', 'agent ');
+                const sel = el(doc, 'select', null);
+                for (const b of bks) { const o = el(doc, 'option', null, b.name); o.value = b.id; if (b.id === (chat.backend || 'opencode')) o.selected = true; sel.appendChild(o); }
+                sel.setAttribute('data-oc-backend', '');
+                sel.onchange = () => opts.onBackend && opts.onBackend(sel.value);
+                lab.appendChild(sel); target.appendChild(lab);
+            }
+            for (const c of chat.controls || []) {
+                const lab = el(doc, 'label', 'oc-chip', '');
+                let input;
+                if (c.type === 'info') { lab.textContent = `${c.label}: ${c.value}`; lab.setAttribute('data-oc-control', c.key); target.appendChild(lab); continue; }
+                if (c.type === 'checkbox') { input = el(doc, 'input', null); input.type = 'checkbox'; input.checked = !!c.value; input.onchange = () => opts.onControl && opts.onControl(c.key, input.checked); lab.appendChild(input); lab.appendChild(doc.createTextNode(` ${c.label}`)); }
+                else { input = el(doc, 'select', null); for (const [v, t] of c.options || []) { const o = el(doc, 'option', null, t); o.value = v; if (String(v) === String(c.value)) o.selected = true; input.appendChild(o); } input.onchange = () => opts.onControl && opts.onControl(c.key, input.value); lab.appendChild(doc.createTextNode(`${c.label} `)); lab.appendChild(input); }
+                input.setAttribute('data-oc-control', c.key);
+                target.appendChild(lab);
+            }
+        } else target.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'task driver' : 'no task driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
+        if (ctx) target.appendChild(el(doc, 'span', 'oc-chip', ctx));
+    }
+
+    // ---- side panels (tasks / todos / diff), reconciled by key so open folds stay open
+    const tasks = (opts.tasks && opts.tasks.tasks) || [];
+    const todos = (state && state.todos) || [];
+    const diff = (state && state.diff) || [];
+    const sideSpecs = [];
+    if (tasks.length) {
+        const sig = JSON.stringify(tasks);
+        const patch = (f) => {
+            if (f._ocSig === sig) return;
+            f._ocSig = sig;
+            f.querySelector('summary').textContent = `task driver · ${tasks.filter((t) => t.status === 'done').length}/${tasks.length} tasks done`;
+            const b = f.querySelector('.oc-side-body'); b.textContent = '';
+            const ul = el(doc, 'ol', 'oc-list');
+            for (const t of tasks) ul.appendChild(el(doc, 'li', null, `${t.status === 'done' ? '✓' : t.status === 'open' ? '•' : '–'} ${t.title}`));
+            b.appendChild(ul);
+        };
+        sideSpecs.push({
+            key: 'tasks', kind: 'side', patch,
+            create: () => { const f = foldNode(doc, 'tasks', '', () => {}); f.appendChild(el(doc, 'div', 'oc-side-body')); patch(f); return f; },
+        });
+    }
+    if (todos.length) {
+        const sig = JSON.stringify(todos);
+        const patch = (f) => {
+            if (f._ocSig === sig) return;
+            f._ocSig = sig;
+            f.querySelector('summary').textContent = `todo · ${todos.filter((t) => t.status === 'completed').length}/${todos.length}`;
+            const b = f.querySelector('.oc-side-body'); b.textContent = '';
+            const ul = el(doc, 'ul', 'oc-list');
+            for (const t of todos) ul.appendChild(el(doc, 'li', null, `${t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '•' : '·'} ${t.content}`));
+            b.appendChild(ul);
+        };
+        sideSpecs.push({
+            key: 'todos', kind: 'side', patch,
+            create: () => { const f = foldNode(doc, 'todos', '', () => {}); f.appendChild(el(doc, 'div', 'oc-side-body')); patch(f); return f; },
+        });
+    }
+    if (diff.length) {
+        const sig = JSON.stringify(diff);
+        const patch = (f) => {
+            if (f._ocSig === sig) return;
+            f._ocSig = sig;
+            f.querySelector('summary').textContent = `files changed · ${diff.length}`;
+            const b = f.querySelector('.oc-side-body');
+            const openSub = new Set([...b.querySelectorAll('details[data-key]')].filter((d) => d.open).map((d) => d.dataset.key));
+            b.textContent = '';
+            for (const fi of diff) {
+                const name = fi.file || fi.path || '?';
+                b.appendChild(foldNode(doc, `diff:${name}`, `${name}  +${fi.additions || 0} -${fi.deletions || 0}`, (dd) => { if (fi.patch) dd.appendChild(patchNode(doc, fi.patch)); }, openSub.has(`diff:${name}`)));
+            }
+        };
+        sideSpecs.push({
+            key: 'diff', kind: 'side', patch,
+            create: () => { const f = foldNode(doc, 'diff', '', () => {}); f.appendChild(el(doc, 'div', 'oc-side-body')); patch(f); return f; },
+        });
+    }
+    reconcileList(side, sideSpecs);
+    side.style.display = sideSpecs.length ? '' : 'none';
+
+    // ---- transcript entries, reconciled in place
+    const msgSpecs = [];
+    if (opts.greeting) {
+        const gText = String(opts.greeting);
+        msgSpecs.push({
+            key: 'greet', kind: 'greet',
+            create: () => { const g = el(doc, 'div', 'oc-greet', gText); g.setAttribute('data-oc-greeting', ''); return g; },
+            patch: (n) => { if (n.textContent !== gText) n.textContent = gText; },
+        });
+    }
+    if (!entries.length) {
+        msgSpecs.push({
+            key: 'empty', kind: 'empty',
+            create: () => el(doc, 'div', 'oc-note', 'Type a request: the agent works in this directory (reads, edits, runs commands).'),
+        });
+    }
     const waitId = ((state && state.permissions) || []).length ? ([...entries].reverse().find((x) => x.kind === 'tool' && x.status !== 'completed' && x.status !== 'error') || {}).id || null : null;
-    // each answer says which agent wrote it (the thread's records name it; the live turn is the one answering now)
     let lastAgent = null;
-    for (const e of entries) {
+    for (let idx = 0; idx < entries.length; idx += 1) {
+        const e = entries[idx];
         if (e.kind === 'user') lastAgent = null;
         else if (['text', 'tool', 'reasoning'].includes(e.kind)) {
-            const a = e.agent ? (AGENT_NAMES[e.agent] || e.agent) : who;
-            if (a !== lastAgent) { const n = el(doc, 'div', 'oc-note', `— ${a} —`); n.setAttribute('data-oc-agent', ''); msgs.appendChild(n); lastAgent = a; }
+            const a = e.agent && !INTERNAL_MODES.has(e.agent) ? (AGENT_NAMES[e.agent] || e.agent) : who;
+            if (a !== lastAgent) {
+                const label = `— ${a} —`;
+                msgSpecs.push({
+                    key: `agent:${e.id}`, kind: 'agent',
+                    create: () => { const n = el(doc, 'div', 'oc-note', label); n.setAttribute('data-oc-agent', ''); return n; },
+                    patch: (n) => { if (n.textContent !== label) n.textContent = label; },
+                });
+                lastAgent = a;
+            }
         }
-        msgs.appendChild(entryNode(doc, e, waitId));
+        const live = busy && e.kind === 'reasoning' && !e.ended && idx === entries.length - 1;
+        const entryKind = e.kind === 'user' && e.details && e.details.length ? 'user-wake' : e.kind;
+        msgSpecs.push({
+            key: `e:${e.id}`, kind: entryKind,
+            create: () => createEntryNode(doc, e, waitId, opts, live, now),
+            patch: (n) => patchEntryNode(doc, n, e, waitId, opts, live, now),
+        });
     }
-    // the owner's messages waiting for the running turn to end (2026-12-04: one turn at a time; never a second agent on the session)
-    for (const q of chat.queued || []) { const n = el(doc, 'div', 'oc-note', `queued -- delivered when the current turn ends: ${q}`); n.setAttribute('data-oc-queued', ''); msgs.appendChild(n); }
-    view.appendChild(msgs);
+    for (let qi = 0; qi < (chat.queued || []).length; qi += 1) {
+        const q = chat.queued[qi];
+        const qText = `queued -- delivered when the current turn ends: ${q}`;
+        const canSendNow = !!(busy && opts.onStop);
+        const buildQueued = (n) => {
+            n.textContent = '';
+            n.appendChild(el(doc, 'span', null, qText));
+            if (canSendNow) {
+                const b = el(doc, 'button', 'oc-btn oc-danger', 'Send now');
+                b.type = 'button'; b.setAttribute('data-oc-send-now', '');
+                b.title = 'Stop the current turn and send queued message(s) now';
+                b.style.marginLeft = '8px';
+                b.onclick = opts.onStop;
+                n.appendChild(b);
+            }
+            n._ocSig = `${qText}|${canSendNow ? 1 : 0}`;
+        };
+        msgSpecs.push({
+            key: `q:${qi}:${q}`, kind: 'queued',
+            create: () => { const n = el(doc, 'div', 'oc-note'); n.setAttribute('data-oc-queued', ''); buildQueued(n); return n; },
+            patch: (n) => { if (n._ocSig !== `${qText}|${canSendNow ? 1 : 0}`) buildQueued(n); },
+        });
+    }
+    reconcileList(msgs, msgSpecs);
 
-    for (const p of (state && state.permissions) || []) {
-        const box = el(doc, 'div', 'oc-perm');
-        box.appendChild(el(doc, 'span', null, `Allow ${M.permissionLine(p)}?`));
-        for (const [label, reply] of [['Allow once', 'once'], ['Always', 'always'], ['Deny', 'reject']]) {
-            const b = el(doc, 'button', `oc-btn${reply === 'reject' ? ' oc-danger' : ''}`, label);
-            b.type = 'button';
-            b.onclick = () => opts.onReply && opts.onReply(p.id, reply);
-            box.appendChild(b);
+    // ---- permissions & errors
+    const perms = (state && state.permissions) || [];
+    const permSig = JSON.stringify(perms.map((p) => [p.id, p.permission, p.patterns, p.metadata]));
+    if (permsBox._ocSig !== permSig) {
+        permsBox._ocSig = permSig;
+        permsBox.textContent = '';
+        for (const p of perms) {
+            const box = el(doc, 'div', 'oc-perm');
+            box.appendChild(el(doc, 'span', null, `Allow ${M.permissionLine(p)}?`));
+            for (const [label, reply] of [['Allow once', 'once'], ['Always', 'always'], ['Deny', 'reject']]) {
+                const b = el(doc, 'button', `oc-btn${reply === 'reject' ? ' oc-danger' : ''}`, label);
+                b.type = 'button';
+                b.onclick = () => opts.onReply && opts.onReply(p.id, reply);
+                box.appendChild(b);
+            }
+            permsBox.appendChild(box);
         }
-        view.appendChild(box);
     }
-    if (state && state.error) view.appendChild(el(doc, 'div', 'oc-err', `opencode: ${state.error}`));
-    if (opts.error) view.appendChild(el(doc, 'div', 'oc-err', opts.error));
-    root.appendChild(view);
-    for (const d of root.querySelectorAll('details[data-key]')) if (openKeys.has(d.dataset.key)) d.open = true;
-    if (atBottom) root.scrollTop = root.scrollHeight;
+    permsBox.style.display = perms.length ? '' : 'none';
+
+    const errLines = [];
+    if (state && state.error) errLines.push(`opencode: ${state.error}`);
+    if (opts.error) errLines.push(opts.error);
+    const errSig = errLines.join('\n');
+    if (errsBox._ocSig !== errSig) {
+        errsBox._ocSig = errSig;
+        errsBox.textContent = '';
+        for (const line of errLines) errsBox.appendChild(el(doc, 'div', 'oc-err', line));
+    }
+    errsBox.style.display = errLines.length ? '' : 'none';
+
+    if (shouldStick) {
+        root._ocProgScroll = true;
+        if (typeof root.scrollTo === 'function') {
+            try { root.scrollTo({ top: root.scrollHeight, behavior: 'instant' }); }
+            catch { root.scrollTop = root.scrollHeight; }
+        } else {
+            root.scrollTop = root.scrollHeight;
+        }
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => { root._ocProgScroll = false; });
+        else root._ocProgScroll = false;
+    }
 }
 
 // ---------------------------------------------------------------- the page (browser only)
@@ -457,9 +886,11 @@ function boot() {
             if (!active) return;
             const c = container();
             if (!c) return;
+            const agentSlot = doc.getElementById('composer-agent-slot');
             renderView(c, active.state, {
                 chat: active.chat, model: cfg && cfg.model && cfg.model.model, window: (active.chat.settings && active.chat.settings.window) || (cfg && cfg.model && cfg.model.ctx),
                 tasks: active.tasks, error: active.error, greeting: active.greeting || null,
+                settingsHost: agentSlot || null,
                 onStop: () => api('POST', `/api/oc/chats/${active.chat.id}/abort`).catch((e) => { active.error = e.message; draw(); }),
                 onReply: (id, reply) => api('POST', `/api/oc/chats/${active.chat.id}/permission`, { requestId: id, reply }).catch((e) => { active.error = e.message; draw(); }),
                 backends: (cfg && cfg.backends) || setup.backends || [],
@@ -522,8 +953,83 @@ function boot() {
         return cfg;
     }
 
-    // ---- the composer's chip + settings
+    const pinsList = () => setup.pinned || (setup.labManager ? [{ key: 'lab', title: 'Lab manager' }] : []);
+    function currentMode() {
+        if (active && active.chat) return active.chat.pinned ? 'lab' : 'agent';
+        if (!lsGet(LS_MODE, false)) return 'chat';
+        const st = settings();
+        return (st.pinned || st.labManager) ? 'lab' : 'agent';
+    }
+    function syncDrawerPanel() {
+        const slot = doc.getElementById('composer-agent-slot');
+        const drawer = doc.getElementById('composer-drawer');
+        if (!slot) return;
+        if (active && active.chat) {
+            if (drawer && !drawer.hidden) draw();
+            return;
+        }
+        slot._ocSig = null;
+        if (!drawer || drawer.hidden) return;
+        slot.textContent = '';
+        if (!setup.enabled) {
+            for (const line of setup.hint || ['Agent chats are not set up on this dashboard.']) slot.appendChild(el(doc, 'div', /^Steps|docs\//.test(line) ? 'oc-note' : null, line));
+            return;
+        }
+        const form = el(doc, 'div', 'oc-drawer-form');
+        fillPop(form, () => { if (chipLabel) chipLabel(); }, { inline: true });
+        slot.appendChild(form);
+    }
+
+    // ---- the composer's mode toggle + settings (ternary toggle Chat | Agent | Lab manager on the real page;
+    // falls back to #oc-chip + #oc-pop in minimal/test DOMs without #composer-mode-slot)
     function chip() {
+        const modeSlot = doc.getElementById('composer-mode-slot');
+        if (modeSlot) {
+            const renderModeSeg = () => {
+                const pins = pinsList();
+                const pinKey = pins.length ? pins[0].key : 'lab';
+                const hasLab = pins.length > 0 || currentMode() === 'lab';
+                const cur = currentMode();
+                modeSlot.textContent = '';
+                const grp = el(doc, 'div', 'oc-seg');
+                grp.setAttribute('role', 'radiogroup');
+                grp.setAttribute('aria-label', 'Chat mode');
+                grp.setAttribute('data-oc-mode-toggle', '');
+                const choices = [['chat', 'Chat'], ['agent', 'Agent'], ...(hasLab ? [['lab', 'Lab']] : [])];
+                for (const [val, txt] of choices) {
+                    const btn = el(doc, 'button', `oc-seg-btn${cur === val ? ' is-on' : ''}`, txt);
+                    btn.type = 'button';
+                    btn.setAttribute('role', 'radio');
+                    btn.setAttribute('aria-checked', cur === val ? 'true' : 'false');
+                    btn.setAttribute('data-oc-mode', val);
+                    if (val === 'lab') btn.title = 'Lab manager (one persistent thread)';
+                    btn.onclick = () => {
+                        const st = settings();
+                        if (val === 'chat') {
+                            lsSet(LS_MODE, false);
+                            lsSet(LS_SETTINGS, { ...st, pinned: null, labManager: false });
+                            if (active) { OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); }
+                        } else if (val === 'agent') {
+                            lsSet(LS_MODE, true);
+                            lsSet(LS_SETTINGS, { ...st, pinned: null, labManager: false, backend: st.backend === 'auto' ? 'opencode' : (st.backend || 'opencode') });
+                            if (active && active.chat.pinned) { OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); }
+                        } else {
+                            lsSet(LS_MODE, true);
+                            lsSet(LS_SETTINGS, { ...st, pinned: pinKey, labManager: true, backend: st.backend === 'opencode' ? 'opencode' : 'auto' });
+                            if (active && !active.chat.pinned) { OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); }
+                        }
+                        renderModeSeg();
+                        syncComposer();
+                        syncDrawerPanel();
+                    };
+                    grp.appendChild(btn);
+                }
+                modeSlot.appendChild(grp);
+            };
+            renderModeSeg();
+            chipLabel = renderModeSeg;
+            return;
+        }
         const thinkingLabel = doc.getElementById('chat-thinking') && doc.getElementById('chat-thinking').closest('label');
         if (!thinkingLabel || doc.getElementById('oc-chip')) return;
         const wrap = el(doc, 'span', null);
@@ -561,74 +1067,115 @@ function boot() {
             }
             if (!cfg && active) await loadConfig(active.chat.id);
             fillPop(pop, label);
+            pop.style.left = '0';
             pop.classList.add('oc-open');
+            // Keep the settings popover inside the viewport horizontally (phones / narrow windows)
+            if (typeof pop.getBoundingClientRect === 'function' && typeof window !== 'undefined' && window.innerWidth) {
+                const r = pop.getBoundingClientRect();
+                const pad = 12;
+                if (r.right > window.innerWidth - pad) pop.style.left = `${Math.max(-r.left + pad, window.innerWidth - pad - r.right)}px`;
+                else if (r.left < pad) pop.style.left = `${pad - r.left}px`;
+            }
         };
         doc.addEventListener('click', (ev) => { if (!wrap.contains(ev.target)) pop.classList.remove('oc-open'); });
     }
 
-    function fillPop(pop, label) {
+    function fillPop(pop, label, { inline = false } = {}) {
         pop.textContent = '';
         const d = { ...(((cfg || setup) && (cfg || setup).defaults) || {}), ...settings() };
-        const row = (text, input) => { const l = el(doc, 'label', null); l.appendChild(el(doc, 'span', null, text)); l.appendChild(input); pop.appendChild(l); return input; };
+        const row = (text, input, parent = pop) => { const l = el(doc, 'label', null); l.appendChild(el(doc, 'span', null, text)); l.appendChild(input); parent.appendChild(l); return input; };
         const sel = (opts, v) => { const s = el(doc, 'select', null); for (const [val, t] of opts) { const o = el(doc, 'option', null, t); o.value = val; if (String(v) === String(val)) o.selected = true; s.appendChild(o); } return s; };
         const chk = (v) => { const i = el(doc, 'input', null); i.type = 'checkbox'; i.checked = !!v; return i; };
-        const mode = row('Agent mode for new chats', chk(lsGet(LS_MODE, false)));
-        // pinned chats (2026-12-04, a plugin's: the lab manager): one long chat with its own folder and history, offered
-        // where the server has one (GET /api/oc/status pinned); ticked = the next chat attaches to it (its history opens)
-        let labBox = null, pinKey = null;
-        const pins = setup.pinned || (setup.labManager ? [{ key: 'lab', title: 'Lab manager' }] : []);
-        if (pins.length) {
-            pinKey = pins[0].key;
-            labBox = row(`${pins[0].title} (one long chat, its history kept whatever agent runs it; folder set on the machine)`, chk(d.pinned === pinKey || (d.labManager && pinKey === 'lab')));
-            labBox.setAttribute('data-oc-lab', '');
+        // Ternary mode toggle: Chat | Agent | Lab manager (replaces the two separate checkboxes)
+        const pins = pinsList();
+        const pinKey = pins.length ? pins[0].key : null;
+        const initMode = !lsGet(LS_MODE, false) ? 'chat' : (pinKey && (d.pinned === pinKey || (d.labManager && pinKey === 'lab'))) ? 'lab' : 'agent';
+        const seg = el(doc, 'div', 'oc-seg');
+        seg.setAttribute('role', 'radiogroup');
+        seg.setAttribute('aria-label', 'Mode');
+        const radioName = `oc-mode-${Math.random().toString(36).slice(2, 7)}`;
+        const radios = {};
+        const modeOpts = [['chat', 'Chat'], ['agent', 'Agent'], ...(pinKey ? [['lab', pins[0].title]] : [])];
+        for (const [val, txt] of modeOpts) {
+            const lb = el(doc, 'label', `oc-seg-btn${initMode === val ? ' is-on' : ''}`);
+            const r = el(doc, 'input', null);
+            r.type = 'radio'; r.name = radioName; r.value = val; r.checked = initMode === val;
+            r.setAttribute('data-oc-mode', val);
+            if (val === 'lab') r.setAttribute('data-oc-lab', '');
+            lb.appendChild(r);
+            lb.appendChild(doc.createTextNode(txt));
+            seg.appendChild(lb);
+            radios[val] = { input: r, label: lb };
         }
+        const modeRow = el(doc, 'div', null);
+        modeRow.style.display = 'flex'; modeRow.style.alignItems = 'center'; modeRow.style.justifyContent = 'space-between'; modeRow.style.gap = '8px'; modeRow.style.flexWrap = 'wrap';
+        modeRow.appendChild(el(doc, 'span', null, 'Mode'));
+        modeRow.appendChild(seg);
+        if (!inline) pop.appendChild(modeRow);
+        const labBox = radios.lab ? radios.lab.input : null;
+        const selectedMode = () => (labBox && labBox.checked ? 'lab' : radios.agent.input.checked ? 'agent' : 'chat');
+        const agentFields = el(doc, 'div', 'oc-drawer-form');
+        pop.appendChild(agentFields);
+
         const bks = (cfg && cfg.backends) || setup.backends || [{ id: 'opencode', name: 'opencode', available: true }];
         const bkLabel = (b) => `${b.name}${b.available ? (b.id === 'opencode' ? ' (local model)' : '') : b.note ? ' (needs set-up)' : b.installed ? ` ${b.version || ''} (not in this version)` : ' (not installed)'}`;
         // a pinned chat's agent is its own ("auto": the one it runs, else the plugin's default) unless one is picked here
         const bkOpts = [...(labBox ? [['auto', 'auto (the lab manager keeps its own agent)']] : []), ...bks.map((b) => [b.id, bkLabel(b)])];
         const bkNow = d.backend === 'auto' || (labBox && labBox.checked && !d.backend) ? 'auto' : d.backend && (bks.find((b) => b.id === d.backend) || {}).available ? d.backend : 'opencode';
-        const backend = row('Agent', sel(bkOpts, bkNow));
+        const backend = row('Agent', sel(bkOpts, bkNow), agentFields);
         backend.setAttribute('data-oc-backend', '');
         for (const o of backend.options) o.disabled = o.value !== 'auto' && !(bks.find((b) => b.id === o.value) || {}).available;
-        for (const b of bks) if (b.note) pop.appendChild(el(doc, 'div', 'oc-note', `${b.name}: ${b.note}`));
+        for (const b of bks) if (b.note) agentFields.appendChild(el(doc, 'div', 'oc-note', `${b.name}: ${b.note}`));
         const dir = el(doc, 'input', null); dir.type = 'text'; dir.value = d.dir || ''; dir.placeholder = (cfg && cfg.roots && cfg.roots[0]) ? `${cfg.roots[0]}/…` : '/path/to/project';
         const dl = el(doc, 'datalist', null); dl.id = 'oc-dirs';
         for (const x of lsGet(LS_DIRS, [])) { const o = el(doc, 'option', null); o.value = x; dl.appendChild(o); }
         dir.setAttribute('list', 'oc-dirs');
-        row('Directory', dir); pop.appendChild(dl);
-        const perms = row('Permissions', sel([['allow', 'allow everything'], ['ask', 'ask before edits / commands']], d.permissions || 'allow'));
+        const dirWrap = el(doc, 'div', 'oc-drawer-form');
+        agentFields.appendChild(dirWrap);
+        row('Directory', dir, dirWrap); dirWrap.appendChild(dl);
+        const perms = row('Permissions', sel([['allow', 'allow everything'], ['ask', 'ask before edits / commands']], d.permissions || 'allow'), dirWrap);
         const info = cfg || setup;   // an open chat's config, else the dashboard's set-up answer (its defaults and labels)
-        const driver = row(info.driver ? `Task driver (${info.driver})` : 'Task driver (none configured)', chk(d.driver === true));
-        const prompt = row(info.prompt ? `System prompt (${info.prompt})` : 'System prompt (none configured)', chk(d.prompt === true));
+        const driver = row(info.driver ? `Task driver (${info.driver})` : 'Task driver (none configured)', chk(d.driver === true), dirWrap);
+        const prompt = row(info.prompt ? `System prompt (${info.prompt})` : 'System prompt (none configured)', chk(d.prompt === true), dirWrap);
         if (!info.driver) driver.disabled = true;
         if (!info.prompt) prompt.disabled = true;
-        const docs = row('Offline docs (webfetch says offline)', chk(!!d.docs));
-        const agent = row('opencode agent', sel([['build', 'build'], ['plan', 'plan (read-only)']], d.agent || 'build'));
-        const reserved = el(doc, 'input', null); reserved.type = 'number'; reserved.min = '0'; reserved.value = d.reserved || 22528; row('Compaction reserve', reserved);
-        const win = el(doc, 'input', null); win.type = 'number'; win.min = '1024'; win.placeholder = cfg && cfg.model ? `server: ${cfg.model.ctx}` : 'server context'; win.value = d.window || ''; row('Window (blank = server)', win);
-        // Lab manager ticked = everything is filled in by the dashboard (Kyle 12-04: "let's have this auto filled in"):
-        // its folder, permissions (its own prompt list + yolo box), no task driver / prompt / docs, agent mode on
-        if (labBox) {
-            const own = [dir, perms, driver, prompt, docs, agent, reserved, win];
-            const was = own.map((x) => x.disabled);
-            // ticking it picks "auto" (a saved choice made with it ticked stays when the box is reopened)
-            const sync = (ticked) => {
-                own.forEach((x, i) => { x.disabled = labBox.checked || was[i]; });
-                if (labBox.checked) { mode.checked = true; if (ticked) { const a = [...backend.options].find((o) => o.value === 'auto'); if (a) a.selected = true; } }
-            };
-            labBox.onchange = () => { sync(true); if (typeof drawOffer === 'function') drawOffer(); }; sync(!(d.pinned && d.backend));
-        }
-        pop.appendChild(el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the composer's select, per message.` : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`));
-        if (cfg && cfg.roots) pop.appendChild(el(doc, 'div', 'oc-note', `Directories under: ${cfg.roots.join(', ')}`));
+        const docs = row('Offline docs (webfetch says offline)', chk(!!d.docs), dirWrap);
+        const agent = row('opencode agent', sel([['build', 'build'], ['plan', 'plan (read-only)']], d.agent || 'build'), dirWrap);
+        const reserved = el(doc, 'input', null); reserved.type = 'number'; reserved.min = '0'; reserved.value = d.reserved || 22528; row('Compaction reserve', reserved, dirWrap);
+        const win = el(doc, 'input', null); win.type = 'number'; win.min = '1024'; win.placeholder = cfg && cfg.model ? `server: ${cfg.model.ctx}` : 'server context'; win.value = d.window || ''; row('Window (blank = server)', win, dirWrap);
+        const own = [dir, perms, driver, prompt, docs, agent, reserved, win];
+        const was = own.map((x) => x.disabled);
+        const syncModeUI = (changedByUser) => {
+            const m = selectedMode();
+            for (const [k, obj] of Object.entries(radios)) obj.label.classList.toggle('is-on', k === m);
+            const isLab = m === 'lab';
+            own.forEach((x, i) => { x.disabled = isLab || was[i]; });
+            if (inline) {
+                agentFields.style.display = m === 'chat' ? 'none' : '';
+                dirWrap.style.display = isLab ? 'none' : '';
+            }
+            if (isLab && changedByUser) {
+                const a = [...backend.options].find((o) => o.value === 'auto');
+                if (a) a.selected = true;
+            } else if (m === 'agent' && changedByUser && backend.value === 'auto') {
+                const oc = [...backend.options].find((o) => o.value === 'opencode');
+                if (oc) oc.selected = true;
+            }
+            if (typeof drawOffer === 'function') drawOffer();
+        };
+        for (const obj of Object.values(radios)) obj.input.onchange = () => syncModeUI(true);
+        agentFields.appendChild(el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the composer's select, per message.` : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`));
+        if (cfg && cfg.roots) agentFields.appendChild(el(doc, 'div', 'oc-note', `Directories under: ${cfg.roots.join(', ')}`));
         // The model a local-model agent runs on (Kyle 12-04: "offer to let me steal a lane for this, OR to launch a model of
         // choice, with a default offered"): take over a lane (the Chat tab's lane cards: plan, confirm, Use in Chat), or
         // start a saved profile through the launcher (its own card-busy and memory checks). Default: the lab manager's
         // profile (labManager.launchProfile) / the agent chats' (opencode.launchProfile); the pick is remembered here.
         const offer = el(doc, 'div', 'oc-offer');
-        pop.appendChild(offer);
+        agentFields.appendChild(offer);
         const drawOffer = () => {
             offer.textContent = '';
-            const lab = !!(labBox && labBox.checked);
+            const m = selectedMode();
+            const lab = m === 'lab';
             if (backend.value !== 'opencode') return;
             offer.setAttribute('data-oc-offer', lab ? 'lab' : 'agent');
             const running = cfg && cfg.model ? String(cfg.model.model).split('/').pop() : null;
@@ -636,7 +1183,11 @@ function boot() {
             const take = el(doc, 'button', 'oc-btn', 'Take over a lane…');
             take.type = 'button'; take.setAttribute('data-oc-takeover', '');
             take.title = 'The lanes and what each runs are listed above the chat: take one over (its item stops for continuance), then Use in Chat';
-            take.onclick = () => { pop.classList.remove('oc-open'); const le = doc.getElementById('lane-engines'); if (le && le.scrollIntoView) le.scrollIntoView({ block: 'start' }); };
+            take.onclick = () => {
+                pop.classList.remove('oc-open');
+                if (window.ChatHost && window.ChatHost.setDrawerOpen) window.ChatHost.setDrawerOpen(false);
+                const le = doc.getElementById('lane-engines'); if (le && le.scrollIntoView) le.scrollIntoView({ block: 'start' });
+            };
             offer.appendChild(take);
             const pickKey = `${LS_SETTINGS}.launch.${lab ? 'lab' : 'agent'}`;
             const def = lab ? ((setup.pinned || []).find((x) => x.key === pinKey) || {}).launchProfile : setup.launch && setup.launch.profile;
@@ -671,13 +1222,14 @@ function boot() {
             };
         };
         backend.addEventListener('change', drawOffer);
-        drawOffer();
+        syncModeUI(!(d.pinned && d.backend));
         const save = el(doc, 'button', 'oc-btn', active ? 'Save (this chat: from its next message)' : 'Save');
         save.type = 'button'; save.setAttribute('data-oc-save', '');
         save.onclick = async () => {
-            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: backend.value, pinned: labBox && labBox.checked ? pinKey : null };
+            const m = selectedMode();
+            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: backend.value, pinned: m === 'lab' ? pinKey : null };
             lsSet(LS_SETTINGS, s);
-            lsSet(LS_MODE, mode.checked || !!s.pinned);
+            lsSet(LS_MODE, m !== 'chat');
             if (s.dir) lsSet(LS_DIRS, [s.dir, ...lsGet(LS_DIRS, []).filter((x) => x !== s.dir)].slice(0, 10));
             if (active) {
                 const { dir: _d, ...rest } = s;
@@ -686,8 +1238,9 @@ function boot() {
             label();
             syncComposer();
             pop.classList.remove('oc-open');
+            if (inline && window.ChatHost && window.ChatHost.setDrawerOpen) window.ChatHost.setDrawerOpen(false);
         };
-        pop.appendChild(save);
+        agentFields.appendChild(save);
     }
 
     // History rows of opencode chats: busy ones get a mark (one status call for all of them, every 5 s while visible).
@@ -784,19 +1337,28 @@ function boot() {
             if (active && active.es) active.es.close();
             active = null;
             clearInterval(tasksTimer);
+            const slot = doc.getElementById('composer-agent-slot');
+            if (slot) { slot._ocSig = null; slot.textContent = ''; }
             syncComposer();
+            syncDrawerPanel();
         },
+        onDrawerToggle(open) { if (open) syncDrawerPanel(); },
         decorateHistory() { decorate(); },
         isActive: () => !!active,
         // does agent mode take the next message without the dashboard's model server (composerAgent)? -> { backend, placeholder } | null
         composerAgent: () => composerAgent({ mode: !!lsGet(LS_MODE, false), settings: settings(), setup, active,
-            newChat: !!(window.ChatHost && window.ChatHost.isNewChat && window.ChatHost.isNewChat()), model: !!(cfg && cfg.model) }),
+            newChat: !!(window.ChatHost && window.ChatHost.isNewChat && window.ChatHost.isNewChat()),
+            model: !!((cfg && cfg.model) || (window.ChatHost && window.ChatHost.isModelLoaded && window.ChatHost.isModelLoaded())) }),
     };
     window.OcChat = OcChat;
-    // The same page for everyone (2026-12-02): the chip is always there; whether a phrase opens anything is the server's
-    // alone, and its answer to a miss and to "no gate here" is the same. Whether agent chats are SET UP here (folders +
-    // opencode: GET /api/oc/status, nothing about the gate) decides between the settings and the set-up steps.
-    api('GET', '/api/oc/status').then((st) => { setup = st && typeof st === 'object' ? st : setup; }).catch(() => {}).finally(() => { chip(); pinnedEntry(); syncComposer(); });
+    // Mount mode toggle / chip immediately so the user never waits on /api/oc/status to switch modes or open settings.
+    chip();
+    syncComposer();
+    const refreshStatus = (retry = true) => api('GET', '/api/oc/status')
+        .then((st) => { setup = st && typeof st === 'object' ? st : setup; })
+        .catch(() => { if (retry) setTimeout(() => refreshStatus(false), 2000); })
+        .finally(() => { chip(); if (chipLabel) chipLabel(); pinnedEntry(); syncComposer(); syncDrawerPanel(); });
+    refreshStatus(true);
     decorate();
 }
 

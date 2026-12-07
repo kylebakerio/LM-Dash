@@ -2525,19 +2525,57 @@ function applyStoppedServerUI() {
 // with its own placeholder, whatever the engine's state; otherwise today's behaviour (enabled only while a model is loaded).
 function syncAgentComposer() {
     const input = document.getElementById('user-prompt'), btn = document.getElementById('submit-btn');
+    const sendNow = document.getElementById('send-now-btn');
     if (!input || !btn) return;
-    if (input.dataset.basePlaceholder == null) input.dataset.basePlaceholder = input.placeholder || '';
     let a = null;
     try { a = window.OcChat && typeof window.OcChat.composerAgent === 'function' ? window.OcChat.composerAgent() : null; } catch (e) { a = null; }
-    // the open agent chat works: Send reads "Stop" (words, not colour: e-ink; 12-04), even if no local model is ready
+    // the open agent chat works: empty = Stop; with text = Queue by default, plus a dedicated "Send now" interrupt button
     const busy = !!(window.OcChat && typeof window.OcChat.busy === 'function' && window.OcChat.busy());
+    const hasText = String(input.value || '').trim().length > 0;
     const label = [...btn.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
-    if (label) label.textContent = busy ? ' Stop ' : ' Send ';
-    btn.dataset.ocStop = busy ? '1' : '';
+    if (label) label.textContent = busy ? (hasText ? ' Queue ' : ' Stop ') : ' Send ';
+    btn.dataset.ocStop = busy && !hasText ? '1' : '';
+    if (sendNow) sendNow.classList.toggle('hidden', !(busy && hasText));
     if (a) { input.disabled = false; btn.disabled = false; input.placeholder = a.placeholder; return; }
     if (busy) { btn.disabled = false; return; }
-    input.placeholder = input.dataset.basePlaceholder;
-    if (!isModelLoaded && !isRequestInFlight()) { input.disabled = true; btn.disabled = true; }
+    if (isModelLoaded || isRequestInFlight()) {
+        input.disabled = false;
+        btn.disabled = false;
+        input.placeholder = 'Ask anything...';
+    } else {
+        input.disabled = true;
+        btn.disabled = true;
+        input.placeholder = 'Waiting for server...';
+    }
+}
+
+function syncComposerSize() {
+    const card = document.getElementById('composer-card');
+    const input = document.getElementById('user-prompt');
+    if (!card || !input) return;
+    const hasText = input.value.length > 0;
+    card.classList.toggle('has-text', hasText);
+    if (!hasText && document.activeElement !== input) {
+        input.style.height = '';
+        return;
+    }
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, Math.round(window.innerHeight * 0.32))}px`;
+}
+
+function setComposerDrawer(open) {
+    const card = document.getElementById('composer-card');
+    const drawer = document.getElementById('composer-drawer');
+    const cog = document.getElementById('composer-cog-btn');
+    if (!card || !drawer || !cog) return;
+    const isOpen = !!open;
+    drawer.hidden = !isOpen;
+    card.classList.toggle('is-drawer-open', isOpen);
+    cog.classList.toggle('is-open', isOpen);
+    cog.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    if (window.OcChat && typeof window.OcChat.onDrawerToggle === 'function') {
+        try { window.OcChat.onDrawerToggle(isOpen); } catch (e) { /* ignore */ }
+    }
 }
 
 function openKillDialog() {
@@ -3293,25 +3331,32 @@ let currentResponsePhase = 'prefill';
 // Answer Tok/s as separate lines (see buildOmniDatasets).
 let lastThinkTps = 0;
 let lastAnswerTps = 0;
+let lastOcSendAt = 0;
 
-async function submitPrompt() {
+async function submitPrompt(forceInterrupt = false) {
     const inputEl = document.getElementById('user-prompt');
     const text = inputEl.value.trim();
-    // an agent chat at work (12-04): Send is Stop; with a message, "Send now" stops the turn first, else it is queued
-    // (Claude reads a queued message at its next step; opencode after the turn)
-    let interrupt = false;
+    // an agent chat at work: empty Stop click stops the turn (ignoring bounce within 800 ms of sending);
+    // typing a message queues by default (no browser confirm dialog), while the dedicated "Send now" button passes forceInterrupt = true.
+    let interrupt = forceInterrupt === true;
     if (window.OcChat && typeof window.OcChat.busy === 'function' && window.OcChat.busy()) {
-        if (!text) { window.OcChat.stop(); return; }
-        interrupt = window.confirm('Send now (stops the current turn)?\n\nOK = Send now\nCancel = Queue it');
+        if (!text) {
+            if (Date.now() - lastOcSendAt < 800) return;
+            window.OcChat.stop();
+            return;
+        }
     }
     if (!text) return;
     // An opencode chat (ui/occhat/index.js, 2026-12-01) takes the message: the chat on screen is one, or opencode mode is
     // on and this is a new chat's first message (the server decides; anything else comes back here as a plain chat).
     if (window.OcChat) {
         inputEl.value = '';
+        syncComposerSize();
+        syncAgentComposer();
         let taken = false;
         const images = attachedMedia.filter((m) => m.kind === 'image' && typeof m.dataUrl === 'string').map((m) => ({ dataUrl: m.dataUrl, name: m.name }));
-        try { taken = await window.OcChat.beforeSend(text, { images, interrupt }); } catch (e) { inputEl.value = text; return; }   // unsent, never on to the model
+        lastOcSendAt = Date.now();
+        try { taken = await window.OcChat.beforeSend(text, { images, interrupt }); } catch (e) { inputEl.value = text; syncComposerSize(); return; }   // unsent, never on to the model
         if (taken) {
             // an agent chat took the message and its pictures (12-04): they do not stay for the next one
             if (images.length) { attachedMedia = []; const box = document.getElementById('attached-images'); if (box) box.remove(); }
@@ -3324,6 +3369,7 @@ async function submitPrompt() {
     // whatever the user had typed in the meantime if they'd started drafting
     // their next message before this one finished.
     inputEl.value = '';
+    syncComposerSize();
 
     const timestamp = new Date().toLocaleTimeString();
     chatContext.push({
@@ -3991,7 +4037,11 @@ async function postToolJson(path, payload) {
     }
 }
 
-document.getElementById('submit-btn').addEventListener('click', submitPrompt);
+document.getElementById('submit-btn').addEventListener('click', () => submitPrompt(false));
+{
+    const sn = document.getElementById('send-now-btn');
+    if (sn) sn.addEventListener('click', () => submitPrompt(true));
+}
 // Enter sends (through the Send button, so every chat mode goes its one way), Shift+Enter is a newline, and an Enter that
 // ends an IME composition only picks the candidate (ui/shared/composerkeys.js; Kyle 2026-12-04).
 if (globalThis.ComposerKeys) ComposerKeys.wire(document.getElementById('user-prompt'), document.getElementById('submit-btn'));
@@ -3999,6 +4049,22 @@ if (globalThis.ComposerKeys) ComposerKeys.wire(document.getElementById('user-pro
 document.getElementById('user-prompt').addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && window.OcChat && typeof window.OcChat.busy === 'function' && window.OcChat.busy()) { e.preventDefault(); window.OcChat.stop(); }
 });
+// Single-line collapsible composer + attached cog settings drawer
+{
+    const up = document.getElementById('user-prompt');
+    if (up) {
+        up.addEventListener('input', () => { syncComposerSize(); syncAgentComposer(); });
+        up.addEventListener('focus', syncComposerSize);
+        up.addEventListener('blur', syncComposerSize);
+    }
+    const cog = document.getElementById('composer-cog-btn');
+    if (cog) {
+        cog.addEventListener('click', () => {
+            const drawer = document.getElementById('composer-drawer');
+            setComposerDrawer(drawer ? drawer.hidden : false);
+        });
+    }
+}
 // The Stop button fires abortController.abort(), which rejects the in-flight
 // fetch with an AbortError — caught by the try/catch above (err.name==='AbortError'
 // is silently swallowed) and the finally block restores the UI.
@@ -5615,6 +5681,8 @@ function renderChatHistory() {
 // this browser's chat history (its id, directory and title only: the conversation lives on the dashboard).
 window.ChatHost = {
     isNewChat: () => chatContext.length === 0 && !allChatSessions.some((x) => x.id === currentSessionId && x.oc),
+    isModelLoaded: () => !!isModelLoaded,
+    setDrawerOpen: (open) => setComposerDrawer(open),
     currentOc: () => { const x = allChatSessions.find((y) => y.id === currentSessionId); return (x && x.oc) || null; },
     adoptOc(oc) {
         const x = allChatSessions.find((y) => y.id === currentSessionId);
