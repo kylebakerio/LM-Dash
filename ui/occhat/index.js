@@ -1033,7 +1033,7 @@ function boot() {
                 grp.setAttribute('role', 'radiogroup');
                 grp.setAttribute('aria-label', 'Chat mode');
                 grp.setAttribute('data-oc-mode-toggle', '');
-                const choices = [['chat', 'Chat'], ['agent', 'Agent'], ...(hasLab ? [['lab', 'Lab']] : [])];
+                const choices = [['chat', 'Web chat'], ['agent', 'Agent'], ...(hasLab ? [['lab', 'Lab']] : [])];
                 for (const [val, txt] of choices) {
                     const btn = el(doc, 'button', `oc-seg-btn${cur === val ? ' is-on' : ''}`, txt);
                     btn.type = 'button';
@@ -1133,7 +1133,7 @@ function boot() {
         seg.setAttribute('aria-label', 'Mode');
         const radioName = `oc-mode-${Math.random().toString(36).slice(2, 7)}`;
         const radios = {};
-        const modeOpts = [['chat', 'Chat'], ['agent', 'Agent'], ...(pinKey ? [['lab', pins[0].title]] : [])];
+        const modeOpts = [['chat', 'Web chat'], ['agent', 'Agent'], ...(pinKey ? [['lab', pins[0].title]] : [])];
         for (const [val, txt] of modeOpts) {
             const lb = el(doc, 'label', `oc-seg-btn${initMode === val ? ' is-on' : ''}`);
             const r = el(doc, 'input', null);

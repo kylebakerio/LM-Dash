@@ -251,18 +251,8 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         defaultBackend: () => cfg().backend || 'claude',
         // its local model's saved launch profile (Kyle 12-04: offered with "take over a lane" when it runs on opencode)
         launchProfile: () => cfg().launchProfile || null,
-        // Named local model(s) (Kyle 12-04/12-06): opencode runs the manager only on models listed in labManager.localModels
-        // (or single labManager.localModel / launchProfile); unset = refuses local models.
-        refuse: ({ backend, target }) => {
-            if (backend !== 'opencode') return null;
-            const list = Array.isArray(cfg().localModels) ? cfg().localModels.map((x) => String(x || '').trim()).filter(Boolean) : [];
-            const single = String(cfg().localModel || profileModel(cfg().launchProfile) || '').trim();
-            const allowed = list.length ? list : (single ? [single] : []);
-            if (!allowed.length) return 'the lab manager\'s local model is not chosen yet (dashboard.config.json labManager.launchProfile names ONE saved launch profile): use Claude Code, or set it';
-            const running = String((target && target.model) || '').split('/').pop();
-            const low = running.toLowerCase();
-            return allowed.some((w) => low.includes(w.toLowerCase())) ? null : `the running model (${running || 'unknown'}) is not the lab manager's model (${allowed.join(' or ')}): load it first`;
-        },
+        // Any local model Kyle launches or attaches for Chat may run as the lab manager (2026-12-06: no allowlist).
+        refuse: () => null,
     };
 
     // Every 30 s: unread events into the chat when an agent is live (at the check-in interval; all at once on a start)

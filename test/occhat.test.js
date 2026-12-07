@@ -546,7 +546,8 @@ test('ternary mode toggle (Chat | Agent | Lab) mounts immediately in #composer-m
     });
     w2.ChatHost = { isNewChat: () => true, isModelLoaded: () => true, setDrawerOpen() {}, adoptOc() {}, updateOc() {}, forgetOc() {}, newChat() {}, syncComposer() {} };
     await import(`../ui/occhat/index.js?ternary=${Math.random()}`);
-    assert.ok(d2.querySelector('#composer-mode-slot [data-oc-mode="chat"]'), 'Chat segment mounted immediately');
+    const chatBtn = d2.querySelector('#composer-mode-slot [data-oc-mode="chat"]');
+    assert.ok(chatBtn && chatBtn.textContent === 'Web chat' && chatBtn.getAttribute('aria-checked') === 'true', 'Web chat is default ternary toggle position');
     assert.ok(d2.querySelector('#composer-mode-slot [data-oc-mode="agent"]'), 'Agent segment mounted immediately');
     await new Promise((r) => setTimeout(r, 20));
     const labBtn = d2.querySelector('#composer-mode-slot [data-oc-mode="lab"]');
