@@ -540,9 +540,9 @@ test('ternary mode toggle (Chat | Agent | Lab) mounts immediately in #composer-m
     assert.strictEqual(status.querySelector('[data-oc-who]').textContent, 'answering: opencode · Qwen3.8-Flash-Next-Avalon-IQ3KS');
     assert.strictEqual(status.querySelector('[data-oc-status-err]').textContent, 'model refused');
 
-    // Full page boot with #composer-mode-slot mounts ternary toggle synchronously before /api/oc/status resolves
+    // Full page boot with #composer-mode-slot ALWAYS starts on "Web chat", even if localStorage previously saved Lab mode
     const { window: w2, document: d2 } = parseHTML('<html><head></head><body><div id="composer-card"><div id="composer-drawer" hidden><div id="composer-agent-slot"></div></div><textarea id="user-prompt"></textarea><div id="composer-mode-slot"></div><label><select id="chat-thinking"><option value="low" selected>low</option></select></label></div><div id="chat-container"></div></body></html>');
-    const store = new Map();
+    const store = new Map([['occhat.mode', 'true'], ['occhat.settings', JSON.stringify({ pinned: 'lab', labManager: true, dir: '/home/u/code/p' })]]);
     Object.assign(globalThis, {
         window: w2, document: d2, localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) },
         fetch: async () => jsonRes({ enabled: true, hint: null, pinned: [{ key: 'lab', title: 'Lab manager', backend: 'opencode' }], backends: [{ id: 'opencode', name: 'opencode', available: true }] }),
@@ -551,7 +551,9 @@ test('ternary mode toggle (Chat | Agent | Lab) mounts immediately in #composer-m
     w2.ChatHost = { isNewChat: () => true, isModelLoaded: () => true, setDrawerOpen() {}, adoptOc() {}, updateOc() {}, forgetOc() {}, newChat() {}, syncComposer() {} };
     await import(`../ui/occhat/index.js?ternary=${Math.random()}`);
     const chatBtn = d2.querySelector('#composer-mode-slot [data-oc-mode="chat"]');
-    assert.ok(chatBtn && chatBtn.textContent === 'Web chat' && chatBtn.getAttribute('aria-checked') === 'true', 'Web chat is default ternary toggle position');
+    assert.ok(chatBtn && chatBtn.textContent === 'Web chat' && chatBtn.getAttribute('aria-checked') === 'true', 'Web chat is always the default on boot even when Lab was saved previously');
+    assert.strictEqual(JSON.parse(store.get('occhat.mode')), false);
+    assert.strictEqual(w2.OcChat.isOcUnlocked({ id: 'x'.repeat(32) }), false, 'agent chats locked until unlocked in this session');
     assert.ok(d2.querySelector('#composer-mode-slot [data-oc-mode="agent"]'), 'Agent segment mounted immediately');
     await new Promise((r) => setTimeout(r, 20));
     const labBtn = d2.querySelector('#composer-mode-slot [data-oc-mode="lab"]');

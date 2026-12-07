@@ -859,6 +859,7 @@ function boot() {
     let active = null;   // { chat, state, es, tasks, error }
     let pending = false;
     const unlockedPins = new Set();   // pinned chats unlocked in THIS page session via /api/oc/first
+    const unlockedIds = new Set();    // agent chat ids unlocked in THIS page session via /api/oc/first
     const container = () => doc.getElementById('chat-container');
     const settings = () => ({ dir: '', ...lsGet(LS_SETTINGS, {}) });
     const thinking = () => { const v = (doc.getElementById('chat-thinking') || {}).value; return v || 'default'; };
@@ -1024,6 +1025,12 @@ function boot() {
     function chip() {
         const modeSlot = doc.getElementById('composer-mode-slot');
         if (modeSlot) {
+            // Always start a fresh page load on "Web chat" (Kyle 2026-12-06: default ternary toggle position),
+            // even if a previous visit left occhat.mode=true / pinned=lab in localStorage.
+            if (!modeSlot._ocInitDone) {
+                modeSlot._ocInitDone = true;
+                lsSet(LS_MODE, false);
+            }
             const renderModeSeg = () => {
                 const pins = pinsList();
                 const pinKey = pins.length ? pins[0].key : 'lab';
@@ -1359,6 +1366,7 @@ function boot() {
                 if (c) renderView(c, null, { chat: { dir, settings: rest }, error: r.error, greeting: r.greeting || null });
                 return true;
             }
+            if (r.chat && r.chat.id) unlockedIds.add(r.chat.id);
             if (r.chat && r.chat.pinned) unlockedPins.add(r.chat.pinned);
             host.adoptOc({ id: r.chat.id, dir: r.chat.dir, title: r.chat.title, ...(r.chat.pinned ? { pinned: r.chat.pinned } : {}) });
             open(r.chat);
@@ -1380,6 +1388,7 @@ function boot() {
         onDrawerToggle(open) { if (open) syncDrawerPanel(); },
         decorateHistory() { decorate(); },
         isPinnedUnlocked: (key) => unlockedPins.has(key),
+        isOcUnlocked: (oc) => !!(oc && ((oc.pinned && unlockedPins.has(oc.pinned)) || (oc.id && unlockedIds.has(oc.id)))),
         isActive: () => !!active,
         // does agent mode take the next message without the dashboard's model server (composerAgent)? -> { backend, placeholder } | null
         composerAgent: () => composerAgent({ mode: !!lsGet(LS_MODE, false), settings: settings(), setup, active,

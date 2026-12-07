@@ -5598,8 +5598,8 @@ function dedupeOcSessions(list, keepId) {
 }
 
 function persistChatHistory(list) {
-    // Never persist pinned chats (Lab manager) across page reloads: they only appear in history after unlocking in this session.
-    const clean = (list || []).filter((s) => !(s && s.oc && s.oc.pinned));
+    // Never persist agent / Lab manager chats across page reloads: they only appear in history after unlocking via passphrase in this session.
+    const clean = (list || []).filter((s) => !(s && s.oc));
     localStorage.setItem('cluster_chat_history', JSON.stringify(clean));
 }
 
@@ -5615,7 +5615,7 @@ function renderChatHistory() {
     // a pinned agent chat (the lab manager, 2026-12-04) first, then newest first -- shown only once unlocked in this session
     const pinnedOf = (x) => (x.oc && x.oc.pinned ? 1 : 0);
     allChatSessions.sort((a,b) => pinnedOf(b) - pinnedOf(a) || b.id - a.id).forEach(session => {
-        if (session.oc && session.oc.pinned && !(window.OcChat && typeof window.OcChat.isPinnedUnlocked === 'function' && window.OcChat.isPinnedUnlocked(session.oc.pinned))) {
+        if (session.oc && !(window.OcChat && typeof window.OcChat.isOcUnlocked === 'function' && window.OcChat.isOcUnlocked(session.oc))) {
             return;
         }
         const date = new Date(parseInt(session.id)).toLocaleString();
@@ -5747,7 +5747,7 @@ function saveChatSession() {
 try {
     const saved = localStorage.getItem('cluster_chat_history');
     if (saved) {
-        allChatSessions = JSON.parse(saved).filter((s) => !(s && s.oc && s.oc.pinned));
+        allChatSessions = JSON.parse(saved).filter((s) => !(s && s.oc));
         // Strip any media from previously-loaded sessions (may have been
         // saved before the strip fix, or from a different client version --
         // including the old `.images` field name from before media kinds).
