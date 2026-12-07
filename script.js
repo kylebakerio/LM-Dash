@@ -1131,6 +1131,9 @@ function saveLastLaunchConfig(config) {
 // fallback below, and the SSE-driven populateLaunchConfig() (which restores
 // from the server's own authoritative in-memory config -- more reliable since
 // it reflects what's *actually running*, not just what this browser last sent).
+// While a saved config is being applied (a profile load, Last settings, the page's restore): its model-select 'change' is
+// not a model the user picked, so the build check (checkModelBuild) leaves the config's own build alone.
+let configApplyDepth = 0;
 async function applyConfigToUI(config, loadOpts) {
     // Strata profiles: engine + base config + overrides + the shared sampling fields.
     // No model dropdown, build or device table to restore -- switch the panel over and
@@ -1151,7 +1154,8 @@ async function applyConfigToUI(config, loadOpts) {
     const modelSelect = document.getElementById('model-select');
     if (config.modelPath && modelSelect) {
         modelSelect.value = modelPathByAlias.get(config.modelPath) || config.modelPath;
-        modelSelect.dispatchEvent(new Event('change'));
+        configApplyDepth++;
+        try { modelSelect.dispatchEvent(new Event('change')); } finally { configApplyDepth--; }
     }
 
     // Restore build selection -- same "wait for options to exist first" reasoning
@@ -2066,7 +2070,9 @@ document.getElementById('model-select').addEventListener('change', () => { autof
 
 // ...and the BUILD and the MTP head when they cannot go with the new model (2026-12-07, Kyle: picking the Avalon Flash-Next
 // model kept the Qwen4 launch's mainline b12973 build and its MTP head, and it died in check_tensor_dims). Only a pick the
-// user made (a profile load restores its own build): GET /api/launch/compat says whether this build can load the file and
+// user made -- in the select or the model picker (plugins/bench/ui/modelpicker: its pick is a dispatched 'change', so
+// isTrusted cannot tell), never a config being applied (configApplyDepth: a profile load restores its own build) --
+// GET /api/launch/compat says whether this build can load the file and
 // which build is the model's own (its last good launch, its saved profiles'); the build switches to that one when the one
 // selected cannot load it or is not known to, a draft head that belongs to another model is replaced by this model's (or
 // cleared), and the note says what changed and offers the model's saved profile. Every other field stays as it was.
@@ -2081,6 +2087,7 @@ function setModelBuildNote(parts, tone) {
     n.classList.toggle('hidden', !parts.length);
 }
 let modelBuildSeq = 0;
+let buildCheckQuiet = false;   // the check's own build switch: not a build the user picked
 async function checkModelBuild({ fromModel }) {
     const seq = ++modelBuildSeq;
     const model = document.getElementById('model-select').value;
@@ -2104,14 +2111,15 @@ async function checkModelBuild({ fromModel }) {
     if (fromModel && switchable && (j.verdict === 'bad' || j.verdict === 'unknown')) {
         const was = buildSel.value;
         buildSel.value = j.suggest.build;
-        buildSel.dispatchEvent(new Event('change'));   // re-detects devices for the new binary
+        buildCheckQuiet = true;
+        try { buildSel.dispatchEvent(new Event('change')); } finally { buildCheckQuiet = false; }   // re-detects devices for the new binary
         parts.push(`Build switched to ${j.suggest.build} (${j.suggest.why})${j.verdict === 'bad' ? `: ${was} cannot load this model -- ${j.reason}.` : `; ${was} was never used with this model.`}`);
     } else if (j.verdict === 'bad') {
         tone = 'bad';
         parts.push(`${j.reason}.`);
         if (switchable) {
             parts.push(' ', Object.assign(document.createElement('button'), { type: 'button', className: 'underline text-indigo-300 hover:text-indigo-200', textContent: `Use ${j.suggest.build}`,
-                onclick: () => { buildSel.value = j.suggest.build; buildSel.dispatchEvent(new Event('change')); checkModelBuild({ fromModel: false }); refreshCommandPreview(); } }));
+                onclick: () => { buildSel.value = j.suggest.build; buildCheckQuiet = true; try { buildSel.dispatchEvent(new Event('change')); } finally { buildCheckQuiet = false; } checkModelBuild({ fromModel: false }); refreshCommandPreview(); } }));
         }
     }
     if (fromModel && j.foreignDraft && draftEl) {
@@ -2125,8 +2133,8 @@ async function checkModelBuild({ fromModel }) {
     setModelBuildNote(parts, tone);
     if (parts.length) refreshCommandPreview();
 }
-document.getElementById('model-select').addEventListener('change', (ev) => { if (ev.isTrusted) checkModelBuild({ fromModel: true }); else setModelBuildNote([]); });
-document.getElementById('build-select').addEventListener('change', (ev) => { if (ev.isTrusted) checkModelBuild({ fromModel: false }); });
+document.getElementById('model-select').addEventListener('change', () => { if (configApplyDepth === 0) checkModelBuild({ fromModel: true }); else setModelBuildNote([]); });
+document.getElementById('build-select').addEventListener('change', () => { if (configApplyDepth === 0 && !buildCheckQuiet) checkModelBuild({ fromModel: false }); });
 document.getElementById('server-mmproj-path').addEventListener('input', () => { mmprojPathIsAuto = false; });
 modelsLoadedPromise.then(() => { if (!document.getElementById('server-mmproj-path').value.trim()) autofillMmprojPath(); });
 

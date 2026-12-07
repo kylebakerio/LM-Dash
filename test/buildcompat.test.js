@@ -115,3 +115,12 @@ test('server4.js /api/start: the pair is checked after the allowlist and before 
     assert.ok(iDry > seg.indexOf('if (!body.force)') && iDry < seg.indexOf('spawnLlamaProcess('), 'the dry run answers after every guard, before anything starts');
     assert.ok(iDry < seg.indexOf('ensureRpcWorker('), 'and before any RPC worker is started');
 });
+
+test('script.js: a model the user picks (the select, or the model picker\'s dispatched change) runs the build check; a config being applied does not', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'script.js'), 'utf8');
+    assert.match(src, /getElementById\('model-select'\)\.addEventListener\('change', \(\) => \{ if \(configApplyDepth === 0\) checkModelBuild\(\{ fromModel: true \}\)/);
+    assert.doesNotMatch(src, /ev\.isTrusted\) checkModelBuild/, 'the picker\'s pick is a dispatched change: isTrusted would skip it');
+    assert.match(src, /configApplyDepth\+\+;\s*\n\s*try \{ modelSelect\.dispatchEvent\(new Event\('change'\)\); \} finally \{ configApplyDepth--; \}/, 'a profile load restores its own build');
+    // the start's refusal is asked about like the others: "launch anyway" is its own flag
+    assert.match(src, /j\.code === 'MODEL_BUILD_MISMATCH' && !flags\.allowBuildMismatch/);
+});
