@@ -501,3 +501,39 @@ test('queued messages: edited and deleted by id before delivery; the edited text
     await assert.rejects(m.editQueued(chat.id, qs[0].id, 'too late'), (e) => e.status === 409);
     assert.deepStrictEqual(m.get(chat.id).queue, []);
 });
+
+// 2026-12-07 (ai-5b: a turn failed 12-07 03:40Z with "Model not found: lldash/lldash-128k. Did you mean: lldash-256k?"):
+// after the served model's context changes, opencode still reads the model ids of the session's older messages; 3c4f1fb
+// aliased six standard keys only. Every key the chat's session used (any window: 103k, 224k, ...) stays an alias of the
+// live model -- remembered across a dashboard restart -- and the config's own model is always the running server's.
+test('model aliases: every key the session used stays an alias of the live model, also after a restart; the model is the running server\'s', async () => {
+    FakeServe.all = [];
+    const { m, a, home, setTarget } = setup();
+    const chat = await m.open({ dir: a, settings: {} });
+    await m.prompt(chat.id, 'first');
+    await sleep(80);
+    // the session's history names a model of an earlier, odd window (the chat's window was set to 105472 once)
+    const sv0 = FakeServe.all[0];
+    const sid = m.get(chat.id).sessionID;
+    for (const l of sv0.listeners) l({ type: 'message.updated', properties: { info: { id: 'old1', sessionID: sid, role: 'assistant', providerID: 'lldash', modelID: 'lldash-103k' } } });
+    // the served model changes: 262k
+    setTarget({ baseURL: 'http://127.0.0.1:8097/v1', port: 8097, ctx: 262144, model: '/m/Avalon.gguf', engine: 'llama' });
+    await m.prompt(chat.id, 'after the switch');
+    await sleep(80);
+    const cfgOf = (sv) => JSON.parse(sv.o.env.OPENCODE_CONFIG_CONTENT);
+    const cfg = cfgOf(FakeServe.all[FakeServe.all.length - 1]);
+    assert.strictEqual(cfg.model, 'lldash/lldash-256k', 'the running server\'s');
+    const models = cfg.provider.lldash.models;
+    assert.ok(models['lldash-103k'], 'the odd window the session used is an alias');
+    assert.ok(models['lldash-64k'], 'and the one it used before the switch');
+    assert.strictEqual(models['lldash-103k'].limit.context, 262144, 'aliases ARE the live model');
+    // a dashboard restart: the chat is reloaded with what its session used
+    const m2 = S.createManager({ home, paths: C.agentPaths(home, { driver: '~/plug/opencode-task-driver.js', systemPromptPlugin: '~/plug/system-prompt.js', prompt: '~/prompts/p.md' }), allowRoots: [path.join(home, 'code')], ServeImpl: FakeServe,
+        target: async () => ({ baseURL: 'http://127.0.0.1:8097/v1', port: 8097, ctx: 131072, model: '/m/Qwen4.gguf', engine: 'llama' }), env: { PATH: '/bin', HOME: home }, sweepMs: 0 });
+    await m2.load(chat.id);
+    await m2.prompt(chat.id, 'after the restart');
+    await sleep(80);
+    const cfg2 = cfgOf(FakeServe.all[FakeServe.all.length - 1]);
+    assert.strictEqual(cfg2.model, 'lldash/lldash-128k');
+    assert.ok(cfg2.provider.lldash.models['lldash-103k'] && cfg2.provider.lldash.models['lldash-256k'], 'remembered across the restart');
+});

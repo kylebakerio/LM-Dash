@@ -305,3 +305,15 @@ test('buildConfig: serve mode disables subagent task and question tools (deny la
     const tui = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, permissions: 'allow' }, paths: p, mode: 'tui' });
     assert.ok(!tui.tools && !('question' in tui.permission), 'tui handles question interactively');
 });
+
+// 2026-12-07: the model ids a chat's session used (any window) are aliases of the live model; only lldash-<N>k ids
+test('buildConfig aliases: the ids a session used become the live model too (lldash-<N>k only); the model stays the live one', () => {
+    const p = C.agentPaths(os.tmpdir(), {});
+    const cfg = C.buildConfig({ target: { ...TARGET, ctx: 262144 }, settings: { driver: false, prompt: false }, paths: p, aliases: ['lldash-103k', 'lldash-224k', 'gpt-4o', 'lldash-../x', null] });
+    const models = cfg.provider.lldash.models;
+    assert.strictEqual(cfg.model, 'lldash/lldash-256k');
+    assert.strictEqual(Object.keys(models)[0], 'lldash-256k', 'the live one first (compactsAt reads the first)');
+    assert.ok(models['lldash-103k'] && models['lldash-224k']);
+    assert.strictEqual(models['lldash-103k'].limit.context, 262144);
+    assert.ok(!models['gpt-4o'] && !models['lldash-../x'], 'nothing else');
+});
