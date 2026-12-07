@@ -16,6 +16,8 @@ process.env.BENCH_DB = path.join(TMP, 'bench.sqlite');
 process.env.OFFICIAL_BOARD_FILE = path.join(TMP, 'official-board.json');
 process.env.OFFICIAL_GRID_FILE = path.join(TMP, 'official-grid.json');
 process.env.EXPERIMENTS_FILE = path.join(TMP, 'experiments.json');
+// the list merges the update log in (routes/experiments.js withLog): a file of its own, never the lab's logs/experiments-log.jsonl
+process.env.EXPERIMENTS_LOG_FILE = path.join(TMP, 'experiments-log.jsonl');
 test.after(() => fs.rmSync(TMP, { recursive: true, force: true }));
 const X = require('../lib/experiments');
 const OB = require('../lib/officialboard');
