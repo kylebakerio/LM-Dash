@@ -1976,7 +1976,11 @@ function startLaunchFromForm() {
     // some size) is the only thing the server's availability gate can check: send it along while the form still
     // holds that profile's engine and base config. The save path keeps `needs` the same way.
     const loaded = sessionActiveProfileName && serverProfiles[sessionActiveProfileName] && serverProfiles[sessionActiveProfileName].config;
-    if (loaded && loaded.needs && !config.needs && config.engine === 'strata' && loaded.engine === 'strata' && loaded.strataBase === config.strataBase) config.needs = loaded.needs;
+    if (loaded && loaded.needs && !config.needs) {
+        const sameStrata = config.engine === 'strata' && loaded.engine === 'strata' && loaded.strataBase === config.strataBase;
+        const sameLlama = config.engine !== 'strata' && loaded.engine !== 'strata' && loaded.modelPath && loaded.modelPath === config.modelPath;
+        if (sameStrata || sameLlama) config.needs = loaded.needs;
+    }
     // Save config for page refresh restoration (Item #22)
     saveLastLaunchConfig(config);
     // (a Maya config short of free memory, 2026-11-21: launched anyway it pins its whole RAM tier regardless)
