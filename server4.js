@@ -78,6 +78,10 @@ let attachedEngine = null;
 // recorded against (lib/buildcompat.js recordOutcome).
 let currentLaunchBinary = null;
 let currentLaunchBuild = null;
+// Set by the shutdown handler: the engine dies WITH the dashboard then, and its record stays for the next start to bring
+// it back (lib/ownengine.js); any other end of the engine clears it.
+let shuttingDown = false;
+const ownEngine = require('./lib/ownengine').createOwnEngine({ file: path.join(__dirname, 'logs', 'own-engine.json'), log: (m) => console.log(m) });
 
 // Live phase state of the in-flight request, parsed from llama-server's
 // progress lines -- stamped onto each telemetry sample as it's taken so the
@@ -2046,6 +2050,12 @@ function spawnLlamaProcess(command, args, { cwd, onErrorCleanup, env } = {}) {
         proc.stdout.removeAllListeners('data');
         proc.stderr.removeAllListeners('data');
         if (llamaProcess === proc) {
+            // the engine ended on its own or was stopped: nothing to bring back after a restart (2026-12-07); a relaunch that
+            // died loading says why in the chat (GET /api/launch/resume)
+            if (!shuttingDown) {
+                ownEngine.clear('the engine ended');
+                if (ownEngine.status().state === 'starting') ownEngine.setStatus({ state: 'failed', error: launchFailureMsg || `the model server exited (${signal || code})` });
+            }
             llamaProcess = null;
             serverState = 'stopped';
             currentModel = '';
@@ -2994,8 +3004,38 @@ function simpleThinkingOf(cfg) {
 // Stop the dashboard's own engine (POST /api/stop, and a plugin's ctx.stopEngine(): the Chat take-over gives a lane its
 // card back after 30 idle minutes, 2026-11-27). Returns a Promise that resolves once BOTH the :8080 loopback bridge is
 // closed and the model process has exited (so resuming a lane afterwards never collides on :8080 or VRAM).
+// Launch the recorded engine again through /api/start on the loopback (2026-12-07): every guard a start has (allowlist,
+// memory gate, model/build check, busy cards -- never forced). A refusal or a failed load leaves the reason for the chat
+// (GET /api/launch/resume) and lets the Chat hold go; POST /api/launch/resume tries again.
+async function relaunchOwnEngine(rec, { manual = false } = {}) {
+    ownEngine.setStatus({ state: 'pending', error: null, model: rec.model || null, cards: rec.cards || null, at: Date.now(), rec });
+    const fail = (error) => {
+        ownEngine.setStatus({ state: 'failed', error });
+        console.warn(`[own-engine] not brought back: ${error}`);
+        if (!llamaProcess && !attachedEngine) launchStopped();   // the cards held for it go back to the queue
+        return { ok: false, error };
+    };
+    const orphan = await ownEngine.stopOrphan(rec);
+    if (orphan === 'foreign') return fail(`pid ${rec.pid} is another program now; nothing was stopped`);
+    if (orphan === 'stopped') await new Promise((r) => setTimeout(r, 3000));   // its card memory goes back
+    if (llamaProcess || attachedEngine || launchPending) return fail('another engine is running');
+    let r;
+    try {
+        const resp = await fetch(`http://127.0.0.1:${PORT}/api/start`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: `mc_session=${INTERNAL_SESSION}` },
+            body: JSON.stringify({ ...rec.body, origin: manual ? 'relaunch' : 'restart' }), signal: AbortSignal.timeout(60000) });
+        const j = await resp.json().catch(() => ({}));
+        r = resp.ok ? { ok: true, note: j.note || null } : { ok: false, error: j.error || `HTTP ${resp.status}` };
+    } catch (err) { r = { ok: false, error: err.message }; }
+    if (!r.ok) return fail(r.error);
+    ownEngine.setStatus({ state: 'starting', error: null });
+    console.log(`[own-engine] ${manual ? 'relaunched' : 'brought back after the restart'}: ${rec.model || 'the engine'}${r.note ? ` (${r.note})` : ''}`);
+    return { ok: true, note: r.note };
+}
+
 function stopOwnEngine() {
     if (attachedEngine) { detachEngine(); return Promise.resolve(); }   // an engine we did not start: let go of it, never kill it
+    ownEngine.clear('stopped');   // a stop is meant: a restart does not bring it back
+    if (['pending', 'failed'].includes(ownEngine.status().state)) ownEngine.setStatus({ state: null, error: null });
     const bridgeClosed = closeLoopbackBridge();
     serverState = 'stopping';
     broadcastState();
@@ -3112,6 +3152,7 @@ function becomeReady() {
     refreshVisionFromProps();
     // this build loads this model (2026-12-07): the model's known-good build, for the launcher's next pick
     try { if (currentLaunchConfig && currentLaunchConfig.modelPath && (currentLaunchBuild || currentLaunchBinary)) buildCompat.recordOutcome(MODEL_BUILDS_FILE, { modelPath: currentLaunchConfig.modelPath, build: currentLaunchBuild || currentLaunchBinary, ok: true }); } catch { /* best effort */ }
+    if (ownEngine.status().state === 'starting') ownEngine.setStatus({ state: 'done', error: null });
 }
 // Ready by GET /health = 200 on the launch's own port (2026-11-27): for an engine whose log has no "model loaded" line.
 // Only for such a launch -- another server answering on the port must not make ours look ready -- and only while this
@@ -4088,6 +4129,23 @@ const server = http.createServer(async (req, res) => {
         // The Simple launcher's menu (2026-12-02, lib/simplelaunch.js): the tested / recently used profiles grouped by model,
         // every saved profile, the 8 GB kit's agent setup (labels only), the configured default mode. It starts nothing: a
         // Simple launch is a saved profile started through /api/start, as in Advanced.
+        // The engine the dashboard brought back (or could not) after a restart (2026-12-07): for the chat's line and its
+        // one-click relaunch. Model name and cards only -- no command line leaves here.
+        else if (req.url === '/api/launch/resume' && req.method === 'GET') {
+            const st = ownEngine.status();
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ state: st.state, error: st.error, model: st.model, cards: st.cards, at: st.at,
+                canRelaunch: st.state === 'failed' && !!(st.rec || ownEngine.read()) && !llamaProcess && !attachedEngine }));
+        }
+        else if (req.url === '/api/launch/resume' && req.method === 'POST') {
+            const st = ownEngine.status();
+            const rec = st.rec || ownEngine.read();
+            if (!rec) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'nothing to relaunch' })); }
+            if (llamaProcess || attachedEngine || launchPending) { res.writeHead(409, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ error: 'a model is already running' })); }
+            const r = await relaunchOwnEngine(rec, { manual: true });
+            res.writeHead(r.ok ? 200 : 409, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify(r));
+        }
         // Can this build load this model (2026-12-07, lib/buildcompat.js), for the launch form when its model or build
         // changes: the verdict, the model's own build when this one cannot (or is not known to), its saved profile, its MTP
         // heads, and whether the form's draft head is another model's. ?model=<path>&build=<id>&cards=<n>&draft=<path>
@@ -4604,8 +4662,9 @@ const server = http.createServer(async (req, res) => {
                 return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
                     dryRun: true, command: formatCommand(command, args), cards: cardsLabel || null, note: startNote, compat }));
             }
-            if (config && ['force', 'allowUnavailable', 'allowBuildMismatch', 'dryRun'].some((k) => k in config)) {   // one-off answers, not launch settings
-                config = { ...config }; for (const k of ['force', 'allowUnavailable', 'allowBuildMismatch', 'dryRun']) delete config[k];
+            const launchOrigin = typeof body.origin === 'string' ? body.origin.slice(0, 40) : null;   // who asked (the lane manager's borrow, a restart's relaunch)
+            if (config && ['force', 'allowUnavailable', 'allowBuildMismatch', 'dryRun', 'origin'].some((k) => k in config)) {   // one-off answers, not launch settings
+                config = { ...config }; for (const k of ['force', 'allowUnavailable', 'allowBuildMismatch', 'dryRun', 'origin']) delete config[k];
             }
 
             // Keep the legacy fields in step with the device list for readers
@@ -4654,6 +4713,9 @@ const server = http.createServer(async (req, res) => {
                 llamaProcess = spawnLlamaProcess(command, args, { cwd: ROOT_DIR, env: launchExtraEnv });
                 llamaProcessGeneration++;
                 launchStarted(command, args, (plan && plan.devices) || config.devices || null, config);
+                // what comes back after a dashboard restart (2026-12-07): this exact launch, as it runs now
+                ownEngine.write({ pid: llamaProcess.pid, origin: launchOrigin, model: config.model || null, cards: cardsLabel || null,
+                    body: { ...config, rawCommand: formatCommand(command, args), env: launchExtraEnv, ...(body.needs ? { needs: body.needs } : {}) } });
             } catch (err) {
                 // Synchronous spawn failure (e.g. non-string command) -- reset
                 // the state just set above so the dashboard doesn't sit in
@@ -4812,7 +4874,7 @@ async function initServer() {
             loopback: () => ({ port: PORT, session: INTERNAL_SESSION }),
             // what the dashboard is running: its own server's state, a launch starting
             // (2026-11-27) + when Chat last used it, when it was started, and its command (the take-over's idle give-back)
-            launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending,
+            launchState: () => ({ state: serverState, ownServer: !!llamaProcess, pending: !!launchPending, relaunch: ownEngine.status().state === 'pending',
                 lastChatAt: (ocManager && ocManager.hasBusyOpencode && ocManager.hasBusyOpencode()) ? Date.now() : (lastChatAt || null),
                 startedAt: (llamaProcess || attachedEngine) ? (serverStartedAt || null) : null, command: llamaProcess ? (currentLaunchCommand || null) : null,
                 attached: attachedEngine ? { ...attachedEngine } : null }),
@@ -4890,6 +4952,7 @@ async function initServer() {
     startExternalSlotsPoll();
 
     const shutdownHandler = async () => {
+        shuttingDown = true;   // the engine dies with us; its record stays for the next start (lib/ownengine.js)
         // Directly-spawned processes -- must be killed explicitly or they're
         // orphaned on shutdown (no compose container to bring down instead).
         // Timers first, so nothing fires while the processes die.
@@ -4946,9 +5009,14 @@ process.on('unhandledRejection', (reason) => {
     armAlwaysGate();   // before the first request (2026-12-02): no unguarded minute before the tunnel's autostart
     try { ocRoutes(); } catch (e) { console.error('[opencode] not set up:', e.message); }   // agent chats' manager + the agent CLIs' detection, at start
     if (alwaysGate) console.log('[gate] the password is required on every interface (remoteAccess.passwordFile)');
+    // The engine this dashboard ran when it went down (2026-12-07, lib/ownengine.js): marked pending BEFORE the plugins
+    // start, so the Chat hold on its cards is kept (no lane starts there meanwhile) and no take-over re-attaches instead.
+    const toRelaunch = ownEngine.pending().rec;
+    if (toRelaunch) ownEngine.setStatus({ state: 'pending', error: null, model: toRelaunch.model || null, cards: toRelaunch.cards || null, at: Date.now(), rec: toRelaunch });
     server.listen(PORT, LISTEN.host, () => {
         console.log(`\n🚀 LL-Dash running at: http://localhost:${PORT}` + (LISTEN.host ? ` (listening on ${LISTEN.host} only)` : ''));
         plugins.startTimers();
+        if (toRelaunch) relaunchOwnEngine(toRelaunch).catch((err) => console.warn(`[own-engine] relaunch: ${err.message}`));
         autoStartTunnel();
         // Pre-parse benchmarks.csv for the History chart (2026-10-01, Kyle): the one full parse is
         // ~220 ms of sync splitCsvLine on the 20 MB file; done here, off any request, the first

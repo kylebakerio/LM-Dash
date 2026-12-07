@@ -64,7 +64,8 @@ function createLoopbackStarter({ logsDir, loopback, fetchImpl = globalThis.fetch
         const headers = { 'Content-Type': 'application/json' };
         if (lb && lb.session) headers.Cookie = `mc_session=${lb.session}`;
         const resp = await fetchImpl(`http://127.0.0.1:${lb.port}/api/start`, {
-            method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(30000),
+            // origin: a borrow between two queue items is never brought back by a dashboard restart (lib/ownengine.js)
+            method: 'POST', headers, body: JSON.stringify({ ...body, origin: 'lane-manager' }), signal: AbortSignal.timeout(30000),
         });
         const text = await resp.text().catch(() => '');
         let j = null;
