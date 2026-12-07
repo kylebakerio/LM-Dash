@@ -28,6 +28,26 @@ module.exports = function codebenchRoutes(ctx, state, lanes) {
                 try { l.queue_item = l.running && l.battery && l.battery.name ? state.queue().runningFor(l.battery.name) : null; } catch (err) { console.error('[queue item]', err.message); l.queue_item = null; }
                 return cbJson(200, l);
             }
+            // The Live view's lane queue (2026-12-04, Kyle via the ai-5b handover: the LIVE screen should list the lane's
+            // upcoming queue with each item's config/row): the Experiments page's table (lib/experiments.js laneQueue over
+            // queueEtaRows) for ONE lane -- what runs now, the next pending in lane order with the queue's own estimate and
+            // start, held apart -- with no experiment's marks. ?lane=<lane>, or ?battery=<dir>: the lane of the queue item
+            // that launched it (the same lookup the odds route does).
+            if (cbPath === '/api/codebench/lane-queue' && req.method === 'GET') {
+                try {
+                    const X = require('../lib/experiments');
+                    const q = state.queue();
+                    let lane = String(cbQ.get('lane') || '');
+                    const battery = String(cbQ.get('battery') || '');
+                    if (!lane && battery) {
+                        const r = q.open().prepare('SELECT lane FROM queue_items WHERE label=? OR result_dir LIKE ? ORDER BY id DESC LIMIT 1').get(battery, '%/' + battery);
+                        if (r) lane = r.lane;
+                    }
+                    if (!lane) return cbJson(400, { error: 'lane or battery required' });
+                    const { rows, pausedLanes } = X.queueEtaRows();
+                    return cbJson(200, X.laneQueue({ queueing: { lanes: [lane] } }, null, { rows, pausedLanes, now: Date.now() }));
+                } catch (err) { console.error('[lane-queue]', err.message); return cbJson(500, { error: err.message }); }
+            }
             // Live view: each task's /100 difficulty, strength points and this battery's config's predicted P(solve), from the
             // Models page's fit (lib/liveodds.js; 2026-10-24). ?battery=<dir>&level=<prompt level>&tasks=a,b,c
             if (cbPath === '/api/codebench/odds' && req.method === 'GET') {

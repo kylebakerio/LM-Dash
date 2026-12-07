@@ -996,5 +996,5 @@ function setSummary(file, id, summary, at) {
     catch (err) { try { fs.rmSync(tmp, { force: true }); } catch { /* gone */ } throw err; }
 }
 
-module.exports = { FILE, LOG_FILE, LOG_CAP, STATUSES, ARMS_MAX, QUEUE_LANES, FEEDERS, normalise, load, checkEntries, ordered, likeRe, armMatcher, entryMatcher, universe, context, buildGrid, expectations, rowHistoryKey, laneQueue, summary, listed, signature, answer,
+module.exports = { FILE, LOG_FILE, LOG_CAP, STATUSES, ARMS_MAX, QUEUE_LANES, FEEDERS, normalise, load, checkEntries, ordered, likeRe, armMatcher, entryMatcher, universe, context, buildGrid, expectations, rowHistoryKey, laneQueue, queueEtaRows, summary, listed, signature, answer,
     parseLog, loadLog, logKey, logView, appendLog, progressOf, etaFor, itemsOf, stateOf, runningOf };

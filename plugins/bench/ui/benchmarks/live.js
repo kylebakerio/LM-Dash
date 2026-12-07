@@ -29,7 +29,7 @@
 // accordion in localStorage.
 import { esc, loadingHtml, drawLoading, fmtS, fmtDur, fmtN, fmtDate, xy, xyClass, p2pCell, statusChip, followupNotes, anomalyChips, configLine, runInfoHtml, mergeTailEvents, isAtBottom, followScroll, btn, btnPrimary, post, api, setHtml, livePhase, pollEvery } from './util.js';
 import { toolSummary, createTranscriptView, renderTaskPanel, renderResultDetails, subHue } from './transcript.js';   // the renderer library behind the accordions
-import { verifyNoteText } from './experiments.js';
+import { verifyNoteText, laneQueueHtml } from './experiments.js';
 import { mountLiveChat } from '../livechat/index.js';
 import { parseTodos, renderTodosHtml } from '../shared/todos.js';
 import { difficultyBand, problemId } from '../shared/leaderboard.js';
@@ -386,6 +386,29 @@ export function createLiveView(root, opts) {
         const lanes = L && Date.now() - L.at < 15000 ? L.lanes || [] : [];
         return stripHtml(stripCards({ batteries: s.batteries || [], running: runningList || [], lanes, selected }), { laneName });
     }
+    // The lane's upcoming queue (2026-12-04, Kyle via the ai-5b handover: the LIVE screen should list the lane's
+    // upcoming queue with each item's config/row): GET /api/codebench/lane-queue -- the Experiments page's table
+    // (laneQueueHtml, experiments.js) for the running battery's lane. Asked at most every 30 s and whenever the
+    // battery changes; a "show more" expansion lives in lqOpen. No lane, no data: the section stays hidden.
+    let lqData = null, lqFor = null, lqBat = null, lqAt = 0;
+    const lqOpen = new Set();
+    function loadLaneQueue(lane, bat) {
+        if (!lane) return;
+        if (lane === lqFor && bat === lqBat && Date.now() - lqAt < 30000) return;
+        lqFor = lane; lqBat = bat; lqAt = Date.now();
+        api(`/api/codebench/lane-queue?lane=${encodeURIComponent(lane)}`).then((j) => {
+            if (lqFor !== lane) return;   // the view moved on while this was in flight
+            lqData = j && !j.error && Array.isArray(j.lanes) && j.lanes.length && j.lanes[0].lane === lane ? j : null;
+            if (shown) paintLq(lane);
+        }).catch(() => { if (lqFor === lane) { lqData = null; if (shown) paintLq(lane); } });
+    }
+    function paintLq(lane) {
+        const wrap = root.querySelector('[data-lq-wrap]'), host = root.querySelector('[data-lq-host]');
+        if (!wrap || !host) return;
+        const html = lqData && lane === lqFor && lqData.lanes && lqData.lanes[0] && lqData.lanes[0].lane === lane ? laneQueueHtml(lqData, { now: Date.now(), expanded: lqOpen }) : '';
+        wrap.hidden = !html; host.innerHTML = html;
+        host.querySelectorAll('[data-lq-more]').forEach((bt) => bt.addEventListener('click', () => { lqOpen.add(bt.dataset.lqMore); paintLq(lane); }));
+    }
     // What the running battery is FOR (2026-10-07, Kyle: "the 'notes' for the queue item being run on a given lane
     // should be prominently visible in the 'live' summary"): the queue item's question, Kyle's own note on it (both
     // queue_meta, edited on the Queue page) and the item's notes -- long, so the first part shows and the rest
@@ -710,6 +733,9 @@ export function createLiveView(root, opts) {
         }
         const fin = !!vs;
         const s = vs || snap; const b = s.battery || {}; const c = s.current;
+        // This battery's lane (the head's chip and, below the queue item, the lane's upcoming queue)
+        const lane = (((s.batteries || []).find((x) => x.dir === b.name) || {}).lane || (s.queue_item && s.queue_item.lane) || null);
+        if (!fin) loadLaneQueue(lane, b.name || null);
         // The TASKS table: the live battery's own rows when the viewed task belongs to it (the running row
         // and new results keep appearing), else the viewed battery's rows from disk.
         const L = fin && snap && snap.battery && snap.battery.name === b.name ? snap : s;
@@ -732,7 +758,6 @@ export function createLiveView(root, opts) {
             </details>` : ''}` : `${stripNowHtml(s, b.name)}
             ${(() => {
                 const row = runningOf(b.name);
-                const lane = ((s.batteries || []).find((x) => x.dir === b.name) || {}).lane || (s.queue_item && s.queue_item.lane) || null;
                 const word = s.running ? (s.paused ? 'PAUSED' : 'RUNNING') : (s.startedAt ? `FINISHED${s.exitCode != null ? ` (exit ${s.exitCode})` : ''}` : 'IDLE');
                 const stat = (k, v, small, extra = '') => `<div${extra}><div class="lv-stat-k">${k}</div><div class="lv-stat-v">${v}${small ? ` <small>${small}</small>` : ''}</div></div>`;
                 const rate = s.running ? liveTpsText(b.name) : '';
@@ -761,6 +786,7 @@ export function createLiveView(root, opts) {
                 ${s.stopping ? `<span class="text-[10px] ${s.stopping.acked ? 'text-orange-300' : 'text-yellow-400'}">stop requested (${esc(s.stopping.mode === 'now' ? 'now' : 'after the current task')})${s.stopping.acked ? ' — the harness acknowledged it' : ' — waiting for the harness'}${s.stopping.fell_back ? ', fell back to signalling the process group' : ''}</span>` : ''}
             </div>
             ${queueItemHtml(s.running ? s.queue_item : null)}
+            <details class="mt-2 min-w-0" data-key="lv-lq" data-lq-wrap hidden><summary class="text-[10px] uppercase tracking-wider text-gray-500 cursor-pointer">Up next in this lane <span class="normal-case text-gray-600">— the lane's queue after the running item: each one's config and row, its problem, the queue's own estimate and start</span></summary><div data-lq-host></div></details>
             ${s.adopted ? `<div class="mt-1 text-[10px] text-indigo-300 border border-indigo-900/50 rounded px-2 py-1">adopted after restart — live steps unavailable, tailing the transcript. This dashboard did not start this battery, so there is no event stream to reattach to: the numbers below come from the result files already on disk plus the current task's transcript tail. Pause / Resume / Stop still work — they go through <code>control.json</code>, which is the contract.${s.staleResults ? ` <span class="text-amber-300">${s.staleResults} result file${s.staleResults === 1 ? '' : 's'} in this dir predate${s.staleResults === 1 ? 's' : ''} this battery (an earlier attempt under the same name) and ${s.staleResults === 1 ? 'is' : 'are'} ignored until the task is redone.</span>` : ''}</div>` : ''}
             ${s.control ? `<div class="text-[10px] text-gray-600">last control written: <span class="font-mono">${esc(s.control.action)}</span> → <span class="font-mono">${esc(s.control.file)}</span></div>` : ''}
             ${runInfoHtml(s.run_info, b.name)}
@@ -942,6 +968,7 @@ export function createLiveView(root, opts) {
             + (box ? `<section class="lv-box" aria-label="Transcript">${box}</section>` : '')
             + `<div class="lv-below">${accordionsHtml(accCtx, 'below')}</div><div class="lv-list">${list}</div></div>` + dialogHtml());
         attachAccBodies();
+        paintLq(lane);
         for (const el of root.querySelectorAll('[data-follow]')) followScroll(el, follow.get(el.dataset.key));
         const host = root.querySelector('[data-lc-host]');
         // A cloud runner (claude, agy) has no llama-server tap to stream from, so the tap chat stayed empty for
