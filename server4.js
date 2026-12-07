@@ -124,6 +124,7 @@ const slotsModel = require('./lib/slots');        // live rates for a llama-serv
 const telemetryHistory = require('./lib/telemetryhistory').createTelemetryHistory();   // every telemetry tick since start (GET /api/telemetry/range)
 const laneTps = require('./lib/lanetps');
 const gpuSafety = require('./lib/gpusafety');   // 2026-10-17: what may touch the cards while the queue has work on them (no boot probe, guarded port cleanup)
+const ownPortModel = require('./lib/ownport');   // 2026-12-06: dashboard model server's own port (8097 / 8180-8199; never 8080)
 const topologyModel = require('./lib/topology');   // this machine's cards (identical ones told apart), profile availability
 const pathsModel = require('./lib/paths');         // ~ / ${ROOT} / modelsRoot in dashboard.config.json and profile paths
 const deviceProbe = require('./lib/deviceprobe');  // when a --list-devices probe may run, and what is served when it may not
@@ -1310,9 +1311,9 @@ function buildLlamaArgs(config, { mapModelPath, deviceArgs }) {
         throw new Error('ctx and ngl must be numbers');
     }
 
-    // Port: the UI has no port field today, but a raw command (or a future UI)
-    // may set one -- and the /slots poll + CSV rows depend on this being real.
-    const port = toFiniteNumber(toNonEmptyString(config.port) || '8080');
+    // Port: the dashboard's own model server defaults to 8097 (never 8080, which
+    // belongs to the local-gpu benchmark lane's record-proxy).
+    const port = toFiniteNumber(toNonEmptyString(config.port) || '8097');
     if (port === undefined || !Number.isInteger(port) || port < 1 || port > 65535) {
         throw new Error('port must be an integer between 1 and 65535');
     }
@@ -3095,40 +3096,11 @@ function refreshVisionFromProps() {
 let loopbackBridge = null;
 
 function ensureLoopbackBridge() {
-    const targetPort = portFromLaunchCommand();
-    // loopback: false (2026-11-27): a launch that must leave 8080 alone -- a Chat take-over, or any launch made while
-    // 8080 was taken (a queue lane's record-proxy is there, and takes it back between items)
-    if (targetPort === 8080 || serverState !== 'ready' || (currentLaunchConfig && currentLaunchConfig.loopback === false)) {
-        closeLoopbackBridge();
-        return;
-    }
-    if (loopbackBridge && loopbackBridge.targetPort === targetPort) {
-        return;
-    }
+    // Disabled (2026-12-06): 127.0.0.1:8080 belongs to the local-gpu lane's record-proxy.js.
+    // Forwarding :8080 collides with local-gpu while it runs or resumes. Dashboard Chat, /api/slots,
+    // opencode chats (lib/ocsessions.js ownTarget), and dash-cli all connect directly to the model
+    // server's own port (default 8097).
     closeLoopbackBridge();
-
-    const bridge = net.createServer((clientSocket) => {
-        const upstream = net.connect({ host: '127.0.0.1', port: targetPort }, () => {
-            clientSocket.pipe(upstream);
-            upstream.pipe(clientSocket);
-        });
-        upstream.on('error', () => { clientSocket.destroy(); });
-        clientSocket.on('error', () => { upstream.destroy(); });
-    });
-    bridge.on('error', (err) => {
-        console.warn(`[loopback-bridge] failed to bind 127.0.0.1:8080 -> :${targetPort}:`, err.message);
-        try { bridge.close(); } catch {}
-        if (loopbackBridge === bridge) loopbackBridge = null;
-    });
-    try {
-        bridge.listen(8080, '127.0.0.1', () => {
-            console.log(`[loopback-bridge] forwarding 127.0.0.1:8080 -> 127.0.0.1:${targetPort}`);
-        });
-        bridge.targetPort = targetPort;
-        loopbackBridge = bridge;
-    } catch (err) {
-        console.warn(`[loopback-bridge] listen failed:`, err.message);
-    }
 }
 
 function closeLoopbackBridge() {
@@ -4297,16 +4269,12 @@ const server = http.createServer(async (req, res) => {
             if (cardVar) { res.writeHead(400); return res.end(JSON.stringify({ error: `${cardVar} is not accepted: name the card with -dev in the command` })); }
             if (extraEnv.dropped.length) console.warn(`[start] env ignored: ${extraEnv.dropped.join(', ')}`);
             const launchExtraEnv = extraEnv.env;
-            // A kit-engine launch (lldash-serve) names its own port: never one that is taken (8080 is a queue lane's
-            // record-proxy here, as for llama-server below), then 8180-8199; and its model's name for the status line.
+            // A kit-engine launch (lldash-serve) names its own port: never 8080 (local-gpu's record-proxy),
+            // preferring 8097 then 8180-8199; and its model's name for the status line.
             if (config.engine === 'kit' && !(config.rawCommand && config.rawCommand.trim())) {
-                if (!(await tcpPortFree(Number(config.port) || 8080))) {
-                    let p = null;
-                    for (let c = 8180; c <= 8199 && p == null; c++) if (await tcpPortFree(c)) p = c;
-                    if (p == null) { res.writeHead(409); return res.end(JSON.stringify({ error: `port ${Number(config.port) || 8080} is taken and 8180-8199 are all in use` })); }
-                    config = { ...config, port: p, loopback: false };
-                }
-                config = { ...config, model: path.basename(String(config.modelPath || '')) };
+                const rp = await ownPortModel.resolveServerPort({ engine: 'kit', config, isFree: tcpPortFree });
+                if (!rp.ok) { res.writeHead(409); return res.end(JSON.stringify({ error: rp.error })); }
+                config = { ...rp.config, model: path.basename(String(config.modelPath || '')) };
             }
 
             // The raw command box is the actual source of truth for what runs --
@@ -4383,27 +4351,26 @@ const server = http.createServer(async (req, res) => {
             if (hipHome) {
                 const busyPid = hipfireModel.servingPid(hipHome);
                 if (busyPid) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: `this hipfire install is already serving (pid ${busyPid}, a queue lane?): one hipfire serve per install` }));
-                if (extractLastFlagValue(args, '--port') == null) {
-                    let p = null;
-                    // the shim serves on --port and runs hipfire itself on --port + 1000 (ai-31, 11-27): both free
-                    for (let c = 8180; c <= 8199 && p == null; c++) if (await tcpPortFree(c) && await tcpPortFree(c + 1000)) p = c;
-                    if (p == null) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'ports 8180-8199 (and 9180-9199 for hipfire itself) are all in use: name a --port in the command' }));
-                    args = [...args, '--port', String(p)];
-                }
+                const rp = await ownPortModel.resolveServerPort({ engine: 'hipfire', args, config, isFree: tcpPortFree });
+                if (!rp.ok) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: rp.error }));
+                args = rp.args;
                 // its name is the hipfire tag (the weights path is a hipfire directory, not a model's name)
-                config = { ...config, engine: 'hipfire', model: extractLastFlagValue(args, '--tag') || config.model, port: toFiniteNumber(extractLastFlagValue(args, '--port')), loopback: false, readyBy: 'health' };
-            }
-            // Never 8080 when it is taken (2026-11-27): a llama-server launch that names no port would take llama.cpp's
-            // default 8080, which a queue lane's record-proxy (local-gpu) holds while it runs -- the launch failed to bind,
-            // and Chat's take-over of a lane's card made that the usual case. It gets a free port in 8180-8199 instead,
-            // and leaves 8080 to its owner (no loopback bridge: the proxy takes 8080 back between items).
-            if (config.engine !== 'strata' && /(^|\/)llama-server$/.test(String(command || '')) && extractLastFlagValue(args, '--port') == null && !(await tcpPortFree(8080))) {
-                let p = null;
-                for (let c = 8180; c <= 8199 && p == null; c++) if (await tcpPortFree(c)) p = c;
-                if (p == null) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'port 8080 is taken (a queue lane?) and 8180-8199 are all in use: name a --port in the command' }));
-                args = [...args, '--port', String(p)];
-                config = { ...config, port: p, loopback: false };
-                console.log(`[start] 8080 is taken: this launch serves on :${p}`);
+                config = { ...rp.config, engine: 'hipfire', model: extractLastFlagValue(args, '--tag') || config.model, readyBy: 'health' };
+            } else if (config.engine === 'strata') {
+                const rp = await ownPortModel.resolveServerPort({ engine: 'strata', args, config, isFree: tcpPortFree });
+                if (!rp.ok) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: rp.error }));
+                args = rp.args;
+                config = rp.config;
+                if (rp.moved) console.log(`[start] Strata serves on :${rp.port} (leaving :8080 free)`);
+            } else if (config.engine !== 'kit') {
+                // Never 8080 (2026-12-06): 127.0.0.1:8080 belongs to local-gpu's record-proxy. Even when a saved profile's
+                // rawCommand carries `--port 8080` (or omits `--port`), serve on our dedicated port (8097, else 8180-8199)
+                // with loopback: false so taking over XTX #2 works while local-gpu runs.
+                const rp = await ownPortModel.resolveServerPort({ engine: 'llama', args, config, isFree: tcpPortFree });
+                if (!rp.ok) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: rp.error }));
+                args = rp.args;
+                config = rp.config;
+                if (rp.moved) console.log(`[start] launch serves on :${rp.port} (leaving :8080 free)`);
             }
             // A control vector where it would do nothing (2026-11-21, lib/projection.js rawLaunchProblem): a build without
             // --control-vector-mode given that option, or given --control-vector on a Flash-Next model (stock Avalon ignores it
@@ -4707,7 +4674,7 @@ async function initServer() {
     // a llama-server / Strata server on 8080, monitor.py on 8081, never anything in a queue runner's tree or a codebench
     // run. Until 2026-10-17 this was `fuser -k 8080/tcp`, spared only while /tmp/codebench-lldash.lock was held -- the
     // local-gpu lane's agent proxy listens on 127.0.0.1:8080 and was killed in the moments the lock was not held.
-    for (const [port, allow] of [[8080, gpuSafety.MODEL_SERVER], [8081, gpuSafety.MONITOR]]) {
+    for (const [port, allow] of [[8080, gpuSafety.MODEL_SERVER], [ownPortModel.DEFAULT_OWN_PORT, gpuSafety.MODEL_SERVER], [8081, gpuSafety.MONITOR]]) {
         try {
             // the monitor's port: only this install's own stale monitor (its working directory is ours; 2026-12-03, a second install killed the lab's)
             const plan = await gpuSafety.cleanupPortSafely(port, allow, port === 8081 ? { ownDir: __dirname } : {});

@@ -558,14 +558,17 @@ function createTakeover(deps) {
         return t ? { ok: true, note: `${r.reason}; the lane was left as it is` } : { ok: false, reason: r.reason };
     }
 
-    /** Whether the dashboard's own running model blocks this paused lane (same card, or :8080 loopback bridge). */
+    /** Whether the dashboard's own running model blocks this paused lane (same card, or actually on :8080). */
     function ownModelBlocks(l, runtime = null) {
         const ls = launchState() || {};
         if (!ls.ownServer) return false;
         if (!l || !l.paused || l.lane === CHAT_LANE || l.lane === 'cloud' || l.runner_state === 'stopped') return false;
         const rt = runtime || ((readQueue() || {}).runtimes || {})[l.lane] || jparse(l.runtime_json) || {};
-        if (Number(rt.proxy_port) === 8080) return true;
-        const devs = Array.isArray(rt.devices) ? rt.devices.map(String).filter(Boolean) : [];
+        const pm = String(ls.command || '').match(/--port[ =](\d+)/);
+        const ownPort = pm ? Number(pm[1]) : null;
+        if (Number(rt.proxy_port) === 8080 && ownPort === 8080) return true;
+        const devs = Array.isArray(rt.devices) && rt.devices.length ? rt.devices.map(String).filter(Boolean)
+            : (l.lane === 'local-gpu' ? ['ROCm0'] : []);
         return devs.length > 0 && ownOn(devs);
     }
 

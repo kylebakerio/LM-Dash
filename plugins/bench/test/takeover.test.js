@@ -465,6 +465,12 @@ test('handBack: stops the dashboard model BEFORE resuming the lane (taken-over a
     assert.strictEqual(tk.ownModelBlocks(q.lanes().find((l) => l.lane === 'local-rocm1')), false);
     assert.strictEqual(tk.ownModelBlocks(q.lanes().find((l) => l.lane === 'local-3060')), false);
 
+    // When our model runs on ROCm1 on its own port (8097), it blocks local-rocm1, NOT local-gpu.
+    ls.command = '/b/llama-server -m /m/Qwen4.gguf -dev ROCm1 --port 8097';
+    assert.strictEqual(tk.ownModelBlocks(q.lanes().find((l) => l.lane === 'local-gpu')), false);
+    assert.strictEqual(tk.ownModelBlocks(q.lanes().find((l) => l.lane === 'local-rocm1')), true);
+    ls.command = '/b/llama-server -m /m/Qwen4.gguf -dev ROCm0 --port 8097';
+
     const res = await tk.handBack('local-gpu');
     order.push('resumed:' + q.lanes().find((l) => l.lane === 'local-gpu').paused);
     assert.deepStrictEqual(res, { ok: true, lane: 'local-gpu', stoppedModel: true, resumed: true });
