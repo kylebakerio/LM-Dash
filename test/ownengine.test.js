@@ -24,6 +24,11 @@ test('a record is written, read back and cleared; a record without a command is 
     assert.equal(oe.clear('again'), false);
     fs.writeFileSync(file, JSON.stringify({ pid: 1, body: {} }));
     assert.equal(oe.read(), null);
+    // clearIf: only the engine that ended -- a newer start's record stays
+    oe.write({ ...REC, pid: 900 });
+    assert.equal(oe.clearIf(777, 'the engine ended'), false);
+    assert.equal(oe.read().pid, 900);
+    assert.equal(oe.clearIf(900, 'the engine ended'), true);
 });
 
 test('a lane-manager borrow is never brought back (its lane is given back at start)', () => {
@@ -65,7 +70,8 @@ test('server4.js: the record is written at the spawn and kept only through a shu
     const sh = src.slice(src.indexOf('const shutdownHandler = async () => {'));
     assert.ok(sh.indexOf('shuttingDown = true') < sh.indexOf('llamaProcess.kill()'));
     // the close handler clears it unless shutting down; Stop clears it
-    assert.match(src, /if \(!shuttingDown\) \{\s*\n\s*ownEngine\.clear\('the engine ended'\)/);
+    const close = src.slice(src.indexOf('const deadPid = proc.pid;'), src.indexOf('const deadPid = proc.pid;') + 700);
+    assert.match(close, /setTimeout\(\(\) => \{\s*\n\s*if \(shuttingDown\) return;\s*\n\s*ownEngine\.clearIf\(deadPid, 'the engine ended'\)/, 'deferred: pm2 signals the engine and us together');
     const stop = src.slice(src.indexOf('function stopOwnEngine() {'), src.indexOf('function stopOwnEngine() {') + 600);
     assert.match(stop, /ownEngine\.clear\('stopped'\)/);
     // at start: pending BEFORE the plugins start (their onStart keeps the Chat hold), then replayed through /api/start

@@ -2052,10 +2052,16 @@ function spawnLlamaProcess(command, args, { cwd, onErrorCleanup, env } = {}) {
         if (llamaProcess === proc) {
             // the engine ended on its own or was stopped: nothing to bring back after a restart (2026-12-07); a relaunch that
             // died loading says why in the chat (GET /api/launch/resume)
-            if (!shuttingDown) {
-                ownEngine.clear('the engine ended');
-                if (ownEngine.status().state === 'starting') ownEngine.setStatus({ state: 'failed', error: launchFailureMsg || `the model server exited (${signal || code})` });
-            }
+            // (deferred: pm2's restart signals the whole process tree, so the engine can end a moment BEFORE our own SIGINT
+            // handler sets shuttingDown -- a restart must keep the record; process.exit() then never runs this)
+            const deadPid = proc.pid;
+            const endMsg = launchFailureMsg || `the model server exited (${signal || code})`;
+            const t = setTimeout(() => {
+                if (shuttingDown) return;
+                ownEngine.clearIf(deadPid, 'the engine ended');
+                if (ownEngine.status().state === 'starting') ownEngine.setStatus({ state: 'failed', error: endMsg });
+            }, 1500);
+            if (t.unref) t.unref();
             llamaProcess = null;
             serverState = 'stopped';
             currentModel = '';
