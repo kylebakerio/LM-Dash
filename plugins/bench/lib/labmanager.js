@@ -203,7 +203,8 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
     const def = {
         title: 'Lab manager',
         dir,
-        settings: { driver: false, prompt: false, docs: false, permissions: 'allow' },
+        // Inherit configured task driver and custom master prompt (defaults); subagent `task` tool is always denied in serve mode.
+        settings: { docs: false, permissions: 'allow' },
         history: () => toMessages(thread().read()),
         record: (turn) => thread().append({ at: new Date(now()).toISOString(), ...turn }),
         prelude: ({ automated, fresh, backend }) => {

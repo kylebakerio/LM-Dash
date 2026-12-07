@@ -126,6 +126,13 @@ test('buildConfig: driver B2 + prompt -- plugin order prompt, driver, docs; suba
     assert.deepStrictEqual(cfg.tools, { task: false });
     assert.strictEqual(cfg.permission.task, 'deny');
     assert.strictEqual(Object.keys(cfg.permission).pop(), 'task', 'task last: opencode takes the last matching rule');
+
+    // In serve mode (dashboard chats), subagent `task` tool is ALWAYS denied even if driver is off
+    const srv = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, permissions: 'allow' }, paths: p, mode: 'serve' });
+    assert.strictEqual(srv.tools.task, false);
+    assert.strictEqual(srv.tools.question, false);
+    assert.strictEqual(srv.permission.task, 'deny');
+    assert.strictEqual(srv.permission.question, 'deny');
 });
 
 test('buildConfig: prompt without the driver carries the sidecar continue text', () => {
@@ -282,16 +289,17 @@ test('buildConfig: the interaction-mode plugin after the driver, started in the 
     assert.strictEqual(C.agentPaths('/h', { modePlugin: '~/m.js' }).modePlugin, '/h/m.js', 'a config can name one too');
 });
 
-test('buildConfig: serve mode disables the question tool (tools.question false + permission.question deny last); tui keeps it', () => {
+test('buildConfig: serve mode disables subagent task and question tools (deny last); tui keeps them when driver is off', () => {
     const { p } = labHome();
     const serveYolo = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, permissions: 'allow' }, paths: p, mode: 'serve' });
-    assert.deepStrictEqual(serveYolo.tools, { question: false });
-    assert.deepStrictEqual(serveYolo.permission, { '*': 'allow', question: 'deny' });
+    assert.deepStrictEqual(serveYolo.tools, { task: false, question: false });
+    assert.deepStrictEqual(serveYolo.permission, { '*': 'allow', task: 'deny', question: 'deny' });
     assert.strictEqual(Object.keys(serveYolo.permission).pop(), 'question', 'question last: beats "*": "allow"');
     const serveDriver = C.buildConfig({ target: TARGET, settings: { driver: true, prompt: false, permissions: 'allow' }, paths: p, mode: 'serve' });
     assert.deepStrictEqual(serveDriver.tools, { task: false, question: false });
     assert.deepStrictEqual(serveDriver.permission, { '*': 'allow', task: 'deny', question: 'deny' });
-    const serveCustom = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false }, paths: p, mode: 'serve', permission: { '*': 'allow', question: 'allow' } });
+    const serveCustom = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false }, paths: p, mode: 'serve', permission: { '*': 'allow', task: 'allow', question: 'allow' } });
+    assert.strictEqual(serveCustom.permission.task, 'deny', 'serve mode overrides even an explicit task allow');
     assert.strictEqual(serveCustom.permission.question, 'deny', 'serve mode overrides even an explicit question allow');
     assert.strictEqual(Object.keys(serveCustom.permission).pop(), 'question');
     const tui = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false, permissions: 'allow' }, paths: p, mode: 'tui' });

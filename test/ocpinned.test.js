@@ -223,3 +223,45 @@ test('a bare tick (no agent named): the chat keeps its agent, else the plugin\'s
     const b = await m.openPinned({ key: 'lab', owner: 'o2' });
     assert.strictEqual(b.backend, 'claude');
 });
+
+test('pinned chat enables configured task driver + custom master prompt and upgrades stale registry settings on reload', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lldash-pin-drv-'));
+    const labDir = path.join(tmp, 'lab');
+    fs.mkdirSync(labDir, { recursive: true });
+    const drv = path.join(tmp, 'opencode-task-driver.js');
+    const sp = path.join(tmp, 'system-prompt.js');
+    const pr = path.join(tmp, 'v1-3.md');
+    fs.writeFileSync(drv, '// opencode-task-driver 0.4.3-2\n');
+    fs.writeFileSync(sp, '// system prompt plugin\n');
+    fs.writeFileSync(pr, 'Master prompt text\n');
+    const paths = { driver: drv, driverVersion: '0.4.3-2', systemPromptPlugin: sp, prompt: pr, sidebar: null, docsPlugin: null, bin: null, modePlugin: null };
+    let launchedCfg = null;
+    class InspectServe extends FakeServe {
+        constructor(opts) { super(opts); launchedCfg = JSON.parse(opts.env.OPENCODE_CONFIG_CONTENT); }
+    }
+    const pins = new Map([['lab', { title: 'Lab manager', dir: () => labDir, settings: { docs: false, permissions: 'allow' }, history: () => [], record: () => {}, defaultBackend: () => 'opencode' }]]);
+    const m = S.createManager({ home: tmp, paths, allowRoots: [], target: async () => ({ baseURL: 'http://127.0.0.1:1/v1', port: 1, ctx: 131072, model: 'm', engine: 'llama' }), ServeImpl: InspectServe, pins, sweepMs: 0, env: { PATH: '/bin', HOME: tmp } });
+    const c = await m.openPinned({ key: 'lab', owner: 'o', backend: 'opencode' });
+    assert.strictEqual(c.settings.driver, true);
+    assert.strictEqual(c.settings.prompt, true);
+    assert.strictEqual(launchedCfg.tools.task, false, 'subagent task tool denied');
+    assert.strictEqual(launchedCfg.permission.task, 'deny');
+    assert.strictEqual(launchedCfg.plugin.length, 2, 'master prompt + task driver loaded');
+    await m.stopAll();
+    m.stopTimer();
+
+    // Simulate a stale chats.json from before this fix with driver: false, prompt: false -> reload upgrades it
+    const regPath = S.registryFile(tmp);
+    const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
+    reg.chats[c.id].settings.driver = false;
+    reg.chats[c.id].settings.prompt = false;
+    fs.writeFileSync(regPath, JSON.stringify(reg, null, 2));
+
+    const m2 = S.createManager({ home: tmp, paths, allowRoots: [], target: async () => ({ baseURL: 'http://127.0.0.1:1/v1', port: 1, ctx: 131072, model: 'm', engine: 'llama' }), ServeImpl: InspectServe, pins, sweepMs: 0, env: { PATH: '/bin', HOME: tmp } });
+    const reloaded = await m2.pinnedChat('lab');
+    assert.strictEqual(reloaded.settings.driver, true, 'upgraded driver to true on reload');
+    assert.strictEqual(reloaded.settings.prompt, true, 'upgraded prompt to true on reload');
+    await m2.stopAll();
+    m2.stopTimer();
+    fs.rmSync(tmp, { recursive: true, force: true });
+});
