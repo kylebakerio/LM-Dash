@@ -192,9 +192,14 @@ const CSS = `
 .oc-pop input[type=text],.oc-pop input[type=number],.oc-pop select{background:var(--surface-2);border:1px solid var(--border);border-radius:5px;color:var(--text-1);padding:2px 6px;font-size:12px;min-width:0;flex:1 1 9rem;max-width:100%;box-sizing:border-box}
 .oc-note{color:var(--text-muted);font-size:11px;overflow-wrap:anywhere}
 .oc-greet{align-self:flex-start;background:var(--surface-2,#1f2937);color:var(--text-1);border-radius:.6rem;padding:.35rem .7rem;margin:.25rem 0;font-size:13px}
+.oc-loading{display:flex;align-items:center;gap:8px;color:var(--text-2);font-size:12.5px;margin:.25rem 0}
+.oc-spin{width:12px;height:12px;flex:none;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:oc-spin .9s linear infinite}
+@keyframes oc-spin{to{transform:rotate(360deg)}}
 .oc-queued{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .oc-queued>span{min-width:0;overflow-wrap:anywhere;flex:1 1 12rem}
 .oc-queued textarea{flex:1 1 100%;min-width:0;max-width:100%;box-sizing:border-box;min-height:3.2em;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:6px;color:var(--text-1);font:inherit;font-size:12.5px;padding:4px 6px}
+.oc-resume{display:flex;flex-wrap:wrap;align-items:center;gap:8px;border:1px solid var(--warn);border-radius:var(--radius);padding:6px 8px;font-size:12px;color:var(--text-1)}
+.oc-resume>span{flex:1 1 14rem;min-width:0;overflow-wrap:anywhere}
 .oc-seg{display:inline-flex;align-items:center;padding:2px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);gap:2px;max-width:100%;box-sizing:border-box}
 .oc-seg-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;padding:2px 8px;border-radius:6px;font-size:11.5px;font-weight:500;color:var(--text-3);cursor:pointer;white-space:nowrap;user-select:none;border:1px solid transparent;background:transparent}
 .oc-seg-btn:hover{color:var(--text-1)}
@@ -716,7 +721,57 @@ export function renderView(root, state, opts = {}) {
             patch: (n) => { if (n.textContent !== gText) n.textContent = gText; },
         });
     }
-    if (!entries.length) {
+    // THE HISTORY LOADING (2026-12-07, Kyle: after "hi admin." the chat looked stalled while the Lab manager's thread and
+    // its event stream loaded): a line with a spinner until the first snapshot, the seconds after 3 s, an error line when
+    // the stream fails or nothing arrives in 20 s (OcChat open() keeps opts.loading). In words for e-ink.
+    const ld = opts.loading || null;
+    if (ld) {
+        const whose = chat.pinned ? `the ${chat.title || 'pinned chat'}'s history` : "this chat's history";
+        const secs = Math.max(0, Math.floor((now - (ld.since || now)) / 1000));
+        const text = ld.failed ? `could not load ${whose}: ${ld.failed}. Reload the page to try again.` : `loading ${whose}…${secs > 3 ? ` ${secs} s` : ''}`;
+        const sig = `${ld.failed ? 'f' : 'l'}|${text}`;
+        const build = (n) => {
+            n.textContent = '';
+            n.className = ld.failed ? 'oc-err' : 'oc-loading';
+            if (!ld.failed) { const sp = el(doc, 'span', 'oc-spin'); sp.setAttribute('aria-hidden', 'true'); n.appendChild(sp); }
+            n.appendChild(el(doc, 'span', null, text));
+            n._ocSig = sig;
+        };
+        msgSpecs.push({
+            key: 'loading', kind: 'loading',
+            create: () => { const n = el(doc, 'div', 'oc-loading'); n.setAttribute('data-oc-loading', ''); n.setAttribute('role', 'status'); build(n); return n; },
+            patch: (n) => { if (n._ocSig !== sig) build(n); },
+        });
+    }
+    // THE MODEL AFTER A DASHBOARD RESTART (2026-12-07): the engine it ran is launched again; when that is under way or
+    // could not happen, the chat says so -- with a one-click relaunch (POST /api/launch/resume, OcChat's opts.onRelaunch)
+    const rs = opts.resume || null;
+    if (rs && (rs.state === 'pending' || rs.state === 'starting' || rs.state === 'failed')) {
+        const what = rs.model ? String(rs.model).split('/').pop() : 'the model';
+        const text = rs.state === 'failed'
+            ? `The model server (${what}) stopped when the dashboard restarted and could not be started again: ${rs.error || 'no reason given'}`
+            : `The dashboard restarted: starting ${what} again${rs.cards ? ` on ${rs.cards}` : ''}…`;
+        const canRelaunch = rs.state === 'failed' && rs.canRelaunch && opts.onRelaunch;
+        const sig = `${rs.state}|${text}|${canRelaunch ? 1 : 0}`;
+        const build = (n) => {
+            n.textContent = '';
+            if (rs.state !== 'failed') { const sp = el(doc, 'span', 'oc-spin'); sp.setAttribute('aria-hidden', 'true'); n.appendChild(sp); }
+            n.appendChild(el(doc, 'span', null, text));
+            if (canRelaunch) {
+                const b = el(doc, 'button', 'oc-btn', 'Relaunch it'); b.type = 'button'; b.setAttribute('data-oc-relaunch', '');
+                b.title = 'Start the same model again, on the same card, with the same settings';
+                b.onclick = () => { b.disabled = true; b.textContent = 'Relaunching…'; opts.onRelaunch(); };
+                n.appendChild(b);
+            }
+            n._ocSig = sig;
+        };
+        msgSpecs.push({
+            key: 'resume', kind: 'resume',
+            create: () => { const n = el(doc, 'div', 'oc-resume'); n.setAttribute('data-oc-resume', ''); n.setAttribute('role', 'status'); build(n); return n; },
+            patch: (n) => { if (n._ocSig !== sig) build(n); },
+        });
+    }
+    if (!entries.length && !ld) {
         msgSpecs.push({
             key: 'empty', kind: 'empty',
             create: () => el(doc, 'div', 'oc-note', 'Type a request: the agent works in this directory (reads, edits, runs commands).'),
@@ -876,9 +931,12 @@ function boot() {
 
     let cfg = null;
     let setup = { enabled: true, hint: null };   // GET /api/oc/status
-    let active = null;   // { chat, state, es, tasks, error }
+    let active = null;   // { chat, state, es, tasks, error, loading }
     let pending = false;
     const queueEdits = new Map();   // queued message id -> the text being edited (renderView opts.queueEdits)
+    let resume = null;              // GET /api/launch/resume: the model the dashboard is bringing back after a restart
+    let resumeTimer = null;
+    const LOAD_GIVE_UP_MS = 20000;  // no first snapshot in this long: the loading line becomes an error line
     const unlockedPins = new Set();   // pinned chats unlocked in THIS page session via /api/oc/first
     const unlockedIds = new Set();    // agent chat ids unlocked in THIS page session via /api/oc/first
     const container = () => doc.getElementById('chat-container');
@@ -949,7 +1007,8 @@ function boot() {
             const statusSlot = doc.getElementById('composer-status-slot');
             renderView(c, active.state, {
                 chat: active.chat, model: cfg && cfg.model && cfg.model.model, window: (active.chat.settings && active.chat.settings.window) || (cfg && cfg.model && cfg.model.ctx),
-                tasks: active.tasks, error: active.error, greeting: active.greeting || null,
+                tasks: active.tasks, error: active.error, greeting: active.greeting || null, loading: active.loading || null,
+                resume, onRelaunch: relaunchModel,
                 queueEdits, redraw: draw,
                 onQueueEdit: (qid, text) => queueOp({ id: qid, text }),
                 onQueueDelete: (qid) => queueOp({ id: qid, delete: true }),
@@ -982,18 +1041,39 @@ function boot() {
         draw();
     }
 
+    // The model after a dashboard restart (2026-12-07): asked when a chat opens; followed every 3 s while it is coming back.
+    async function loadResume() {
+        try { resume = await api('GET', '/api/launch/resume'); } catch { resume = null; }
+        clearTimeout(resumeTimer);
+        if (resume && (resume.state === 'pending' || resume.state === 'starting')) resumeTimer = setTimeout(loadResume, 3000);
+        else if (resume && resume.state === 'done' && active) loadConfig(active.chat.id).then(draw);
+        draw();
+    }
+    async function relaunchModel() {
+        try { await api('POST', '/api/launch/resume'); } catch (e) { if (active) active.error = `relaunch: ${e.message}`; }
+        loadResume();
+    }
+
     function open(chat) {
         OcChat.leave();
         queueEdits.clear();
-        active = { chat, state: null, es: null, tasks: null, error: null };
+        // the history loads (2026-12-07): a visible line until the first snapshot, an error line after 20 s or a closed stream
+        active = { chat, state: null, es: null, tasks: null, error: null, loading: { since: Date.now(), failed: null } };
         loadConfig(chat.id).then(draw);
+        loadResume();
         const es = new EventSource(`/api/oc/chats/${chat.id}/events`);
         active.es = es;
+        const mine = active;
+        const tick = setInterval(() => {
+            if (active !== mine || !mine.loading || mine.loading.failed) { clearInterval(tick); return; }
+            if (Date.now() - mine.loading.since >= LOAD_GIVE_UP_MS) mine.loading = { ...mine.loading, failed: `nothing arrived in ${LOAD_GIVE_UP_MS / 1000} s (the dashboard may be busy or restarting)` };
+            draw();
+        }, 1000);
         es.onmessage = (m) => {
             if (!active || active.es !== es) return;
             let e;
             try { e = JSON.parse(m.data); } catch { return; }
-            if (e.type === 'lldash.snapshot') { active.state = e.state; active.chat = { ...active.chat, ...e.chat }; if (window.ChatHost) window.ChatHost.updateOc(chat.id, { title: e.chat.title, dir: e.chat.dir }); }
+            if (e.type === 'lldash.snapshot') { active.loading = null; active.state = e.state; active.chat = { ...active.chat, ...e.chat }; if (window.ChatHost) window.ChatHost.updateOc(chat.id, { title: e.chat.title, dir: e.chat.dir }); }
             else if (e.type === 'lldash.tasks') active.tasks = { tasks: Array.isArray(e.tasks) ? e.tasks : [] };
             else if (e.type === 'lldash.sent') {
                 active.state = { ...M.noteSent(active.state, e.text), busy: true };
@@ -1014,6 +1094,7 @@ function boot() {
         };
         es.onerror = () => {
             if (!active || active.es !== es || es.readyState !== EventSource.CLOSED) return;
+            if (active.loading) active.loading = { ...active.loading, failed: 'the dashboard closed the event stream' };
             active.error = 'this opencode chat is not on the dashboard any more (Forget removes it from the list)';
             draw();
         };

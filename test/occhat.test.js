@@ -657,3 +657,48 @@ test('the view: a queued message gets Edit and Delete; Edit opens its text with 
     renderView(r2, st, { chat: { ...CHAT, queued: ['hello'] }, queueEdits: edits, onQueueEdit: () => {}, onQueueDelete: () => {} });
     assert.strictEqual(r2.querySelector('[data-oc-queued-edit]'), null);
 });
+
+// 2026-12-07 (Kyle: after "hi admin." the chat looked stalled while the Lab manager's history loaded): a loading line with a
+// spinner right under the greeting until the first snapshot, its seconds after 3 s, an error line when nothing came.
+test('the view: the history loading -- spinner and words under the greeting, seconds after 3 s, an error line on failure; no "Type a request" meanwhile', async () => {
+    const { renderView } = await load();
+    const lab = { ...CHAT, pinned: 'lab', title: 'Lab manager' };
+    const r = root();
+    renderView(r, null, { chat: lab, greeting: 'hi admin.', loading: { since: Date.now() - 1000, failed: null } });
+    const kids = [...r.querySelectorAll('[data-oc-greeting], [data-oc-loading]')];
+    assert.deepStrictEqual(kids.map((k) => (k.hasAttribute('data-oc-greeting') ? 'greet' : 'loading')), ['greet', 'loading'], 'right under the greeting');
+    const ld = r.querySelector('[data-oc-loading]');
+    assert.strictEqual(ld.textContent, "loading the Lab manager's history…");
+    assert.ok(ld.querySelector('.oc-spin'), 'a spinner');
+    assert.doesNotMatch(r.textContent, /Type a request/);
+    renderView(r, null, { chat: lab, greeting: 'hi admin.', loading: { since: Date.now() - 7400, failed: null } });
+    assert.strictEqual(r.querySelector('[data-oc-loading]').textContent, "loading the Lab manager's history… 7 s");
+    renderView(r, null, { chat: lab, greeting: 'hi admin.', loading: { since: Date.now() - 21000, failed: 'nothing arrived in 20 s (the dashboard may be busy or restarting)' } });
+    const err = r.querySelector('[data-oc-loading]');
+    assert.match(err.textContent, /could not load the Lab manager's history: nothing arrived in 20 s/);
+    assert.strictEqual(err.querySelector('.oc-spin'), null);
+    renderView(r, M.initial('ses_l'), { chat: lab, greeting: 'hi admin.', loading: null });
+    assert.strictEqual(r.querySelector('[data-oc-loading]'), null, 'gone with the first snapshot');
+    const r2 = root();
+    renderView(r2, null, { chat: CHAT, loading: { since: Date.now(), failed: null } });
+    assert.strictEqual(r2.querySelector('[data-oc-loading]').textContent, "loading this chat's history…", 'any agent chat opened from the list');
+});
+
+// 2026-12-07: after a dashboard restart the engine it ran is started again; the chat says so, and when that could not happen
+// it says why with a one-click relaunch
+test('the view: the model coming back after a dashboard restart, and a one-click relaunch when it could not', async () => {
+    const { renderView } = await load();
+    const r = root();
+    renderView(r, M.initial('ses_r'), { chat: CHAT, resume: { state: 'pending', model: '/m/Big-IQ3KS-00001-of-00033.gguf', cards: 'RX 7900 XTX #1 (ROCm0)' } });
+    assert.match(r.querySelector('[data-oc-resume]').textContent, /The dashboard restarted: starting Big-IQ3KS-00001-of-00033\.gguf again on RX 7900 XTX #1 \(ROCm0\)…/);
+    let relaunched = 0;
+    renderView(r, M.initial('ses_r'), { chat: CHAT, onRelaunch: () => { relaunched += 1; }, resume: { state: 'failed', model: 'Big.gguf', error: 'Card busy: RX 7900 XTX #1 is running queue item 9', canRelaunch: true } });
+    const box = r.querySelector('[data-oc-resume]');
+    assert.match(box.textContent, /stopped when the dashboard restarted and could not be started again: Card busy/);
+    const b = box.querySelector('[data-oc-relaunch]');
+    assert.strictEqual(b.textContent, 'Relaunch it');
+    b.onclick();
+    assert.strictEqual(relaunched, 1);
+    renderView(r, M.initial('ses_r'), { chat: CHAT, resume: { state: 'done' } });
+    assert.strictEqual(r.querySelector('[data-oc-resume]'), null);
+});
