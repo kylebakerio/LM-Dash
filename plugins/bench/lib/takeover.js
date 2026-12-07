@@ -607,11 +607,13 @@ function createTakeover(deps) {
     }
 
     // ---- the idle give-back
-    /** When this taken-over card was last in use: freed, our engine started, or Chat's last request or answer. */
+    const at = (x) => { const v = typeof x === 'number' ? x : Date.parse(x || ''); return Number.isFinite(v) ? v : 0; };
+    /** When this taken-over card was last in use: freed, our engine started, Chat's last request or answer -- or the last
+     *  use seen before a dashboard restart (t.activeAt: lastChatAt lives in memory only, so after a restart every
+     *  take-over older than the idle limit went back on the first tick, its engine still loading). */
     function idleSince(t) {
         const ls = launchState() || {};
-        const at = (x) => { const v = typeof x === 'number' ? x : Date.parse(x || ''); return Number.isFinite(v) ? v : 0; };
-        return Math.max(at(t.freedAt || t.at), at(ls.lastChatAt), (ls.ownServer || ls.attached) ? at(ls.startedAt) : 0);
+        return Math.max(at(t.freedAt || t.at), at(ls.lastChatAt), at(t.activeAt), (ls.ownServer || ls.attached) ? at(ls.startedAt) : 0);
     }
     /** Is our engine on any of these cards? Its -dev names one of them, or it names none (it may use every card). */
     function ownOn(devices) {
@@ -621,6 +623,14 @@ function createTakeover(deps) {
         return !dev || String(dev).split(',').some((d) => (devices || []).includes(d.trim()));
     }
     function checkIdle() {
+        const ls = launchState() || {};
+        // the dashboard is bringing its own engine back after a restart: idleness is judged once it is up (2026-12-07)
+        if (ls.relaunch) return;
+        // the idle clock survives a restart (2026-12-07): each tick keeps the latest use seen on the take-over itself
+        const seen = Math.max(at(ls.lastChatAt), (ls.ownServer || ls.attached) ? at(ls.startedAt) : 0);
+        let dirty = false;
+        for (const t of Object.values(st.lanes)) if (t.phase === 'free' && seen > at(t.activeAt)) { t.activeAt = seen; dirty = true; }
+        if (dirty) save();
         for (const t of Object.values(st.lanes)) {
             if (t.phase !== 'free' || now() - idleSince(t) < idleMs()) continue;
             const mins = Math.round(idleMs() / 60000);

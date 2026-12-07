@@ -559,3 +559,39 @@ test('reattach: auto-attaches a live kept takeover engine on startup (even witho
     assert.deepStrictEqual(tk.reattach(), { ok: false, reason: 'already running' });
     tk.stop();
 });
+
+// 2026-12-07: lastChatAt lives in the dashboard's memory, so after a restart it is 0 and a take-over freed more than 30
+// minutes ago was given back on the first tick -- its lane then took the card before the dashboard's engine came back.
+// Each tick now keeps the latest use on the take-over (takeover.json); a pending relaunch is not judged at all.
+test('takeover: the idle clock survives a dashboard restart; nothing is given back while the dashboard brings its engine back', async () => {
+    let clock = Date.parse('2026-12-07T13:00:00Z');
+    const ls = { ownServer: false, lastChatAt: null, startedAt: null, command: null };
+    const w = world({ extra: { now: () => clock, launchState: () => ls, stopEngine: () => {}, idleMs: () => 30 * 60 * 1000 } });
+    await w.tk.start('local-rocm1');
+    w.q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(w.item.id);
+    assert.ok(await until(() => w.tk.state().lanes['local-rocm1'].phase === 'free'));
+    // the Lab manager works on it until 13:50
+    ls.ownServer = true; ls.startedAt = clock + 5 * 60000; ls.command = '/b/llama-server -m /m/x.gguf -dev ROCm1 --port 8097';
+    clock += 50 * 60000; ls.lastChatAt = clock;
+    w.tk.checkIdle();
+    assert.strictEqual(w.tk.state().lanes['local-rocm1'].activeAt, clock, 'kept on the take-over');
+    w.tk.stop();
+    // the dashboard restarts at 13:51: a new instance, nothing in memory, its engine coming back
+    clock += 60000;
+    const ls2 = { ownServer: false, lastChatAt: null, startedAt: null, command: null, relaunch: true };
+    const tk2 = T.createTakeover({ queue: w.q, readQueue: () => ({ running: {}, runtimes: {} }), laneRecords: () => [], tokenize: tokenizeCommand,
+        stateFile: path.join(w.dir, 'takeover.json'), now: () => clock, launchState: () => ls2, stopEngine: () => {}, idleMs: () => 30 * 60 * 1000, idleCheckMs: 3600000 });
+    tk2.checkIdle();
+    assert.ok(tk2.state().lanes['local-rocm1'], 'still taken over while the engine comes back');
+    ls2.relaunch = false; ls2.ownServer = true; ls2.startedAt = clock + 30000; ls2.command = ls.command;
+    clock += 2 * 60000;
+    tk2.checkIdle();
+    assert.ok(tk2.state().lanes['local-rocm1'], '13:53: 3 minutes after its last use, not 80');
+    assert.strictEqual(w.q.lanes().find((l) => l.lane === 'local-rocm1').paused, 1);
+    // and 30 idle minutes after the last use it goes back, as before
+    ls2.startedAt = Date.parse('2026-12-07T13:51:30Z');
+    clock = Date.parse('2026-12-07T14:22:00Z');
+    tk2.checkIdle();
+    assert.strictEqual(tk2.state().lanes['local-rocm1'], undefined);
+    tk2.stop();
+});
