@@ -289,7 +289,10 @@ function boot() {
         } else if (p.phase === 'failed') {
             box.appendChild(line('sl-err', 'Did not start'));
             box.appendChild(el('div', { class: 'sl-note sl-bad', text: p.error || 'see the Server logs below' }));
-            box.appendChild(el('div', { class: 'sl-note', text: 'Pick another context (a smaller one needs less memory), or open Advanced to change the setup.' }));
+            const netErr = /failed to fetch|networkerror|did not answer|load failed/i.test(String(p.error || ''));
+            box.appendChild(el('div', { class: 'sl-note', text: netErr
+                ? 'Could not reach the dashboard (dropped connection or expired login) — reload the page and try again.'
+                : 'Pick another context (a smaller one needs less memory), or open Advanced to change the setup.' }));
         } else if (p.phase === 'ready') {
             const name = String(p.model || (lastFrame && lastFrame.model) || '').split('/').pop();
             box.appendChild(line('sl-ok', `Ready${name ? `: ${name}` : ''}`));
