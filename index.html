@@ -265,8 +265,9 @@
                 <select id="model-select" class="field flex-1 min-w-0 !text-[13px] !py-2 font-medium">
                     <option>Loading models...</option>
                 </select>
-                <button type="button" id="btn-snap-last-config" title="Apply the settings of the last run with this model (and transport). Picking a model on its own never changes your other settings." class="btn btn-sm text-indigo-300">Last settings</button>
+                <button type="button" id="btn-snap-last-config" title="Apply the settings of the last run with this model (and transport). Picking a model on its own changes only a build (or MTP head) that cannot go with it." class="btn btn-sm text-indigo-300">Last settings</button>
             </div>
+            <div id="model-build-note" class="hidden text-[11px]" aria-live="polite"></div>
 
             <!-- Compute config: the master always launches natively on the ordered device table
                  below -- local GPUs and RPC workers (dashboard.config.json rpcWorkers) in any mix.

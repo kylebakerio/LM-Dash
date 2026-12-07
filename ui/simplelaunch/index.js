@@ -166,7 +166,8 @@ function boot() {
                 if (!(await F.loadProfile(name))) { prog = { ...prog, phase: 'idle' }; return; }   // declined at "cannot run here as saved"
                 r = await F.start();
             }
-            if (r && !r.ok) prog = r.declined ? { ...prog, phase: 'idle' } : refused(prog, /^running$/i.test(String(r.error)) ? 'A model is already running: Stop it first.' : r.error);
+            // a declined "launch anyway" goes back to idle -- but a build that cannot load the model keeps its reason on screen
+            if (r && !r.ok) prog = r.declined && r.code !== 'MODEL_BUILD_MISMATCH' ? { ...prog, phase: 'idle' } : refused(prog, /^running$/i.test(String(r.error)) ? 'A model is already running: Stop it first.' : r.error);
             else { if (r && r.note) prog = { ...prog, note: r.note }; applyThinking(); }
         } finally { busy = false; draw(); }
     }
@@ -213,7 +214,8 @@ function boot() {
                 vs.onchange = () => { choice.profile = vs.value; save(); draw(); };
                 panel.appendChild(el('label', {}, el('span', { class: 'field-label', text: 'Context (how many tokens it keeps in view)' }), vs));
                 const v = m.variants.find((x) => x.profile === choice.profile) || m.variants[0];
-                const facts = v ? [v.kv ? `KV ${v.kv}` : null, v.isDefault ? 'suggested' : null, v.tested && m.source === 'kit' ? 'tested' : null, `profile ${v.profile}`].filter(Boolean).join(' · ') : '';
+                // the build goes with the model (2026-12-07): a profile is a tested model + build pair, the card is picked at Start
+                const facts = v ? [v.kv ? `KV ${v.kv}` : null, v.build ? `build ${v.build}` : null, v.isDefault ? 'suggested' : null, v.tested && m.source === 'kit' ? 'tested' : null, `profile ${v.profile}`].filter(Boolean).join(' · ') : '';
                 panel.appendChild(el('div', { class: 'sl-note' + (v && !v.runnable ? ' sl-bad' : ''), text: v && !v.runnable ? `Can't run here: ${v.reason || 'unavailable'}` : facts }));
                 // thinking, where the template takes a level
                 if (m.thinking) {
@@ -292,6 +294,8 @@ function boot() {
             const netErr = /failed to fetch|networkerror|did not answer|load failed/i.test(String(p.error || ''));
             box.appendChild(el('div', { class: 'sl-note', text: netErr
                 ? 'Could not reach the dashboard (dropped connection or expired login) — reload the page and try again.'
+                : /does not load in|cannot load|wrapper/i.test(String(p.error || '')) ? 'Start the model\'s own saved profile (named above), or pick its build in Advanced.'
+                : /busy/i.test(String(p.error || '')) ? 'Both cards are in use: pause a lane (or take it over in Chat), then Start again.'
                 : 'Pick another context (a smaller one needs less memory), or open Advanced to change the setup.' }));
         } else if (p.phase === 'ready') {
             const name = String(p.model || (lastFrame && lastFrame.model) || '').split('/').pop();

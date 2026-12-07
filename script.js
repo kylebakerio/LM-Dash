@@ -2007,6 +2007,12 @@ function postLaunch(config, risk) {
             if (window.confirm(`${j.error}\n\nLaunch anyway? ${risk}`)) return attempt({ ...flags, allowUnavailable: true });
             return { ok: false, status: 409, error: j.error, code: j.code, declined: true };
         }
+        // MODEL_BUILD_MISMATCH (2026-12-07): this build cannot load this model file (lib/buildcompat.js); the answer names
+        // the build that can. Launching anyway only makes sense for a build the check does not know yet.
+        if (j.code === 'MODEL_BUILD_MISMATCH' && !flags.allowBuildMismatch) {
+            if (window.confirm(`${j.error}\n\nLaunch anyway? It will most likely fail to load.`)) return attempt({ ...flags, allowBuildMismatch: true });
+            return { ok: false, status: 409, error: j.error, code: j.code, declined: true, compat: j.compat || null };
+        }
         if (j.code === 'CARD_BUSY' && !flags.force) {
             // a take-over's kept engine (2026-11-28) is a loaded model, not a benchmark: launching anyway loads a second one beside it
             const keptOnly = Array.isArray(j.busy) && j.busy.length && j.busy.every((b) => b && b.kept);
@@ -2051,12 +2057,76 @@ document.getElementById('engine-select')?.addEventListener('change', (e) => setE
 document.getElementById('strata-base')?.addEventListener('change', showStrataBase);
 loadStrataConfigs();
 
-// Picking a model never touches the other fields; the last config used with it
-// is applied only on request.
+// Picking a model never touches the other fields (but a build or MTP head that cannot go with it: checkModelBuild
+// below); the last config used with it is applied only on request.
 document.getElementById('btn-snap-last-config')?.addEventListener('click', snapToLastUsedConfig);
 
 // ...except the mmproj path, which follows the model until the user types one.
 document.getElementById('model-select').addEventListener('change', () => { autofillMmprojPath(); refreshCommandPreview(); });
+
+// ...and the BUILD and the MTP head when they cannot go with the new model (2026-12-07, Kyle: picking the Avalon Flash-Next
+// model kept the Qwen4 launch's mainline b12973 build and its MTP head, and it died in check_tensor_dims). Only a pick the
+// user made (a profile load restores its own build): GET /api/launch/compat says whether this build can load the file and
+// which build is the model's own (its last good launch, its saved profiles'); the build switches to that one when the one
+// selected cannot load it or is not known to, a draft head that belongs to another model is replaced by this model's (or
+// cleared), and the note says what changed and offers the model's saved profile. Every other field stays as it was.
+// Choosing a build by hand afterwards is never overridden: a build that cannot load the model only gets a warning.
+function modelBuildNoteEl() { return document.getElementById('model-build-note'); }
+function setModelBuildNote(parts, tone) {
+    const n = modelBuildNoteEl();
+    if (!n) return;
+    n.textContent = '';
+    n.className = `text-[11px] leading-snug ${tone === 'bad' ? 'text-red-400' : tone === 'warn' ? 'text-amber-300' : 'text-gray-400'}`;
+    for (const p of parts) n.appendChild(typeof p === 'string' ? document.createTextNode(p) : p);
+    n.classList.toggle('hidden', !parts.length);
+}
+let modelBuildSeq = 0;
+async function checkModelBuild({ fromModel }) {
+    const seq = ++modelBuildSeq;
+    const model = document.getElementById('model-select').value;
+    const buildSel = document.getElementById('build-select');
+    const draftEl = document.getElementById('spec-draft-model');
+    if (!model || !buildSel || currentEngine() !== 'llama-server') { setModelBuildNote([]); return; }
+    const cards = devicesFromTable().filter((d) => d && d.id && !d.worker).length || '';
+    let j = null;
+    try {
+        const q = new URLSearchParams({ model, build: buildSel.value || '', cards: String(cards), draft: (draftEl && draftEl.value.trim()) || '' });
+        j = await (await fetch(`/api/launch/compat?${q}`)).json();
+    } catch { j = null; }
+    if (seq !== modelBuildSeq || !j) return;
+    const parts = [];
+    let tone = 'ok';
+    const profileBtn = j.profile ? Object.assign(document.createElement('button'), {
+        type: 'button', className: 'underline text-indigo-300 hover:text-indigo-200', textContent: `load its saved profile "${j.profile}"`,
+        onclick: () => { const sel = document.getElementById('load-profile-select'); loadLaunchProfile(j.profile).then(() => { setModelBuildNote([]); if (sel) sel.value = j.profile; }); },
+    }) : null;
+    const switchable = j.suggest && [...buildSel.options].some((o) => o.value === j.suggest.build);
+    if (fromModel && switchable && (j.verdict === 'bad' || j.verdict === 'unknown')) {
+        const was = buildSel.value;
+        buildSel.value = j.suggest.build;
+        buildSel.dispatchEvent(new Event('change'));   // re-detects devices for the new binary
+        parts.push(`Build switched to ${j.suggest.build} (${j.suggest.why})${j.verdict === 'bad' ? `: ${was} cannot load this model -- ${j.reason}.` : `; ${was} was never used with this model.`}`);
+    } else if (j.verdict === 'bad') {
+        tone = 'bad';
+        parts.push(`${j.reason}.`);
+        if (switchable) {
+            parts.push(' ', Object.assign(document.createElement('button'), { type: 'button', className: 'underline text-indigo-300 hover:text-indigo-200', textContent: `Use ${j.suggest.build}`,
+                onclick: () => { buildSel.value = j.suggest.build; buildSel.dispatchEvent(new Event('change')); checkModelBuild({ fromModel: false }); refreshCommandPreview(); } }));
+        }
+    }
+    if (fromModel && j.foreignDraft && draftEl) {
+        const next = (j.drafts || [])[0] || '';
+        parts.push(`${parts.length ? ' ' : ''}MTP head ${next ? `switched to ${next.split('/').pop()}` : 'cleared'}: the one in the form belongs to another model.`);
+        draftEl.value = next;
+        draftEl.dispatchEvent(new Event('input'));
+    }
+    if (parts.length && profileBtn && tone !== 'bad') { tone = 'warn'; parts.push(' Other settings were kept: ', profileBtn, ' for its tested setup.'); }
+    else if (parts.length && profileBtn) parts.push(' Or ', profileBtn, '.');
+    setModelBuildNote(parts, tone);
+    if (parts.length) refreshCommandPreview();
+}
+document.getElementById('model-select').addEventListener('change', (ev) => { if (ev.isTrusted) checkModelBuild({ fromModel: true }); else setModelBuildNote([]); });
+document.getElementById('build-select').addEventListener('change', (ev) => { if (ev.isTrusted) checkModelBuild({ fromModel: false }); });
 document.getElementById('server-mmproj-path').addEventListener('input', () => { mmprojPathIsAuto = false; });
 modelsLoadedPromise.then(() => { if (!document.getElementById('server-mmproj-path').value.trim()) autofillMmprojPath(); });
 

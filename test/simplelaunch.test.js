@@ -350,3 +350,19 @@ test('catalog: tested = 10 or more scored runs on the profile\'s catalog row (th
     assert.equal(c.saved.find((s) => s.name === 'opt · 262k').tag, 'tested');
     assert.equal(c.saved.find((s) => s.name === 'opt · 229k').tag, null);
 });
+
+// 2026-12-07: the Avalon model proposed its "experimental" two-card profile (alphabetically first, same context) over its
+// "opt" one-card one; a never-used model now proposes an opt setup, and each variant names its build
+test('catalog: a never-used model proposes its "opt" profile before an "experimental" one at the same context; each variant names its build', () => {
+    const F = '/models/Flash-Fork-IQ3KS-00001-of-00033.gguf';
+    const profiles = {
+        'experimental · Fork · 262k · 2 XTX': { config: { modelPath: F, build: 'fork-2xtx', ctx: 262144, specType: 'draft-mtp', tested: true }, lastLoadedAt: null },
+        'opt · Fork · 262k · 1 XTX': { config: { modelPath: F, build: 'fork-1xtx', ctx: 262144, specType: 'draft-mtp', tested: true }, lastLoadedAt: null },
+    };
+    const m = S.buildCatalog({ profiles, availability: {}, now: NOW }).models[0];
+    assert.equal(m.defaultProfile, 'opt · Fork · 262k · 1 XTX');
+    assert.deepEqual(m.variants.map((v) => [v.profile, v.build]), [['opt · Fork · 262k · 1 XTX', 'fork-1xtx'], ['experimental · Fork · 262k · 2 XTX', 'fork-2xtx']]);
+    // used once, the experimental one is proposed again (what was used last wins, as before)
+    profiles['experimental · Fork · 262k · 2 XTX'].lastLoadedAt = NOW - DAY;
+    assert.equal(S.buildCatalog({ profiles, availability: {}, now: NOW }).models[0].defaultProfile, 'experimental · Fork · 262k · 2 XTX');
+});

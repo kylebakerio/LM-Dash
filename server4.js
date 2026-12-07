@@ -74,6 +74,10 @@ let lastChatAt = 0;
 // pointless"). { port, owner, label, pid, engine } while attached; Chat, /slots and /props go to its port. Stop only
 // lets go of it: its owner (the queue runner) stops it.
 let attachedEngine = null;
+// The running launch's program and the configured build it is (2026-12-07): what "model loaded" / a load failure is
+// recorded against (lib/buildcompat.js recordOutcome).
+let currentLaunchBinary = null;
+let currentLaunchBuild = null;
 
 // Live phase state of the in-flight request, parsed from llama-server's
 // progress lines -- stamped onto each telemetry sample as it's taken so the
@@ -131,6 +135,7 @@ const topologyModel = require('./lib/topology');   // this machine's cards (iden
 const pathsModel = require('./lib/paths');         // ~ / ${ROOT} / modelsRoot in dashboard.config.json and profile paths
 const deviceProbe = require('./lib/deviceprobe');  // when a --list-devices probe may run, and what is served when it may not
 const launchGuard = require('./lib/launchguard');   // which running queue items sit on a card a launch needs
+const buildCompat = require('./lib/buildcompat');   // 2026-12-07: which builds can load a model file (a known-bad pair is refused in words)
 const profileFiles = require('./lib/profilefiles');   // 2026-11-11: a saved profile whose model / Strata weights are gone reads unavailable
 const visionModel = require('./lib/vision');
 const hipfireModel = require('./lib/hipfire');   // 2026-11-27: hipfire as a Chat engine (through its OpenAI shim)
@@ -512,6 +517,42 @@ function launchConflicts(command, args, devices) {
 }
 function launchBusy(command, args, devices) {
     try { return launchConflicts(command, args, devices).map(({ cardKey, ...b }) => b); } catch { return []; }
+}
+
+// MODEL x BUILD (2026-12-07, lib/buildcompat.js): can this build load this model file? The file's own demands (an Avalon
+// IQ3_KS file loads only in an Avalon build), what loaded it before (logs/model-builds.json, written below at "model loaded"
+// and at a load that failed on the file's format) and the saved profiles that pair the two. null for an engine with its
+// own launcher (Strata, hipfire, the kit) or a launch that names no model.
+const MODEL_BUILDS_FILE = path.join(__dirname, 'logs', 'model-builds.json');
+function profilesSync() {
+    try { const d = JSON.parse(fsSync.readFileSync(PROFILES_FILE, 'utf8')); return (d && d.profiles && typeof d.profiles === 'object') ? d.profiles : {}; } catch { return {}; }
+}
+function launchCardCount(args, devices) {
+    const dev = extractLastFlagValue(args, '-dev') ?? extractLastFlagValue(args, '--device');
+    const ids = String(dev || '').split(',').map((s) => s.trim()).filter((s) => s && s !== 'none' && !/^RPC/i.test(s));
+    if (ids.length) return ids.length;
+    const local = (Array.isArray(devices) ? devices : []).filter((d) => d && !d.worker && !d.rpc && d.id && d.id !== 'none');
+    return local.length || null;
+}
+function launchCompat(command, args, config, devices) {
+    if (!config || ['strata', 'kit', 'hipfire'].includes(config.engine)) return null;
+    const modelPath = config.modelPath || extractLastFlagValue(args, '-m') || extractLastFlagValue(args, '--model');
+    if (!modelPath || !command) return null;
+    try {
+        return buildCompat.check({ modelPath, binary: command, cards: launchCardCount(args, devices), builds: dashboardConfig.llamaServerBuilds || [],
+            profiles: profilesSync(), history: buildCompat.readHistory(MODEL_BUILDS_FILE), readHeader: (f) => require('./lib/gguf').readFile(f) });
+    } catch (err) { console.warn(`[compat] ${err.message}`); return null; }
+}
+// "RX 7900 XTX #1 (ROCm0)": the cards a launch runs on, by their names on this machine (every start says which).
+function launchCardsLabel(command, args, devices) {
+    try {
+        const topo = currentTopology(/(^|\/)llama-server$/.test(String(command || '')) ? command : null);
+        const keys = launchGuard.neededCards({ command, args, devices, topology: topo });
+        return keys.map((k) => {
+            const c = (topo.cards || []).find((x) => x.key === k);
+            return c ? `${c.label} (${c.ids.find((i) => /^(ROCm|CUDA)\d+$/.test(i)) || c.ids[0]})` : k;
+        }).join(' + ');
+    } catch { return ''; }
 }
 
 // The cached --list-devices of a build, else the fullest cached listing (ids mean the same card in every build of
@@ -1986,10 +2027,21 @@ function spawnLlamaProcess(command, args, { cwd, onErrorCleanup, env } = {}) {
         // stopped-with-no-error) makes the failure die silently in the UI.
         let launchFailureMsg = '';
         if (llamaProcess === proc && serverState !== 'ready' && serverState !== 'stopped') {
+            // the line that says WHY first (2026-12-07): "error loading model: check_tensor_dims: ..." comes three lines
+            // before the "failed to load model" / "exiting due to model loading error" ones the last two would show
+            const why = [...masterLogBuffer].reverse().find((l) => buildCompat.FORMAT_ERROR.test(l) || /error loading model|out of memory|failed to allocate/i.test(l));
             const errLines = masterLogBuffer.filter(l => /\sE\s|error|failed/i.test(l)).slice(-2);
+            if (why && !errLines.includes(why)) errLines.unshift(why);
             if (errLines.length > 0) {
                 launchFailureMsg = 'Launch failed: ' + errLines.join(' | ').slice(0, 300);
             }
+            // a build that cannot read this file: remembered, so the launcher refuses the pair next time (never for memory)
+            try {
+                const fmt = masterLogBuffer.find((l) => buildCompat.FORMAT_ERROR.test(l));
+                if (fmt && currentLaunchConfig && currentLaunchConfig.modelPath && (currentLaunchBuild || currentLaunchBinary)) {
+                    buildCompat.recordOutcome(MODEL_BUILDS_FILE, { modelPath: currentLaunchConfig.modelPath, build: currentLaunchBuild || currentLaunchBinary, ok: false, error: fmt });
+                }
+            } catch { /* best effort */ }
         }
         proc.stdout.removeAllListeners('data');
         proc.stderr.removeAllListeners('data');
@@ -1999,6 +2051,8 @@ function spawnLlamaProcess(command, args, { cwd, onErrorCleanup, env } = {}) {
             currentModel = '';
             isRpc = false;
             currentLaunchConfig = null;
+            currentLaunchBinary = null;
+            currentLaunchBuild = null;
             broadcastState('', launchFailureMsg);
             launchStopped();
         }
@@ -3055,6 +3109,8 @@ function becomeReady() {
     }
     broadcastState();
     refreshVisionFromProps();
+    // this build loads this model (2026-12-07): the model's known-good build, for the launcher's next pick
+    try { if (currentLaunchConfig && currentLaunchConfig.modelPath && (currentLaunchBuild || currentLaunchBinary)) buildCompat.recordOutcome(MODEL_BUILDS_FILE, { modelPath: currentLaunchConfig.modelPath, build: currentLaunchBuild || currentLaunchBinary, ok: true }); } catch { /* best effort */ }
 }
 // Ready by GET /health = 200 on the launch's own port (2026-11-27): for an engine whose log has no "model loaded" line.
 // Only for such a launch -- another server answering on the port must not make ours look ready -- and only while this
@@ -4031,6 +4087,22 @@ const server = http.createServer(async (req, res) => {
         // The Simple launcher's menu (2026-12-02, lib/simplelaunch.js): the tested / recently used profiles grouped by model,
         // every saved profile, the 8 GB kit's agent setup (labels only), the configured default mode. It starts nothing: a
         // Simple launch is a saved profile started through /api/start, as in Advanced.
+        // Can this build load this model (2026-12-07, lib/buildcompat.js), for the launch form when its model or build
+        // changes: the verdict, the model's own build when this one cannot (or is not known to), its saved profile, its MTP
+        // heads, and whether the form's draft head is another model's. ?model=<path>&build=<id>&cards=<n>&draft=<path>
+        else if (req.url.startsWith('/api/launch/compat') && req.method === 'GET') {
+            const q = new URL(req.url, 'http://x').searchParams;
+            const modelPath = expandPath(q.get('model') || '');
+            const profiles = profilesSync();
+            let out;
+            try {
+                out = buildCompat.check({ modelPath, build: q.get('build') || null, cards: Number(q.get('cards')) || null, builds: dashboardConfig.llamaServerBuilds || [],
+                    profiles, history: buildCompat.readHistory(MODEL_BUILDS_FILE), readHeader: (f) => require('./lib/gguf').readFile(f) });
+                out.foreignDraft = buildCompat.foreignDraft(profiles, modelPath, q.get('draft') || null);
+            } catch (err) { out = { verdict: 'unknown', reason: null, error: err.message }; }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify(out));
+        }
         else if (req.url === '/api/launch/simple' && req.method === 'GET') {
             const doc = await loadProfilesDoc();
             const served = { ...doc, profiles: Object.fromEntries(Object.entries(doc.profiles).map(([n, p]) => [n, p && p.config ? { ...p, config: pathsModel.expandProfile(p.config, pathCtx) } : p])) };
@@ -4315,7 +4387,11 @@ const server = http.createServer(async (req, res) => {
             let body;
             try { body = JSON.parse(await parseBody(req)); } catch (e) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Invalid JSON' })); }
 
-            if (llamaProcess || launchPending || attachedEngine) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Running' })); }
+            // dryRun (2026-12-07): everything a start decides -- the command, its build, the card it picks, the refusals --
+            // answered without starting anything, also while an engine runs (whose cards then count as busy: the chat row's
+            // handover, lib/takeover.js createChatHold)
+            const dryRun = body && body.dryRun === true;
+            if (!dryRun && (llamaProcess || launchPending || attachedEngine)) { res.writeHead(400); return res.end(JSON.stringify({ error: 'Running' })); }
 
             // paths written ~/... or ${ROOT}/... (a profile from another machine, a hand-written config) are this
             // machine's paths from here on; an absolute path is untouched (lib/paths.js)
@@ -4454,6 +4530,16 @@ const server = http.createServer(async (req, res) => {
                     return res.writeHead(403, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: `Not started: ${notAllowed}`, code: 'LAUNCH_NOT_ALLOWED' }));
                 }
             }
+            // A build that cannot load this model file (2026-12-07, lib/buildcompat.js): the Avalon IQ3_KS model on mainline
+            // b12973 died in check_tensor_dims; the two-card Avalon wrapper with one card ran out of memory. Refused in words,
+            // naming the build that can, before anything starts. `allowBuildMismatch: true` is the explicit "launch anyway"
+            // (a build the check does not know yet), never stored with the config.
+            const compat = launchCompat(command, args, config, plan && plan.devices);
+            if (compat && compat.verdict === 'bad' && !body.allowBuildMismatch) {
+                const fix = compat.suggest ? ` Use the build ${compat.suggest.build} (${compat.suggest.why})${compat.profile ? `, or start its saved profile "${compat.profile}"` : ''}.` : compat.profile ? ` Start its saved profile "${compat.profile}".` : '';
+                return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+                    error: `Not started: ${compat.reason}.${fix}`, code: 'MODEL_BUILD_MISMATCH', compat, command: formatCommand(command, args) }));
+            }
             // This machine cannot run it (2026-10-13): a card it does not have, a device id its build does not list,
             // less memory than the profile says it needs (lib/topology.js launchGate). Until now only the clients
             // asked; a launch sent straight here started and failed in llama-server, or ran somewhere unintended.
@@ -4507,10 +4593,19 @@ const server = http.createServer(async (req, res) => {
                 if (busy.length) {
                     return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({
                         error: (() => { const hit = launchConflicts(command, args, plan && plan.devices); return `Card busy: ${launchGuard.describe(hit)}. ${launchGuard.remedy(hit)}.`; })(),
-                        code: 'CARD_BUSY', busy }));
+                        code: 'CARD_BUSY', busy, ...(dryRun ? { command: formatCommand(command, args), compat } : {}) }));
                 }
             }
-            if (config && ('force' in config || 'allowUnavailable' in config)) { config = { ...config }; delete config.force; delete config.allowUnavailable; }   // one-off answers, not launch settings
+            // every start says where it runs (2026-12-07): the card(s) by name, moved or not
+            const cardsLabel = launchCardsLabel(command, args, plan && plan.devices);
+            const startNote = pickedCardNote || (cardsLabel ? `runs on ${cardsLabel}` : null);
+            if (dryRun) {
+                return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+                    dryRun: true, command: formatCommand(command, args), cards: cardsLabel || null, note: startNote, compat }));
+            }
+            if (config && ['force', 'allowUnavailable', 'allowBuildMismatch', 'dryRun'].some((k) => k in config)) {   // one-off answers, not launch settings
+                config = { ...config }; for (const k of ['force', 'allowUnavailable', 'allowBuildMismatch', 'dryRun']) delete config[k];
+            }
 
             // Keep the legacy fields in step with the device list for readers
             // that haven't moved to it yet (telemetry routing, CSV, old UI).
@@ -4549,7 +4644,9 @@ const server = http.createServer(async (req, res) => {
             currentVision = visionModel.fromArgs(command, args, config);
             console.log('LAUNCHING:', currentLaunchCommand);
             broadcastState('', 'LAUNCH CMD: ' + currentLaunchCommand);   // shows in chat as an "error"-style banner
-            if (pickedCardNote) broadcastState('', 'CARD: ' + pickedCardNote);
+            if (startNote) broadcastState('', 'CARD: ' + startNote);
+            currentLaunchBinary = command;
+            currentLaunchBuild = compat ? compat.build : null;
 
             if (config.readyBy === 'health') watchHealthUntilReady(llamaProcessGeneration + 1);
             try {
@@ -4570,7 +4667,7 @@ const server = http.createServer(async (req, res) => {
             }
 
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            return res.end(JSON.stringify({ status: 'launching', ...(pickedCardNote ? { note: pickedCardNote } : {}) }));
+            return res.end(JSON.stringify({ status: 'launching', ...(startNote ? { note: startNote } : {}), ...(cardsLabel ? { cards: cardsLabel } : {}), ...(compat && compat.build ? { build: compat.build } : {}) }));
         }
 
         // --- STOP SERVER ---
