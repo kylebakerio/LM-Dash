@@ -150,7 +150,8 @@ const simpleLaunch = require('./lib/simplelaunch');   // the Simple launcher's m
 const ocSessions = require('./lib/ocsessions');
 const ocGate = require('./lib/ocgate');
 const ocRoutesModel = require('./lib/ocroutes');
-const { CcServe, readToken: ccToken } = require('./lib/ccserve');   // 2026-12-04: Claude Code as an agent-chat backend
+const { CcServe, readToken: ccToken } = require('./lib/ccserve');
+const { AgyServe } = require('./lib/agyserve');   // 2026-12-04: Claude Code as an agent-chat backend
 // 2026-12-02: the first-run setup page (GET /setup, /api/setup/*: this machine only -- lib/setup/routes.js localOnly)
 const setupRoutesModel = require('./lib/setup/routes');
 let setupRoutesInst = null;
@@ -2866,10 +2867,15 @@ function agentBackends(o) {
     const tilde = (f) => String(f).replace(/^~(?=\/|$)/, home);
     const tokenFile = tilde(o.claudeTokenFile || '~/.config/ai-dashboard/claude-agent-token');
     const claudeBin = tilde(o.claudeBin || (fsSync.existsSync(path.join(home, '.local', 'bin', 'claude')) ? '~/.local/bin/claude' : 'claude'));
+    const agyBin = tilde(o.agyBin || (fsSync.existsSync(path.join(home, '.local', 'bin', 'agy')) ? '~/.local/bin/agy' : 'agy'));
     const detector = ocSessions.createBackendDetector({ checks: { claude: () => (ccToken(tokenFile) ? null : `needs its own token: on this machine run "claude setup-token" and save the token to ${tokenFile} (chmod 600)`) } });
     const strs = (a) => (Array.isArray(a) ? a.map(String) : []);
-    const altBackends = { claude: ({ dir, settings, env, options = {} }) => new CcServe({ bin: claudeBin, cwd: dir, env, tokenFile, store: path.join(ocSessions.privateDir(home), 'claude-sessions'),
-        ask: strs(options.ask), deny: strs(options.deny), addDirs: strs(options.addDirs), model: options.model || null, permissions: options.permissions || settings.permissions }) };
+    const altBackends = {
+        claude: ({ dir, settings, env, options = {} }) => new CcServe({ bin: claudeBin, cwd: dir, env, tokenFile, store: path.join(ocSessions.privateDir(home), 'claude-sessions'),
+            ask: strs(options.ask), deny: strs(options.deny), addDirs: strs(options.addDirs), model: options.model || null, permissions: options.permissions || settings.permissions }),
+        agy: ({ dir, settings, env, options = {} }) => new AgyServe({ bin: agyBin, cwd: dir, env, store: path.join(ocSessions.privateDir(home), 'agy-sessions'),
+            addDirs: strs(options.addDirs), model: options.model || o.agyModel || null, permissions: options.permissions || settings.permissions }),
+    };
     return { altBackends, detector };
 }
 // PINNED CHATS (2026-12-04): a plugin's one long chat (the bench plugin's lab manager), registered through

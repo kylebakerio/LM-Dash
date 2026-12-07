@@ -241,6 +241,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
             const rules = promptRules(cfg());
             if (backend === 'opencode') return { permission: yolo() ? { '*': 'allow' } : rules.opencode };
             const addDirs = (Array.isArray(cfg().addDirs) ? cfg().addDirs : ADD_DIRS).map((d) => home(String(d)));
+            if (backend === 'agy') return { model: cfg().agyModel || null, permissions: yolo() ? 'bypass' : 'allow', addDirs };
             return { ask: rules.claude, deny: Array.isArray(cfg().deny) ? cfg().deny : [], model: cfg().claudeModel || null, permissions: yolo() ? 'bypass' : 'allow', addDirs };
         },
         controls: () => {
