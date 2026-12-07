@@ -942,12 +942,6 @@ function boot() {
         });
     }
 
-    let tasksTimer = null;
-    async function refreshTasks() {
-        if (!active || !(active.chat.settings && active.chat.settings.driver)) return;
-        try { active.tasks = await api('GET', `/api/oc/chats/${active.chat.id}/tasks`); draw(); } catch { /* none yet */ }
-    }
-
     function open(chat) {
         OcChat.leave();
         active = { chat, state: null, es: null, tasks: null, error: null };
@@ -959,6 +953,7 @@ function boot() {
             let e;
             try { e = JSON.parse(m.data); } catch { return; }
             if (e.type === 'lldash.snapshot') { active.state = e.state; active.chat = { ...active.chat, ...e.chat }; if (window.ChatHost) window.ChatHost.updateOc(chat.id, { title: e.chat.title, dir: e.chat.dir }); }
+            else if (e.type === 'lldash.tasks') active.tasks = { tasks: Array.isArray(e.tasks) ? e.tasks : [] };
             else if (e.type === 'lldash.sent') {
                 active.state = { ...M.noteSent(active.state, e.text), busy: true };
                 const q = [...(active.chat.queued || [])], i = q.indexOf(e.text);   // a queued message went in
@@ -970,7 +965,6 @@ function boot() {
             else if (e.type === 'lldash.settings') active.chat = { ...active.chat, settings: e.settings };
             else if (e.type === 'lldash.controls') active.chat = { ...active.chat, controls: e.controls };
             else if (active.state) active.state = M.reduce(active.state, e);
-            if (e.type === 'session.idle' || e.type === 'todo.updated') refreshTasks();
             draw();
         };
         es.onerror = () => {
@@ -978,10 +972,6 @@ function boot() {
             active.error = 'this opencode chat is not on the dashboard any more (Forget removes it from the list)';
             draw();
         };
-        clearInterval(tasksTimer);
-        tasksTimer = setInterval(() => { if (active && active.state && active.state.busy) refreshTasks(); }, 5000);
-        if (tasksTimer && tasksTimer.unref) tasksTimer.unref();
-        refreshTasks();
         draw();
     }
 
@@ -1377,7 +1367,6 @@ function boot() {
         leave() {
             if (active && active.es) active.es.close();
             active = null;
-            clearInterval(tasksTimer);
             const slot = doc.getElementById('composer-agent-slot');
             if (slot) { slot._ocSig = null; slot.textContent = ''; }
             const statusSlot = doc.getElementById('composer-status-slot');

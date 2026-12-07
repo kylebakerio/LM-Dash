@@ -566,3 +566,56 @@ test('ternary mode toggle (Chat | Agent | Lab) mounts immediately in #composer-m
     assert.strictEqual(JSON.parse(store.get('occhat.mode')), false);
     assert.strictEqual(w2.OcChat.composerAgent(), null);
 });
+
+test('driver tasks push over SSE via lldash.tasks with zero browser polling', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const S = require('../lib/ocsessions');
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lldash-tasks-sse-'));
+    const proj = path.join(tmp, 'proj');
+    const xdg = path.join(tmp, 'xdg');
+    const taskDir = path.join(xdg, 'opencode', 'task-driver');
+    const dummyDriver = path.join(tmp, 'driver.js');
+    fs.mkdirSync(proj, { recursive: true });
+    fs.mkdirSync(taskDir, { recursive: true });
+    fs.writeFileSync(dummyDriver, '// opencode-task-driver 0.4.3-2\n');
+
+    let emit = null;
+    class FakeServe {
+        async start() {}
+        async stop() {}
+        killNow() {}
+        async createSession() { return { id: 'ses_drv1' }; }
+        subscribe(_dir, fn) { emit = fn; return () => {}; }
+        async prompt() {}
+    }
+    const mgr = S.createManager({
+        home: tmp,
+        paths: { driver: dummyDriver },
+        env: { XDG_DATA_HOME: xdg },
+        allowRoots: [tmp],
+        target: async () => ({ baseURL: 'http://127.0.0.1:9999/v1', port: 9999, ctx: 65536, model: 'm', engine: 'llama' }),
+        ServeImpl: FakeServe,
+        defaults: { driver: true, prompt: false, sidebar: false, docs: false, permissions: 'allow', agent: 'build', thinking: 'default', reserved: 22528, window: null, mode: null },
+        sweepMs: 0,
+    });
+    const taskFile = path.join(taskDir, 'ses_drv1.json');
+    fs.writeFileSync(taskFile, JSON.stringify({ tasks: [{ id: '1', title: 'Initial task', status: 'open' }] }));
+    const chat = await mgr.open({ dir: proj, settings: { driver: true } });
+    const received = [];
+    const unsub = mgr.subscribe(chat.id, (e) => received.push(e));
+    assert.deepStrictEqual(received.find((e) => e.type === 'lldash.tasks'), { type: 'lldash.tasks', tasks: [{ id: '1', title: 'Initial task', status: 'open' }] });
+
+    // Completing a tool or mutating the task-driver file pushes updated lldash.tasks automatically
+    fs.writeFileSync(taskFile, JSON.stringify({ tasks: [{ id: '1', title: 'Initial task', status: 'done' }] }));
+    emit({ type: 'message.part.updated', properties: { part: { id: 'p1', sessionID: 'ses_drv1', messageID: 'm1', type: 'tool', tool: 'task_list', state: { status: 'completed', input: {}, output: 'ok' } } } });
+    const taskEvents = received.filter((e) => e.type === 'lldash.tasks');
+    assert.strictEqual(taskEvents.length, 2);
+    assert.deepStrictEqual(taskEvents[1].tasks, [{ id: '1', title: 'Initial task', status: 'done' }]);
+
+    unsub();
+    mgr.stopTimer();
+    await mgr.stopAll();
+    fs.rmSync(tmp, { recursive: true, force: true });
+});
