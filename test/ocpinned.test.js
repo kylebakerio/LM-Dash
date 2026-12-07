@@ -265,3 +265,66 @@ test('pinned chat enables configured task driver + custom master prompt and upgr
     m2.stopTimer();
     fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+// 2026-12-07 (ai-5b, reviewing logs/lab-manager/thread.jsonl: an assistant turn recorded TWICE, 8 ms apart, around the
+// owner's queued message): opencode ends a turn with TWO idle signals (session.status idle, then session.idle). The first
+// ended the turn and the queue's next turn began at once; the second -- the OLD turn's, still in the stream -- then "ended"
+// the new turn: the old turn was recorded again and the one-turn lock was let go while the new turn ran. A stale idle
+// (before the server said busy for the turn we started) is now ignored, and a turn is never recorded twice.
+test('a turn ending with two idle signals while a message is queued: recorded once; the next turn keeps its lock', async () => {
+    class Quiet extends FakeServe {
+        async prompt(sid, dir, text, o = {}) { this.calls.push(['prompt', sid, text, o.preamble || null]); }   // the test sends every event
+    }
+    const { mk, labDir } = setup();
+    const m = mk({ ServeImpl: Quiet });
+    const { def, thread } = pinDef(labDir);
+    m.pin('lab', def);
+    const chat = await m.openPinned({ key: 'lab', owner: 'o', backend: 'opencode' });
+    await m.prompt(chat.id, 'first');
+    const sv = FakeServe.all[FakeServe.all.length - 1];
+    const sid = m.get(chat.id).sessionID;
+    const emit = (type, properties) => { for (const l of sv.listeners) l({ type, properties: { sessionID: sid, ...properties } }); };
+    emit('session.status', { status: { type: 'busy' } });
+    emit('message.updated', { info: { id: 'a1', sessionID: sid, role: 'assistant' } });
+    emit('message.part.updated', { part: { id: 'a1:0', sessionID: sid, messageID: 'a1', type: 'text', text: 'answer one' } });
+    const q = await m.prompt(chat.id, 'second');
+    assert.deepStrictEqual(q, { queued: true, ahead: 1 });
+    emit('session.status', { status: { type: 'idle' } });               // the turn ends ...
+    await until(() => sv.calls.filter((c) => c[0] === 'prompt').length === 2);   // ... and the queued message is the next turn
+    emit('session.idle', {});                                            // the OLD turn's second idle, still in the stream
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepStrictEqual(thread.filter((r) => r.role === 'assistant').map((r) => r.text), ['answer one'], 'recorded once');
+    assert.strictEqual(m.get(chat.id).turn, true, 'the new turn keeps the one-turn lock');
+    assert.strictEqual(m.get(chat.id).state.busy, true);
+    const third = await m.prompt(chat.id, 'third');
+    assert.deepStrictEqual(third, { queued: true, ahead: 1 }, 'a message meanwhile is queued, never a second turn beside it');
+    // the new turn's own end is a real one
+    emit('session.status', { status: { type: 'busy' } });
+    emit('message.updated', { info: { id: 'a2', sessionID: sid, role: 'assistant' } });
+    emit('message.part.updated', { part: { id: 'a2:0', sessionID: sid, messageID: 'a2', type: 'text', text: 'answer two' } });
+    emit('session.status', { status: { type: 'idle' } });
+    await until(() => thread.filter((r) => r.role === 'assistant').length === 2);
+    assert.deepStrictEqual(thread.filter((r) => r.role === 'assistant').map((r) => r.text), ['answer one', 'answer two']);
+});
+
+test('a turn that fails before the server ever says busy still ends (after the stale-idle window); two failed requests are two records, each once', async () => {
+    class Failing extends FakeServe {
+        async prompt(sid, dir, text, o = {}) {
+            this.calls.push(['prompt', sid, text, o.preamble || null]);
+            setTimeout(() => { for (const l of this.listeners) { l({ type: 'session.error', properties: { sessionID: sid, error: { name: 'ProviderModelNotFoundError', data: { message: 'Model not found: lldash/lldash-128k.' } } } }); l({ type: 'session.status', properties: { sessionID: sid, status: { type: 'idle' } } }); l({ type: 'session.idle', properties: { sessionID: sid } }); } }, 5);
+        }
+    }
+    const { mk, labDir } = setup();
+    const m = mk({ ServeImpl: Failing, staleIdleMs: 60 });
+    const { def, thread } = pinDef(labDir);
+    m.pin('lab', def);
+    const chat = await m.openPinned({ key: 'lab', owner: 'o', backend: 'opencode' });
+    await m.prompt(chat.id, 'wake');
+    await until(() => !m.get(chat.id).turn);
+    assert.strictEqual(m.get(chat.id).state.busy, false, 'not stuck "working"');
+    await m.prompt(chat.id, 'this is kyle.');
+    await until(() => !m.get(chat.id).turn);
+    const failed = thread.filter((r) => r.role === 'assistant');
+    assert.strictEqual(failed.length, 2, 'one record per failed request, never two for one');
+    assert.ok(failed.every((r) => /Model not found/.test(String(r.error))));
+});
