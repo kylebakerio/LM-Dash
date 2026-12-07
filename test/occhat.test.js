@@ -522,14 +522,19 @@ test('renderMarkdown uses SafeMarkdown + marked when loaded (headings, lists, it
 
 test('ternary mode toggle (Chat | Agent | Lab) mounts immediately in #composer-mode-slot and active chat settings mount into settingsHost', async () => {
     const { renderView } = await load();
-    const { document } = parseHTML('<html><body><div id="c"></div><div id="slot"></div></body></html>');
+    const { document } = parseHTML('<html><body><div id="c"></div><div id="slot"></div><div id="status" hidden></div></body></html>');
     const c = document.getElementById('c');
     const slot = document.getElementById('slot');
+    const status = document.getElementById('status');
     const chat = { id: 'd'.repeat(32), dir: '/lab', pinned: 'lab', backend: 'opencode', settings: {}, controls: [{ key: 'yolo', type: 'checkbox', label: 'yolo', value: true }] };
-    renderView(c, null, { chat, settingsHost: slot, backends: [{ id: 'opencode', name: 'opencode', available: true }] });
+    renderView(c, null, { chat, model: '/m/Qwen3.8-Flash-Next-Avalon-IQ3KS.gguf', settingsHost: slot, statusHost: status, error: 'model refused', backends: [{ id: 'opencode', name: 'opencode', available: true }] });
     assert.ok(slot.querySelector('[data-oc-backend]'), 'agent picker mounted in attached drawer settingsHost');
     assert.ok(slot.querySelector('[data-oc-control="yolo"]'), 'lab controls mounted in attached drawer settingsHost');
     assert.strictEqual(c.querySelector('details[data-key="oc-settings"]').style.display, 'none', 'top bar settings fold hidden when attached drawer host is active');
+    assert.strictEqual(c.querySelector('[data-oc-part="bar"]').style.display, 'none', 'top bar hidden when bottom statusHost is active');
+    assert.strictEqual(status.hidden, false, 'bottom statusHost shown');
+    assert.strictEqual(status.querySelector('[data-oc-who]').textContent, 'answering: opencode · Qwen3.8-Flash-Next-Avalon-IQ3KS');
+    assert.strictEqual(status.querySelector('[data-oc-status-err]').textContent, 'model refused');
 
     // Full page boot with #composer-mode-slot mounts ternary toggle synchronously before /api/oc/status resolves
     const { window: w2, document: d2 } = parseHTML('<html><head></head><body><div id="composer-card"><div id="composer-drawer" hidden><div id="composer-agent-slot"></div></div><textarea id="user-prompt"></textarea><div id="composer-mode-slot"></div><label><select id="chat-thinking"><option value="low" selected>low</option></select></label></div><div id="chat-container"></div></body></html>');

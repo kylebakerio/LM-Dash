@@ -623,6 +623,20 @@
         box-sizing: border-box;
     }
     .composer-drawer[hidden] { display: none !important; }
+    .composer-status-slot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-bottom: 1px solid var(--border);
+        background: var(--surface-2);
+        font-size: 11px;
+        min-width: 0;
+        max-width: 100%;
+        box-sizing: border-box;
+    }
+    .composer-status-slot[hidden] { display: none !important; }
     .composer-drawer-sec { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; }
     .composer-drawer-sec:empty { display: none; }
     .composer-drawer-row { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }

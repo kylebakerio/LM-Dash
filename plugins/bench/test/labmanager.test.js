@@ -143,6 +143,10 @@ test('ONE named local model (Kyle 12-04): unset = opencode refused with the reas
     assert.strictEqual(unset.def.defaultBackend(), 'claude');
     assert.match(unset.def.refuse({ backend: 'opencode', target: { model: '/m/Qwen4-35B-A3B-UD-IQ4_XS.gguf' } }), /local model is not chosen/);
     assert.strictEqual(unset.def.refuse({ backend: 'claude', target: null }), null);
+    const multi = setup({ localModels: ['Qwen4-35B-A3B', 'Qwen3.8-Flash-Next-Avalon'] }).lm;
+    assert.strictEqual(multi.def.refuse({ backend: 'opencode', target: { model: 'Qwen3.8-Flash-Next-Avalon-IQ3KS' } }), null);
+    assert.strictEqual(multi.def.refuse({ backend: 'opencode', target: { model: '/m/Qwen4-35B-A3B-UD-IQ4_XS.gguf' } }), null);
+    assert.match(multi.def.refuse({ backend: 'opencode', target: { model: 'SomeOtherModel' } }), /not the lab manager's model/);
     const set = setup({ localModel: 'Qwen4-35B-A3B-UD-IQ4_XS' }).lm;
     assert.strictEqual(set.def.refuse({ backend: 'opencode', target: { model: '/m/Qwen4-35B-A3B-UD-IQ4_XS.gguf' } }), null);
     assert.match(set.def.refuse({ backend: 'opencode', target: { model: '/m/Inkling-2-Mini-UD-IQ4_XS.gguf' } }), /not the lab manager's model/);

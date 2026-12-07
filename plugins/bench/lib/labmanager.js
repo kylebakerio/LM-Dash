@@ -251,13 +251,17 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         defaultBackend: () => cfg().backend || 'claude',
         // its local model's saved launch profile (Kyle 12-04: offered with "take over a lane" when it runs on opencode)
         launchProfile: () => cfg().launchProfile || null,
-        // ONE named local model (Kyle 12-04): opencode runs the manager only on the model labManager.localModel names
+        // Named local model(s) (Kyle 12-04/12-06): opencode runs the manager only on models listed in labManager.localModels
+        // (or single labManager.localModel / launchProfile); unset = refuses local models.
         refuse: ({ backend, target }) => {
             if (backend !== 'opencode') return null;
-            const want = String(cfg().localModel || profileModel(cfg().launchProfile) || '').trim();
-            if (!want) return 'the lab manager\'s local model is not chosen yet (dashboard.config.json labManager.launchProfile names ONE saved launch profile): use Claude Code, or set it';
+            const list = Array.isArray(cfg().localModels) ? cfg().localModels.map((x) => String(x || '').trim()).filter(Boolean) : [];
+            const single = String(cfg().localModel || profileModel(cfg().launchProfile) || '').trim();
+            const allowed = list.length ? list : (single ? [single] : []);
+            if (!allowed.length) return 'the lab manager\'s local model is not chosen yet (dashboard.config.json labManager.launchProfile names ONE saved launch profile): use Claude Code, or set it';
             const running = String((target && target.model) || '').split('/').pop();
-            return running.toLowerCase().includes(want.toLowerCase()) ? null : `the running model (${running || 'unknown'}) is not the lab manager's model (${want}): load it first`;
+            const low = running.toLowerCase();
+            return allowed.some((w) => low.includes(w.toLowerCase())) ? null : `the running model (${running || 'unknown'}) is not the lab manager's model (${allowed.join(' or ')}): load it first`;
         },
     };
 

@@ -531,15 +531,40 @@ export function renderView(root, state, opts = {}) {
     const permsBox = [...view.children].find((c) => c.dataset.ocPart === 'perms');
     const errsBox = [...view.children].find((c) => c.dataset.ocPart === 'errs');
 
-    // ---- top bar + settings fold (patched in place so settings stays open & interactive while streaming)
+    // When statusHost (#composer-status-slot) is provided, the answering/status/Stop/error strip lives integrated at the
+    // bottom inside the composer card instead of sticky at the top of the transcript.
+    const statusHost = opts.statusHost || null;
+    let statusTarget = bar;
+    if (statusHost) {
+        bar.style.display = 'none';
+        statusHost.hidden = false;
+        if (!statusHost._ocWired) {
+            statusHost._ocWired = true;
+            statusHost.textContent = '';
+            const wc = el(doc, 'span', 'oc-chip', ''); wc.setAttribute('data-oc-who', '');
+            const bc = el(doc, 'span', 'oc-chip', ''); bc.setAttribute('data-oc-busy', '');
+            const sb = el(doc, 'button', 'oc-btn oc-danger', 'Stop'); sb.type = 'button'; sb.dataset.ocStopBtn = '1';
+            const fb = el(doc, 'button', 'oc-btn', 'Forget'); fb.type = 'button'; fb.dataset.ocForgetBtn = '1';
+            fb.title = 'Remove this chat from the list (opencode keeps the session)';
+            const eb = el(doc, 'div', 'oc-err', ''); eb.dataset.ocStatusErr = '1'; eb.style.flexBasis = '100%'; eb.style.display = 'none';
+            statusHost.append(wc, bc, sb, fb, eb);
+            statusHost._ocStopBtn = sb;
+            statusHost._ocForgetBtn = fb;
+        }
+        statusTarget = statusHost;
+    } else {
+        bar.style.display = '';
+    }
+
+    // ---- status strip + settings fold (patched in place so controls stay interactive while streaming)
     const who = whoOf(chat, opts.model);
-    const whoChip = bar.querySelector('[data-oc-who]');
+    const whoChip = statusTarget.querySelector('[data-oc-who]');
     const whoText = `answering: ${who}`;
     if (whoChip.textContent !== whoText) whoChip.textContent = whoText;
 
     const entries = state ? M.view(state) : [];
     const busy = !!(state && state.busy);
-    const busyChip = bar.querySelector('[data-oc-busy]');
+    const busyChip = statusTarget.querySelector('[data-oc-busy]');
     const busyClass = `oc-chip${busy ? ' oc-busy' : ''}`;
     if (busyChip.className !== busyClass) busyChip.className = busyClass;
     const busyText = M.busyLine(state, now);
@@ -562,22 +587,24 @@ export function renderView(root, state, opts = {}) {
         busyChip._ocCompactStart = null;
     }
 
-    const stopBtn = bar.querySelector('[data-oc-stop-btn]') || bar._ocStopBtn;
+    const stopBtn = statusTarget.querySelector('[data-oc-stop-btn]') || statusTarget._ocStopBtn;
     const showStop = !!(busy && opts.onStop);
     if (stopBtn) {
         stopBtn.onclick = showStop ? opts.onStop : null;
-        if (showStop && !stopBtn.parentNode) bar.insertBefore(stopBtn, bar.querySelector('details.oc-more'));
+        const anchor = statusHost ? statusTarget.querySelector('[data-oc-status-err]') : statusTarget.querySelector('details.oc-more');
+        if (showStop && !stopBtn.parentNode) statusTarget.insertBefore(stopBtn, anchor);
         else if (!showStop && stopBtn.parentNode) stopBtn.remove();
-        bar._ocStopBtn = stopBtn;
+        statusTarget._ocStopBtn = stopBtn;
     }
 
-    const forgetBtn = bar.querySelector('[data-oc-forget-btn]') || bar._ocForgetBtn;
+    const forgetBtn = statusTarget.querySelector('[data-oc-forget-btn]') || statusTarget._ocForgetBtn;
     const showForget = !!(opts.onClose && !chat.pinned);
     if (forgetBtn) {
         forgetBtn.onclick = showForget ? opts.onClose : null;
-        if (showForget && !forgetBtn.parentNode) bar.appendChild(forgetBtn);
+        const anchor = statusHost ? statusTarget.querySelector('[data-oc-status-err]') : null;
+        if (showForget && !forgetBtn.parentNode) statusTarget.insertBefore(forgetBtn, anchor);
         else if (!showForget && forgetBtn.parentNode) forgetBtn.remove();
-        bar._ocForgetBtn = forgetBtn;
+        statusTarget._ocForgetBtn = forgetBtn;
     }
 
     const more = bar.querySelector('details.oc-more');
@@ -766,12 +793,21 @@ export function renderView(root, state, opts = {}) {
     if (state && state.error) errLines.push(`opencode: ${state.error}`);
     if (opts.error) errLines.push(opts.error);
     const errSig = errLines.join('\n');
-    if (errsBox._ocSig !== errSig) {
-        errsBox._ocSig = errSig;
-        errsBox.textContent = '';
-        for (const line of errLines) errsBox.appendChild(el(doc, 'div', 'oc-err', line));
+    if (statusHost) {
+        const eb = statusHost.querySelector('[data-oc-status-err]');
+        if (eb) {
+            if (eb.textContent !== errSig) eb.textContent = errSig;
+            eb.style.display = errLines.length ? '' : 'none';
+        }
+        errsBox.style.display = 'none';
+    } else {
+        if (errsBox._ocSig !== errSig) {
+            errsBox._ocSig = errSig;
+            errsBox.textContent = '';
+            for (const line of errLines) errsBox.appendChild(el(doc, 'div', 'oc-err', line));
+        }
+        errsBox.style.display = errLines.length ? '' : 'none';
     }
-    errsBox.style.display = errLines.length ? '' : 'none';
 
     if (shouldStick) {
         root._ocProgScroll = true;
@@ -887,10 +923,12 @@ function boot() {
             const c = container();
             if (!c) return;
             const agentSlot = doc.getElementById('composer-agent-slot');
+            const statusSlot = doc.getElementById('composer-status-slot');
             renderView(c, active.state, {
                 chat: active.chat, model: cfg && cfg.model && cfg.model.model, window: (active.chat.settings && active.chat.settings.window) || (cfg && cfg.model && cfg.model.ctx),
                 tasks: active.tasks, error: active.error, greeting: active.greeting || null,
                 settingsHost: agentSlot || null,
+                statusHost: statusSlot || null,
                 onStop: () => api('POST', `/api/oc/chats/${active.chat.id}/abort`).catch((e) => { active.error = e.message; draw(); }),
                 onReply: (id, reply) => api('POST', `/api/oc/chats/${active.chat.id}/permission`, { requestId: id, reply }).catch((e) => { active.error = e.message; draw(); }),
                 backends: (cfg && cfg.backends) || setup.backends || [],
@@ -1284,7 +1322,11 @@ function boot() {
             if (s) s.textContent = !c ? 'gone' : c.busy ? '● working' : 'agent';
         }
     }
-    const tickTimer = setInterval(() => { const c = container(); if (c && active) tickTimes(c); }, 1000);
+    const tickTimer = setInterval(() => {
+        if (!active) return;
+        const c = container(); if (c) tickTimes(c);
+        const s = doc.getElementById('composer-status-slot'); if (s && !s.hidden) tickTimes(s);
+    }, 1000);
     if (tickTimer && tickTimer.unref) tickTimer.unref();
     const decorateTimer = setInterval(decorate, 5000);
     if (decorateTimer && decorateTimer.unref) decorateTimer.unref();
@@ -1298,7 +1340,13 @@ function boot() {
             if (active) {
                 active.error = null;
                 // the composer's attached pictures go along (12-04: a Claude chat reads them)
-                try { await api('POST', `/api/oc/chats/${active.chat.id}/prompt`, { text, variant: thinking(), ...(Array.isArray(images) && images.length ? { images } : {}), ...(interrupt ? { interrupt: true } : {}) }); } catch (e) { active.error = e.message; draw(); }
+                try { await api('POST', `/api/oc/chats/${active.chat.id}/prompt`, { text, variant: thinking(), ...(Array.isArray(images) && images.length ? { images } : {}), ...(interrupt ? { interrupt: true } : {}) }); }
+                catch (e) {
+                    active.error = e.message;
+                    const inp = doc.getElementById('user-prompt');
+                    if (inp && !inp.value) inp.value = text;
+                    draw();
+                }
                 return true;
             }
             const host = window.ChatHost;
@@ -1339,6 +1387,8 @@ function boot() {
             clearInterval(tasksTimer);
             const slot = doc.getElementById('composer-agent-slot');
             if (slot) { slot._ocSig = null; slot.textContent = ''; }
+            const statusSlot = doc.getElementById('composer-status-slot');
+            if (statusSlot) { statusSlot.hidden = true; statusSlot._ocWired = false; statusSlot.textContent = ''; }
             syncComposer();
             syncDrawerPanel();
         },
