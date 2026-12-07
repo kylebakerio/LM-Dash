@@ -465,3 +465,39 @@ test('subscribe loads a chat that is not in memory yet: the snapshot still arriv
     assert.deepStrictEqual(got.slice(0, 1), ['lldash.snapshot']);
     assert.ok(m2.get(c.id), 'loaded by the subscription');
 });
+
+// 2026-12-07 (Kyle: "add the edit and delete for queued messages"): a queued message is changed or taken out before it is
+// delivered, by its id; once it went in (the turn ended and the queue drained) both answer 409 "already sent".
+test('queued messages: edited and deleted by id before delivery; the edited text is what goes in; 409 once sent', async () => {
+    class HoldServe extends FakeServe {
+        async prompt(sid, dir, text, o) { this.calls.push(['prompt', sid, dir, text, o]); this.held = () => FakeServe.prototype.prompt.call({ calls: [], listeners: this.listeners }, sid, dir, text, o); }
+        release() { const h = this.held; this.held = null; if (h) h(); }
+    }
+    FakeServe.all = [];
+    const { m, a } = setup({ ServeImpl: HoldServe });
+    const chat = await m.open({ dir: a, settings: {} });
+    const seen = [];
+    m.subscribe(chat.id, (e) => seen.push(e));
+    await m.prompt(chat.id, 'first');
+    await m.prompt(chat.id, 'keep me');
+    await m.prompt(chat.id, 'typo here');
+    await m.prompt(chat.id, 'drop me');
+    const qs = m.get(chat.id).queue;
+    assert.deepStrictEqual(qs.map((q) => q.text), ['keep me', 'typo here', 'drop me']);
+    assert.ok(qs.every((q) => /^[0-9a-f]{12}$/.test(q.id)), 'each queued message has an id');
+    assert.ok(seen.some((e) => e.type === 'lldash.queued' && e.id === qs[0].id && e.text === 'keep me'), 'the stream names it');
+    const afterEdit = await m.editQueued(chat.id, qs[1].id, 'fixed text');
+    assert.deepStrictEqual(afterEdit.map((q) => q.text), ['keep me', 'fixed text', 'drop me']);
+    const afterDelete = await m.removeQueued(chat.id, qs[2].id);
+    assert.deepStrictEqual(afterDelete.map((q) => q.text), ['keep me', 'fixed text']);
+    assert.deepStrictEqual(seen.filter((e) => e.type === 'lldash.queue').map((e) => e.queued.map((q) => q.text)), [['keep me', 'fixed text', 'drop me'], ['keep me', 'fixed text']]);
+    await assert.rejects(m.editQueued(chat.id, qs[1].id, '   '), (e) => e.status === 400 && /empty/.test(e.message));
+    await assert.rejects(m.removeQueued(chat.id, qs[2].id), (e) => e.status === 409 && /already sent \(or removed\)/.test(e.message));
+    // the turn ends: the queue goes in as one turn, with the edit and without the deleted one
+    const sv = FakeServe.all[0];
+    sv.release();
+    await sleep(150);
+    assert.deepStrictEqual(sv.calls.filter((c) => c[0] === 'prompt').map((c) => c[3]), ['first', 'keep me\n\nfixed text']);
+    await assert.rejects(m.editQueued(chat.id, qs[0].id, 'too late'), (e) => e.status === 409);
+    assert.deepStrictEqual(m.get(chat.id).queue, []);
+});

@@ -192,6 +192,9 @@ const CSS = `
 .oc-pop input[type=text],.oc-pop input[type=number],.oc-pop select{background:var(--surface-2);border:1px solid var(--border);border-radius:5px;color:var(--text-1);padding:2px 6px;font-size:12px;min-width:0;flex:1 1 9rem;max-width:100%;box-sizing:border-box}
 .oc-note{color:var(--text-muted);font-size:11px;overflow-wrap:anywhere}
 .oc-greet{align-self:flex-start;background:var(--surface-2,#1f2937);color:var(--text-1);border-radius:.6rem;padding:.35rem .7rem;margin:.25rem 0;font-size:13px}
+.oc-queued{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.oc-queued>span{min-width:0;overflow-wrap:anywhere;flex:1 1 12rem}
+.oc-queued textarea{flex:1 1 100%;min-width:0;max-width:100%;box-sizing:border-box;min-height:3.2em;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:6px;color:var(--text-1);font:inherit;font-size:12.5px;padding:4px 6px}
 .oc-seg{display:inline-flex;align-items:center;padding:2px;border-radius:8px;background:var(--surface-2);border:1px solid var(--border);gap:2px;max-width:100%;box-sizing:border-box}
 .oc-seg-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;padding:2px 8px;border-radius:6px;font-size:11.5px;font-weight:500;color:var(--text-3);cursor:pointer;white-space:nowrap;user-select:none;border:1px solid transparent;background:transparent}
 .oc-seg-btn:hover{color:var(--text-1)}
@@ -744,27 +747,44 @@ export function renderView(root, state, opts = {}) {
             patch: (n) => patchEntryNode(doc, n, e, waitId, opts, live, now),
         });
     }
+    // Queued messages (2026-12-07, Kyle: "add the edit and delete for queued messages"): each with Edit (its text, before
+    // it is delivered) and Delete (out of the queue), in words. opts.queueEdits (the caller's Map: id -> draft) keeps an
+    // open edit through the redraws a running turn makes; the server answers 409 once the message went in.
+    const edits = opts.queueEdits || null;
     for (let qi = 0; qi < (chat.queued || []).length; qi += 1) {
-        const q = chat.queued[qi];
-        const qText = `queued -- delivered when the current turn ends: ${q}`;
+        const raw = chat.queued[qi];
+        const q = typeof raw === 'string' ? { id: null, text: raw } : (raw || { id: null, text: '' });
+        const qText = `queued -- delivered when the current turn ends: ${q.text}`;
         const canSendNow = !!(busy && opts.onStop);
+        const canEdit = !!(q.id && edits && opts.onQueueEdit && opts.onQueueDelete);
+        const editing = canEdit && edits.has(q.id);
+        // an open edit is never rebuilt by a redraw (the turn ending, a token arriving): the text being typed keeps its caret
+        const sig = editing ? `${q.id}|editing` : `${q.id}|${qText}|${canSendNow ? 1 : 0}|${canEdit ? 1 : 0}`;
+        const button = (label, attr, title, onclick, cls = 'oc-btn') => { const b = el(doc, 'button', cls, label); b.type = 'button'; b.setAttribute(attr, ''); b.title = title; b.onclick = onclick; return b; };
         const buildQueued = (n) => {
             n.textContent = '';
-            n.appendChild(el(doc, 'span', null, qText));
-            if (canSendNow) {
-                const b = el(doc, 'button', 'oc-btn oc-danger', 'Send now');
-                b.type = 'button'; b.setAttribute('data-oc-send-now', '');
-                b.title = 'Stop the current turn and send queued message(s) now';
-                b.style.marginLeft = '8px';
-                b.onclick = opts.onStop;
-                n.appendChild(b);
+            if (editing) {
+                n.appendChild(el(doc, 'span', null, 'queued -- edit it before it is delivered:'));
+                const ta = el(doc, 'textarea', null);
+                ta.value = edits.get(q.id); ta.setAttribute('data-oc-queued-text', ''); ta.setAttribute('aria-label', 'Queued message');
+                ta.oninput = () => edits.set(q.id, ta.value);
+                n.appendChild(ta);
+                n.appendChild(button('Save', 'data-oc-queued-save', 'Keep this text: it is what the agent gets', () => opts.onQueueEdit(q.id, ta.value)));
+                n.appendChild(button('Cancel', 'data-oc-queued-cancel', 'Leave the message as it was', () => { edits.delete(q.id); if (opts.redraw) opts.redraw(); }));
+            } else {
+                n.appendChild(el(doc, 'span', null, qText));
+                if (canEdit) {
+                    n.appendChild(button('Edit', 'data-oc-queued-edit', 'Change this message before it is delivered', () => { edits.set(q.id, q.text); if (opts.redraw) opts.redraw(); }));
+                    n.appendChild(button('Delete', 'data-oc-queued-delete', 'Take this message out of the queue: it is never sent', () => opts.onQueueDelete(q.id), 'oc-btn oc-danger'));
+                }
+                if (canSendNow) n.appendChild(button('Send now', 'data-oc-send-now', 'Stop the current turn and send queued message(s) now', opts.onStop, 'oc-btn oc-danger'));
             }
-            n._ocSig = `${qText}|${canSendNow ? 1 : 0}`;
+            n._ocSig = sig;
         };
         msgSpecs.push({
-            key: `q:${qi}:${q}`, kind: 'queued',
-            create: () => { const n = el(doc, 'div', 'oc-note'); n.setAttribute('data-oc-queued', ''); buildQueued(n); return n; },
-            patch: (n) => { if (n._ocSig !== `${qText}|${canSendNow ? 1 : 0}`) buildQueued(n); },
+            key: `q:${q.id || `${qi}:${q.text}`}`, kind: 'queued',
+            create: () => { const n = el(doc, 'div', 'oc-note oc-queued'); n.setAttribute('data-oc-queued', ''); buildQueued(n); return n; },
+            patch: (n) => { if (n._ocSig !== sig) buildQueued(n); },
         });
     }
     reconcileList(msgs, msgSpecs);
@@ -858,6 +878,7 @@ function boot() {
     let setup = { enabled: true, hint: null };   // GET /api/oc/status
     let active = null;   // { chat, state, es, tasks, error }
     let pending = false;
+    const queueEdits = new Map();   // queued message id -> the text being edited (renderView opts.queueEdits)
     const unlockedPins = new Set();   // pinned chats unlocked in THIS page session via /api/oc/first
     const unlockedIds = new Set();    // agent chat ids unlocked in THIS page session via /api/oc/first
     const container = () => doc.getElementById('chat-container');
@@ -929,6 +950,9 @@ function boot() {
             renderView(c, active.state, {
                 chat: active.chat, model: cfg && cfg.model && cfg.model.model, window: (active.chat.settings && active.chat.settings.window) || (cfg && cfg.model && cfg.model.ctx),
                 tasks: active.tasks, error: active.error, greeting: active.greeting || null,
+                queueEdits, redraw: draw,
+                onQueueEdit: (qid, text) => queueOp({ id: qid, text }),
+                onQueueDelete: (qid) => queueOp({ id: qid, delete: true }),
                 settingsHost: agentSlot || null,
                 statusHost: statusSlot || null,
                 onStop: () => api('POST', `/api/oc/chats/${active.chat.id}/abort`).catch((e) => { active.error = e.message; draw(); }),
@@ -942,8 +966,25 @@ function boot() {
         });
     }
 
+    // A queued message's Edit / Delete (2026-12-07): the server's list comes back (and on the stream, lldash.queue); a message
+    // that already went in answers 409 -- said in the chat, and its edit box closes.
+    async function queueOp(body) {
+        if (!active) return;
+        const chatId = active.chat.id;
+        try {
+            const r = await api('POST', `/api/oc/chats/${chatId}/queue`, body);
+            queueEdits.delete(body.id);
+            if (active && active.chat.id === chatId) { active.chat = { ...active.chat, queued: r.queued || [] }; active.error = null; }
+        } catch (e) {
+            queueEdits.delete(body.id);
+            if (active && active.chat.id === chatId) active.error = e.message;
+        }
+        draw();
+    }
+
     function open(chat) {
         OcChat.leave();
+        queueEdits.clear();
         active = { chat, state: null, es: null, tasks: null, error: null };
         loadConfig(chat.id).then(draw);
         const es = new EventSource(`/api/oc/chats/${chat.id}/events`);
@@ -956,11 +997,15 @@ function boot() {
             else if (e.type === 'lldash.tasks') active.tasks = { tasks: Array.isArray(e.tasks) ? e.tasks : [] };
             else if (e.type === 'lldash.sent') {
                 active.state = { ...M.noteSent(active.state, e.text), busy: true };
-                const q = [...(active.chat.queued || [])], i = q.indexOf(e.text);   // a queued message went in
+                const q = [...(active.chat.queued || [])], i = q.findIndex((x) => (x && typeof x === 'object' ? x.text : x) === e.text);   // a queued message went in
                 if (i >= 0) { q.splice(i, 1); active.chat = { ...active.chat, queued: q }; }
             } else if (e.type === 'lldash.automated') {
                 if (active.state && Array.isArray(e.details)) active.state = { ...active.state, details: { ...(active.state.details || {}), [e.text]: e.details } };
-            } else if (e.type === 'lldash.queued') active.chat = { ...active.chat, queued: [...(active.chat.queued || []), e.text] };
+            } else if (e.type === 'lldash.queued') active.chat = { ...active.chat, queued: [...(active.chat.queued || []), e.id ? { id: e.id, text: e.text } : e.text] };
+            else if (e.type === 'lldash.queue') {
+                active.chat = { ...active.chat, queued: Array.isArray(e.queued) ? e.queued : [] };
+                for (const id of [...queueEdits.keys()]) if (!active.chat.queued.some((x) => x && x.id === id)) queueEdits.delete(id);   // sent or removed meanwhile
+            }
             else if (e.type === 'lldash.error') active.error = e.error;
             else if (e.type === 'lldash.settings') active.chat = { ...active.chat, settings: e.settings };
             else if (e.type === 'lldash.controls') active.chat = { ...active.chat, controls: e.controls };

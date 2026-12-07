@@ -619,3 +619,41 @@ test('driver tasks push over SSE via lldash.tasks with zero browser polling', as
     await mgr.stopAll();
     fs.rmSync(tmp, { recursive: true, force: true });
 });
+
+// 2026-12-07 (Kyle: "add the edit and delete for queued messages"): each queued message has Edit and Delete, in words; Edit
+// opens its text in place (kept through redraws), Save / Cancel; the old string-only list (no id) shows no buttons.
+test('the view: a queued message gets Edit and Delete; Edit opens its text with Save and Cancel, kept through a redraw', async () => {
+    const { renderView } = await load();
+    const st = { ...M.initial('ses_q'), busy: true, status: 'busy' };
+    const edits = new Map();
+    const calls = [];
+    let redraws = 0;
+    const opts = () => ({ chat: { ...CHAT, queued: [{ id: '0123456789ab', text: 'please also run the tests' }] }, queueEdits: edits, onStop: () => calls.push(['stop']),
+        onQueueEdit: (id, text) => calls.push(['edit', id, text]), onQueueDelete: (id) => calls.push(['delete', id]), redraw: () => { redraws += 1; } });
+    const r = root();
+    renderView(r, st, opts());
+    const q = r.querySelector('[data-oc-queued]');
+    assert.match(q.textContent, /queued -- delivered when the current turn ends: please also run the tests/);
+    const labels = [...q.querySelectorAll('button')].map((b) => b.textContent);
+    assert.deepStrictEqual(labels, ['Edit', 'Delete', 'Send now'], 'in words (e-ink)');
+    q.querySelector('[data-oc-queued-delete]').onclick();
+    assert.deepStrictEqual(calls.pop(), ['delete', '0123456789ab']);
+    q.querySelector('[data-oc-queued-edit]').onclick();
+    assert.strictEqual(redraws, 1);
+    renderView(r, st, opts());
+    const ta = r.querySelector('[data-oc-queued] textarea[data-oc-queued-text]');
+    assert.ok(ta, 'the text, editable');
+    assert.strictEqual(ta.value, 'please also run the tests');
+    ta.value = 'please also run the full suite'; ta.oninput();
+    renderView(r, { ...st, busy: false, status: 'idle' }, opts());   // a redraw (the turn moved on) keeps the open edit as it is
+    assert.strictEqual(r.querySelector('[data-oc-queued] textarea'), ta, 'the same box: the caret is not lost');
+    assert.deepStrictEqual([...r.querySelectorAll('[data-oc-queued] button')].map((b) => b.textContent), ['Save', 'Cancel']);
+    r.querySelector('[data-oc-queued-save]').onclick();
+    assert.deepStrictEqual(calls.pop(), ['edit', '0123456789ab', 'please also run the full suite']);
+    r.querySelector('[data-oc-queued-cancel]').onclick();
+    assert.strictEqual(edits.has('0123456789ab'), false);
+    // no id (a page before 12-07's list): no Edit / Delete
+    const r2 = root();
+    renderView(r2, st, { chat: { ...CHAT, queued: ['hello'] }, queueEdits: edits, onQueueEdit: () => {}, onQueueDelete: () => {} });
+    assert.strictEqual(r2.querySelector('[data-oc-queued-edit]'), null);
+});

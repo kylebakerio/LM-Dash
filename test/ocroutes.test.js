@@ -293,3 +293,27 @@ test('prompt with images: the pictures go to the manager; anything not a data:im
     assert.strictEqual((await post(`${base}/api/oc/chats/${ID}/prompt`, { text: 'what is this', images: [{ dataUrl: png, name: 'a.png' }, { dataUrl: 'https://x/y.png' }, 'junk'] }, { Cookie: cookie })).status, 200);
     assert.deepStrictEqual(m.calls, [['prompt', ID, 'what is this', null, [{ dataUrl: png }]]]);
 });
+
+// 2026-12-07: a queued message's Edit and Delete -- the owner's cookie only, a well-formed id only; the manager's 409 ("already
+// sent") reaches the page as 409
+test('POST /api/oc/chats/:id/queue: edit {id, text}, delete {id, delete: true}; its owner only; 409 once it went in', async (t) => {
+    const m = fakeManager();
+    m.editQueued = async (id, qid, text) => { m.calls.push(['editQueued', id, qid, text]); if (qid === 'ffffffffffff') { const e = new Error('that message was already sent (or removed): it is no longer queued'); e.status = 409; throw e; } return [{ id: qid, text }]; };
+    m.removeQueued = async (id, qid) => { m.calls.push(['removeQueued', id, qid]); return []; };
+    const { srv, base } = await serverWith(m, gateFile());
+    t.after(() => srv.close());
+    const { cookie } = await opened(base);
+    const edit = await post(`${base}/api/oc/chats/${ID}/queue`, { id: '0123456789ab', text: 'fixed' }, { Cookie: cookie });
+    assert.strictEqual(edit.status, 200);
+    assert.deepStrictEqual(await edit.json(), { queued: [{ id: '0123456789ab', text: 'fixed' }] });
+    const del = await post(`${base}/api/oc/chats/${ID}/queue`, { id: '0123456789ab', delete: true }, { Cookie: cookie });
+    assert.deepStrictEqual(await del.json(), { queued: [] });
+    const late = await post(`${base}/api/oc/chats/${ID}/queue`, { id: 'ffffffffffff', text: 'x' }, { Cookie: cookie });
+    assert.strictEqual(late.status, 409);
+    assert.match((await late.json()).error, /already sent/);
+    const bad = await post(`${base}/api/oc/chats/${ID}/queue`, { id: '../../x', text: 'x' }, { Cookie: cookie });
+    assert.strictEqual(bad.status, 400);
+    const stranger = await post(`${base}/api/oc/chats/${ID}/queue`, { id: '0123456789ab', delete: true });
+    assert.strictEqual(stranger.status, 404, 'no cookie: not your chat');
+    assert.deepStrictEqual(m.calls.filter((c) => /Queued$/.test(c[0])), [['editQueued', ID, '0123456789ab', 'fixed'], ['removeQueued', ID, '0123456789ab'], ['editQueued', ID, 'ffffffffffff', 'x']]);
+});
