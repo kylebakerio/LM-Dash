@@ -32,7 +32,7 @@ function fakeClient({ first = 'plain', pinned = [], lanes = [], resume = null } 
     async request(method, p, body, o = {}) {
       calls.push([method, p, body, (o.headers || {}).Cookie || null]);
       const ok = (data, extra = {}) => ({ ok: true, status: 200, data, setCookies: [], retryAfter: null, ...extra });
-      if (p === '/api/oc/status') return ok({ enabled: true, hint: null, pinned, backends: [{ id: 'opencode', name: 'opencode', available: true }] });
+      if (p === '/api/oc/status') return ok({ enabled: true, hint: null, pinned, backends: [{ id: 'opencode', name: 'opencode', available: true }], defaults: { driver: true, prompt: false, permissions: 'allow' }, driver: 'task driver 0.4.4', prompt: null });
       if (p === '/api/oc/first') {
         if (first === 'none') { const e = new Error('no answer'); e.network = true; throw e; }
         if (first === 'plain') return ok({ plain: true });
@@ -299,4 +299,19 @@ test('a narrow terminal: no row is wider than it, the input scrolls instead of w
   const lines = view.lastFrame().split('\n');
   for (const l of lines) assert.ok(l.length <= 100, l);
   assert.ok(lines.length <= 24, `${lines.length} rows`);
+});
+
+test('/agent says what a new agent chat gets: the dashboard\'s own defaults (its task driver on where it has one) unless changed here', async (t) => {
+  const client = fakeClient();
+  const { view } = mount(client);
+  t.after(view.unmount);
+  await sleep(50);
+  await type(view, '/agent');
+  let out = view.lastFrame();
+  assert.match(out, /task driver 0\.4\.4 on/);
+  assert.match(out, /prompt off/);
+  await type(view, '/agent driver off');
+  await type(view, '/agent');
+  out = view.lastFrame();
+  assert.match(out, /task driver 0\.4\.4 off/);
 });

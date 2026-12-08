@@ -731,9 +731,14 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
     }
     if (c.cmd === 'status') {
       const bks = ((st && st.backends) || []).map((b) => `${b.id}${b.available === false ? ' (not available)' : ''}`).join(', ');
+      // what a new chat gets: this TUI's choices, else the dashboard's own defaults (its task driver / prompt on where it
+      // has them: GET /api/oc/status defaults, labels)
+      const d = (st && st.defaults) || {};
+      const on = (k) => (agentSet[k] != null ? !!agentSet[k] : !!d[k]);
       setPanel({ lines: [
         `  new conversations: ${newMode === 'chat' ? 'plain chat' : newMode === 'lab' ? `the ${pins[0] ? pins[0].title : 'Lab manager'}` : 'agent'} (/agent on [dir] · /agent off${pins.length ? ' · /lab' : ''})`,
-        `  agent: ${agentSet.backend || 'opencode'} · folder ${agentSet.dir || '(none set: /agent dir <path>)'} · permissions ${agentSet.permissions || 'allow'}${agentSet.driver != null ? ` · driver ${agentSet.driver ? 'on' : 'off'}` : ''}${agentSet.prompt != null ? ` · prompt ${agentSet.prompt ? 'on' : 'off'}` : ''}${agentSet.docs ? ' · offline docs' : ''}${agentSet.agent ? ` · ${agentSet.agent}` : ''}`,
+        `  agent: ${agentSet.backend || 'opencode'} · folder ${agentSet.dir || '(none set: /agent dir <path>)'} · permissions ${agentSet.permissions || d.permissions || 'allow'}`,
+        `  ${st && st.driver ? `task driver ${st.driver}` : 'task driver'} ${on('driver') ? 'on' : 'off'} · ${st && st.prompt ? `prompt ${st.prompt}` : 'prompt'} ${on('prompt') ? 'on' : 'off'}${on('docs') ? ' · offline docs' : ''}${agentSet.agent ? ` · ${agentSet.agent}` : ''}`,
         ...(bks ? [chalk.dim(`  agents on the dashboard: ${bks}`)] : []),
       ].map((l) => V.fitRow(l, Math.max(20, termCols - 1))) });
       return;
