@@ -1597,7 +1597,7 @@ function buildConfigFromUI() {
             strataBase: document.getElementById('strata-base').value,
             ...strataOverridesFromUI(),
             // the Images switch (2026-11-13): a launch option beside the overrides, never one of them (lib/strata.js)
-            ...(imagesOn() ? { images: true } : {}),
+            ...(imagesOn() ? { images: true } : {}), imagesChosen: true,
         };
     }
     const specTypes = getCheckedSpecTypes();
@@ -1640,7 +1640,7 @@ function buildConfigFromUI() {
         jinja: document.getElementById('jinja-toggle').checked,
         chatTemplateFile: document.getElementById('server-chat-template-file').value.trim() || null,
         // the Images switch (Model section, 2026-11-13); greyed out = this launch has no projector, so never on
-        mmprojEnabled: imagesOn(),
+        mmprojEnabled: imagesOn(), imagesChosen: true,
         mmprojPath: document.getElementById('server-mmproj-path').value.trim() || null,
         // Checkbox is "keep in RAM" (checked); the stored flag is the GPU-
         // offload flag server4.js reads, so it's the inverse.

@@ -67,6 +67,7 @@
     function forSave(config) {
         const c = { ...(config || {}) };
         delete c.images;
+        delete c.imagesChosen;   // 2026-12-08: a started profile gets the server's default (server4.js withImagesDefault)
         if ('mmprojEnabled' in c) c.mmprojEnabled = false;
         return c;
     }

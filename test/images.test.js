@@ -330,3 +330,31 @@ test('images: on by default where the launch can read them, off where the config
     const LI = require('../ui/shared/launchimages.js');
     assert.equal(LI.forSave({ mmprojEnabled: true, images: true }).mmprojEnabled, false, 'a profile is still saved with it off');
 });
+
+// 2026-12-08 (coordinator: "the lab's Simple launcher and lmdash-cli start <profile> should also turn images on by default,
+// using a server-side default, whenever the model has a projector and the profile doesn't explicitly say off")
+test('a started profile gets Images by default (server4.js withImagesDefault), unless chosen, raw, off, or imagesDefault false', () => {
+    const fs = require('fs'); const path = require('path'); const os = require('os');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
+    const grab = (name) => { const i = src.indexOf(`function ${name}(`); const j = src.indexOf('\n}\n', i); return src.slice(i, j + 2); };
+    assert.match(src, /config = withImagesDefault\(config, body\);/);
+    let dflt = true;
+    const info = { supported: true, available: true, projector: null };
+    const make = new Function('mmprojModel', 'fsSync', 'path', 'launchImages', 'imagesDefaultOn', `${grab('withImagesDefault')}\n${grab('pairedProjector')}\nreturn { withImagesDefault, pairedProjector };`);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imgdef-'));
+    fs.writeFileSync(path.join(dir, 'Qwen3.8-27B-UD-Q4_K_XL.gguf'), ''); fs.writeFileSync(path.join(dir, 'qwen3.8-mmproj-F16.gguf'), '');
+    const F = make(require('../lib/mmproj.js'), fs, path, (c) => (c.engine === 'strata' || c.mmprojPath ? { ...info, projector: c.mmprojPath || null } : { supported: true, available: false }), () => dflt);
+    const prof = { engine: 'llama', modelPath: path.join(dir, 'Qwen3.8-27B-UD-Q4_K_XL.gguf'), mmprojEnabled: false };
+    const on = F.withImagesDefault(prof, prof);
+    assert.deepEqual([on.mmprojEnabled, path.basename(on.mmprojPath), on.mmprojOffload], [true, 'qwen3.8-mmproj-F16.gguf', false], 'paired, in system RAM');
+    assert.equal(F.withImagesDefault(prof, { ...prof, imagesChosen: true }), prof, 'the Advanced launcher\'s own choice');
+    assert.equal(F.withImagesDefault({ ...prof, imagesOff: true }, prof).mmprojEnabled, false, 'a profile that says off');
+    assert.equal(F.withImagesDefault({ ...prof, rawCommand: 'llama-server -m x' }, prof).mmprojEnabled, false, 'a raw command is what runs');
+    assert.equal(F.withImagesDefault({ ...prof, engine: 'kit' }, prof).mmprojEnabled, false);
+    assert.equal(F.withImagesDefault({ engine: 'llama', modelPath: path.join(dir, 'other.gguf') }, {}).mmprojEnabled, undefined, 'no projector: as it was');
+    assert.equal(F.withImagesDefault({ engine: 'strata', strataBase: '/x.json' }, {}).images, true);
+    dflt = false;
+    assert.equal(F.withImagesDefault(prof, prof).mmprojEnabled, false, 'imagesDefault false (her laptop)');
+    const LI = require('../ui/shared/launchimages.js');
+    assert.equal('imagesChosen' in LI.forSave({ imagesChosen: true, mmprojEnabled: true }), false, 'never saved with a profile');
+});

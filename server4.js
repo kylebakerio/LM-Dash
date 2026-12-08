@@ -1559,6 +1559,38 @@ function launchImages(config) {
     return imagesModel.llamaSupport(c, { buildKnows: (flag) => buildSupportsFlag(c.build, flag) });
 }
 
+// IMAGES ON BY DEFAULT FOR A STARTED PROFILE (2026-12-08, Kyle via the coordinator: "it should [be on by default] in
+// general"): the Simple launcher and lmdash-cli start send a saved profile's structured config (a profile is saved with
+// Images off: LaunchImages.forSave), so here, unless the request is the Advanced launcher's own choice (imagesChosen) or a
+// raw command, the profile says "imagesOff": true, or dashboard.config.json "imagesDefault": false (her laptop): where this
+// launch can read pictures (launchImages: a projector paired or given, a build that knows --mmproj; Strata's reader), it
+// starts with them -- the projector in system RAM (no VRAM). Queue items never come through /api/start.
+function withImagesDefault(config, body) {
+    if (!config || (body && body.imagesChosen === true) || (config.rawCommand && String(config.rawCommand).trim())) return config;
+    if (config.engine === 'kit' || config.imagesOff === true || config.mmprojEnabled === true || config.images === true || !imagesDefaultOn()) return config;
+    let probe = config, info = null;
+    // a profile without a projector path (the Advanced form fills it from the model scan): the one lib/mmproj.js pairs
+    if (config.engine !== 'strata' && !config.mmprojPath && config.modelPath) {
+        const p = pairedProjector(String(config.modelPath));
+        if (p) probe = { ...config, mmprojPath: p };
+    }
+    try { info = launchImages(probe); } catch { info = null; }
+    if (!info || !info.supported || !info.available) return config;
+    if (config.engine === 'strata') return { ...config, images: true };
+    return { ...config, mmprojEnabled: true, mmprojPath: info.projector || probe.mmprojPath, mmprojOffload: false };
+}
+// The projector lib/mmproj.js pairs with a model file: any snapshot of its HF cache repo, else its own folder
+function pairedProjector(modelPath) {
+    const root = mmprojModel.hfRepoRoot ? mmprojModel.hfRepoRoot(modelPath) : null;
+    const dirs = [];
+    if (root) { try { for (const s of fsSync.readdirSync(path.join(root, 'snapshots'))) dirs.push(path.join(root, 'snapshots', s)); } catch { /* none */ } } else dirs.push(path.dirname(modelPath));
+    const cands = [];
+    for (const d of dirs) {
+        try { for (const f of fsSync.readdirSync(d)) if (mmprojModel.isMmproj(f)) { const p = path.join(d, f); cands.push({ path: p, mtimeMs: fsSync.statSync(p).mtimeMs }); } } catch { /* none */ }
+    }
+    try { return mmprojModel.pickMmproj(modelPath, cands); } catch { return null; }
+}
+
 // Whether a launch config can take the projection here (the launcher's Projection switch, 2026-11-21, lib/projection.js):
 // a Strata config by its base file and engine, a llama-server launch by its build (the option's text in the binary, never
 // --help), the vector (dashboard.config.json `projection`) and the model it serves. Never throws: null without a base
@@ -4472,6 +4504,7 @@ const server = http.createServer(async (req, res) => {
             // paths written ~/... or ${ROOT}/... (a profile from another machine, a hand-written config) are this
             // machine's paths from here on; an absolute path is untouched (lib/paths.js)
             let config = pathsModel.expandProfile(body, pathCtx);
+            config = withImagesDefault(config, body);
             let command, args, plan;
             // The launch's own engine variables (2026-11-27; lib/launchenv.js launchExtra): GGML_* / LLAMA_ARG_* only. A
             // card-picking one is refused: the busy-card guard below reads the cards from the command's -dev.
