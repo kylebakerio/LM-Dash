@@ -219,6 +219,30 @@ test('defaultMode: dashboard.config.json launcher.default when it says simple or
     assert.equal(S.defaultMode({}), null);
 });
 
+// The kit since 12-03 (its plugins from the task driver's own release): the prompt is a download too, named
+// "{plugins}/v1-3.md" -- llm-launch's _subst reads {plugins} as ~/.config/llm-launch/plugins. Until 12-07 the dashboard
+// read only {kit} and {state}, so its agent chats ran the driver WITHOUT the v1.3 prompt ("its prompt is missing").
+test('readKit: {plugins} in a prompt option is the downloads folder (~/.config/llm-launch/plugins), as llm-launch reads it', () => {
+    const dir = makeKit(tmp());
+    const home = tmp();
+    const kit = JSON.parse(fs.readFileSync(path.join(dir, 'kit.json'), 'utf8'));
+    const text = 'You are a careful coding agent (downloaded).';
+    const plug = '// downloaded system prompt plugin\n';
+    const dl = path.join(home, '.config', 'llm-launch', 'plugins');
+    fs.mkdirSync(dl, { recursive: true });
+    fs.writeFileSync(path.join(dl, 'system-prompt-0.4.3-2.js'), plug);
+    fs.writeFileSync(path.join(dl, 'v1-3.md'), text);
+    const i = kit.setups[0].plugins.findIndex((p) => p.prompt_sha256);
+    kit.setups[0].plugins[i] = { name: 'system prompt v1.3', url: 'https://example.invalid/x/system-prompt.js', save_as: 'system-prompt-0.4.3-2.js', sha256: sha(plug),
+        prompt_sha256: sha(text), with: [{ url: 'https://example.invalid/x/v1-3.md', save_as: 'v1-3.md', sha256: sha(text) }], options: { file: '{plugins}/v1-3.md' } };
+    fs.writeFileSync(path.join(dir, 'kit.json'), JSON.stringify(kit));
+    const k = S.readKit(dir, { home });
+    assert.deepEqual(k.problems, []);
+    assert.equal(k.paths.prompt, path.join(dl, 'v1-3.md'));
+    assert.equal(k.paths.systemPromptPlugin, path.join(dl, 'system-prompt-0.4.3-2.js'));
+    assert.equal(S.subst('{kit}|{state}|{plugins}', '/k', '/s'), '/k|/s|/s/plugins');
+});
+
 // The real kit, opt-in (LLDASH_TEST_KIT=<its checkout>; another repo's working tree never decides this suite): every file
 // it names matches, and the prompt opencode gets from lib/occonfig.js (trimmed, written into the launch dir) is byte for
 // byte the one kit.json pins. Checked 2026-12-02 against the kit at 0.4.4-cb2 / v1-3-b2.
