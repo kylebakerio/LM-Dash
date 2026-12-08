@@ -12,7 +12,7 @@ const os = require('os');
 const path = require('path');
 const L = require('../lib/labmanager.js');
 
-const DASH = process.env.LLDASH_DIR ? path.resolve(process.env.LLDASH_DIR) : path.resolve(__dirname, '..', '..', '..');
+const DASH = (process.env.LMDASH_DIR || process.env.LLDASH_DIR) ? path.resolve(process.env.LMDASH_DIR || process.env.LLDASH_DIR) : path.resolve(__dirname, '..', '..', '..');
 
 function setup(cfgOver = {}, { root: given = null, laneManager = null } = {}) {
     const root = given || fs.mkdtempSync(path.join(os.tmpdir(), 'labreq-'));
