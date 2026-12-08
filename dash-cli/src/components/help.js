@@ -1,5 +1,6 @@
 import { Box, Text, useStdout } from 'ink';
 import { h } from '../h.js';
+import { wrapRow } from '../chatview.js';
 
 const HELP = {
   mode1: [
@@ -141,18 +142,30 @@ export function Help({ mode, topic, lab = false, page = 0 }) {
     : mode === 'mode3' && lab ? [...HELP.mode3.slice(0, HELP.mode3.findIndex((r) => r[1] === 'Elsewhere')), ...LAB_CHAT, ...HELP.mode3.slice(HELP.mode3.findIndex((r) => r[1] === 'Elsewhere'))]
       : (HELP[mode] || []);
   const all = [...own, ...GLOBAL];
-  const per = termRows ? Math.max(5, termRows - 3 - 6) : all.length;   // the app's header; margin, border, title, footer
-  const pages = Math.max(1, Math.ceil(all.length / per));
+  // each entry as the rows it takes at this width: the key in its column (a longer one keeps a space after it), the
+  // text wrapped under its own column -- a page is then exactly what fits
+  const cols = (stdout && stdout.columns) || 100;
+  const KEY_W = 17;
+  const labelW = Math.max(16, cols - 4 - KEY_W);
+  const lines = [];
+  all.forEach(([k, label], i) => {
+    if (k === '') { lines.push({ key: `h${i}`, head: label }); return; }
+    const key = k.length >= KEY_W ? `${k} ` : k.padEnd(KEY_W);
+    if (key.length > KEY_W) { lines.push({ key: `k${i}`, k: key }); }
+    wrapRow(label, labelW).forEach((part, j) => lines.push({ key: `l${i}.${j}`, k: j === 0 && key.length <= KEY_W ? key : ' '.repeat(KEY_W), text: j ? part.replace(/^ +/, '') : part }));
+  });
+  const per = termRows ? Math.max(5, termRows - 3 - 6) : lines.length;   // the app's header; margin, border, title, footer
+  const pages = Math.max(1, Math.ceil(lines.length / per));
   const p = Math.min(Math.max(0, page), pages - 1);
-  const rows = all.slice(p * per, (p + 1) * per);
+  const rows = lines.slice(p * per, (p + 1) * per);
   return h(Box, { borderStyle: 'round', borderColor: 'blue', paddingX: 1, marginTop: 1 },
     h(Box, { flexDirection: 'column' },
       h(Text, { bold: true, color: 'blue' }, `Help${pages > 1 ? `  (page ${p + 1} of ${pages})` : ''}`),
-      rows.map(([k, label]) => (k === ''
-        ? h(Text, { key: label, bold: true, wrap: 'truncate-end' }, label)
-        : h(Text, { key: k + label, wrap: 'truncate-end' },
-          h(Text, { color: 'cyan' }, k.padEnd(16)),
-          label,
+      rows.map((r) => (r.head != null
+        ? h(Text, { key: r.key, bold: true, wrap: 'truncate-end' }, r.head)
+        : h(Text, { key: r.key, wrap: 'truncate-end' },
+          h(Text, { color: 'cyan' }, r.k),
+          r.text || '',
         ))),
       pages > 1 ? h(Text, { dimColor: true }, `${p + 1 < pages ? 'space or → next page · ' : ''}${p > 0 ? '← back · ' : ''}esc or ? closes`) : null,
     ),

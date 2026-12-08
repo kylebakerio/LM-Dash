@@ -21,6 +21,15 @@ test('rows never run past the width; fitRow cuts with an ellipsis', () => {
   assert.equal(fitRow('abc', 6), 'abc');
 });
 
+test('an indented line keeps its indent on the rows it wraps onto; the question tool\'s chip says its question', () => {
+  const rows = wrapRow('  thinking · 62 chars · I will use a tool. That is the plan and more words to wrap.', 40);
+  assert.ok(rows.length > 1);
+  for (const r of rows.slice(1)) assert.match(r, /^ {2}\S/);
+  assert.ok(widest(rows) <= 40);
+  assert.deepEqual(wrapRow('You: not indented at all, so it wraps back to the edge here', 30).slice(1).map((r) => /^\S/.test(r)), [true]);
+  assert.equal(toolChip({ tool: 'question', status: 'running', input: { questions: [{ question: 'Which file?' }] } }).text, '? [running] question: Which file?');
+});
+
 test('a time on every message: compact, after its text (today: the time alone)', () => {
   const at = new Date(2026, 11, 7, 16, 19).getTime();
   assert.match(stamp(at, at + 60000), /^4:19\s?PM$/);

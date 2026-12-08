@@ -23,10 +23,19 @@ export const M = require('../../ui/occhat/model.js');
 export const L = require('../../ui/shared/chatlive.js');
 
 // ---------------------------------------------------------------- wrapping
-/** One logical line (ANSI allowed) -> the rows it takes at this width (hard-wrapped, never wider). */
+const ANSI_RE = /\x1b\[[0-9;]*m/g;
+/**
+ * One logical line (ANSI allowed) -> the rows it takes at this width (hard-wrapped, never wider). A line that starts
+ * indented keeps its indent on the rows it wraps onto (a hanging indent), so an indented note never runs back to the
+ * left edge.
+ */
 export function wrapRow(s, width) {
   const w = Math.max(4, width | 0);
-  return wrapAnsi(String(s), w, { hard: true, trim: false, wordWrap: true }).split('\n');
+  const str = String(s);
+  const hang = Math.min(8, (/^ */.exec(str.replace(ANSI_RE, '')) || [''])[0].length);
+  if (!hang || stringWidth(str) <= w) return wrapAnsi(str, w, { hard: true, trim: false, wordWrap: true }).split('\n');
+  const rows = wrapAnsi(str, w - hang, { hard: true, trim: false, wordWrap: true }).split('\n');
+  return rows.map((r, i) => (i ? ' '.repeat(hang) + r.replace(/^((?:\x1b\[[0-9;]*m)*) +/, '$1') : r));
 }
 export function wrapRows(lines, width) { return lines.flatMap((l) => wrapRow(l, width)); }
 /** Cut to one row: the end replaced by … when it does not fit. */
@@ -195,7 +204,9 @@ export function toolIcon(name) { for (const [re, ic] of TOOL_ICONS) if (re.test(
 
 /** "$ [running · 4s] bash: pytest -q": a call as a chip, its state in words (M.toolState). */
 export function toolChip(e, { now = Date.now(), waiting = false, max = 56 } = {}) {
-  const base = M.toolLine({ ...e, status: 'x' }).replace(/ -> x$/, '');
+  // the question tool's input is its questions: the first one's words, not its JSON
+  const q = e.tool === 'question' && e.input && Array.isArray(e.input.questions) && e.input.questions[0] ? e.input.questions[0].question : null;
+  const base = q && e.status !== 'completed' ? `question: ${q}` : M.toolLine({ ...e, status: 'x' }).replace(/ -> x$/, '');
   const state = M.toolState(e, now, waiting);
   const short = base.length > max ? `${base.slice(0, max - 1)}…` : base;
   const text = `${toolIcon(e.tool)} [${state}] ${short}`;

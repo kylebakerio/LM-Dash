@@ -795,7 +795,7 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
       if (imgs.length) { msg = t2; images = imgs.map((m) => ({ dataUrl: m.dataUrl })); }
     }
     const lv = thinkByRef.current[c.id] || (c.backend === 'claude' || c.backend === 'opencode' ? 'xhigh' : 'default');
-    try { await c.prompt(msg, lv, { interrupt, images }); if (c.busy && !interrupt) note_('sent (queued if a turn is running)', 'cyan'); }
+    try { await c.prompt(msg, lv, { interrupt, images }); }
     catch (err) { setInput((v) => v || text); note_(err.message, 'red'); }
   }
 
@@ -1374,7 +1374,7 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
     `thinking: ${lv}`,
     tok != null && win ? `ctx ${Math.round(tok / 1000)}k/${Math.round(win / 1000)}k` : null,
   ].filter(Boolean) : onLocal ? [
-    `runner: opencode in ${oc.dir}`,
+    `runner: opencode in ${String(oc.dir || '').replace(os.homedir(), '~')}`,
     oc.status !== 'ready' ? oc.status : null,
     `thinking: ${lv}`,
     `perms: ${(oc.settings && oc.settings.permissions) || '?'}`,

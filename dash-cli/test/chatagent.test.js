@@ -254,7 +254,7 @@ test('after a dashboard restart: the model coming back, or why not, with /relaun
   const { view } = mount(client);
   t.after(view.unmount);
   await sleep(80);
-  assert.match(view.lastFrame().replace(/\s*\n/g, ' '), /could not be started again: out of memory · \/relaunch/);
+  assert.match(view.lastFrame().replace(/\s*\n\s*/g, ' '), /could not be started again: out of memory · \/relaunch/);
   await type(view, '/relaunch');
   assert.ok(client.calls.some((c) => c[0] === 'POST' && c[1] === '/api/launch/resume'));
 });
