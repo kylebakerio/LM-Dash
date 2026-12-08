@@ -111,6 +111,24 @@ export function agentLine(agent) {
   return [agent.driverLabel, agent.promptLabel ? `prompt ${agent.promptLabel}` : null].filter(Boolean).join(' + ') || 'opencode as it comes';
 }
 
+// What to do after a start that failed, by why it failed (the web Simple launcher's hints, ui/simplelaunch/index.js):
+// the dashboard did not answer -> read the list again; a build that cannot load the model -> its own saved profile (the
+// refusal names it) or its build in Advanced; a card held by the queue -> pause a lane; else memory -> a smaller context.
+// `tui`: the TUI's Simple screen (its keys), else `lldash-cli launch`.
+export function failHint(error, { tui = false } = {}) {
+  const e = String(error || '');
+  if (/failed to fetch|fetch failed|networkerror|load failed|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|aborted due to timeout|socket hang up/i.test(e)) {
+    return `Could not reach the dashboard (dropped connection or expired login): ${tui ? 'r reads the list again, then Start again' : 'try again'}.`;
+  }
+  if (/does not load in|cannot load|wrapper/i.test(e)) {
+    return `Start the model's own saved profile (named above), or pick its build in ${tui ? 'Advanced (a)' : "lldash-cli's Launch screen (Advanced)"}.`;
+  }
+  if (/busy/i.test(e)) return 'The cards it needs are in use: pause a lane (or take it over in Chat), then Start again.';
+  return tui ? 'A smaller context needs less memory; Advanced (a) changes the setup.' : 'A smaller context needs less memory; lldash-cli (Launch, Advanced) changes the setup.';
+}
+
+const isBuildRefusal = (err, msg) => (err && err.code === 'MODEL_BUILD_MISMATCH') || /--allow-build-mismatch to start anyway/.test(msg);
+
 // ---------------------------------------------------------------- `lldash-cli launch`
 const yesNo = (a, dflt) => { const s = String(a || '').trim().toLowerCase(); return s ? /^y/.test(s) : dflt; };
 
@@ -127,8 +145,9 @@ export async function opencodeThenStop({ ask, out, deps, agent = {}, options = {
   return code;
 }
 
-// deps: catalog() -> GET /api/launch/simple; status() -> the dashboard's state frame; start(name, {force, anyway}) ->
-// resolves when ready (rejects with why not); openOpencode(options) -> { code }; stop().
+// deps: catalog() -> GET /api/launch/simple; status() -> the dashboard's state frame; start(name, {force, anyway,
+// allowBuildMismatch}, overrides, { onStarted }) -> resolves when ready (rejects with why not; onStarted({ note }) as soon as
+// the start is accepted: the card it runs on); openOpencode(options) -> { code }; stop().
 export async function runLaunchCommand({ ask, out, deps, opts = {}, now = Date.now() }) {
   const catalog = await deps.catalog();
   const agent = catalog.agent || { source: 'none' };
@@ -223,10 +242,19 @@ export async function runLaunchCommand({ ask, out, deps, opts = {}, now = Date.n
   out('');
   out(`Starting ${pick.profile}: ${pick.what}`);
   let flags = {};
+  // the card it runs on (or the idle one it moved to), as soon as the dashboard accepts the start
+  const hooks = { onStarted: (r) => { if (r && r.note) out(`   ${r.note}`); } };
   for (;;) {
-    try { await deps.start(pick.profile, flags, pick.overrides || null); break; }
+    try { await deps.start(pick.profile, flags, pick.overrides || null, hooks); break; }
     catch (err) {
       const msg = String((err && err.message) || err);
+      // a build that cannot load this model (2026-12-07): the dashboard's words name the build and the profile that work
+      if (isBuildRefusal(err, msg) && !flags.allowBuildMismatch) {
+        out(msg.replace(/\s*\(--allow-build-mismatch[^)]*\)/, ''));
+        if (yesNo(await ask('Start anyway? It will most likely fail to load. [y/N] '), false)) { flags = { ...flags, allowBuildMismatch: true }; continue; }
+        out(failHint(msg));
+        return { code: 1 };
+      }
       if (/--force to start anyway/.test(msg) && !flags.force) {
         out(msg.replace(/\s*\(--force to start anyway\)/, ''));
         if (yesNo(await ask('Start anyway? The queue item on that card loses it. [y/N] '), false)) { flags = { ...flags, force: true }; continue; }
@@ -238,7 +266,7 @@ export async function runLaunchCommand({ ask, out, deps, opts = {}, now = Date.n
         return { code: 1 };
       }
       out(`Did not start: ${msg}`);
-      out('A smaller context needs less memory; lldash-cli (Launch, Advanced) changes the setup.');
+      out(failHint(msg));
       return { code: 1 };
     }
   }

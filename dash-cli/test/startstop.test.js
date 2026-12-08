@@ -12,12 +12,17 @@ const PROFILES = {
   },
 };
 
-function fakeClient({ availability = null, startError = null } = {}) {
+function fakeClient({ availability = null, startError = null, startAnswer = { ok: true } } = {}) {
   const calls = [];
+  const errors = Array.isArray(startError) ? [...startError] : startError ? [startError] : [];
   return {
     baseUrl: 'http://127.0.0.1:3000', calls,
     async getJson(p) { calls.push(['GET', p]); return { ...PROFILES, availability }; },
-    async postJson(p, body) { calls.push(['POST', p, body]); if (p === '/api/start' && startError) throw startError; return { ok: true }; },
+    async postJson(p, body) {
+      calls.push(['POST', p, body]);
+      if (p === '/api/start' && errors.length) throw errors.shift();
+      return p === '/api/start' ? startAnswer : { ok: true };
+    },
   };
 }
 
@@ -85,4 +90,48 @@ test('startProfile: a kit-engine profile goes as saved (no llama form), with its
   const client = { getJson: async () => ({ version: 3, profiles: { ink: { config: cfg } } }), postJson: async (p, b) => { posts.push([p, b]); return {}; } };
   await startProfile(client, 'ink', { wait: false, overrides: { thinking: 'max', modelPath: '/etc/passwd' } });
   assert.deepEqual(posts[0][1], { ...cfg, thinking: 'max' }, 'the thinking level only: nothing else is overridden');
+});
+
+
+// 2026-12-07 (the dashboard's lib/buildcompat.js): a build that cannot load the model file is refused in words (409
+// MODEL_BUILD_MISMATCH, naming the build and the saved profile that work); --allow-build-mismatch is the explicit "start
+// anyway". Every start names the card it runs on (`note`), moved to an idle identical card or not.
+const MISMATCH = () => Object.assign(new Error('Not started: bonsai25 does not load in b12973: its experts are packed the Avalon way (GGUF keys avalon.*), so only an Avalon build loads it. Use the build avalon-1xtx (it loaded there last), or start its saved profile "opt · Avalon".'),
+  { status: 409, data: { code: 'MODEL_BUILD_MISMATCH', compat: { verdict: 'bad', suggest: { build: 'avalon-1xtx', why: 'it loaded there last' }, profile: 'opt · Avalon' } } });
+
+test('startProfile: a build refusal keeps the server\'s words, says how to start anyway, and carries its code and compat', async () => {
+  const c = fakeClient({ startError: MISMATCH() });
+  const err = await startProfile(c, 'bonsai', { wait: false }).then(() => null, (e) => e);
+  assert.ok(err, 'rejected');
+  assert.match(err.message, /^Not started: bonsai25 does not load in b12973: .* Use the build avalon-1xtx \(it loaded there last\), or start its saved profile "opt · Avalon"\. \(--allow-build-mismatch to start anyway\)$/);
+  assert.equal(err.code, 'MODEL_BUILD_MISMATCH');
+  assert.equal(err.compat.suggest.build, 'avalon-1xtx');
+  assert.equal(c.calls.filter((x) => x[1] === '/api/start').length, 1, 'nothing resent by itself');
+});
+
+test('startProfile: allowBuildMismatch reaches the request only (one-off, never in the profile)', async () => {
+  const c = fakeClient();
+  await startProfile(c, 'bonsai', { wait: false, allowBuildMismatch: true });
+  const post = c.calls.find((x) => x[1] === '/api/start');
+  assert.equal(post[2].allowBuildMismatch, true);
+  assert.equal(post[2].force, undefined);
+  const plain = fakeClient();
+  await startProfile(plain, 'bonsai', { wait: false });
+  assert.equal('allowBuildMismatch' in plain.calls.find((x) => x[1] === '/api/start')[2], false);
+});
+
+test('startProfile: the start\'s note (the card it runs on, or the idle card it moved to) comes back, and onStarted hears it as soon as the start is accepted', async () => {
+  const note = 'RX 7900 XTX #1 (ROCm0) is busy; running on idle RX 7900 XTX #2 (ROCm1)';
+  const c = fakeClient({ startAnswer: { status: 'launching', note, cards: 'RX 7900 XTX #2 (ROCm1)', build: 'b12973' } });
+  const heard = [];
+  let closed = false;
+  const subscribe = (onEvent) => { setImmediate(() => { heard.push('state'); onEvent({ state: 'loading' }); onEvent({ state: 'ready' }); }); return () => { closed = true; }; };
+  const r = await startProfile(c, 'bonsai', { subscribe, onStarted: (s) => heard.push(s.note) });
+  assert.equal(r.note, note);
+  assert.equal(r.cards, 'RX 7900 XTX #2 (ROCm1)');
+  assert.equal(r.build, 'b12973');
+  assert.deepEqual(heard, [note, 'state'], 'onStarted first, before the wait for ready');
+  assert.equal(closed, true);
+  const old = await startProfile(fakeClient({ startAnswer: { status: 'launching' } }), 'bonsai', { wait: false });
+  assert.equal(old.note, null, 'an older server says nothing: no note');
 });
