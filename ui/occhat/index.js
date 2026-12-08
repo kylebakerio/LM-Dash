@@ -1806,6 +1806,8 @@ function boot() {
             offer.setAttribute('data-oc-offer', lab ? 'lab' : 'agent');
             const running = cfg && cfg.model ? String(cfg.model.model).split('/').pop() : null;
             offer.appendChild(el(doc, 'div', 'oc-note', running ? `Model running: ${running}. Or:` : `No model is running: ${lab ? 'the lab manager' : 'the agent'} needs one.`));
+            // the lanes are the bench plugin's: without it there is nothing to take over (2026-12-07)
+            const lanesHere = !(window.LLDash && typeof window.LLDash.hasPlugin === 'function') || window.LLDash.hasPlugin('bench');
             const take = el(doc, 'button', 'oc-btn', 'Take over a lane…');
             take.type = 'button'; take.setAttribute('data-oc-takeover', '');
             take.title = 'The lanes and what each runs are listed above the chat: take one over (its item stops for continuance), then Use in Chat';
@@ -1814,7 +1816,7 @@ function boot() {
                 if (window.ChatHost && window.ChatHost.setDrawerOpen) window.ChatHost.setDrawerOpen(false);
                 const le = doc.getElementById('lane-engines'); if (le && le.scrollIntoView) le.scrollIntoView({ block: 'start' });
             };
-            offer.appendChild(take);
+            if (lanesHere) offer.appendChild(take);
             const pickKey = `${LS_SETTINGS}.launch.${lab ? 'lab' : 'agent'}`;
             const def = lab ? ((setup.pinned || []).find((x) => x.key === pinKey) || {}).launchProfile : setup.launch && setup.launch.profile;
             const pick = el(doc, 'select', null); pick.setAttribute('data-oc-launch', '');

@@ -1,0 +1,92 @@
+'use strict';
+// Lab-only pieces of the core page show only with the bench plugin (2026-12-07, Kyle: "Tools that are lab only should
+// just go but not be visible in the UI unless the bench plugin is active"). The page knows its plugins from the nav
+// buttons the server put in (lib/pluginpage.js: data-plugin on each): LLDash.plugins / LLDash.hasPlugin. Without
+// 'bench': the lanes above the chat (ui/laneengines), the take-over's give-back clock and its presence pings
+// (ui/takeoverclock), the agent chat's "Take over a lane" and the push-alerts button render nothing and ask nothing.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const { parseHTML } = require('linkedom');
+
+const DIR = process.env.LLDASH_DIR || path.join(__dirname, '..');
+const src = (f) => fs.readFileSync(path.join(DIR, f), 'utf8');
+const NAV_BENCH = '<nav><button id="tab-interactive"></button><button type="button" id="tab-lab" class="nav-tab" data-plugin-tab="lab" data-plugin="bench">Lab</button></nav>';
+
+// a page with (or without) the bench plugin's nav button, its LLDash, a fetch that records, a Poll that runs at once
+function page({ bench, body = '' }) {
+    const { window, document } = parseHTML(`<html><head></head><body>${bench ? NAV_BENCH : '<nav><button id="tab-interactive"></button></nav>'}${body}</body></html>`);
+    const calls = [];
+    const polls = [];
+    Object.assign(globalThis, { window, document, MutationObserver: class { observe() {} disconnect() {} } });
+    window.document = document;
+    globalThis.fetch = async (u) => { calls.push(String(u)); return { ok: true, status: 200, json: async () => ({ lanes: [], ownServer: false, state: 'stopped' }) }; };
+    globalThis.Poll = { every: (fn, ms) => { polls.push(ms); fn(); return { now: () => fn(), stop() {} }; } };
+    delete globalThis.LLDash;
+    new Function('globalThis', src('ui/shared/lldash.js').replace('typeof globalThis !== \'undefined\' ? globalThis : this', 'globalThis'))(globalThis);
+    window.LLDash = globalThis.LLDash;
+    return { window, document, calls, polls };
+}
+
+test('LLDash.plugins / hasPlugin: read from the nav buttons the server put in, no request', () => {
+    const on = page({ bench: true });
+    assert.deepStrictEqual(globalThis.LLDash.plugins, ['bench']);
+    assert.strictEqual(globalThis.LLDash.hasPlugin('bench'), true);
+    assert.deepStrictEqual(on.calls, []);
+    page({ bench: false });
+    assert.deepStrictEqual(globalThis.LLDash.plugins, []);
+    assert.strictEqual(globalThis.LLDash.hasPlugin('bench'), false);
+});
+
+test('the lanes above the chat: without the bench plugin hidden, never asked for; with it, listed', async () => {
+    const off = page({ bench: false, body: '<section id="lane-engines"></section>' });
+    await import(`../ui/laneengines/index.js?off=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepStrictEqual(off.calls, [], 'no /api/launch/lanes');
+    assert.deepStrictEqual(off.polls, [], 'no poll started');
+    assert.strictEqual(off.document.getElementById('lane-engines').hidden, true);
+    const on = page({ bench: true, body: '<section id="lane-engines"></section>' });
+    await import(`../ui/laneengines/index.js?on=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(on.calls.includes('/api/launch/lanes'), 'the lab lists its lanes');
+    assert.notStrictEqual(on.document.getElementById('lane-engines').hidden, true);
+});
+
+test('the give-back clock: without the bench plugin no list, no presence ping, its slot stays hidden', async () => {
+    const body = '<div id="chat-input-bar"></div><div id="takeover-clock" hidden></div>';
+    const off = page({ bench: false, body });
+    await import(`../ui/takeoverclock/index.js?off=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepStrictEqual(off.calls, []);
+    assert.deepStrictEqual(off.polls, []);
+    assert.strictEqual(off.document.getElementById('takeover-clock').hidden, true);
+    const on = page({ bench: true, body });
+    await import(`../ui/takeoverclock/index.js?on=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(on.polls.length >= 1, 'the lab wires it (its list and presence timers)');
+});
+
+test('push alerts: the button shows only with the bench plugin (its Lab manager is what sends them)', () => {
+    for (const bench of [false, true]) {
+        const p = page({ bench, body: '<button id="push-toggle"><span data-push-label>Alerts</span></button>' });
+        Object.defineProperty(p.document, 'readyState', { value: 'complete', configurable: true });
+        new Function('window', 'document', 'navigator', src('ui/shared/push.js'))(p.window, p.document, {});
+        assert.strictEqual(p.document.getElementById('push-toggle').hidden, !bench, `bench ${bench}`);
+    }
+});
+
+test('each lab-only piece of the core page asks for the bench plugin (a guard on the four places)', () => {
+    for (const f of ['ui/laneengines/index.js', 'ui/takeoverclock/index.js', 'ui/occhat/index.js', 'ui/shared/push.js']) {
+        assert.match(src(f), /hasPlugin\('bench'\)/, f);
+    }
+});
+
+test('a page whose plugin API predates hasPlugin (a cached lldash.js across an update) keeps the lanes, as before', async () => {
+    const p = page({ bench: false, body: '<section id="lane-engines"></section>' });
+    globalThis.LLDash = { tabs: [] };
+    p.window.LLDash = globalThis.LLDash;
+    await import(`../ui/laneengines/index.js?old=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(p.calls.includes('/api/launch/lanes'));
+});

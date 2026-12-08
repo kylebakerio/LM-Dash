@@ -2,6 +2,9 @@
 // into script.js. Loaded after the core's shared scripts (Route) and before the plugins' early scripts and script.js.
 //
 //   LLDash.tabs                  the plugin tabs on this page, in nav order (the server put their buttons in: lib/pluginpage.js)
+//   LLDash.plugins               the plugins on this page (each one's nav buttons carry data-plugin), no request needed
+//   LLDash.hasPlugin(name)       is it loaded? The core's lab-only pieces (the lanes above the chat, the take-over's
+//                                give-back clock, "Take over a lane", push alerts) show only with 'bench' (2026-12-07)
 //   LLDash.onTab(id, {show, hide})  the tab opens: show(route, {prev, again}) -- for its first route and every one after
 //                                   while it is open; another tab opens: hide()
 //   LLDash.onStream(name, fn)    a named event on the status stream (`event: <name>`, a plugin's own): fn(value, data),
@@ -18,6 +21,9 @@
 (function (root) {
     const doc = root.document;
     const tabs = doc ? [...doc.querySelectorAll('[data-plugin-tab]')].map((b) => b.getAttribute('data-plugin-tab')) : [];
+    // Kyle 2026-12-07: "Tools that are lab only should just go but not be visible in the UI unless the bench plugin is
+    // active." The page knows its plugins from the nav buttons the server put in (no plugin, no button, no request).
+    const plugins = doc ? [...new Set([...doc.querySelectorAll('[data-plugin]')].map((b) => b.getAttribute('data-plugin')).filter(Boolean))] : [];
     if (root.Route) for (const id of tabs) if (!root.Route.TABS.includes(id)) root.Route.addTab(id);
 
     // The page's own events a plugin may follow (LLDash.on), told by script.js:
@@ -62,6 +68,8 @@
 
     root.LLDash = {
         tabs,
+        plugins,
+        hasPlugin: (name) => plugins.includes(String(name)),
         onStream,
         onTab,
         lanes: () => lanes,

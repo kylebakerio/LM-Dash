@@ -178,8 +178,12 @@
     }
 
     function init() {
+        // only the bench plugin sends alerts (its Lab manager): without it the button is not shown (2026-12-07); the
+        // service worker below still registers, for the installed app
+        const lab = !(root.LLDash && typeof root.LLDash.hasPlugin === 'function') || root.LLDash.hasPlugin('bench');   // (an lldash.js from before hasPlugin: shown, as before)
         const btn = document.getElementById('push-toggle');
-        if (btn) {
+        if (btn && !lab) { btn.hidden = true; btn.style.display = 'none'; }
+        if (btn && lab) {
             btn.addEventListener('click', async () => {
                 if (menuEl) { closeMenu(); return; }
                 if (!subscribed) {

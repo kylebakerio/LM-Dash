@@ -229,6 +229,22 @@ test('pinned chat does not appear in chat history before passing the gate; unloc
     p.window.OcChat.leave();
 });
 
+// 2026-12-07 (Kyle: lab-only tools not visible without the bench plugin): no plugin, no lanes, no "Take over a lane"
+test('without the bench plugin the agent is offered a saved profile to launch, never a lane to take over', async () => {
+    const backends = [{ id: 'opencode', name: 'opencode', available: true }];
+    const p = await bootPage(async (u) => (String(u) === '/api/oc/status' ? jsonRes({ enabled: true, hint: null, backends, pinned: [], launch: { profile: null, ramGiB: {}, ramFreeGiB: 10 } })
+        : String(u) === '/api/launch/simple' ? jsonRes({ saved: [{ name: 'Strong', runnable: true, status: 'ready' }] }) : jsonRes({ plain: true })));
+    p.window.LLDash = { hasPlugin: () => false };
+    await p.document.getElementById('oc-chip').onclick();
+    await new Promise((r) => setTimeout(r, 10));
+    const offer = p.document.getElementById('oc-pop').querySelector('[data-oc-offer]');
+    assert.ok(offer, 'the model offer is there');
+    assert.strictEqual(offer.querySelector('[data-oc-takeover]'), null, 'no lane to take over');
+    assert.ok(offer.querySelector('[data-oc-launch]'), 'a saved profile to launch');
+    assert.ok(!/lane/i.test(offer.textContent), 'no lane named');
+    p.window.OcChat.leave();
+});
+
 test('a local-model agent is offered a lane to take over or a saved profile to launch, the default preselected, its RAM fit said', async () => {
     const backends = [{ id: 'opencode', name: 'opencode', available: true }, { id: 'claude', name: 'Claude Code', available: true }];
     const saved = { saved: [{ name: 'Qwen4 one XTX', runnable: true, status: 'ready' }, { name: 'Avalon FN', runnable: true, status: 'ready' }, { name: 'Gone', runnable: false, status: 'unavailable', reason: 'no file' }] };
@@ -236,6 +252,7 @@ test('a local-model agent is offered a lane to take over or a saved profile to l
         : String(u) === '/api/launch/simple' ? jsonRes(saved) : jsonRes({ plain: true })));
     const started = [];
     p.window.LaunchForm = { startProfileAs: async (n) => { started.push(n); return { ok: true }; } };
+    p.window.LLDash = { hasPlugin: (n) => n === 'bench' };   // the lab: the bench plugin's lanes are there to take over
     const chip = p.document.getElementById('oc-chip');
     await chip.onclick();
     const pop = p.document.getElementById('oc-pop');

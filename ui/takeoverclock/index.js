@@ -173,6 +173,9 @@ function wire(doc, slot) {
 
 const doc0 = typeof document !== 'undefined' ? document : null;
 const slot0 = doc0 ? doc0.getElementById('takeover-clock') : null;
-if (slot0) wire(doc0, slot0);
+// a card held for Chat is the bench plugin's take-over: without the plugin no line, no list, no presence ping (2026-12-07)
+// (a cached ui/shared/lldash.js from before hasPlugin: as before, wired)
+const lab0 = !(globalThis.LLDash && typeof globalThis.LLDash.hasPlugin === 'function') || globalThis.LLDash.hasPlugin('bench');
+if (slot0 && lab0) wire(doc0, slot0);
 
 export { hhmm, cardName, heldRecords, lineText, atLimit, shouldPing, markup, PING_MS, INTERACT_MS, LIST_MS };
