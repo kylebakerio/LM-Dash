@@ -672,7 +672,12 @@ setInterval(() => {
         connectSSE();
     }
 }, 15000);
-window.addEventListener('beforeunload', () => eventSource.close());
+window.addEventListener('beforeunload', () => { if (eventSource) eventSource.close(); });
+// THE STREAM WHILE HIDDEN (2026-12-07, Kyle's 4 GB tablet kills the installed app in the background): hidden for 20 s, the
+// status stream is closed -- its 1 Hz telemetry and lanes ticks were parsed all along (~2.3 s of CPU a minute) though
+// nothing was drawn. Shown again, it opens at once and the server sends the newest state and ticks first. (Monitor's
+// this-session rows miss the requests that finished meanwhile; History has them all.)
+if (window.PageDiet) PageDiet.streamWhileShown({ graceMs: 20000, close: () => { if (eventSource) { try { eventSource.close(); } catch (e) { /* gone */ } eventSource = null; } }, open: () => connectSSE() });
 
 // --- LIVE TICKS (2026-10-22) ---
 // Kyle: "cloudflare says lab.kylebaker.io got 65.1k requests in the last 24 hours ... that's an internal site ... sounds
@@ -7694,7 +7699,9 @@ let sessionOmniHistory = [];
 let sessionOmniPreviewChart = null;
 let sessionOmniRefreshTimer = null;
 const SESSION_OMNI_WINDOW_MS = 2 * 60 * 1000;
-const SESSION_OMNI_CAP = 20000; // guard against unbounded growth on a long-uptime session
+// at most this many: over it the older samples are thinned (ui/shared/pagediet.js), so a long session stays bounded and
+// still spans from its start. It was 20,000 kept one per second: ~34 MiB of heap after 5.5 h (2026-12-07, measured).
+const SESSION_OMNI_CAP = 3600;
 
 const SESSION_OMNI_TPS_COLOR = 'rgba(74,222,128,1)';
 
@@ -7752,7 +7759,9 @@ function recordSessionTick(wrapper, stats) {
             genTps: lanes.length ? null : (live.genTps ?? null),
             prefillProgress: lanes.length ? null : (live.prefillProgress ?? null),
         });
-        if (sessionTickSamples.length > SESSION_OMNI_CAP) sessionTickSamples.splice(0, sessionTickSamples.length - SESSION_OMNI_CAP);
+        if (sessionTickSamples.length > SESSION_OMNI_CAP) {
+            sessionTickSamples = window.PageDiet ? PageDiet.thinSamples(sessionTickSamples, SESSION_OMNI_CAP) : sessionTickSamples.slice(-SESSION_OMNI_CAP);
+        }
     }
     if (isMonitorModeActive) {
         // The server cards are drawn from the lanes answer the sidebar reads (applyLanesLive, 2026-10-29); this tick

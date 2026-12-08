@@ -227,3 +227,24 @@ test('several conversations: a switcher tab each (and the web chat); an idle one
     assert.strictEqual(p.web.showWeb, 1);
     p.window.OcChat.leave();
 });
+
+// I (the tablet's memory, 12-07): a long transcript draws its newest 150 entries; "show earlier" adds 200 at a time
+test('a long transcript draws only its newest entries, with a "show earlier" that adds more', async () => {
+    const { renderView, TRANSCRIPT_WINDOW } = await load();
+    const r = root();
+    const parts = Array.from({ length: 400 }, (_, i) => ({ id: `x${i}`, type: 'text', text: `answer ${i}` }));
+    let redraws = 0;
+    const o = { chat: CHAT, redraw: () => { redraws += 1; } };
+    renderView(r, st(parts), o);
+    assert.strictEqual(TRANSCRIPT_WINDOW, 150);
+    assert.strictEqual(r.querySelectorAll('.oc-text').length, 150);
+    assert.match(r.querySelector('.oc-text').textContent, /^answer 250/, 'the newest ones (401 entries: the user message and answers 0-249 are not drawn)');
+    const more = r.querySelector('[data-oc-earlier]');
+    assert.strictEqual(more.textContent, 'show 200 earlier (251 not shown)');
+    more.click();
+    assert.strictEqual(redraws, 1);
+    renderView(r, st(parts), o);
+    assert.strictEqual(r.querySelectorAll('.oc-text').length, 350);
+    renderView(r, st(parts), { ...o, chat: { ...CHAT, id: 'z'.repeat(32) } });
+    assert.strictEqual(r.querySelectorAll('.oc-text').length, 150, 'another chat starts at the newest again');
+});

@@ -115,7 +115,7 @@ function render() {
 }
 
 async function refresh() {
-    if (!root || root.classList.contains('hidden')) return;
+    if (!root || root.classList.contains('hidden') || document.hidden) return;   // nothing to draw while hidden (2026-12-07)
     try {
         const r = await getJson(LIST);
         if (r.ok) { last = r.body; render(); }

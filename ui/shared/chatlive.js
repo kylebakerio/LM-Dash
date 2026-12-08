@@ -209,6 +209,7 @@
         // the first sentence comes at once; each next one fades out and in (full motion) or is swapped
         function show(first = false) {
             if (line.isConnected === false) { stop(); return; }
+            if (doc && doc.hidden && !first) return;   // nobody reads it while the page is hidden
             const j = pickSentence(list, prev, rand);
             if (j < 0) return;
             prev = j;

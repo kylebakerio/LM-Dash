@@ -16,9 +16,14 @@
 // bold) -- an agent reads untrusted files, and this page can drive a shell.
 import './model.js';
 import '../shared/chatlive.js';
+import '../shared/pagediet.js';
 
 const M = globalThis.OcChatModel;
 const L = globalThis.ChatLive;
+const D = globalThis.PageDiet;
+// A long transcript (the Lab manager's thread: ~1,500 entries) draws its newest TRANSCRIPT_WINDOW entries; "show earlier"
+// adds TRANSCRIPT_MORE at a time (2026-12-07, the tablet's memory: most of the page's DOM was the transcript).
+export const TRANSCRIPT_WINDOW = 150, TRANSCRIPT_MORE = 200;
 const LS_MODE = 'occhat.mode';
 const LS_SETTINGS = 'occhat.settings';
 const LS_DIRS = 'occhat.dirs';
@@ -251,6 +256,7 @@ const CSS = `
 .oc-opt-desc{font-size:11px;font-weight:400;color:var(--text-3)}
 .oc-ask input[type=text]{width:100%;box-sizing:border-box;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:6px;color:var(--text-1);font:inherit;font-size:13px;padding:5px 8px}
 .oc-ask-actions{display:flex;gap:6px;flex-wrap:wrap}
+.oc-earlier{align-self:center;margin:4px 0}
 .oc-plan{position:sticky;top:0;z-index:3;border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface-1);box-shadow:0 2px 10px rgba(0,0,0,.14);min-width:0;max-width:100%;box-sizing:border-box}
 .oc-plan[hidden]{display:none}
 .oc-plan>summary{cursor:pointer;padding:5px 10px;font-size:12px;font-weight:600;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none}
@@ -1018,13 +1024,34 @@ export function renderView(root, state, opts = {}) {
         });
     }
     const waitId = ((state && state.permissions) || []).length ? ([...entries].reverse().find((x) => x.kind === 'tool' && x.status !== 'completed' && x.status !== 'error') || {}).id || null : null;
+    // the newest entries only (a window per chat; "show earlier" grows it, keeping the reader's place)
+    if (root._ocWinChat !== (chat.id || null)) { root._ocWinChat = chat.id || null; root._ocWin = TRANSCRIPT_WINDOW; }
+    const win = D.transcriptWindow(entries, root._ocWin || TRANSCRIPT_WINDOW);
+    if (win.hidden) {
+        const label = `show ${Math.min(TRANSCRIPT_MORE, win.hidden)} earlier (${win.hidden.toLocaleString()} not shown)`;
+        msgSpecs.push({
+            key: 'earlier', kind: 'earlier',
+            create: () => {
+                const b = el(doc, 'button', 'oc-btn oc-earlier', label);
+                b.type = 'button'; b.setAttribute('data-oc-earlier', '');
+                b.addEventListener('click', () => {
+                    root._ocWin = (root._ocWin || TRANSCRIPT_WINDOW) + TRANSCRIPT_MORE;
+                    root._ocKeepBottom = (root.scrollHeight || 0) - (root.scrollTop || 0);   // the reader's place, from the bottom
+                    if (opts.redraw) opts.redraw();
+                });
+                return b;
+            },
+            patch: (b) => { if (b.textContent !== label) b.textContent = label; },
+        });
+    }
     let lastAgent = null;
     const agentOf = (e) => (e.agent && !INTERNAL_MODES.has(e.agent) ? (AGENT_NAMES[e.agent] || e.agent) : who);
     // the live thinking block's speed (chars/s), per block, across renders: past reading speed it shows sentences
     if (!root._ocMeters) root._ocMeters = new Map();
     const meters = root._ocMeters;
     const liveIds = new Set();
-    for (let idx = 0; idx < entries.length; idx += 1) {
+    const first = entries.length - win.shown.length;
+    for (let idx = first; idx < entries.length; idx += 1) {
         const e = entries[idx];
         if (e.kind === 'user') lastAgent = null;
         else if (['text', 'tool', 'reasoning'].includes(e.kind)) {
@@ -1169,7 +1196,11 @@ export function renderView(root, state, opts = {}) {
         errsBox.style.display = errLines.length ? '' : 'none';
     }
 
-    if (shouldStick) {
+    if (root._ocKeepBottom != null && !shouldStick) {   // "show earlier": the same place on screen, earlier entries above it
+        root.scrollTop = Math.max(0, (root.scrollHeight || 0) - root._ocKeepBottom);
+        root._ocKeepBottom = null;
+    } else if (shouldStick) {
+        root._ocKeepBottom = null;
         root._ocProgScroll = true;
         if (typeof root.scrollTo === 'function') {
             try { root.scrollTo({ top: root.scrollHeight, behavior: 'instant' }); }
@@ -1874,7 +1905,7 @@ function boot() {
         }
     }
     const tickTimer = setInterval(() => {
-        if (!active) return;
+        if (!active || doc.hidden) return;
         const c = container(); if (c) tickTimes(c);
         const s = doc.getElementById('composer-status-slot'); if (s && !s.hidden) tickTimes(s);
     }, 1000);
