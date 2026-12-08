@@ -231,6 +231,11 @@ const CSS = `
 .oc-tool-body .oc-pre{margin:4px 0;max-height:320px;overflow:auto}
 .oc-tool-more{padding:1px 9px;border:1px dashed var(--border-strong);border-radius:999px;background:transparent;font-family:var(--font-mono);font-size:11.5px;line-height:1.6;color:var(--text-3);cursor:pointer}
 .oc-fold-reason>summary{display:block;white-space:normal;overflow:hidden}
+.oc-plan{position:sticky;top:0;z-index:3;border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface-1);box-shadow:0 2px 10px rgba(0,0,0,.14);min-width:0;max-width:100%;box-sizing:border-box}
+.oc-plan[hidden]{display:none}
+.oc-plan>summary{cursor:pointer;padding:5px 10px;font-size:12px;font-weight:600;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none}
+.oc-plan-body{max-height:min(40vh,22rem);overflow:auto;padding:0 4px 6px}
+.oc-plan-head{margin:6px 8px 2px;font-size:10.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted)}
 .oc-think-line{display:block;margin-top:2px;min-width:0;font-size:12px;line-height:1.45;color:var(--text-muted)}
 .oc-think-line .oc-think-tail{display:flex}
 .oc-think-line [data-oc-frozen],.oc-think-line [data-oc-flash]{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;overflow-wrap:anywhere;font-family:var(--font-sans);font-style:italic}
@@ -633,7 +638,14 @@ function ensureSkeleton(root, doc) {
     perms.dataset.ocPart = 'perms';
     const errs = el(doc, 'div', 'oc-errs');
     errs.dataset.ocPart = 'errs';
-    view.append(bar, side, msgs, perms, errs);
+    // the plan (2026-12-07): the driver's tasks and opencode's todos, sticky at the top of the chat column
+    const plan = el(doc, 'details', 'oc-plan');
+    plan.dataset.ocPart = 'plan';
+    plan.dataset.key = 'plan';
+    plan.hidden = true;
+    plan.appendChild(el(doc, 'summary', null, ''));
+    plan.appendChild(el(doc, 'div', 'oc-plan-body'));
+    view.append(plan, bar, side, msgs, perms, errs);
     root.appendChild(view);
     return view;
 }
@@ -653,6 +665,7 @@ export function renderView(root, state, opts = {}) {
     const msgs = [...view.children].find((c) => c.dataset.ocPart === 'msgs');
     const permsBox = [...view.children].find((c) => c.dataset.ocPart === 'perms');
     const errsBox = [...view.children].find((c) => c.dataset.ocPart === 'errs');
+    const planBox = [...view.children].find((c) => c.dataset.ocPart === 'plan');
 
     // When statusHost (#composer-status-slot) is provided, the answering/status/Stop/error strip lives integrated at the
     // bottom inside the composer card instead of sticky at the top of the transcript.
@@ -767,43 +780,50 @@ export function renderView(root, state, opts = {}) {
         if (ctx) target.appendChild(el(doc, 'span', 'oc-chip', ctx));
     }
 
-    // ---- side panels (tasks / todos / diff), reconciled by key so open folds stay open
+    // ---- the plan (2026-12-07, Kyle: "Todo list + task list in a fixed element that never scrolls out of view"): ONE
+    // panel, sticky at the top of the chat column, for the task driver's tasks and opencode's todos. Folded it is one line:
+    // the counts and the step under way; open, both lists (its own scroll when long). Open/closed is the reader's: kept
+    // across redraws, told to opts.onPlanToggle (the page remembers it), opts.planOpen when it is first drawn.
     const tasks = (opts.tasks && opts.tasks.tasks) || [];
     const todos = (state && state.todos) || [];
     const diff = (state && state.diff) || [];
+    if (planBox) {
+        if (!planBox._ocInit) {
+            planBox._ocInit = true;
+            if (opts.planOpen) planBox.open = true;
+            if (typeof planBox.addEventListener === 'function') planBox.addEventListener('toggle', () => { if (planBox._ocToggle) planBox._ocToggle(!!planBox.open); });
+        }
+        planBox._ocToggle = opts.onPlanToggle || null;
+        const sig = JSON.stringify([tasks.map((t) => [t.title, t.status]), todos.map((t) => [t.content, t.status])]);
+        if (planBox._ocSig !== sig) {
+            planBox._ocSig = sig;
+            planBox.hidden = !tasks.length && !todos.length;
+            const now = (todos.find((t) => t.status === 'in_progress') || {}).content || (tasks.find((t) => t.status === 'open') || {}).title || '';
+            const bits = ['plan'];
+            if (tasks.length) bits.push(`tasks ${tasks.filter((t) => t.status === 'done').length}/${tasks.length}`);
+            if (todos.length) bits.push(`todo ${todos.filter((t) => t.status === 'completed').length}/${todos.length}`);
+            if (now) bits.push(`now: ${now}`);
+            const sm = planBox.querySelector('summary');
+            sm.textContent = bits.join(' · ');
+            sm.title = sm.textContent;
+            const b = planBox.querySelector('.oc-plan-body');
+            b.textContent = '';
+            if (tasks.length) {
+                b.appendChild(el(doc, 'div', 'oc-plan-head', 'task driver'));
+                const ol = el(doc, 'ol', 'oc-list');
+                for (const t of tasks) ol.appendChild(el(doc, 'li', null, `${t.status === 'done' ? '✓' : t.status === 'open' ? '•' : '–'} ${t.title}`));
+                b.appendChild(ol);
+            }
+            if (todos.length) {
+                b.appendChild(el(doc, 'div', 'oc-plan-head', 'todo'));
+                const ul = el(doc, 'ul', 'oc-list');
+                for (const t of todos) ul.appendChild(el(doc, 'li', null, `${t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '•' : '·'} ${t.content}`));
+                b.appendChild(ul);
+            }
+        }
+    }
+    // ---- side panels (files changed), reconciled by key so open folds stay open
     const sideSpecs = [];
-    if (tasks.length) {
-        const sig = JSON.stringify(tasks);
-        const patch = (f) => {
-            if (f._ocSig === sig) return;
-            f._ocSig = sig;
-            f.querySelector('summary').textContent = `task driver · ${tasks.filter((t) => t.status === 'done').length}/${tasks.length} tasks done`;
-            const b = f.querySelector('.oc-side-body'); b.textContent = '';
-            const ul = el(doc, 'ol', 'oc-list');
-            for (const t of tasks) ul.appendChild(el(doc, 'li', null, `${t.status === 'done' ? '✓' : t.status === 'open' ? '•' : '–'} ${t.title}`));
-            b.appendChild(ul);
-        };
-        sideSpecs.push({
-            key: 'tasks', kind: 'side', patch,
-            create: () => { const f = foldNode(doc, 'tasks', '', () => {}); f.appendChild(el(doc, 'div', 'oc-side-body')); patch(f); return f; },
-        });
-    }
-    if (todos.length) {
-        const sig = JSON.stringify(todos);
-        const patch = (f) => {
-            if (f._ocSig === sig) return;
-            f._ocSig = sig;
-            f.querySelector('summary').textContent = `todo · ${todos.filter((t) => t.status === 'completed').length}/${todos.length}`;
-            const b = f.querySelector('.oc-side-body'); b.textContent = '';
-            const ul = el(doc, 'ul', 'oc-list');
-            for (const t of todos) ul.appendChild(el(doc, 'li', null, `${t.status === 'completed' ? '✓' : t.status === 'in_progress' ? '•' : '·'} ${t.content}`));
-            b.appendChild(ul);
-        };
-        sideSpecs.push({
-            key: 'todos', kind: 'side', patch,
-            create: () => { const f = foldNode(doc, 'todos', '', () => {}); f.appendChild(el(doc, 'div', 'oc-side-body')); patch(f); return f; },
-        });
-    }
     if (diff.length) {
         const sig = JSON.stringify(diff);
         const patch = (f) => {
@@ -1182,6 +1202,7 @@ function boot() {
             renderView(c, active.state, {
                 chat: active.chat, model: cfg && cfg.model && cfg.model.model, window: (active.chat.settings && active.chat.settings.window) || (cfg && cfg.model && cfg.model.ctx),
                 tasks: active.tasks, error: active.error, greeting: active.greeting || null, loading: active.loading || null, prefill: prefillNow(),
+                planOpen: !!lsGet('occhat.planOpen', false), onPlanToggle: (o) => lsSet('occhat.planOpen', !!o),
                 resume, onRelaunch: relaunchModel,
                 queueEdits, redraw: draw,
                 onQueueEdit: (qid, text) => queueOp({ id: qid, text }),

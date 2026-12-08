@@ -71,7 +71,7 @@ test('agent text is escaped: a <script> or an <img onerror> in the answer is tex
     assert.strictEqual(r.querySelectorAll('img, script').length, 0);
 });
 
-test('the side panels: the driver\'s tasks, opencode\'s todos, files changed with their patch; an opened fold stays open', async () => {
+test('the side panels: the plan (driver tasks + todos), files changed with their patch; an opened fold stays open', async () => {
     const { renderView } = await load();
     let st = stateUpTo(null);
     st = M.reduce(st, { type: 'todo.updated', properties: { sessionID: SID, todos: [{ content: 'read the code', status: 'completed' }, { content: 'fix it', status: 'in_progress' }] } });
@@ -79,16 +79,16 @@ test('the side panels: the driver\'s tasks, opencode\'s todos, files changed wit
     const r = root();
     const tasks = { tasks: [{ id: 1, title: 'fix the bug', status: 'done' }, { id: 2, title: 'add a test', status: 'open' }] };
     renderView(r, st, { chat: CHAT, tasks });
+    // 12-07: the tasks and todos share the sticky plan panel (test/chatui1207.test.js); files changed stay a fold
+    assert.strictEqual(r.querySelector('details.oc-plan > summary').textContent, 'plan · tasks 1/2 · todo 1/2 · now: fix it');
     const sum = [...r.querySelectorAll('details.oc-fold > summary')].map((s) => s.textContent);
-    assert.ok(sum.includes('task driver · 1/2 tasks done'));
-    assert.ok(sum.includes('todo · 1/2'));
     assert.ok(sum.includes('files changed · 1'));
     assert.ok(sum.includes('src/a.js  +2 -1'));
     assert.strictEqual(r.querySelectorAll('.oc-add').length, 2);
     assert.strictEqual(r.querySelectorAll('.oc-del').length, 1);
-    r.querySelector('details[data-key="tasks"]').open = true;
+    r.querySelector('details[data-key="diff"]').open = true;
     renderView(r, st, { chat: CHAT, tasks });
-    assert.strictEqual(r.querySelector('details[data-key="tasks"]').open, true);
+    assert.strictEqual(r.querySelector('details[data-key="diff"]').open, true);
 });
 
 test('an open error (a directory outside the allowlist) is shown in the view', async () => {

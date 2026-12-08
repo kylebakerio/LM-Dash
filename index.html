@@ -191,6 +191,10 @@
             input, select, textarea { font-size: 16px !important; }
             #expand-modal .expand-chart-box { aspect-ratio: 4 / 3 !important; }
         }
+        /* The engines running on the cards, above the chat (ui/laneengines): at most about a third of the height, its own
+           scroll beyond that (2026-12-07: on a phone three lane cards took the whole screen and the chat -- with its plan
+           panel -- had no room left) */
+        #lane-engines { max-height: 34vh; overflow-y: auto; overscroll-behavior: contain; }
     </style>
 </head>
 <body class="bg-gray-950 text-gray-100 font-sans h-screen flex flex-col md:flex-row overflow-hidden" data-layout="chat">

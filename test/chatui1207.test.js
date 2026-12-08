@@ -122,3 +122,35 @@ test('the prompt being read: a bar with its words under the chat while the model
     renderView(r, st([], { busy: true }), { chat: CHAT, onStop: () => {}, prefill: null });
     assert.strictEqual(r.querySelector('[data-cl-prefill]'), null, 'gone once it is read');
 });
+
+// C (Kyle 12-07: "Todo list + task list in a fixed element that never scrolls out of view"): one panel, sticky at the
+// top of the chat column, for the task driver's tasks and opencode's todos; folded it is one line (the counts and what is
+// being done now), open it lists both; its open/closed state is the reader's (kept across redraws, told to onPlanToggle).
+test('the plan panel: tasks and todos together, sticky, one line folded (counts + the current step), both lists open', async () => {
+    const { renderView } = await load();
+    const r = root();
+    const s = { ...st([]), todos: [{ content: 'read the code', status: 'completed' }, { content: 'fix the bug', status: 'in_progress' }, { content: 'add a test', status: 'pending' }],
+        diff: [{ file: 'src/a.js', additions: 1, deletions: 0, patch: '+x' }] };
+    const tasks = { tasks: [{ id: 1, title: 'find the cause', status: 'done' }, { id: 2, title: 'fix and test', status: 'open' }] };
+    const toggles = [];
+    renderView(r, s, { chat: CHAT, tasks, planOpen: false, onPlanToggle: (o) => toggles.push(o) });
+    const plan = r.querySelector('details.oc-plan');
+    assert.ok(plan, 'one panel');
+    assert.strictEqual(r.querySelectorAll('details.oc-plan').length, 1);
+    assert.ok(!plan.open, 'folded as asked');
+    assert.strictEqual(plan.querySelector('summary').textContent, 'plan · tasks 1/2 · todo 1/3 · now: fix the bug');
+    const body = plan.querySelector('.oc-plan-body').textContent;
+    assert.match(body, /✓ find the cause/); assert.match(body, /• fix and test/);
+    assert.match(body, /✓ read the code/); assert.match(body, /• fix the bug/); assert.match(body, /· add a test/);
+    assert.strictEqual(r.querySelector('details[data-key="tasks"]'), null, 'no separate task fold any more');
+    assert.strictEqual(r.querySelector('details[data-key="todos"]'), null);
+    assert.ok(r.querySelector('details[data-key="diff"]'), 'files changed stay where they were');
+    const view = r.querySelector('.oc-view');
+    assert.strictEqual(view.firstElementChild, plan, 'first in the column (sticky at its top)');
+    plan.open = true;
+    renderView(r, s, { chat: CHAT, tasks, planOpen: false });
+    assert.strictEqual(r.querySelector('details.oc-plan'), plan, 'patched in place');
+    assert.strictEqual(plan.open, true, 'the reader\'s choice survives a redraw');
+    renderView(r, { ...s, todos: [] }, { chat: CHAT, tasks: { tasks: [] } });
+    assert.strictEqual(r.querySelector('details.oc-plan').hidden, true, 'nothing to show: hidden');
+});
