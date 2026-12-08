@@ -521,7 +521,7 @@ function createTakeover(deps) {
         if (!snap) return { ok: false, why: 'the lane\'s command line was not captured when it was stopped' };
         // loopback: false -- the dashboard's 8080 bridge must not take 8080 from local-gpu's record-proxy between its items
         const r = relaunchCommand(snap.argv, snap.env, { port });
-        // /api/start runs only the engines LL-Dash launches (lib/launchallow.js): the binary this lane was running, read
+        // /api/start runs only the engines LM-Dash launches (lib/launchallow.js): the binary this lane was running, read
         // from /proc when it was stopped, is one -- whether or not it is a configured build
         if (r.ok && deps.allowLaunch) deps.allowLaunch(String(snap.argv[0]), r.engine === 'Strata' ? String(snap.argv[1] || '') || null : null);
         return { ...r, loopback: false, devices: t.devices, model: (t.describe || {}).model || null };

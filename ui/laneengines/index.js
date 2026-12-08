@@ -17,8 +17,8 @@ const LIST = '/api/launch/lanes';
 const POLL_MS = 4000;
 // The lanes are the bench plugin's (its queue lanes): without it this shows nothing and asks nothing (2026-12-07, Kyle:
 // "Tools that are lab only should just go but not be visible in the UI unless the bench plugin is active").
-// (A page whose ui/shared/lldash.js predates hasPlugin -- a browser cache across an update -- keeps showing them.)
-const LAB = !(globalThis.LLDash && typeof globalThis.LLDash.hasPlugin === 'function') || globalThis.LLDash.hasPlugin('bench');
+// (A page whose ui/shared/lmdash.js predates hasPlugin -- a browser cache across an update -- keeps showing them.)
+const LAB = !(globalThis.LMDash && typeof globalThis.LMDash.hasPlugin === 'function') || globalThis.LMDash.hasPlugin('bench');
 const section = document.getElementById('lane-engines');
 if (section && !LAB) { section.hidden = true; section.style.display = 'none'; }
 const root = LAB ? section : null;

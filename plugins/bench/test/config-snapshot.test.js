@@ -7,7 +7,7 @@
 // command names -- and falls back to the file; with a snapshot the speed tags are the ones that RAN (no "config edited after
 // this run"), and `editedSince` says whether the file has changed since (its sha256, not its mtime).
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const fs = require('fs');

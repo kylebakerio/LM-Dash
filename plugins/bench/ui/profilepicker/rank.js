@@ -1,7 +1,7 @@
 // The bench plugin's ranking for the core's profile picker (ui/profilepicker, 2026-11-26; until then the picker was this
 // plugin's): its models best quality first, as the model picker ranks them (the Models page's Quality ladder, strength
 // /100), each model's numbers in its group header, and "thin" where a model's place could move a lot. Registered with
-// LLDash.provide('profilepicker.rank'); the picker asks for it each time it opens.
+// LMDash.provide('profilepicker.rank'); the picker asks for it each time it opens.
 
 import { catalogStore } from '../benchmarks/util.js';
 import { fitFor, ladderPoints, overviewView, overviewCatalog, overviewRowKey } from '../shared/leaderboard.js';
@@ -71,4 +71,4 @@ export const provider = {
     }),
     head,
 };
-if (globalThis.LLDash && typeof globalThis.LLDash.provide === 'function') globalThis.LLDash.provide('profilepicker.rank', provider);
+if (globalThis.LMDash && typeof globalThis.LMDash.provide === 'function') globalThis.LMDash.provide('profilepicker.rank', provider);

@@ -1,8 +1,8 @@
--- LL-Dash / codebench benchmark database. One file, WAL mode.
+-- LM-Dash / codebench benchmark database. One file, WAL mode.
 --
 -- It is an INDEX, not the source of truth for codebench: every `runs` row is rebuilt from
 -- codebench/results/<battery>/<task>.json by codebench/tools/db-rebuild.py, so `rm bench.sqlite &&
--- db-rebuild.py` is always safe. `requests` is different: LL-Dash writes it live (server4.js), and
+-- db-rebuild.py` is always safe. `requests` is different: LM-Dash writes it live (server4.js), and
 -- the pre-SQLite history was imported once from logs/benchmarks.csv (source = 'csv-import').
 --
 -- Writers: Python owns `runs` (run.py + tools), Node owns `requests` (server4.js). `machines` and
@@ -101,7 +101,7 @@ CREATE INDEX IF NOT EXISTS requests_model ON requests(model_path);
 
 -- Each request's telemetry sample series (2026-10-22): what Monitor's / History's expand chart draws. Written by
 -- server4.js through lib/reqsamples.js for every queue lane's request (run_id rec:<queue label>:<proxy seq>, the id
--- the proxy-recording import gives it) and for LL-Dash's own server's (its CSV run_id). Bounded by count and age
+-- the proxy-recording import gives it) and for LM-Dash's own server's (its CSV run_id). Bounded by count and age
 -- there; not rebuildable (the live progress is gone once the request is over), and nothing else reads it.
 CREATE TABLE IF NOT EXISTS request_samples (
     id           INTEGER PRIMARY KEY,

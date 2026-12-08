@@ -5,7 +5,7 @@
 //
 // Three sources, all already on the page or cheap: the live snapshot's `batteries` (lib/codebench.js runningBatteries),
 // GET /api/models/running (the catalog's name for each running battery, its level and the tasks still to come: the
-// Models grid polls it too) and the lanes answer (LLDash.lanes(): each lane's card, phase, rates and context, 1 Hz).
+// Models grid polls it too) and the lanes answer (LMDash.lanes(): each lane's card, phase, rates and context, 1 Hz).
 // /api/queue would name the runs as well, but it is the whole queue (megabytes) and Live redraws every second.
 //
 // stripCards({ batteries, running, lanes, selected, now }) -> [card]      pure: plugins/bench/test/lanestrip.test.js

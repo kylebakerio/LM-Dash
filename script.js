@@ -40,7 +40,7 @@ function numFieldOrNull(id, parser) {
 function fmtPct(value, decimals = 1) { return isNum(value) ? `${value.toFixed(decimals)}%` : '--%'; }
 function fmtUnit(value, unit, decimals = 0) { return isNum(value) ? `${value.toFixed(decimals)}${unit}` : `--${unit}`; }
 // --- Duration formatting -------------------------------------------------
-// The ONE place LL-Dash decides how a wall-clock / elapsed / uptime / duration
+// The ONE place LM-Dash decides how a wall-clock / elapsed / uptime / duration
 // value is printed:
 //     0.4s  |  48s  |  12m 30s  |  1h 04m 12s
 // Below 10s it keeps one decimal -- request wall times and prompt latencies
@@ -660,8 +660,8 @@ function connectSSE() {
     eventSource = new EventSource('/api/status?ticks=1');   // ?ticks=1: plus the sidebar's live numbers (LIVE TICKS below)
     eventSource.onmessage = handleSseMessage;
     for (const kind of Object.keys(TICK_APPLY)) eventSource.addEventListener(kind, (e) => onTick(kind, e));
-    // the plugins' named events (LLDash.onStream, ui/shared/lldash.js): every listener, on every new stream
-    if (window.LLDash) LLDash._bindStream(eventSource, () => { lastSseAt = Date.now(); });
+    // the plugins' named events (LMDash.onStream, ui/shared/lmdash.js): every listener, on every new stream
+    if (window.LMDash) LMDash._bindStream(eventSource, () => { lastSseAt = Date.now(); });
 }
 // Watchdog: EventSource usually auto-reconnects, but a silently-dead stream
 // means Monitor stops adding rows with no visible symptom. The /api/status
@@ -762,7 +762,7 @@ function handleSseMessage(e) {
     // the same frame for the Simple launcher (ui/simplelaunch/index.js): one stream per page, no second EventSource; the
     // last one is kept for it too (the first can come before it boots)
     if (data && data.state) lastSseFrame = data;
-    try { window.dispatchEvent(new CustomEvent('lldash:state', { detail: data })); } catch { /* an old browser: no Simple progress */ }
+    try { window.dispatchEvent(new CustomEvent('lmdash:state', { detail: data })); } catch { /* an old browser: no Simple progress */ }
     lastSseAt = Date.now();
     lastKnownServerState = data.state || lastKnownServerState;
     if (data.model) lastKnownModelName = data.model;
@@ -3120,10 +3120,10 @@ function handlePrefillProgress(progress, tps, nTokens, cumTps) {
     const rowPromptTps = Number.isFinite(cumTps) && cumTps > 0 ? cumTps : (isNaN(tps) ? null : tps);
     liveMonitorRow = { ...(liveMonitorRow || { startedAt: Date.now() }), live: true, model: lastKnownModelName, promptTokens: isNaN(nTokens) ? null : nTokens, promptTps: rowPromptTps };
     if (isMonitorModeActive) renderMonitorTable();
-    // the request's progress in words, for a plugin (LLDash.on('progress'): the bench plugin's launch sweep)
+    // the request's progress in words, for a plugin (LMDash.on('progress'): the bench plugin's launch sweep)
     const abLiveText = `prefill ${(progress * 100).toFixed(1)}% — ${isNaN(nTokens) ? '?' : nTokens.toLocaleString()} tok @ ${isNaN(tps) ? '?' : tps.toFixed(1)} t/s`;
     // + the numbers (2026-12-07): the agent chat draws its own bar from them (ui/occhat, ui/shared/chatlive.js)
-    if (window.LLDash) LLDash._emit('progress', { phase: 'prefill', text: abLiveText, progress, tps, nTokens });
+    if (window.LMDash) LMDash._emit('progress', { phase: 'prefill', text: abLiveText, progress, tps, nTokens });
     const pct = isNaN(progress) ? 0 : (progress * 100).toFixed(1);
     // status-indicator's ticking text is owned solely by submitPrompt's own
     // tpsLoop (1s interval) -- it used to also get overwritten from here,
@@ -3353,10 +3353,10 @@ function clearLaneSum() {
 }
 /** One lanes answer, from the stream's `lanes` tick or the fallback poll below. */
 function applyLanesLive(j) {
-    // The latest answer: the page's own (Monitor, the sidebar) and the plugins' (LLDash.lanes / onLanes: the bench
+    // The latest answer: the page's own (Monitor, the sidebar) and the plugins' (LMDash.lanes / onLanes: the bench
     // plugin's codebench Live view, its chips and its prefill / generation strip, redrawn on arrival).
     window.__lanesLive = j ? { ...j, at: Date.now() } : null;
-    if (window.LLDash) LLDash._setLanes(window.__lanesLive);
+    if (window.LMDash) LMDash._setLanes(window.__lanesLive);
     // A phase edge the server pushed between its 1 s ticks (server4.js lanesEdge) moves the NUMBERS at once, the
     // sidebar's and Monitor's cards together (2026-10-29: it used to move only the strip, so for up to a second the two
     // disagreed). The sidebar's series, chart and averages keep their 1 s cadence: only plain ticks add to them.
@@ -3408,7 +3408,7 @@ function handleGenProgress(avgTps, instTps, nDecoded) {
     // instTps (master) is the instantaneous rate; a plugin's live text (the launch sweep's block) shows
     // the same text as the top strip so the two can't drift.
     const abLiveGText = `generating ${isNaN(nDecoded) ? '?' : nDecoded.toLocaleString()} tok @ ${isNaN(instTps) ? '?' : instTps.toFixed(1)} t/s`;
-    if (window.LLDash) LLDash._emit('progress', { phase: 'gen', text: abLiveGText, tps: instTps, nDecoded });
+    if (window.LMDash) LMDash._emit('progress', { phase: 'gen', text: abLiveGText, tps: instTps, nDecoded });
 
     // Sidebar card gets the instantaneous speed (current, not average); the lanes' sum instead while
     // 2+ local lanes run (renderLaneSum).
@@ -3489,7 +3489,7 @@ function webOnScreen() {
 function webReplied() {
     if (webOnScreen()) return;
     webUnread += 1;
-    try { window.dispatchEvent(new CustomEvent('lldash:chat-reply', { detail: { id: 'web', title: 'Web chat' } })); } catch { /* old browser */ }
+    try { window.dispatchEvent(new CustomEvent('lmdash:chat-reply', { detail: { id: 'web', title: 'Web chat' } })); } catch { /* old browser */ }
     if (window.OcChat && window.OcChat.refreshSwitcher) window.OcChat.refreshSwitcher();
 }
 function dropParkedWeb() {
@@ -5598,7 +5598,7 @@ function setTelemetryInterval(ms) {
     try {
         if (sessionOmniRefreshTimer) { stopSessionOmniRefresh(); startSessionOmniRefresh(); }
     } catch (e) { /* load-time call: timers not declared yet */ }
-    if (window.LLDash) LLDash._emit('telemetry-rate', currentTelemetryRateMs);   // a plugin's own telemetry poll follows it
+    if (window.LMDash) LMDash._emit('telemetry-rate', currentTelemetryRateMs);   // a plugin's own telemetry poll follows it
 }
 setTelemetryInterval(1000);
 
@@ -5936,12 +5936,12 @@ window.ChatHost = {
 // sid / ctx: the session a reply belongs to (2026-12-07: a web reply still streaming while another conversation shows is
 // saved into its own session, never into the one on screen)
 // THE CHAT TAB'S BADGE (2026-12-07, Kyle: "a badge on the top 'Chat' tab when a message is waiting there"): a reply that
-// finished while another tab or app was in front (ui/occhat and webReplied send lldash:chat-reply) counts on the Chat
+// finished while another tab or app was in front (ui/occhat and webReplied send lmdash:chat-reply) counts on the Chat
 // tab, and on the installed app's icon; opening the Chat tab -- or coming back to the app on it -- clears it.
 var chatUnread = window.ChatLive && ChatLive.unreadBadge   // var: showInteractiveTab may run before this line
     ? ChatLive.unreadBadge({ tab: document.getElementById('tab-interactive'), isShown: () => isInteractiveModeActive && !document.hidden })
     : null;
-window.addEventListener('lldash:chat-reply', () => { if (chatUnread) chatUnread.reply(); });
+window.addEventListener('lmdash:chat-reply', () => { if (chatUnread) chatUnread.reply(); });
 document.addEventListener('visibilitychange', () => { if (chatUnread && !document.hidden && isInteractiveModeActive) chatUnread.viewed(); });
 
 function saveChatSession(sid = currentSessionId, ctx = chatContext) {
@@ -6792,7 +6792,7 @@ function setOmniSmoothing(on) {
     document.querySelectorAll('.omni-smooth-cb').forEach(cb => { cb.checked = on; });
     // re-render whatever charts are alive; the rest pick it up on their next tick
     try { renderSessionOmniPreview(); } catch (e) {}
-    if (window.LLDash) LLDash._emit('omni-smoothing', on);   // a plugin's own telemetry charts redraw
+    if (window.LMDash) LMDash._emit('omni-smoothing', on);   // a plugin's own telemetry charts redraw
     try { refreshExpandedChartLive(); } catch (e) {}
     try {
         if (expandedChartInst?.$lastMetrics) {
@@ -7326,7 +7326,7 @@ window.expandHwChart = function(containerEl) {
 };
 
 // Monitor Mode's per-request expand -- `inlineMetrics` comes straight from the
-// live COMPLETION SSE payload for LL-Dash's own requests that arrived while
+// live COMPLETION SSE payload for LM-Dash's own requests that arrived while
 // this tab was open; every other row (a queue lane's LANE_COMPLETION, History)
 // fetches its series from /api/logs/samples: bench.sqlite's request_samples
 // since 2026-10-22, every lane's requests included (lib/reqsamples.js). With
@@ -7892,12 +7892,12 @@ function renderMonitorServers(lanes) {
 
 // ---- Monitor's transcript panel (2026-11-29, the redesign: "per-GPU cards with an expandable transcript livestream") ----
 // One lane's live conversation under the cards, opened by its card's "Transcript" toggle. The conversation itself is a
-// plugin's (LLDash.provide('monitor.transcript', {mount(host, lane) -> {unmount}, liveHref(lane)}): the bench plugin's
+// plugin's (LMDash.provide('monitor.transcript', {mount(host, lane) -> {unmount}, liveHref(lane)}): the bench plugin's
 // live chat, the one Lab › Live shows); without one the toggles stay hidden. The stream is open only while the panel
 // shows on Monitor: leaving the tab closes it and coming back opens it again; the lane chosen is kept.
 let monitorTxLane = null;   // the lane whose transcript is open (null: none)
 let monitorTx = null;       // { lane, item, handle }: what is mounted
-function monitorTranscriptProvider() { return window.LLDash && typeof LLDash.provider === 'function' ? LLDash.provider('monitor.transcript') : null; }
+function monitorTranscriptProvider() { return window.LMDash && typeof LMDash.provider === 'function' ? LMDash.provider('monitor.transcript') : null; }
 function unmountMonitorTranscript() {
     if (monitorTx && monitorTx.handle) { try { monitorTx.handle.unmount(); } catch (e) { console.error('[monitor transcript]', e); } }
     monitorTx = null;
@@ -7995,7 +7995,7 @@ let pendingDraftStatsEl = null;
 let pendingDraftStatsExpiry = 0;
 function handleMonitorCompletion(payload) {
     liveMonitorRow = null; // the real row replaces the live one
-    if (window.LLDash) LLDash._emit('completion', payload);   // a plugin waiting on a request (the bench plugin's launch sweep)
+    if (window.LMDash) LMDash._emit('completion', payload);   // a plugin waiting on a request (the bench plugin's launch sweep)
     // Interactive-mode draft acceptance summary: attach to the bubble whose
     // stream just finished (guarded by a freshness window so a completion from
     // some other client can't stamp a stale bubble).
@@ -8917,11 +8917,11 @@ function setTabButtonActive(id, active) {
     el.classList.toggle('is-active', !!active);   // .nav-tab styles live in tailwind.src.css
     el.setAttribute('aria-selected', active ? 'true' : 'false');
 }
-// --- Plugin tabs (2026-11-26; ui/shared/lldash.js, lib/pluginpage.js) ---
+// --- Plugin tabs (2026-11-26; ui/shared/lmdash.js, lib/pluginpage.js) ---
 // A plugin's tab is a nav button and a view (#<id>-view) the server put in the page. Opening any tab hides the
-// plugins' views; a plugin tab's own handlers (LLDash.onTab) are told when it opens, of each route while it is open
+// plugins' views; a plugin tab's own handlers (LMDash.onTab) are told when it opens, of each route while it is open
 // (the router's handler below), and when another tab opens.
-const PLUGIN_TABS = (window.LLDash && LLDash.tabs) || [];
+const PLUGIN_TABS = (window.LMDash && LMDash.tabs) || [];
 let pluginTabOpen = null;
 function hidePluginViews(except) {
     for (const id of PLUGIN_TABS) {
@@ -8933,7 +8933,7 @@ function hidePluginViews(except) {
     if (pluginTabOpen && pluginTabOpen !== except) {
         const was = pluginTabOpen;
         pluginTabOpen = null;
-        const h = LLDash._tab(was);
+        const h = LMDash._tab(was);
         if (h) { try { h.hide(); } catch (e) { console.error(`plugin tab ${was} failed to hide`, e); } }
     }
 }
@@ -9194,7 +9194,7 @@ Nav.on((r, info) => {
     const was = info.prev ? info.prev.tab : 'interactive';   // index.html opens on Chat
     if (PLUGIN_TABS.includes(r.tab)) {
         if (r.tab !== was || info.again === 'tab') showPluginTab(r.tab);
-        const h = LLDash._tab(r.tab);
+        const h = LMDash._tab(r.tab);
         if (h) { try { h.show(r, info); } catch (e) { console.error(`plugin tab ${r.tab} failed to show`, e); } }
         return;
     }

@@ -1,5 +1,5 @@
 'use strict';
-// dash-bench: the benchmark side of LL-Dash, as a plugin (docs/plugins.md in LL-Dash). Being moved out of the core a
+// dash-bench: the benchmark side of LM-Dash, as a plugin (docs/plugins.md in LM-Dash). Being moved out of the core a
 // piece at a time (2026-11-26); what is here so far:
 //   - the queue's hold on this machine's cards: device probes wait or are refused while queue work is on a local
 //     card (deviceProbe.busy / hardBusy), and a launch that needs a card a running item holds is refused

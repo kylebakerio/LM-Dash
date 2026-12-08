@@ -1,5 +1,5 @@
 'use strict';
-// LL-Dash PWA Service Worker: receives Web Push notifications from the Lab manager and focuses/opens the dashboard.
+// LM-Dash PWA Service Worker: receives Web Push notifications from the Lab manager and focuses/opens the dashboard.
 // Intentionally performs no fetch caching so dashboard updates always load immediately.
 
 self.addEventListener('install', () => {
@@ -11,7 +11,7 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-    let data = { title: 'LL-Dash', body: 'Lab notification', url: '/#chat', tag: 'lldash-lab' };
+    let data = { title: 'LM-Dash', body: 'Lab notification', url: '/#chat', tag: 'lmdash-lab' };
     try {
         if (event.data) {
             const parsed = event.data.json();
@@ -24,12 +24,12 @@ self.addEventListener('push', (event) => {
         body: String(data.body || ''),
         icon: '/icon-192.png',
         badge: '/icon-192.png',
-        tag: String(data.tag || 'lldash-lab'),
+        tag: String(data.tag || 'lmdash-lab'),
         renotify: true,
         requireInteraction: !!data.requireInteraction || data.urgency === 'high',
         data: { url: String(data.url || '/#chat') },
     };
-    event.waitUntil(self.registration.showNotification(String(data.title || 'LL-Dash'), opts));
+    event.waitUntil(self.registration.showNotification(String(data.title || 'LM-Dash'), opts));
 });
 
 self.addEventListener('notificationclick', (event) => {

@@ -1,4 +1,4 @@
-/* LL-Dash first-run setup page (ui/setup/index.js). Standalone: its own small sheet, light and dark. */
+/* LM-Dash first-run setup page (ui/setup/index.js). Standalone: its own small sheet, light and dark. */
 :root { --bg: #0a0a0a; --card: #151515; --line: #2a2a2a; --text: #ededed; --muted: #9a9a9a; --accent: #8b9cff; --bad: #f87171; --good: #34d399; color-scheme: dark; }
 @media (prefers-color-scheme: light) { :root { --bg: #f7f7f7; --card: #fff; --line: #ddd; --text: #151515; --muted: #666; --accent: #3949c4; --bad: #b42318; --good: #067647; color-scheme: light; } }
 html, body { overflow-x: hidden; }

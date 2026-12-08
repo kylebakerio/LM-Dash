@@ -1,5 +1,5 @@
 'use strict';
-// Which queue work holds this machine's cards (lib/cardguard.js; moved from LL-Dash lib/gpusafety.js, 2026-11-26), and
+// Which queue work holds this machine's cards (lib/cardguard.js; moved from LM-Dash lib/gpusafety.js, 2026-11-26), and
 // the plugin's answers to the core's card questions (deviceProbe.busy / hardBusy, launch.busyCards) from a queue
 // database.
 const test = require('node:test');

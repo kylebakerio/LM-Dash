@@ -14,13 +14,18 @@ test('config keys port / listenHost', () => {
     assert.deepEqual(listenSettings({}, { port: '3101' }), { port: 3101, host: undefined });
 });
 
-test('env LLDASH_PORT / LLDASH_HOST win over the config', () => {
-    assert.deepEqual(listenSettings({ LLDASH_PORT: '3200', LLDASH_HOST: '0.0.0.0' }, { port: 3100, listenHost: '127.0.0.1' }),
+test('env LMDASH_PORT / LMDASH_HOST win over the config', () => {
+    assert.deepEqual(listenSettings({ LMDASH_PORT: '3200', LMDASH_HOST: '0.0.0.0' }, { port: 3100, listenHost: '127.0.0.1' }),
         { port: 3200, host: '0.0.0.0' });
 });
 
+test('the names before LM-Dash (LLDASH_PORT / LLDASH_HOST) still work; the new ones win', () => {
+    assert.deepEqual(listenSettings({ LLDASH_PORT: '3201', LLDASH_HOST: '127.0.0.1' }, { port: 3100 }), { port: 3201, host: '127.0.0.1' });
+    assert.deepEqual(listenSettings({ LMDASH_PORT: '3202', LLDASH_PORT: '3201', LMDASH_HOST: '0.0.0.0', LLDASH_HOST: '127.0.0.1' }, {}), { port: 3202, host: '0.0.0.0' });
+});
+
 test('a bad port falls back to 3000, never NaN', () => {
-    assert.equal(listenSettings({ LLDASH_PORT: 'x' }, { port: 'y' }).port, 3000);
+    assert.equal(listenSettings({ LMDASH_PORT: 'x' }, { port: 'y' }).port, 3000);
     assert.equal(listenSettings({}, { port: 70000 }).port, 3000);
     assert.equal(listenSettings({}, { port: 0 }).port, 3000);
 });

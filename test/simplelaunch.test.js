@@ -2,8 +2,8 @@
 // lib/simplelaunch.js (2026-12-02, Kyle: "the engine launching interface should be updated to have the simple equivalent
 // of the current launch script she has been using, and an 'advanced' mode that switches to the full launch gui ... the
 // simple mode should allow selecting existing configs"). What the Simple launcher shows, from what is on this machine:
-//   - the 8 GB kit (llm-launch.py's folder): found by dashboard.config.json launcher.kit, LLDASH_KIT_DIR, or the
-//     llm-launch wrapper install-lldash.sh writes; read for the agent setup only (kit.json: plugins checked by sha256,
+//   - the 8 GB kit (llm-launch.py's folder): found by dashboard.config.json launcher.kit, LMDASH_KIT_DIR, or the
+//     llm-launch wrapper install-lmdash.sh writes; read for the agent setup only (kit.json: plugins checked by sha256,
 //     the sidebar, the interaction modes) -- the tested MODELS are the profiles make-profiles.py wrote ("llm-launch preset")
 //   - the model menu: those kit presets, profiles marked tested, then the most recently used, grouped by model; a model's
 //     variants (its sibling profiles) are the context choice, never a changed ctx
@@ -44,14 +44,16 @@ function makeKit(dir, { tamper = null, noMode = false, sidebar = true } = {}) {
 }
 
 // ---------------------------------------------------------------- finding the kit
-test('findKit: dashboard.config.json launcher.kit first, then LLDASH_KIT_DIR, then the llm-launch wrapper; each must hold a kit.json', () => {
+test('findKit: dashboard.config.json launcher.kit first, then LMDASH_KIT_DIR (or the older LLDASH_KIT_DIR), then the llm-launch wrapper; each must hold a kit.json', () => {
     const home = tmp();
     const a = makeKit(path.join(home, 'kit-a')), b = makeKit(path.join(home, 'kit-b')), c = makeKit(path.join(home, 'kit-c'));
     fs.mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
-    // install-lldash.sh's wrapper, as it writes it
+    // install-lmdash.sh's wrapper, as it writes it
     fs.writeFileSync(path.join(home, '.local', 'bin', 'llm-launch'), `#!/usr/bin/env bash\nexec python3 "${c}/llm-launch.py" "$@"\n`);
     assert.equal(S.findKit({ config: { launcher: { kit: '~/kit-a' } }, env: { LLDASH_KIT_DIR: b }, home }), a);
-    assert.equal(S.findKit({ config: {}, env: { LLDASH_KIT_DIR: b }, home }), b);
+    assert.equal(S.findKit({ config: {}, env: { LMDASH_KIT_DIR: b }, home }), b);
+    assert.equal(S.findKit({ config: {}, env: { LLDASH_KIT_DIR: b }, home }), b, 'the name before LM-Dash (an llm-launch from before 12-08 sets it)');
+    assert.equal(S.findKit({ config: {}, env: { LMDASH_KIT_DIR: a, LLDASH_KIT_DIR: b }, home }), a, 'the new name wins');
     assert.equal(S.findKit({ config: {}, env: {}, home }), c, 'the wrapper names the kit folder');
     // a named folder without kit.json is no kit (and nothing further down is guessed instead)
     assert.equal(S.findKit({ config: { launcher: { kit: path.join(home, 'nothing') } }, env: {}, home }), null);
@@ -243,12 +245,12 @@ test('readKit: {plugins} in a prompt option is the downloads folder (~/.config/l
     assert.equal(S.subst('{kit}|{state}|{plugins}', '/k', '/s'), '/k|/s|/s/plugins');
 });
 
-// The real kit, opt-in (LLDASH_TEST_KIT=<its checkout>; another repo's working tree never decides this suite): every file
+// The real kit, opt-in (LMDASH_TEST_KIT=<its checkout>, or the older LLDASH_TEST_KIT; another repo's working tree never decides this suite): every file
 // it names matches, and the prompt opencode gets from lib/occonfig.js (trimmed, written into the launch dir) is byte for
 // byte the one kit.json pins. Checked 2026-12-02 against the kit at 0.4.4-cb2 / v1-3-b2.
-test('the real 8 GB kit (LLDASH_TEST_KIT): every file matches kit.json, and occonfig\'s prompt copy hashes to prompt_sha256', (t) => {
-    const dir = process.env.LLDASH_TEST_KIT;
-    if (!dir) { t.skip('set LLDASH_TEST_KIT to a kit checkout to run this'); return; }
+test('the real 8 GB kit (LMDASH_TEST_KIT): every file matches kit.json, and occonfig\'s prompt copy hashes to prompt_sha256', (t) => {
+    const dir = process.env.LMDASH_TEST_KIT || process.env.LLDASH_TEST_KIT;
+    if (!dir) { t.skip('set LMDASH_TEST_KIT to a kit checkout to run this'); return; }
     if (!fs.existsSync(path.join(dir, 'kit.json'))) { t.skip(`no kit.json at ${dir}`); return; }
     const k = S.readKit(dir, { home: tmp() });
     assert.deepEqual(k.problems, []);
@@ -302,21 +304,21 @@ test('catalog: a profile of her own for a kit model joins that model\'s entry (n
 });
 
 // ---------------------------------------------------------------- the kit's engines (2026-12-02, second part)
-// Her main model is Inkling 2 Mini on PolyStrata: make-profiles.py writes its profiles with engine "kit", and LL-Dash
-// starts them through the kit's own lldash-serve (llm-launch's start, no questions), allowed by its exact path.
+// Her main model is Inkling 2 Mini on PolyStrata: make-profiles.py writes its profiles with engine "kit", and LM-Dash
+// starts them through the kit's own lmdash-serve (llm-launch's start, no questions), allowed by its exact path.
 const INK = '/home/u/models/Inkling-2-Mini-UD-Q3_K_XL.gguf';
 const KIT_ENGINE = {
     'inkling-2-mini-ud-q3-k-xl-131k': { config: { engine: 'kit', kitEngine: 'polystrata', modelPath: INK, ctx: 131072, draft: false, port: 8080, kv: 'q8_0', note: 'llm-launch preset', kitDefault: true, thinking: 'balanced' }, savedAt: NOW - 5 * DAY, lastLoadedAt: null },
     'inkling-2-mini-ud-q3-k-xl-262k': { config: { engine: 'kit', kitEngine: 'polystrata', modelPath: INK, ctx: 262144, draft: false, port: 8080, kv: 'q8_0', note: 'llm-launch preset', kitDefault: false, thinking: 'balanced' }, savedAt: NOW - 5 * DAY, lastLoadedAt: null },
 };
 
-test('readKit: the kit\'s lldash-serve when it is there and executable', () => {
+test('readKit: the kit\'s lmdash-serve when it is there and executable', () => {
     const dir = makeKit(tmp());
     assert.equal(S.readKit(dir, { home: tmp() }).serve, null);
-    fs.writeFileSync(path.join(dir, 'lldash-serve'), '#!/usr/bin/env python3\n');
+    fs.writeFileSync(path.join(dir, 'lmdash-serve'), '#!/usr/bin/env python3\n');
     assert.equal(S.readKit(dir, { home: tmp() }).serve, null, 'not executable: not offered');
-    fs.chmodSync(path.join(dir, 'lldash-serve'), 0o755);
-    assert.equal(S.readKit(dir, { home: tmp() }).serve, path.join(dir, 'lldash-serve'));
+    fs.chmodSync(path.join(dir, 'lmdash-serve'), 0o755);
+    assert.equal(S.readKit(dir, { home: tmp() }).serve, path.join(dir, 'lmdash-serve'));
 });
 
 test('catalog: a PolyStrata model is one entry; its default context is the kit\'s (kitDefault), the larger one the other choice; the thinking level is a start setting with the kit\'s five', () => {
@@ -343,14 +345,14 @@ test('catalog: a PolyStrata model is one entry; its default context is the kit\'
     assert.equal(S.buildCatalog({ profiles: p, availability: {}, now: NOW }).models.find((x) => x.key === 'bonsai2.5-27b').defaultProfile, 'bonsai2.5-27b-mtp-50k');
 });
 
-test('catalog: a kit engine that is not installed (or a kit without lldash-serve) cannot run, and says how to get it', () => {
+test('catalog: a kit engine that is not installed (or a kit without lmdash-serve) cannot run, and says how to get it', () => {
     const c = S.buildCatalog({ profiles: KIT_ENGINE, availability: {}, now: NOW, kitEngineProblem: (e) => (e === 'polystrata' ? 'PolyStrata is not installed (bash install-polystrata.sh in the kit)' : null) });
     const v = c.models[0].variants[0];
     assert.equal(v.runnable, false);
     assert.match(v.reason, /install-polystrata\.sh/);
 });
 
-test('kitLaunchArgs: lldash-serve\'s arguments from a kit-engine config; nothing else gets through', () => {
+test('kitLaunchArgs: lmdash-serve\'s arguments from a kit-engine config; nothing else gets through', () => {
     assert.deepEqual(S.kitLaunchArgs({ engine: 'kit', modelPath: INK, ctx: 131072, port: 8190, draft: false, thinking: 'high' }),
         ['--model', INK, '--ctx', '131072', '--port', '8190', '--draft', 'off', '--thinking', 'high']);
     assert.deepEqual(S.kitLaunchArgs({ engine: 'kit', modelPath: INK, ctx: 65536 }), ['--model', INK, '--ctx', '65536', '--port', '8080']);

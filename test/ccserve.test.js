@@ -40,7 +40,7 @@ function main(msg) {
     if (input.includes('hang')) { setInterval(() => {}, 1000); process.on('SIGINT', () => process.exit(130)); return; }
     if (input.includes('git push')) {
         // as claude does with --permission-prompt-tool: start the --mcp-config server, call its tool, obey the answer
-        const cfg = JSON.parse(argv[argv.indexOf('--mcp-config') + 1]).mcpServers.lldash;
+        const cfg = JSON.parse(argv[argv.indexOf('--mcp-config') + 1]).mcpServers.lmdash;
         const cp = require('child_process').spawn(cfg.command, cfg.args, { env: { ...process.env, ...cfg.env }, stdio: ['pipe', 'pipe', 'inherit'] });
         let buf = '';
         cp.stdout.on('data', (c) => {
@@ -207,11 +207,11 @@ test('permissions: asking mode + allow list + ask rules + the bridge; never --da
     assert.ok(a.slice(a.indexOf('--allowedTools') + 1).includes('Bash'), 'allow: the built-in tools are allowed');
     const settings = JSON.parse(a[a.indexOf('--settings') + 1]);
     for (const r of ['Bash(git push:*)', 'Bash(pkill:*)', 'Bash(killall:*)']) assert.ok(settings.permissions.ask.includes(r), `${r} asks`);
-    assert.strictEqual(a[a.indexOf('--permission-prompt-tool') + 1], 'mcp__lldash__approve');
+    assert.strictEqual(a[a.indexOf('--permission-prompt-tool') + 1], 'mcp__lmdash__approve');
     assert.ok(a.includes('--strict-mcp-config'));
-    const mcp = JSON.parse(a[a.indexOf('--mcp-config') + 1]).mcpServers.lldash;
+    const mcp = JSON.parse(a[a.indexOf('--mcp-config') + 1]).mcpServers.lmdash;
     assert.match(mcp.args[0], /ccpermit-mcp\.js$/);
-    assert.strictEqual(mcp.env.LLDASH_PERMIT_SID, id);
+    assert.strictEqual(mcp.env.LMDASH_PERMIT_SID, id);
     const { tokenFile, store, bin } = setup();
     const askOnly = new CcServe({ bin, cwd: dir, tokenFile, store, env: {}, permissions: 'ask', ask: ['Bash(gh:*)'] });
     await askOnly.start();

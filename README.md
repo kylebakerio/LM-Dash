@@ -1,4 +1,7 @@
-# LL-Dash
+# LM-Dash
+
+*Formerly LL-Dash (renamed 2026-12-08). Old command names, environment variables (`LLDASH_*`) and the plugin API's
+`window.LLDash` keep working as aliases.*
 
 <img width="2553" height="1169" alt="image" src="https://github.com/user-attachments/assets/7ef6787b-b371-4c6d-b8c2-39c54de290ef" />
 <img width="541" height="1469" alt="image" src="https://github.com/user-attachments/assets/d0f0616f-6e4e-4132-afba-b5fd9332c85f" />
@@ -9,7 +12,7 @@
 <img width="1563" height="1462" alt="image" src="https://github.com/user-attachments/assets/dcb6b814-16da-41a3-a217-37d1659309ca" />
 
 
-LL-Dash is a self-hosted control room for running llama.cpp (and strata) models on your own
+LM-Dash is a self-hosted control room for running llama.cpp (and strata) models on your own
 GPUs. It launches `llama-server` (or the optional Strata engine) on any mix of
 local cards and remote RPC workers. It records the speed of every request,
 whichever client sent it, and shows live hardware telemetry. It also runs speed
@@ -39,7 +42,7 @@ to a network.**
 - **Saved launch profiles**, shared by the web UI and the CLI. Devices are
   saved by card as well as id, so a profile follows its card when device ids
   shift, or when it moves to another machine.
-- **RPC workers.** LL-Dash starts and stops `ggml-rpc-server` on other machines
+- **RPC workers.** LM-Dash starts and stops `ggml-rpc-server` on other machines
   over SSH, and by default carries RPC through an SSH forward.
 - **Strata engine (optional).** Launches configs from one or more Strata
   installs, with per-launch overrides.
@@ -96,7 +99,7 @@ to a network.**
 
 ## Quick start
 
-LL-Dash keeps its runtime data **next to** the checkout, not inside it, so give
+LM-Dash keeps its runtime data **next to** the checkout, not inside it, so give
 it a parent directory of its own:
 
 ```bash
@@ -130,7 +133,7 @@ of the interface, see [docs/web-ui.md](docs/web-ui.md).
 - `dashboard.config.example.json` is a neutral starting point. It works
   unchanged with llama.cpp built in `~/llama.cpp/build` and models in
   `~/models`.
-- If the file is missing or invalid, LL-Dash falls back to one build at
+- If the file is missing or invalid, LM-Dash falls back to one build at
   `~/llama.cpp/build/bin/llama-server`.
 - [TOPOLOGY.md](TOPOLOGY.md) ("Configuration") is the full reference.
 
@@ -269,7 +272,7 @@ before it is ready shows its last error lines as "Launch failed".
 
 ## Security and remote access
 
-**Start here:** run the setup wizard on the dashboard's machine, `lldash-cli setup` (from a checkout:
+**Start here:** run the setup wizard on the dashboard's machine, `lmdash-cli setup` (from a checkout:
 `node dash-cli/cli.js setup`), or open `http://127.0.0.1:3000/setup` there. It sets the dashboard password, remote
 access (this machine only, or Tailscale, then checks the dashboard answers on your tailnet) and agent chats. Your own
 domain on Cloudflare with an email lock is optional and advanced, by hand with the guide. The step-by-step guide:
@@ -278,7 +281,7 @@ domain on Cloudflare with an email lock is optional and advanced, by hand with t
 ### Default exposure
 
 **With a password file set (`remoteAccess.passwordFile`, what the wizard sets), the password is required on every
-interface, tunnel or not.** Without one, LL-Dash has no authentication and assumes a trusted machine and network:
+interface, tunnel or not.** Without one, LM-Dash has no authentication and assumes a trusted machine and network:
 set `"listenHost": "127.0.0.1"`.
 
 | Component | Exposure |

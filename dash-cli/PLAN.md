@@ -1,4 +1,4 @@
-# llama-cli v2 — plan: a btop-quality TUI for LL-Dash
+# llama-cli v2 — plan: a btop-quality TUI for LM-Dash
 
 Status: proposal. Written 2026-08-22 after a full read of `llama-cli/`
 (~590 lines), `server4.js` (2265 lines), `monitor.py`, and the CSV/bench
@@ -277,7 +277,7 @@ Feature gaps vs the dashboard that reqs 1–6 are really about:
 
 ```
 ┌─────────────────────────────┐         ┌──────────────────────────────────────────┐
-│  llama-cli v2 (new TUI)     │   HTTP  │  server4.js — LL-Dash (:3000)    │
+│  llama-cli v2 (new TUI)     │   HTTP  │  server4.js — LM-Dash (:3000)    │
 │  ink/React on Node 20       │◄───────►│  • REST /api/*  models, builds, devices, │
 │                             │   SSE   │    flags, logs, bench, start/stop, worker│
 │  modes:                     │◄────────│  • GET /api/status — SSE state stream    │

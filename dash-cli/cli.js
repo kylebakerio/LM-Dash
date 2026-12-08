@@ -40,7 +40,7 @@ process.on('exit', exitAltScreen);
 const program = new Command();
 program
   .name('llama-cli')
-  .description('btop-style terminal UI for LL-Dash (llama.cpp dashboard)')
+  .description('btop-style terminal UI for LM-Dash (llama.cpp dashboard)')
   .version('2.0.0');
 
 // Token (tunnel-gate password) resolution: --token > MC_TOKEN > config.
@@ -394,7 +394,7 @@ program
   .option('-s, --server <url>', 'Dashboard URL', null)
   .option('--token <pw>', 'Tunnel-gate password', null)
   .action(async (dir, opts) => {
-    if (!process.stdin.isTTY) { console.error('Failed: lldash-cli launch asks questions: run it in a terminal (lldash-cli start <profile> does not)'); process.exit(1); }
+    if (!process.stdin.isTTY) { console.error('Failed: lmdash-cli launch asks questions: run it in a terminal (lmdash-cli start <profile> does not)'); process.exit(1); }
     const client = await profileClient(opts);
     const cfg = await loadConfig();
     const subscribe = (onEvent) => { const c = new McClient(client.baseUrl, { token: client.token, onEvent }); c.connect(); return () => c.close(); };

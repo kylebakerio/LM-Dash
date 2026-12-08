@@ -9,7 +9,7 @@
 //    so no row or speed group splits on it (old results do not have the field).
 // bench.sqlite `runs` gains gpu_runtime / rocm / hipblaslt / gpu_runtime_source (db/schema.sql), filled by codebench's indexer.
 const test = require('node:test');
-const { dash } = require('./dash');   // the LL-Dash checkout under test
+const { dash } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');

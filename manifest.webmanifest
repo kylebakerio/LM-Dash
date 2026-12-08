@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "LL-Dash",
-  "short_name": "LL-Dash",
+  "name": "LM-Dash",
+  "short_name": "LM-Dash",
   "description": "llama.cpp control room: launch, chat, monitor",
   "start_url": "/",
   "scope": "/",

@@ -5,7 +5,7 @@
 // agent works and the sidebar (the kit) or the configured parts (the lab), Start; the launch's progress, ready with its
 // URL or failed with its reason; o opens opencode on it (the TUI closes, opencode runs in this terminal, and "Stop the
 // model server?" comes after, as llm-launch does it); x stops it. a switches to Advanced (src/modes/launch.js). Starts go
-// through startProfile (/api/start: its allowlist and guards), as `lldash-cli start` does.
+// through startProfile (/api/start: its allowlist and guards), as `lmdash-cli start` does.
 //
 // Preset-first since 2026-12-07 (Kyle: "Simple launcher = preset configs first; model/context/thinking collapsed by
 // default; while a model runs only Kill + the running config show, the rest collapsed"; the GUI's

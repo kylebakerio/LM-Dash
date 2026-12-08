@@ -102,7 +102,7 @@ const editsOf = (tl) => ((tl && tl.edits) || 0) + ((tl && tl.shell_edits) || 0);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 // What identifies the run: manifest when present, else the top-level fields the harness
-// wrote. `server.devices` (from LL-Dash's launchCommand) is the backend identity that
+// wrote. `server.devices` (from LM-Dash's launchCommand) is the backend identity that
 // build_info alone cannot give -- show it wherever config is shown.
 function configOf(d) {
     const m = d.manifest || {};
@@ -1451,7 +1451,7 @@ function start(opts, deps) {
     try { maybeAdopt(undefined, { force: true }); } catch { /* pgrepBattery below still guards */ }
     // B7: nothing heavy runs beside a capped battery, and never two batteries.
     if (live.running) throw new Error(`refused: a codebench battery is already running (${live.battery ? live.battery.name : 'starting'}, pid ${live.pid})`);
-    if (d.sweepRunning()) throw new Error("refused: LL-Dash's own sweep is running; a battery's wall clock would be corrupted");
+    if (d.sweepRunning()) throw new Error("refused: LM-Dash's own sweep is running; a battery's wall clock would be corrupted");
     const others = d.pgrepBattery();
     if (others.length) throw new Error(`refused: harness/run.py is already running outside the dashboard (pid ${others.map((x) => x.pid).join(', ')})`);
     if (!fs.existsSync(path.join(cfg.root, 'harness', 'run.py'))) throw new Error(`codebench not found at ${cfg.root} (set codebench.root in dashboard.config.json)`);

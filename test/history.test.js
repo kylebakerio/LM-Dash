@@ -57,7 +57,7 @@ test('a DB row maps to the /api/logs/recent row shape', () => {
 });
 
 test('DB-only queries skip rows that duplicate the CSV and page newest-first', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lldash-history-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lmdash-history-'));
     const dbPath = path.join(dir, 'bench.sqlite');
     const prev = process.env.BENCH_DB;
     process.env.BENCH_DB = dbPath;

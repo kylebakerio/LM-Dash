@@ -1,7 +1,7 @@
 'use strict';
 // What /api/start may run (lib/launchallow.js, 2026-12-02 security review): rawCommand ran ANY program as given, and
 // force / allowUnavailable skipped both launch guards -- a shell for anyone past the tunnel password. Now only the
-// engines LL-Dash launches: the configured llama-server builds and wrappers, the Strata and Maya installs' queue-serve.sh,
+// engines LM-Dash launches: the configured llama-server builds and wrappers, the Strata and Maya installs' queue-serve.sh,
 // the hipfire installs' shim (with its own --bin), dashboard.config.json launchBinaries, and a binary a queue lane was
 // running when Chat took it over. Exact match after realpath; nothing on PATH, nothing relative; no file-writing flags.
 const test = require('node:test');
@@ -39,7 +39,7 @@ test('the configured engines start; the same file through a link too (realpath)'
 test('anything else is refused: a shell, a bare name on PATH, a relative path, an unknown file named llama-server', () => {
     const m = machine();
     for (const c of ['/bin/bash', 'bash', 'sh', './llama-server', 'llama-server', m.evil, path.join(m.root, 'nope/llama-server'), '', null]) {
-        assert.match(String(m.allow.check(c, ['-c', 'id'])), /not an engine LL-Dash launches|absolute path|no program/, String(c));
+        assert.match(String(m.allow.check(c, ['-c', 'id'])), /not an engine LM-Dash launches|absolute path|no program/, String(c));
     }
 });
 
@@ -139,18 +139,18 @@ test('a take-over registers only an engine: never an interpreter (bash, python .
     assert.strictEqual(m.allow.check(ok, ['-m', '/m/x.gguf']), null);
 });
 
-// The 8 GB kit's lldash-serve (2026-12-02): LL-Dash's Simple launcher starts her PolyStrata / EXL3 models through it. That
-// file is allowed by its exact path (the kit server4.js finds: launcher.kit, LLDASH_KIT_DIR, the llm-launch wrapper) --
-// never the python it runs on, never another file of the kit, and only with lldash-serve's own flags.
-test('the kit\'s lldash-serve starts, by its exact path and with its own flags only; its interpreter and the kit\'s other files do not', () => {
+// The 8 GB kit's lmdash-serve (2026-12-02): LM-Dash's Simple launcher starts her PolyStrata / EXL3 models through it. That
+// file is allowed by its exact path (the kit server4.js finds: launcher.kit, LMDASH_KIT_DIR, the llm-launch wrapper) --
+// never the python it runs on, never another file of the kit, and only with lmdash-serve's own flags.
+test('the kit\'s lmdash-serve starts, by its exact path and with its own flags only; its interpreter and the kit\'s other files do not', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'launchallow-kit-'));
     const mk = (rel) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, '#!/usr/bin/env python3\n', { mode: 0o755 }); return f; };
-    const serve = mk('kit/lldash-serve');
+    const serve = mk('kit/lmdash-serve');
     const other = mk('kit/llm-tune.py');
     const allow = A.createLaunchAllow({ sources: () => ({ kit: [serve] }) });
     assert.strictEqual(allow.check(serve, ['--model', '/m/Inkling.gguf', '--ctx', '131072', '--port', '8190', '--thinking', 'balanced']), null);
-    assert.match(String(allow.check(serve, ['--model', '/m/x.gguf', '--ctx', '131072', '--port', '8190', '--exec', 'sh'])), /lldash-serve takes/);
-    assert.match(String(allow.check(serve, ['-c', 'import os'])), /lldash-serve takes/);
-    assert.match(String(allow.check(other, [])), /not an engine LL-Dash launches/);
-    assert.match(String(allow.check('/usr/bin/python3', [serve, '--model', '/m/x.gguf'])), /not an engine LL-Dash launches/);
+    assert.match(String(allow.check(serve, ['--model', '/m/x.gguf', '--ctx', '131072', '--port', '8190', '--exec', 'sh'])), /lmdash-serve takes/);
+    assert.match(String(allow.check(serve, ['-c', 'import os'])), /lmdash-serve takes/);
+    assert.match(String(allow.check(other, [])), /not an engine LM-Dash launches/);
+    assert.match(String(allow.check('/usr/bin/python3', [serve, '--model', '/m/x.gguf'])), /not an engine LM-Dash launches/);
 });

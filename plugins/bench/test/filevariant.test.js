@@ -4,7 +4,7 @@
 // fileVariantRows / timeKeepWith / fileSpeedModels. Pure: a catalog in, the same catalog or its folded twin out.
 
 const test = require('node:test');
-const { dash } = require('./dash');   // the LL-Dash checkout under test
+const { dash } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');

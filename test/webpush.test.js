@@ -66,7 +66,7 @@ test('RFC 8292 VAPID ES256 JWT verifies with generated public key', () => {
 });
 
 test('store persists subscriptions, sends encrypted pushes, and prunes 410 Gone endpoints', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lldash-push-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lmdash-push-'));
     const file = path.join(dir, 'webpush.json');
     const ua1 = crypto.createECDH('prime256v1'); ua1.generateKeys();
     const auth1 = crypto.randomBytes(16);

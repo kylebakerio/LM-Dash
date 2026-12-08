@@ -153,7 +153,7 @@ test('ownServerLane: llama-server reading a short prompt -- /slots has no rate y
     // stale sample: idle, nothing shown, no tap to speak for it
     const stale = lt.ownServerLane({ engine: 'llama', port: 8080, sample: { ...sample, at: now - 10_000 }, now });
     assert.equal(stale.phase, 'idle');
-    assert.equal(stale.label, 'LL-Dash llama');
+    assert.equal(stale.label, 'LM-Dash llama');
 });
 
 // ---- script.js's sidebar + Monitor code on a stub DOM (as test/sidebarmatch.test.js) ----
@@ -254,11 +254,11 @@ test('source: the managed COMPLETION does not add to the averages the lanes answ
     assert.match(sliceFn(server, 'lanesLive'), /if \(own && !lanes\.some\(\(l\) => l\.enginePort && l\.enginePort === own\.port\)\)/);
 });
 
-test('dash-cli: the own record is labelled LL-Dash, and a line of only it does not say "queue"', async () => {
+test('dash-cli: the own record is labelled LM-Dash, and a line of only it does not say "queue"', async () => {
     const { lanesLine } = await import('../dash-cli/src/format.js');
     const now = T0 + 30_000;
     const own = { ...ownGenerating(now), shown: lt.shownRates(ownGenerating(now)) };
-    assert.equal(lanesLine([own]), 'server: LL-Dash (2x RX 7900 XTX Strata) gen 66.3 t/s');
+    assert.equal(lanesLine([own]), 'server: LM-Dash (2x RX 7900 XTX Strata) gen 66.3 t/s');
     const q = { ...queueLaneGenerating(now), shown: lt.shownRates(queueLaneGenerating(now)) };
-    assert.equal(lanesLine([q, own]), 'queue: laptop-4090 (RTX 4090 Laptop llama) gen 40.2 t/s   LL-Dash (2x RX 7900 XTX Strata) gen 66.3 t/s');
+    assert.equal(lanesLine([q, own]), 'queue: laptop-4090 (RTX 4090 Laptop llama) gen 40.2 t/s   LM-Dash (2x RX 7900 XTX Strata) gen 66.3 t/s');
 });

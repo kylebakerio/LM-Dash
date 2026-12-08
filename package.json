@@ -1,11 +1,11 @@
 {
   "name": "dashboard",
   "version": "1.0.0",
-  "description": "LL-Dash dashboard (server4.js backend + static frontend).",
+  "description": "LM-Dash dashboard (server4.js backend + static frontend).",
   "main": "ecosystem.config.js",
   "scripts": {
     "build:css": "tailwindcss -i ./tailwind.src.css -o ./vendor/tailwind.css --minify",
-    "test": "LLDASH_DIR=\"$(pwd)\" node --test test/*.test.js plugins/*/test/*.test.js",
+    "test": "LMDASH_DIR=\"$(pwd)\" node --test test/*.test.js plugins/*/test/*.test.js",
     "build:fonts": "node tools/build-fonts.js"
   },
   "keywords": [],

@@ -15,7 +15,7 @@
 //    the base model + quant row and no longer only "left out" and named on it. Scaffolds, helpers, chat-template and rope
 //    variants and declared experiments stay left out, as before. Official entries keep mapping to the base row.
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');

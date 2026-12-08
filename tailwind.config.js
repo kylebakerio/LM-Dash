@@ -37,7 +37,7 @@ const GRAY_LIGHT = {
 };
 // THE ACCENT: the `indigo` class family is the app's accent (~200 uses: links, selection, progress, focus) and keeps
 // its name; its colours are the accent's. ACCENTS[name].ink is the text colour on a solid accent fill (a light accent
-// takes dark text). Picked by LLDASH_ACCENT at build time (for comparing), else ACCENT_DEFAULT.
+// takes dark text). Picked by LMDASH_ACCENT (or LLDASH_ACCENT) at build time (for comparing), else ACCENT_DEFAULT.
 const INDIGO = {
   50: '#eef0ff', 100: '#e0e3ff', 200: '#c7cbff', 300: '#a6acff', 400: '#8c91fd', 500: '#7275f4',
   600: '#5f5de6', 700: '#4e4ac9', 800: '#3e3ba1', 900: '#33327f', 950: '#1d1c48',
@@ -49,7 +49,8 @@ const ACCENTS = {
   mint: { pal: { 50: '#ecfdf5', 100: '#d1fae5', 200: '#a7f3d0', 300: '#6ee7b7', 400: '#3ee8a8', 500: '#1fd18f', 600: '#0ea574', 700: '#0b7f5b', 800: '#0a6449', 900: '#0a523d', 950: '#032e22' }, ink: '#0a0a0a' },
 };
 const ACCENT_DEFAULT = 'lime';
-const ACCENT = ACCENTS[process.env.LLDASH_ACCENT] ? process.env.LLDASH_ACCENT : ACCENT_DEFAULT;
+const ACCENT_ENV = process.env.LMDASH_ACCENT || process.env.LLDASH_ACCENT;
+const ACCENT = ACCENTS[ACCENT_ENV] ? ACCENT_ENV : ACCENT_DEFAULT;
 const ACCENT_PAL = ACCENTS[ACCENT].pal || INDIGO;
 const ACCENT_INK = ACCENTS[ACCENT].ink;
 const THEMED = ['slate', 'red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky', 'blue', 'violet', 'purple', 'fuchsia', 'pink', 'rose'];
@@ -107,4 +108,4 @@ module.exports = {
   ],
 };
 // for tests and tools (test/theme.test.js): the palettes and the mapping, not a Tailwind key
-module.exports.lldashTheme = { GRAY, GRAY_LIGHT, INDIGO, THEMED, LIGHT_FROM, SHADES, ACCENT, ACCENT_PAL, ACCENT_INK, ACCENTS };
+module.exports.lmdashTheme = { GRAY, GRAY_LIGHT, INDIGO, THEMED, LIGHT_FROM, SHADES, ACCENT, ACCENT_PAL, ACCENT_INK, ACCENTS };

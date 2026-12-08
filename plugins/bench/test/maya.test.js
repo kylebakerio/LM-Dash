@@ -7,7 +7,7 @@
 // Every file is a temp fixture. Nothing starts.
 'use strict';
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');

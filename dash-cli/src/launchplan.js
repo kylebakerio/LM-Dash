@@ -32,7 +32,7 @@ export function isStrataConfig(cfg) {
 }
 
 // A kit-engine profile (2026-12-02: the 8 GB kit's PolyStrata / EXL3 models, make-profiles.py): started as saved -- the
-// server resolves it to the kit's lldash-serve -- never through the llama-server form.
+// server resolves it to the kit's lmdash-serve -- never through the llama-server form.
 export function isKitConfig(cfg) {
   return !!cfg && typeof cfg === 'object' && cfg.engine === 'kit';
 }

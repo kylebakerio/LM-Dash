@@ -1,4 +1,4 @@
-# LL-Dash API
+# LM-Dash API
 
 Contract for the HTTP + SSE surface served by `server4.js` on port 3000.
 Two clients consume it today: the browser UI (`index.html`/`script.js`) and
@@ -613,13 +613,13 @@ profile started through `POST /api/start` (its allowlist and guards), as Advance
   `start: true` -- sent with the start (`thinking` in the profile config), not to the chat or opencode.
 - **kit engines** (`config.engine: "kit"`, `kitEngine: "polystrata" | "exl3"`; `make-profiles.py` writes them for the
   kit's PolyStrata models -- Inkling 2 Mini, Qwen 3.6 / Ornith 35B, Gemma 4 -- and its tested EXL3 model): `POST
-  /api/start` runs the kit's own `lldash-serve` with `--model --ctx --port [--draft on|off] [--thinking L]`, which starts
+  /api/start` runs the kit's own `lmdash-serve` with `--model --ctx --port [--draft on|off] [--thinking L]`, which starts
   the model exactly as `llm-launch.py` does (its run config, RAM budget, checks, log). The allowlist knows that file by
   its exact resolved path and only with those flags. Its port is never a taken one (8180-8199 then). A kit engine that is
   not installed here shows as unavailable with the install step.
 - **saved**: every profile, most recently used first (the dropdown's order).
 - **kit / agent**: the kit found by `dashboard.config.json` `launcher.kit` (a folder; `false`: never look), else
-  `LLDASH_KIT_DIR`, else the `~/.local/bin/llm-launch` wrapper its `install-lldash.sh` writes. Its `kit.json` is read
+  `LMDASH_KIT_DIR` (or the older `LLDASH_KIT_DIR`), else the `~/.local/bin/llm-launch` wrapper its `install-lmdash.sh` writes. Its `kit.json` is read
   for the agent only, every file checked against its sha256 (a changed or missing one is left out and named in
   `problems`). The agent is the configured `"opencode"` paths when they name any part, else the kit's (driver and
   prompt fixed, `modes` = its interaction modes, `sidebar`), else none. Labels only: no path is sent.
@@ -781,7 +781,7 @@ Each only when known.
 
 ### GET /api/logs/samples?runId=<run_id>[&at=<ms>]
 `200 { "samples": [...], "note"?, "reason"? }` — the sample series for that request (2026-10-22, lib/reqsamples.js):
-LL-Dash's own server's requests (CSV run id) and every queue lane's (`rec:<queue label>:<proxy seq>`, the
+LM-Dash's own server's requests (CSV run id) and every queue lane's (`rec:<queue label>:<proxy seq>`, the
 `LANE_COMPLETION` row's `runId` -- also the run id a Strata leg's proxy recording is imported under), kept in
 bench.sqlite `request_samples` (the newest 50,000 requests, none older than 14 days; a dashboard restart keeps them).
 A lane sample: `t`, `phase`, `prefillTps` (this request's live rate, else its exact average), `prefillTpsAvg`,

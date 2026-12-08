@@ -55,7 +55,7 @@ export function StatusBar({ mode, conn, server, modelUpSince, chatUnread = 0 }) 
   const portLen = running ? 2 + String(port).length : 0;
   const upLen = running && uptime ? 13 : 0; // '  up HH:MM:SS'
   const connText = conn === 'live' ? '\u25CF ' : conn === 'reconnecting' ? '\u25CC reconnecting' : '\u25CB offline';
-  const brand = cols >= 96 ? '  LL-Dash' : '';
+  const brand = cols >= 96 ? '  LM-Dash' : '';
   const fixedLen = 9 + 2 + stateLen + portLen + upLen + connText.length + brand.length;
   const modelMax = Math.max(14, cols - fixedLen - 2);
   const rawModel = (server.model && modelName(server.model)) || 'no model loaded';

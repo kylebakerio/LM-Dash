@@ -6,7 +6,7 @@
 // value and fires the same 'change' the dropdown fires, so loading a profile behaves exactly as before.
 //
 // A plugin may rank the models (2026-11-26; the bench plugin: best quality first, as its model picker
-// ranks them): LLDash.provide('profilepicker.rank', {subtitle, note, keyOf(path), load() -> Promise of
+// ranks them): LMDash.provide('profilepicker.rank', {subtitle, note, keyOf(path), load() -> Promise of
 // rank(paths) -> {models, error}, head(group) -> {badge, bits}}). The picker asks for it each time it
 // opens, so the plugin's module may load after this one. Without it, nothing here is about benchmarks.
 //
@@ -20,7 +20,7 @@ import { profileGroups, profileMatches, isArchived } from './rows.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 // the ranking a plugin provides, or null (asked at each open)
-const rankProvider = () => (globalThis.LLDash && typeof globalThis.LLDash.provider === 'function' ? globalThis.LLDash.provider('profilepicker.rank') : null);
+const rankProvider = () => (globalThis.LMDash && typeof globalThis.LMDash.provider === 'function' ? globalThis.LMDash.provider('profilepicker.rank') : null);
 
 const select = document.getElementById('load-profile-select');
 if (select) mount(select);

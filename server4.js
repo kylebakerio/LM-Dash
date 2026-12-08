@@ -34,7 +34,7 @@ const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 
 const ROOT_DIR = path.join(__dirname, '..');
-// Port and bind address (lib/listen.js, 2026-11-24): env LLDASH_PORT / LLDASH_HOST, else dashboard.config.json `port` /
+// Port and bind address (lib/listen.js, 2026-11-24): env LMDASH_PORT / LMDASH_HOST (or LLDASH_), else dashboard.config.json `port` /
 // `listenHost`, else 3000 on every interface. Read here, before the config loader runs, because PORT is used at load time.
 const { listenSettings, isModelLoadedLine } = require('./lib/listen');
 const { tokenizeCommand } = require('./lib/cmdline');
@@ -186,14 +186,14 @@ function tunnelConfigHosts() {   // every hostname the named tunnel's own config
     return tunnelHostsCache.hosts;
 }
 const hostAllow = hostAllowModel.createHostAllow({ config: () => dashboardFile, tunnelHosts: tunnelConfigHosts, tunnelUrl: () => (typeof tunnelUrl === 'string' && /^https?:/.test(tunnelUrl) ? tunnelUrl : null) });
-// 2026-12-02 (security review): what /api/start may run -- the engines LL-Dash launches, by exact path (lib/launchallow.js)
+// 2026-12-02 (security review): what /api/start may run -- the engines LM-Dash launches, by exact path (lib/launchallow.js)
 const launchAllow = require('./lib/launchallow').createLaunchAllow({ sources: () => ({
     builds: (dashboardConfig.llamaServerBuilds || []).map((b) => b && b.path),
     strata: (() => { try { return strataModel.installs().map((i) => i.serveScript); } catch { return []; } })(),
     maya: (() => { try { return mayaModel.installs().map((i) => path.join(i.dir, 'queue-serve.sh')); } catch { return []; } })(),
     hipfire: (() => { try { return hipfireModel.installs(dashboardFile, expandPath).map((i) => ({ shim: i.shim, bin: i.bin })); } catch { return []; } })(),
     extra: Array.isArray(dashboardFile && dashboardFile.launchBinaries) ? dashboardFile.launchBinaries.map((p) => expandPath(String(p))) : [],
-    // the 8 GB kit's lldash-serve (2026-12-02): the kit's PolyStrata / EXL3 models, started as llm-launch starts them
+    // the 8 GB kit's lmdash-serve (2026-12-02): the kit's PolyStrata / EXL3 models, started as llm-launch starts them
     kit: (() => { const k = simpleKit(); return k && k.serve ? [k.serve] : []; })(),
     // a Strata / Maya launcher runs what its config names: configs from the installs and the dashboard's derived dirs only
     configDirs: [...engineInstallDirs(), strataModel.DERIVED_DIR, mayaModel.DERIVED_DIR],
@@ -1007,7 +1007,7 @@ const TUNNEL_GATE_PAGE = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>LL-Dash — locked</title>
+<title>LM-Dash — locked</title>
 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -1024,7 +1024,7 @@ const TUNNEL_GATE_PAGE = `<!doctype html>
 </head>
 <body>
 <div class="card">
-  <h1>LL-Dash</h1>
+  <h1>LM-Dash</h1>
   <p class="sub">This dashboard is password-protected.</p>
   <form id="f" autocomplete="off">
     <input type="password" id="pw" placeholder="password" autofocus>
@@ -1505,11 +1505,11 @@ function buildLlamaArgs(config, { mapModelPath, deviceArgs }) {
 // -- any mix of local GPUs and RPC workers (lib/devices.js). Configs from
 // clients that still send deviceA/deviceB/rpcTarget/tensorSplit are converted.
 function resolveLaunchCommand(config) {
-    // a kit-engine profile (make-profiles.py: the kit's PolyStrata / EXL3 models): the kit's own lldash-serve starts it,
+    // a kit-engine profile (make-profiles.py: the kit's PolyStrata / EXL3 models): the kit's own lmdash-serve starts it,
     // with llm-launch's run config (lib/simplelaunch.js kitLaunchArgs; /api/start's allowlist knows that file by its path)
     if (config.engine === 'kit') {
         const kit = simpleKit();
-        if (!kit || !kit.serve) throw new Error('this profile starts through the 8 GB kit\'s lldash-serve, and no kit with one was found here (dashboard.config.json launcher.kit)');
+        if (!kit || !kit.serve) throw new Error('this profile starts through the 8 GB kit\'s lmdash-serve, and no kit with one was found here (dashboard.config.json launcher.kit)');
         return { command: kit.serve, args: simpleLaunch.kitLaunchArgs(config), plan: { devices: [], workers: [], warnings: [] } };
     }
     if (config.engine === 'strata') {
@@ -2467,7 +2467,7 @@ function startTelemetryLoop() {
 // Benchmark queues and codebench batteries launch llama-server on :8080
 // themselves (sometimes behind a recording proxy on 8080 -> 18080), so none of
 // the stdout parsing above ever sees their requests and the live cards sat at
-// 0.0 t/s. While LL-Dash has no server of its own, poll that port's GET /slots
+// 0.0 t/s. While LM-Dash has no server of its own, poll that port's GET /slots
 // at ~1 Hz (lib/slots.js turns the counters into rates) and broadcast the SAME
 // PREFILL_PROGRESS / GEN_PROGRESS / CTX_LIVE lines the managed path emits, so
 // the browser and the CLI render them unchanged. Only GET /slots and GET
@@ -2482,7 +2482,7 @@ let externalSource = null;      // { port, model, modelPath, nCtx, idTask, busy,
 let externalSlotState = null;   // lib/slots.js reducer state
 let externalSlotsTimer = null;
 
-// Only when LL-Dash itself has nothing running or starting: a managed server
+// Only when LM-Dash itself has nothing running or starting: a managed server
 // owns the port and gets the exact numbers from its own log lines.
 function externalSlotsEligible() {
     return serverState === 'stopped' && !llamaProcess && !launchPending;
@@ -2995,8 +2995,8 @@ function ocRoutes() {
     return ocRoutesInst;
 }
 
-// The 8 GB kit on this machine (lib/simplelaunch.js: dashboard.config.json launcher.kit, LLDASH_KIT_DIR, or the llm-launch
-// wrapper its install-lldash.sh writes), read for its agent setup; null without one (the lab) or when it cannot be read.
+// The 8 GB kit on this machine (lib/simplelaunch.js: dashboard.config.json launcher.kit, LMDASH_KIT_DIR, or the llm-launch
+// wrapper its install-lmdash.sh writes), read for its agent setup; null without one (the lab) or when it cannot be read.
 function simpleKit() {
     try { const dir = simpleLaunch.findKit({ config: dashboardFile, env: process.env, home: os.homedir() }); return dir ? simpleLaunch.readKit(dir) : null; } catch { return null; }
 }
@@ -3475,9 +3475,9 @@ const server = http.createServer(async (req, res) => {
             try {
                 const b = JSON.parse(await parseBody(req, 64 * 1024) || '{}');
                 const r = await webPush.sendAll({
-                    title: String(b.title || 'LL-Dash').slice(0, 120),
+                    title: String(b.title || 'LM-Dash').slice(0, 120),
                     body: String(b.body || 'Push alerts are active for the Lab manager.').slice(0, 400),
-                    url: '/#chat', tag: 'lldash-test', urgency: 'normal',
+                    url: '/#chat', tag: 'lmdash-test', urgency: 'normal',
                 });
                 res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
                 return res.end(JSON.stringify(r));
@@ -3547,9 +3547,9 @@ const server = http.createServer(async (req, res) => {
         // --- PER-REQUEST OMNI GRAPH SAMPLES (Monitor Mode) ---
         // Backs the "expand" view on a Monitor / History table row -- returns the
         // sample series collected while that specific request was in flight:
-        // the in-memory ring (recentRequestSamples) for LL-Dash's own newest
+        // the in-memory ring (recentRequestSamples) for LM-Dash's own newest
         // requests, else bench.sqlite's request_samples (lib/reqsamples.js: every
-        // queue lane's requests and LL-Dash's own, kept by count and age).
+        // queue lane's requests and LM-Dash's own, kept by count and age).
         // With fewer than 2 samples the answer carries `reason` (one sentence:
         // why), from the stored record or from the run id and the row's time
         // (`at`, ms, optional): older than the store, imported from a log, ...
@@ -4475,7 +4475,7 @@ const server = http.createServer(async (req, res) => {
             if (cardVar) { res.writeHead(400); return res.end(JSON.stringify({ error: `${cardVar} is not accepted: name the card with -dev in the command` })); }
             if (extraEnv.dropped.length) console.warn(`[start] env ignored: ${extraEnv.dropped.join(', ')}`);
             const launchExtraEnv = extraEnv.env;
-            // A kit-engine launch (lldash-serve) names its own port: never 8080 (local-gpu's record-proxy),
+            // A kit-engine launch (lmdash-serve) names its own port: never 8080 (local-gpu's record-proxy),
             // preferring 8097 then 8180-8199; and its model's name for the status line.
             if (config.engine === 'kit' && !(config.rawCommand && config.rawCommand.trim())) {
                 const rp = await ownPortModel.resolveServerPort({ engine: 'kit', config, isFree: tcpPortFree });
@@ -4592,7 +4592,7 @@ const server = http.createServer(async (req, res) => {
                 if (lp) return res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: `Maya launcher: ${lp}` }));
             }
 
-            // Only an engine LL-Dash launches (2026-12-02, lib/launchallow.js): the program by exact path, whichever way the
+            // Only an engine LM-Dash launches (2026-12-02, lib/launchallow.js): the program by exact path, whichever way the
             // command was written (the raw box, a profile, a sweep, a take-over). No flag below widens it.
             {
                 const notAllowed = launchAllow.check(command, args);
@@ -4862,7 +4862,7 @@ function applyPluginTables() {
 // --- SERVER INITIALIZATION ---
 async function initServer() {
     await loadDashboardConfig();
-    // PLUGINS (2026-11-25): dashboard.config.json `plugins` and LLDASH_PLUGINS; one that fails is skipped (docs/plugins.md)
+    // PLUGINS (2026-11-25): dashboard.config.json `plugins` and LMDASH_PLUGINS; one that fails is skipped (docs/plugins.md)
     plugins = pluginsModel.loadPlugins({
         dirs: pluginsModel.pluginDirs({ config: dashboardFile, baseDir: __dirname }),
         services: {
@@ -5026,7 +5026,7 @@ process.on('unhandledRejection', (reason) => {
     const toRelaunch = ownEngine.pending().rec;
     if (toRelaunch) ownEngine.setStatus({ state: 'pending', error: null, model: toRelaunch.model || null, cards: toRelaunch.cards || null, at: Date.now(), rec: toRelaunch });
     server.listen(PORT, LISTEN.host, () => {
-        console.log(`\n🚀 LL-Dash running at: http://localhost:${PORT}` + (LISTEN.host ? ` (listening on ${LISTEN.host} only)` : ''));
+        console.log(`\n🚀 LM-Dash running at: http://localhost:${PORT}` + (LISTEN.host ? ` (listening on ${LISTEN.host} only)` : ''));
         plugins.startTimers();
         if (toRelaunch) relaunchOwnEngine(toRelaunch).catch((err) => console.warn(`[own-engine] relaunch: ${err.message}`));
         autoStartTunnel();

@@ -14,7 +14,7 @@
 //  - ui/benchmarks/util.js configLine shows it on a run (tooltip: the source);
 //  - lib/publicdata.js drops it from the public site (nothing published changes).
 const test = require('node:test');
-const { dash } = require('./dash');   // the LL-Dash checkout under test
+const { dash } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');

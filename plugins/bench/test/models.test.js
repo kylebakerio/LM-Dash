@@ -6,7 +6,7 @@
 // two models is the failure this module exists to prevent, and it is invisible in the UI.
 
 const test = require('node:test');
-const { dash } = require('./dash');   // the LL-Dash checkout under test
+const { dash } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');

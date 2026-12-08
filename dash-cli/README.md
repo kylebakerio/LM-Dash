@@ -1,4 +1,4 @@
-# Llama CLI — btop-style TUI for LL-Dash
+# Llama CLI — btop-style TUI for LM-Dash
 
 A terminal UI for the llama.cpp dashboard (`../server4.js`, port 3000). The
 dashboard is the control plane (it spawns `llama-server`, parses its logs,
@@ -633,7 +633,7 @@ never used.
 
 2026-12-02, Kyle: "the engine launching interface should be updated to have the simple equivalent of the current launch
 script she has been using, and an 'advanced' mode that switches to the full launch gui" -- "likewise the cli tool". The
-8 GB kit's `llm-launch.py`, over LL-Dash's saved profiles (`GET /api/launch/simple`, the core's `lib/simplelaunch.js`):
+8 GB kit's `llm-launch.py`, over LM-Dash's saved profiles (`GET /api/launch/simple`, the core's `lib/simplelaunch.js`):
 
 - **`llama-cli launch [dir]`** asks, in llm-launch's order and words: the model (the kit's tested setups -- the profiles
   its `make-profiles.py` wrote -- then profiles marked tested and the recently used ones; `s` lists every saved config),
@@ -662,17 +662,17 @@ script she has been using, and an 'advanced' mode that switches to the full laun
   dashboard's `launcher.default`, else Simple. The browser keeps its own choice (its localStorage `launch.mode`): the
   two are separate.
 - **The kit's PolyStrata / EXL3 models** (Inkling 2 Mini, ...): their profiles (engine `kit`, from the kit's
-  `make-profiles.py`) start through the kit's `lldash-serve`, as `llm-launch` starts them.
+  `make-profiles.py`) start through the kit's `lmdash-serve`, as `llm-launch` starts them.
 - **The agent**: what `~/.llama-cli/config.json` `"opencode"` names; where it names nothing, the kit's tested setup
   (its `kit.json`: system prompt, task driver, interaction modes, sidebar -- each file checked against its sha256; the
-  kit is found by the dashboard's `launcher.kit`, `LLDASH_KIT_DIR`, or the `~/.local/bin/llm-launch` wrapper).
+  kit is found by the dashboard's `launcher.kit`, `LMDASH_KIT_DIR` (or `LLDASH_KIT_DIR`), or the `~/.local/bin/llm-launch` wrapper).
 
 ## opencode launcher
 
 `llama-cli opencode [dir]` (2026-12-01, `src/opencode.js`, config from the
 core's `lib/occonfig.js`) opens **opencode's own window on the running model
 server**, set up the way the lab runs it (the 8 GB kit's `llm-launch.py`
-opencode step, for any engine LL-Dash launches):
+opencode step, for any engine LM-Dash launches):
 
 - **the server**: the dashboard's running model — its port by server4.js's rule
   (`launchConfig.port`, `--port`, 8095 for Strata, else 8080), its context from

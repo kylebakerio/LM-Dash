@@ -1,5 +1,5 @@
-// LL-Dash first-run setup page (2026-12-02, Kyle: "ideally, from within the gui / webapp during its initial launch"):
-// the same steps as `lldash-cli setup` -- the dashboard password, remote access (local only, or Tailscale: the path;
+// LM-Dash first-run setup page (2026-12-02, Kyle: "ideally, from within the gui / webapp during its initial launch"):
+// the same steps as `lmdash-cli setup` -- the dashboard password, remote access (local only, or Tailscale: the path;
 // Cloudflare on your own domain folded away as advanced -- the guide by hand, or an EXPERIMENTAL automated setup), agent
 // chats -- against /api/setup/* (lib/setup/routes.js), which answers only on this machine. Text goes in with
 // textContent; secrets are typed into password fields and never shown back (a generated password is shown once).
@@ -21,9 +21,9 @@ const msg = (box, text, cls = 'note') => { box.textContent = ''; box.appendChild
 async function render() {
     const main = $('#setup');
     let st;
-    try { st = await api('GET', '/api/setup/state'); } catch (e) { main.textContent = ''; main.appendChild(el('h1', { text: 'LL-Dash setup' })); main.appendChild(el('p', { class: 'err', text: e.message })); return; }
+    try { st = await api('GET', '/api/setup/state'); } catch (e) { main.textContent = ''; main.appendChild(el('h1', { text: 'LM-Dash setup' })); main.appendChild(el('p', { class: 'err', text: e.message })); return; }
     main.textContent = '';
-    main.appendChild(el('h1', { text: 'LL-Dash setup' }));
+    main.appendChild(el('h1', { text: 'LM-Dash setup' }));
     main.appendChild(el('p', { class: 'note', text: 'Three steps. Secrets are kept in ~/.config/ai-dashboard on this machine (readable by you only). Restart the dashboard afterwards.' }));
 
     // 1. password

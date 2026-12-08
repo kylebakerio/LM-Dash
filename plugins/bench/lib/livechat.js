@@ -3,7 +3,7 @@
 // codebench's tools/record-proxy.js, run with `--tap <port>`, serves a server-sent-event feed of
 // every chat request passing through it (the agent's new messages) and of the model's reply as it
 // streams (reasoning, answer, tool calls). This module keeps ONE connection to that feed and
-// fans it out to LL-Dash clients on GET /api/livechat (SSE), keeping the reduced state
+// fans it out to LM-Dash clients on GET /api/livechat (SSE), keeping the reduced state
 // (ui/livechat/model.js -- the same reducer the browser runs) so a client that connects
 // mid-request first gets {type:'snapshot'} and can draw the conversation so far.
 //

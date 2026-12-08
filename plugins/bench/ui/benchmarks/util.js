@@ -414,7 +414,7 @@ export function createOpenChoices(cap = 5000) {
 // Kyle: "when doing prefill, there should be an animation showing prefill is happening, and stats on generation and on
 // prefill should be right there, inline." The numbers already exist for both engines in ONE shape: lib/lanetps.js
 // laneRates folds the lane's engine (llama-server GET /slots via lib/slots.js; Strata GET /metrics `live`) and its proxy
-// tap into one record per lane -- GET /api/lanes/live, the page's LLDash.lanes(). This turns one such
+// tap into one record per lane -- GET /api/lanes/live, the page's LMDash.lanes(). This turns one such
 // record into what the box shows; live.js draws it. Nothing here knows which engine it was.
 //   l:       the lane record (phase, gen, prefill, prefillSrc, read, readTotal, cached, readOf, generated, reqAgeMs,
 //            firstTokenMs, last*)

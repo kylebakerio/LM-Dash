@@ -70,7 +70,7 @@ test('thinking choices follow the agent: Claude Code effort levels, opencode lev
 });
 
 test('the thinking select follows the ccserve effort set exactly', () => {
-    const src = require('fs').readFileSync(require('path').join(process.env.LLDASH_DIR || require('path').join(__dirname, '..'), 'lib', 'ccserve.js'), 'utf8');
+    const src = require('fs').readFileSync(require('path').join(process.env.LMDASH_DIR || process.env.LLDASH_DIR || require('path').join(__dirname, '..'), 'lib', 'ccserve.js'), 'utf8');
     const m = src.match(/const EFFORTS = new Set\((\[[^\]]*\])\)/);
     assert.ok(m, 'EFFORTS in lib/ccserve.js');
     return load().then(({ CLAUDE_EFFORTS }) => assert.deepStrictEqual(JSON.parse(m[1].replace(/'/g, '"')), CLAUDE_EFFORTS));

@@ -129,7 +129,7 @@ first request that reuses the prompt cache. The 229k profile reserves cleanly
 launch for this; that launch was my own chain moving on after the crash.) The
 sweep now flags rows that loaded via the fallback as `degraded`.
 
-## 8. Final profiles (LL-Dash)
+## 8. Final profiles (LM-Dash)
 
 ROCm0+CUDA0, `-ts 3,1`, `--spec-type draft-mtp --spec-draft-n-max 2 -devd ROCm0`:
 - **Q4 f16 KV @229k — 24.0 t/s** (24 t/s)

@@ -55,7 +55,7 @@ test('portCleanupTargets: the queue\'s proxy on 8080 is never killed; an orphane
 
 test('portCleanupTargets: never another live dashboard\'s process; a stale monitor only when it is this install\'s (its working directory is ours)', () => {
     // 2026-12-03: a test copy of the dashboard started from another directory and its startup killed the lab dashboard's monitor.py on 8081
-    const lab = '/home/kyle/AI/experiment-1/dashboard', copy = '/tmp/scratch/home/lldash';
+    const lab = '/home/kyle/AI/experiment-1/dashboard', copy = '/tmp/scratch/home/lmdash';
     const procs = [P(1468, 1, 'PM2 v7.0.3: God Daemon (/home/kyle/.pm2)'), P(100, 1468, `node ${lab}/server4.js`), P(101, 100, 'python3 monitor.py'),
         P(200, 1, `node ${copy}/server4.js`), P(300, 1, 'python3 monitor.py'), P(301, 1, 'python3 monitor.py'), P(302, 1, 'python3 monitor.py'),
         P(400, 100, '/x/build-all/bin/llama-server -m /m.gguf --port 8080')];

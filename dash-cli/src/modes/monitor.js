@@ -184,7 +184,7 @@ export function Monitor({ appStore, client, serverUrl, modeGateRef, onLaunchMode
 
   if (s.conn !== 'live') {
     return h(Box, { flexDirection: 'column', alignItems: 'center', justifyContent: 'center', paddingX: 2 },
-      h(Text, { color: 'red', bold: true }, 'LL-Dash offline'),
+      h(Text, { color: 'red', bold: true }, 'LM-Dash offline'),
       h(Text, { dimColor: true }, `can't reach the dashboard at ${serverUrl}`),
       h(Text, { dimColor: true }, 'start it with:  pm2 start ecosystem.config.js  (from the dashboard directory)'),
       h(Text, { dimColor: true }, 'or point at another instance:  llama-cli --server http://host:3000'),

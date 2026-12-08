@@ -5,7 +5,7 @@
 //   - the dashboard's page loads them before any module (index.html): nothing to do here
 //   - the public site serves them beside this folder (/ui/shared/, the public site's server.js), as a test's copy of the tree
 //     has them (test/uicopy.js): loaded from there
-//   - under Node in place (the server's imports of these modules, a test): from the dashboard, $LLDASH_DIR (the
+//   - under Node in place (the server's imports of these modules, a test): from the dashboard, $LMDASH_DIR or $LLDASH_DIR (the
 //     plugin's lib/core.js sets it when the dashboard loads the plugin), else the one this plugin's folder sits in
 //     (<dashboard>/plugins/bench/ui/benchmarks/ -> <dashboard>/ui/shared/)
 const NAMES = ['modelname', 'poll', 'ctxlabel'];
@@ -31,11 +31,12 @@ if (!loaded()) {
         const path = req('path');
         const fs = req('fs');
         const here = path.dirname(req('url').fileURLToPath(import.meta.url));
-        const dirs = [process.env.LLDASH_DIR && path.join(process.env.LLDASH_DIR, 'ui', 'shared'),
+        const envDir = process.env.LMDASH_DIR || process.env.LLDASH_DIR;
+        const dirs = [envDir && path.join(envDir, 'ui', 'shared'),
                       path.join(here, '..', 'shared'),   // a copy of the tree with the helpers beside it (test/uicopy.js)
                       path.join(here, '..', '..', '..', '..', 'ui', 'shared')].filter(Boolean);
         const dir = dirs.find((d) => NAMES.every((n) => fs.existsSync(path.join(d, `${n}.js`))));
-        if (!dir) throw new Error(`the dashboard's page helpers (ui/shared/${NAMES.join(', ')}.js) were not found: set LLDASH_DIR to the dashboard's folder`);
+        if (!dir) throw new Error(`the dashboard's page helpers (ui/shared/${NAMES.join(', ')}.js) were not found: set LMDASH_DIR to the dashboard's folder`);
         for (const n of NAMES) req(path.join(dir, `${n}.js`));
     }
 }

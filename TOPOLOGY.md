@@ -1,6 +1,6 @@
 # Hardware topology
 
-How LL-Dash models the machine it runs on, what a saved profile has to say to
+How LM-Dash models the machine it runs on, what a saved profile has to say to
 run on another machine, what it has actually run on, and what is still tied
 to one machine. Written 2026-10-12, when the dashboard moved from an RX 7900
 XTX + RTX 3060 to two identical RX 7900 XTX and had to stop naming either;

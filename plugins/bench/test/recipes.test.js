@@ -5,7 +5,7 @@
 // lib/queue.js builds from them. The first block is the recorded profiles: their output must stay the text the
 // literal-id matchers produced.
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');

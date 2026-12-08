@@ -1,8 +1,8 @@
 // The Simple launch for the terminal (2026-12-02, Kyle: "likewise the cli tool should have simple vs advanced mode"):
-// `lldash-cli launch` (questions in the terminal, llm-launch.py's order and wording) and the TUI's Simple launch
+// `lmdash-cli launch` (questions in the terminal, llm-launch.py's order and wording) and the TUI's Simple launch
 // (src/modes/simplelaunch.js) share what is here. The menu is the dashboard's (GET /api/launch/simple, lib/simplelaunch.js):
-// the tested setups grouped by model, their contexts, every saved config. A start is `lldash-cli start`'s (startProfile:
-// the profile through /api/start, its allowlist and guards); opencode is `lldash-cli opencode`'s (runLauncher), with the
+// the tested setups grouped by model, their contexts, every saved config. A start is `lmdash-cli start`'s (startProfile:
+// the profile through /api/start, its allowlist and guards); opencode is `lmdash-cli opencode`'s (runLauncher), with the
 // 8 GB kit's agent setup where ~/.llama-cli/config.json names none.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -16,8 +16,8 @@ const C = require('../../lib/occonfig.js');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 // The kit on this machine, as the dashboard next to this dash-cli finds it (its dashboard.config.json launcher.kit,
-// LLDASH_KIT_DIR, the llm-launch wrapper); null without one.
-export function localKit({ dashDir = process.env.LLDASH_DIR || path.join(HERE, '..', '..'), env = process.env, home = os.homedir() } = {}) {
+// LMDASH_KIT_DIR, the llm-launch wrapper); null without one.
+export function localKit({ dashDir = process.env.LMDASH_DIR || process.env.LLDASH_DIR || path.join(HERE, '..', '..'), env = process.env, home = os.homedir() } = {}) {
   let config = {};
   try { config = JSON.parse(fs.readFileSync(path.join(dashDir, 'dashboard.config.json'), 'utf8')) || {}; } catch { config = {}; }
   try { const dir = S.findKit({ config, env, home }); return dir ? S.readKit(dir, { home }) : null; } catch { return null; }
@@ -114,25 +114,25 @@ export function agentLine(agent) {
 // What to do after a start that failed, by why it failed (the web Simple launcher's hints, ui/simplelaunch/index.js):
 // the dashboard did not answer -> read the list again; a build that cannot load the model -> its own saved profile (the
 // refusal names it) or its build in Advanced; a card held by the queue -> pause a lane; else memory -> a smaller context.
-// `tui`: the TUI's Simple screen (its keys), else `lldash-cli launch`.
+// `tui`: the TUI's Simple screen (its keys), else `lmdash-cli launch`.
 export function failHint(error, { tui = false } = {}) {
   const e = String(error || '');
   if (/failed to fetch|fetch failed|networkerror|load failed|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|aborted due to timeout|socket hang up/i.test(e)) {
     return `Could not reach the dashboard (dropped connection or expired login): ${tui ? 'r reads the list again, then Start again' : 'try again'}.`;
   }
   if (/does not load in|cannot load|wrapper/i.test(e)) {
-    return `Start the model's own saved profile (named above), or pick its build in ${tui ? 'Advanced (a)' : "lldash-cli's Launch screen (Advanced)"}.`;
+    return `Start the model's own saved profile (named above), or pick its build in ${tui ? 'Advanced (a)' : "lmdash-cli's Launch screen (Advanced)"}.`;
   }
   if (/busy/i.test(e)) return 'The cards it needs are in use: pause a lane (or take it over in Chat), then Start again.';
-  return tui ? 'A smaller context needs less memory; Advanced (a) changes the setup.' : 'A smaller context needs less memory; lldash-cli (Launch, Advanced) changes the setup.';
+  return tui ? 'A smaller context needs less memory; Advanced (a) changes the setup.' : 'A smaller context needs less memory; lmdash-cli (Launch, Advanced) changes the setup.';
 }
 
 const isBuildRefusal = (err, msg) => (err && err.code === 'MODEL_BUILD_MISMATCH') || /--allow-build-mismatch to start anyway/.test(msg);
 
-// ---------------------------------------------------------------- `lldash-cli launch`
+// ---------------------------------------------------------------- `lmdash-cli launch`
 const yesNo = (a, dflt) => { const s = String(a || '').trim().toLowerCase(); return s ? /^y/.test(s) : dflt; };
 
-// opencode on the ready model, then llm-launch's last question. Shared by `lldash-cli launch` and the TUI's Simple o
+// opencode on the ready model, then llm-launch's last question. Shared by `lmdash-cli launch` and the TUI's Simple o
 // (cli.js runs it once the TUI has closed). deps: openOpencode(options) -> { code }, status(), stop().
 export async function opencodeThenStop({ ask, out, deps, agent = {}, options = {} }) {
   out(`opencode setup: ${agentLine(agent)}${options.mode ? `, ${options.mode}` : ''}`);
@@ -141,7 +141,7 @@ export async function opencodeThenStop({ ask, out, deps, agent = {}, options = {
   const st = await deps.status();
   if (!st || st.state !== 'ready') { out('The model server stopped while opencode was running (the dashboard\'s Server logs say why).'); return code || 1; }
   if (yesNo(await ask('\nStop the model server? [Y/n] '), true)) { await deps.stop(); out('   stopping it.'); }
-  else out('   It keeps running (lldash-cli stop stops it).');
+  else out('   It keeps running (lmdash-cli stop stops it).');
   return code;
 }
 
@@ -167,7 +167,7 @@ export async function runLaunchCommand({ ask, out, deps, opts = {}, now = Date.n
 
   async function afterReady() {
     if (opts.opencode === false) {
-      out('It keeps running. Open opencode on it: lldash-cli opencode [dir]    Stop it: lldash-cli stop');
+      out('It keeps running. Open opencode on it: lmdash-cli opencode [dir]    Stop it: lmdash-cli stop');
       return 0;
     }
     return opencodeThenStop({ ask, out, deps, agent, options: launchOptions(choice, agent) });
@@ -176,7 +176,7 @@ export async function runLaunchCommand({ ask, out, deps, opts = {}, now = Date.n
   const running = await deps.status();
   if (running && running.state && running.state !== 'stopped') {
     const name = String(running.model || '').split('/').pop() || 'a model';
-    if (running.state !== 'ready') { out(`The dashboard is ${running.state} ${name} now: wait for it, or lldash-cli stop.`); return { code: 1 }; }
+    if (running.state !== 'ready') { out(`The dashboard is ${running.state} ${name} now: wait for it, or lmdash-cli stop.`); return { code: 1 }; }
     out(`A model is already running: ${name}.`);
     if (opts.opencode === false || !yesNo(await ask('Open opencode on it? [Y/n] '), true)) return { code: 0 };
     await askMode();
@@ -189,9 +189,9 @@ export async function runLaunchCommand({ ask, out, deps, opts = {}, now = Date.n
     out('');
     out(`Models  (${(catalog.models || []).some((m) => m.source === 'kit') ? 'the setups the 8 GB kit tested, and the ones used here recently' : 'the tested and recently used launch profiles'})`);
     const lines = modelMenuLines(catalog);
-    if (!lines.length) out('   none yet: pick a saved config (s), or set one up in lldash-cli\'s Launch screen (Advanced)');
+    if (!lines.length) out('   none yet: pick a saved config (s), or set one up in lmdash-cli\'s Launch screen (Advanced)');
     for (const l of lines) out(l);
-    out('   s) saved configs    q) quit    (the full launch screens: lldash-cli, then 2)');
+    out('   s) saved configs    q) quit    (the full launch screens: lmdash-cli, then 2)');
     const v = String(await ask('Model: ')).trim().toLowerCase();
     if (v === 'q' || v === '') { if (v === 'q') return { code: 0 }; continue; }
     if (v === 's') {

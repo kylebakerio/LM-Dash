@@ -1,5 +1,5 @@
 'use strict';
-// opencode on a model server LL-Dash runs (lib/occonfig.js, 2026-12-01): the config the CLI launcher, the CLI chat runner
+// opencode on a model server LM-Dash runs (lib/occonfig.js, 2026-12-01): the config the CLI launcher, the CLI chat runner
 // and the dashboard's session manager write for opencode. The lab's rules: the window is the server's per-slot context,
 // output = context (no per-response cap, plus OPENCODE_EXPERIMENTAL_OUTPUT_TOKEN_MAX), compaction.reserved 22528, the
 // driver B2 (0.4.4-cb2, focus mode, subagent tool off) and its prompt (cand-1201b2, stripped as the harness strips it).

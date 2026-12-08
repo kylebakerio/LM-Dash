@@ -188,7 +188,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         return 0;
     }
 
-    async function notify({ title, body = '', urgency = 'normal', tag = 'lldash-lab', url = '/#chat', requireInteraction = false } = {}) {
+    async function notify({ title, body = '', urgency = 'normal', tag = 'lmdash-lab', url = '/#chat', requireInteraction = false } = {}) {
         const payload = { title: String(title || 'Lab manager').slice(0, 160), body: String(body || '').slice(0, 1000), urgency, tag, url, requireInteraction };
         let res = { ok: false, sent: 0, failed: 0, removed: 0, total: 0, errors: ['push not configured'] };
         if (typeof pushNotify === 'function') {

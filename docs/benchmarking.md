@@ -6,7 +6,7 @@ The **Bench** tab has three speed and quality tools of its own:
 - launch sweeps;
 - public coding suites.
 
-LL-Dash can also act as the front end of an external coding-benchmark harness
+LM-Dash can also act as the front end of an external coding-benchmark harness
 (see [the last section](#external-benchmark-integration-optional)).
 
 All benchmark output is also appended to `../logs/bench-history.log`. The tail
@@ -84,9 +84,9 @@ context grows.
 
 ## External benchmark integration (optional)
 
-LL-Dash can also act as the front end of a separate coding-benchmark harness.
+LM-Dash can also act as the front end of a separate coding-benchmark harness.
 That harness is not part of this repository. When it is installed and
-configured, LL-Dash adds the following:
+configured, LM-Dash adds the following:
 
 - **A Bench sub-tab** for the harness, with:
   - a list of past runs;

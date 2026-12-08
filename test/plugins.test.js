@@ -15,9 +15,10 @@ function fakeRes() {
     return r;
 }
 
-test('discovery: config `plugins` (relative to the dashboard folder, ~ expanded) then LLDASH_PLUGINS, each once', () => {
-    const dirs = pluginDirs({ config: { plugins: ['plugins/bench', '~/lldash-plugins/x'] }, env: { LLDASH_PLUGINS: '/opt/p:plugins/bench' }, baseDir: '/d' });
-    assert.deepEqual(dirs, ['/d/plugins/bench', path.join(require('os').homedir(), 'lldash-plugins/x'), '/opt/p']);
+test('discovery: config `plugins` (relative to the dashboard folder, ~ expanded) then LMDASH_PLUGINS, then the older LLDASH_PLUGINS, each once', () => {
+    assert.deepEqual(pluginDirs({ config: {}, env: { LMDASH_PLUGINS: '/opt/a', LLDASH_PLUGINS: '/opt/b:/opt/a' }, baseDir: '/d' }), ['/opt/a', '/opt/b']);
+    const dirs = pluginDirs({ config: { plugins: ['plugins/bench', '~/lmdash-plugins/x'] }, env: { LLDASH_PLUGINS: '/opt/p:plugins/bench' }, baseDir: '/d' });
+    assert.deepEqual(dirs, ['/d/plugins/bench', path.join(require('os').homedir(), 'lmdash-plugins/x'), '/opt/p']);
     assert.deepEqual(pluginDirs({ config: {}, env: {}, baseDir: '/d' }), []);
 });
 

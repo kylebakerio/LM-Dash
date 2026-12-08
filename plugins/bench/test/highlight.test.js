@@ -2,7 +2,7 @@
 // models ringed in gold (ui/shared/leaderboard.js modelMatcher). It has to hit exactly the models the old filter kept.
 
 const test = require('node:test');
-const { dash } = require('./dash');   // the LL-Dash checkout under test
+const { dash } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');

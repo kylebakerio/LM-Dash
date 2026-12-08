@@ -3,7 +3,7 @@
 // script sets as globalThis.Poll (split from test/poll.test.js 2026-11-26, which keeps the poll itself).
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 need('ui/shared/poll.js');
 
 test('ui/benchmarks/util.js re-exports the core\'s globalThis.Poll for the modules', async () => {

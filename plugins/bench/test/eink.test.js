@@ -14,7 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
-const core = path.resolve(process.env.LLDASH_DIR || path.join(__dirname, '..', '..', '..'));
+const core = path.resolve(process.env.LMDASH_DIR || process.env.LLDASH_DIR || path.join(__dirname, '..', '..', '..'));
 const T = require(path.join(core, 'ui/shared/themecss.js'));
 const cfg = require(path.join(core, 'tailwind.config.js'));
 

@@ -191,7 +191,7 @@ test('Simple: a launch that fails says why', async (t) => {
 
 
 // Her main model (2026-12-02): Inkling 2 Mini on PolyStrata, a kit-engine profile; its thinking level is the kit's and goes
-// with the start (the server's lldash-serve writes it into PolyStrata's run config).
+// with the start (the server's lmdash-serve writes it into PolyStrata's run config).
 test('Simple: Inkling on PolyStrata -- the kit\'s thinking levels with their numbers; the picked one goes with the start, the profile as saved', async (t) => {
   const ink = { engine: 'kit', kitEngine: 'polystrata', modelPath: '/m/Inkling-2-Mini-UD-Q3_K_XL.gguf', ctx: 131072, draft: false, port: 8080, kv: 'q8_0', thinking: 'balanced', note: 'llm-launch preset', kitDefault: true };
   const catalog = { ...CATALOG, models: [{ key: 'ink', label: 'Inkling-2-Mini-UD-Q3_K_XL', source: 'kit', engine: 'kit', kitEngine: 'polystrata', defaultProfile: 'ink-131k', lastUsed: 5,

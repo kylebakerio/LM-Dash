@@ -159,7 +159,7 @@ test('missingReason: why a row has no samples, by its run id and time', () => {
     const b = { since: T0, oldest: T0 + 86400000, keepRows: 50000, keepMs: 14 * 86400000 };
     assert.match(rs.missingReason('', null, b), /no run id/);
     assert.match(rs.missingReason('log:queue/x:123', null, b), /imported from a llama-server log/);
-    // LL-Dash's own run ids carry their time
+    // LM-Dash's own run ids carry their time
     const before = `${(T0 - 3600000).toString(36)}_ab12`;
     assert.equal(rs.runIdTime(before), T0 - 3600000);
     assert.match(rs.missingReason(before, null, b), /recorded before per-request telemetry was kept/);
@@ -178,7 +178,7 @@ test('server: the telemetry tick hands the lanes to the plugins; LANE_COMPLETION
     const server = read('server4.js'), sampler = read('lib/enginesampler.js');
     assert.match(server, /plugins\.call\('telemetry\.tick', \{ stats, lanes: lanesLiveFull, now: Date\.now\(\) \}\)/);
     assert.match(server, /broadcastState\(`LANE_COMPLETION:\$\{JSON\.stringify\(row\)\}`\)/);
-    // LL-Dash's own requests are kept too, and the read path is the ring, then the store, then a reason
+    // LM-Dash's own requests are kept too, and the read path is the ring, then the store, then a reason
     assert.match(server, /requestSamplesStore\.put\(\{ runId, source: 'lldash'/);
     assert.match(server, /reqSamples\.missingReason\(runId, Number\(queryParams\.get\('at'\)\) \|\| null, requestSamplesStore\.bounds\(\)\)/);
     assert.match(server, /try \{ requestSamplesStore\.flush\(\); \} catch \{ \}/, 'flushed on shutdown');

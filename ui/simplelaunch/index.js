@@ -20,7 +20,7 @@
 //
 // Nothing here posts /api/start: a Simple start loads the profile into the Advanced form and presses its Load Model
 // (script.js window.LaunchForm), so /api/start's allowlist and its card / availability confirms are the same, and
-// switching to Advanced shows that launch filled in. The status comes from the page's own stream ('lldash:state').
+// switching to Advanced shows that launch filled in. The status comes from the page's own stream ('lmdash:state').
 // LAB DASHBOARD ONLY: the public site serves none of this (test/ocpublic.test.js).
 import './model.js';
 
@@ -190,7 +190,7 @@ function boot() {
 
     // Every frame of the stream comes here (log lines too): only a change of phase or server state redraws, so typing in
     // the folder field is never interrupted.
-    window.addEventListener('lldash:state', (ev) => {
+    window.addEventListener('lmdash:state', (ev) => {
         const d = ev.detail || {};
         const prevState = lastFrame && lastFrame.state;
         if (d.state) lastFrame = d;
@@ -381,7 +381,7 @@ function boot() {
     }
 
     // Open in opencode: a browser cannot open a terminal, so two ways -- the command for a terminal on this machine
-    // (lldash-cli opencode, set up as above), and this dashboard's agent chat in that folder (ui/occhat; its gate
+    // (lmdash-cli opencode, set up as above), and this dashboard's agent chat in that folder (ui/occhat; its gate
     // as always).
     function openBlock() {
         const a = (catalog && catalog.agent) || {};
