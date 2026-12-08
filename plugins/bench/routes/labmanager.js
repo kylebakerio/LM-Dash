@@ -28,7 +28,7 @@ module.exports = function labManagerRoutes(ctx, lm) {
             title: b.title.trim().slice(0, 160),
             body: String(b.body || '').trim().slice(0, 1000),
             urgency: ['very-low', 'low', 'normal', 'high'].includes(b.urgency) ? b.urgency : 'normal',
-            tag: typeof b.tag === 'string' && b.tag.trim() ? b.tag.trim().slice(0, 80) : 'lldash-lab',
+            tag: typeof b.tag === 'string' && b.tag.trim() ? b.tag.trim().slice(0, 80) : 'lmdash-lab',
             url: typeof b.url === 'string' && b.url.startsWith('/') ? b.url.slice(0, 300) : '/#chat',
             requireInteraction: !!b.requireInteraction || b.urgency === 'high',
         });

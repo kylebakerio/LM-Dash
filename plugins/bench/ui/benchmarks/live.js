@@ -352,16 +352,16 @@ export function createLiveView(root, opts) {
         try { if (chosen) localStorage.setItem('cb-live-battery', chosen); else localStorage.removeItem('cb-live-battery'); } catch { /* storage blocked: session-only choice */ }
         polling = false; poll();
     }
-    // The page's latest lanes answer (LLDash.lanes(): the status stream's lanes tick and the edges the server pushes),
+    // The page's latest lanes answer (LMDash.lanes(): the status stream's lanes tick and the edges the server pushes),
     // or this view's own fetch of it when the page has none fresh (ownLanes, below)
     let ownLanes = null;
     function lanesAnswer() {
-        const L = window.LLDash ? LLDash.lanes() : null;
+        const L = window.LMDash ? LMDash.lanes() : null;
         return L && (!ownLanes || L.at >= ownLanes.at) ? L : ownLanes;
     }
     // A lane's display name (2026-10-02, Kyle: the chips read "local-gpu" / "local-3060"): the card and engine the
     // lanes poll inferred from where the lane's processes hold VRAM ("XTX Strata", "3060 llama"; script.js
-    // LLDash.lanes()), else the lane id without its "local-" prefix ("3060", "XTX"). The id
+    // LMDash.lanes()), else the lane id without its "local-" prefix ("3060", "XTX"). The id
     // stays in the tooltip.
     function laneName(lane) {
         if (!lane) return '?';
@@ -462,7 +462,7 @@ export function createLiveView(root, opts) {
     }
     function hide() { shown = false; unmountChat(); resetAccBodies(); if (timer) { clearInterval(timer); timer = null; } if (pollTimer) { pollTimer.stop(); pollTimer = null; } }
     // `external` from the /api/status stream (server4.js pollExternalSlots): the unmanaged server's
-    // instantaneous rates while a request runs, `last` = the previous request's. Null when LL-Dash runs its own.
+    // instantaneous rates while a request runs, `last` = the previous request's. Null when LM-Dash runs its own.
     function setLiveTps(e) { ext = e || null; }
 
     // "pp 246 · gen 18.4" for one task's averages, "—" when nothing was recorded for it.
@@ -479,7 +479,7 @@ export function createLiveView(root, opts) {
     // What this battery's lane is doing right now (2026-10-01, Kyle: the chip "only ever shows live pp or idle").
     // It read the :8080 server's /slots status, which is one lane, and whose generation is invisible when the engine
     // is Strata behind the record proxy -- so a generating task showed its last prefill rate or idle. The lanes poll
-    // (LLDash.lanes()) has every lane's phase and live rates; this battery's lane is
+    // (LMDash.lanes()) has every lane's phase and live rates; this battery's lane is
     // the one whose queue item is the battery. Falls back to the /slots status when no lane matches.
     // This battery's lane in the last lanes poll (fresh within 6 s), and how long ago the browser got it.
     function laneOf(name) {
@@ -507,16 +507,16 @@ export function createLiveView(root, opts) {
     // bar is the WHOLE track in moving stripes (it was a 32% block sliding across, which reduced motion froze into a
     // static 32% fill that read as a fraction); with reduced motion the stripes stand still but still fill the track.
     // The element persists and only its text and width change, so the animation runs on through the 1 s redraws.
-    // A battery LL-Dash launched itself (no queue lane) falls back to the :8080 /slots status (`ext`): rates only.
+    // A battery LM-Dash launched itself (no queue lane) falls back to the :8080 /slots status (`ext`): rates only.
     const phaseEl = document.createElement('div');
     phaseEl.className = 'lp-foot shrink-0';
     phaseEl.innerHTML = '<div class="lp-track"><div class="lp-fill"></div></div><div class="lp-text"><span class="lp-dot"></span><span class="lp-words"></span></div>';
     let phaseSeen = { at: null, read: null };   // this request's read, as watched: {at: when it was sent (browser clock), read}
-    // The strip follows each lanes answer as it arrives (LLDash.onLanes: the 1 s tick, and the
+    // The strip follows each lanes answer as it arrives (LMDash.onLanes: the 1 s tick, and the
     // edges server4.js pushes the moment a lane's tap or engine changes phase), not only this view's 1 s redraw: that
     // wait was up to a second of the "second or two late" Kyle saw (2026-10-22). phaseArgs = the last render's call.
     let phaseArgs = null;
-    if (window.LLDash) LLDash.onLanes(() => { if (shown && phaseArgs && phaseArgs[0] && phaseArgs[0].isConnected) paintPhase(phaseArgs[0], phaseArgs[1]); });
+    if (window.LMDash) LMDash.onLanes(() => { if (shown && phaseArgs && phaseArgs[0] && phaseArgs[0].isConnected) paintPhase(phaseArgs[0], phaseArgs[1]); });
     function ensurePhaseStyle() {
         if (document.getElementById('lp-style')) return;
         const st = document.createElement('style');

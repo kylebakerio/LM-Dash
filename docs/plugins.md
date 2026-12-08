@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin adds features to LL-Dash without the core knowing about them. The benchmark tools (codebench views, the run
+A plugin adds features to LM-Dash without the core knowing about them. The benchmark tools (codebench views, the run
 queue, autoqueue, the results catalog and leaderboards, llama-bench, launch sweeps, public suites, the posts editor
 and the public site) are one plugin, kept in their own repository. A dashboard without plugins launches models, opens
 opencode on them and monitors them.
@@ -10,10 +10,10 @@ opencode on them and monitors them.
 Put the plugin's folder anywhere and list it in `dashboard.config.json`:
 
 ```json
-{ "plugins": ["~/lldash-plugins/bench"] }
+{ "plugins": ["~/lmdash-plugins/bench"] }
 ```
 
-Relative paths are read from the dashboard folder. `LLDASH_PLUGINS` (folders joined with `:`) adds more. Restart the
+Relative paths are read from the dashboard folder. `LMDASH_PLUGINS` (folders joined with `:`; the older `LLDASH_PLUGINS` too) adds more. Restart the
 dashboard. The log says which plugins loaded, and why any were skipped. A plugin that fails to load is skipped, and
 the dashboard runs without it.
 
@@ -174,16 +174,17 @@ Every file is a path inside the plugin's folder; a missing one refuses the tab. 
 A plugin's `ui/<dir>/*.js` and `*.css` are served under a content hash (`/plugins/<name>/v/<hash>/ui/...`), cached for
 good and never stale, as the core's own files are; anything else in its folder is served uncached.
 
-What a page script uses, on `window.LLDash` (ui/shared/lldash.js):
+What a page script uses, on `window.LMDash` (ui/shared/lmdash.js). `window.LLDash`, its name before the project became
+LM-Dash (2026-12-08), is the same object, so plugins written for it keep working (`LLDash.hasPlugin` and the rest):
 
 | Call | What it does |
 |---|---|
-| `LLDash.tabs` | the plugin tabs on this page, in nav order |
-| `LLDash.onTab(id, {show(route, info), hide()})` | the tab opens: `show` with its route, and again for each route while it is open (`info.prev`, `info.again`); another tab opens: `hide` |
-| `LLDash.onStream(name, fn(value, data))` | a named event on the status stream (`ctx.broadcastEvent(name, value)` on the server); kept across the page's reconnects |
-| `LLDash.on(event, fn)` | the page's own events: `progress` (`{phase: 'prefill' \| 'gen', text}`, the dashboard's own server's request in the top strip's words), `completion` (a finished request's Monitor row), `telemetry-rate` (the recording rate changed, in ms), `omni-smoothing` (the charts' smoothing switch) |
-| `LLDash.provide(name, value)`, `LLDash.provider(name)` | what a plugin adds to a core feature, by the feature's name; the core asks for it when it needs it, so the plugin's script may load after the core's. Two today. `profilepicker.rank`: the launcher's profile picker ranking its models (`{subtitle, note, keyOf(path), load() -> Promise of rank(paths) -> {models, error}, head(group) -> {badge, bits}}`, ui/profilepicker/index.js); the bench plugin's puts them best quality first. Without one the picker lists models by name. `monitor.transcript`: Monitor's server cards opening a lane's live conversation (`{mount(host, lane) -> {unmount()}, liveHref(lane) -> link or null}`, script.js syncMonitorTranscript); the bench plugin's is its live chat on the lane's tap. Without one the cards have no Transcript toggle |
-| `LLDash.lanes()`, `LLDash.onLanes(fn)` | the latest lanes answer (`GET /api/lanes/live`'s body, as the stream's lanes tick and the server's phase edges bring it, with `at`), and each one as it arrives |
+| `LMDash.tabs` | the plugin tabs on this page, in nav order |
+| `LMDash.onTab(id, {show(route, info), hide()})` | the tab opens: `show` with its route, and again for each route while it is open (`info.prev`, `info.again`); another tab opens: `hide` |
+| `LMDash.onStream(name, fn(value, data))` | a named event on the status stream (`ctx.broadcastEvent(name, value)` on the server); kept across the page's reconnects |
+| `LMDash.on(event, fn)` | the page's own events: `progress` (`{phase: 'prefill' \| 'gen', text}`, the dashboard's own server's request in the top strip's words), `completion` (a finished request's Monitor row), `telemetry-rate` (the recording rate changed, in ms), `omni-smoothing` (the charts' smoothing switch) |
+| `LMDash.provide(name, value)`, `LMDash.provider(name)` | what a plugin adds to a core feature, by the feature's name; the core asks for it when it needs it, so the plugin's script may load after the core's. Two today. `profilepicker.rank`: the launcher's profile picker ranking its models (`{subtitle, note, keyOf(path), load() -> Promise of rank(paths) -> {models, error}, head(group) -> {badge, bits}}`, ui/profilepicker/index.js); the bench plugin's puts them best quality first. Without one the picker lists models by name. `monitor.transcript`: Monitor's server cards opening a lane's live conversation (`{mount(host, lane) -> {unmount()}, liveHref(lane) -> link or null}`, script.js syncMonitorTranscript); the bench plugin's is its live chat on the lane's tap. Without one the cards have no Transcript toggle |
+| `LMDash.lanes()`, `LMDash.onLanes(fn)` | the latest lanes answer (`GET /api/lanes/live`'s body, as the stream's lanes tick and the server's phase edges bring it, with `at`), and each one as it arrives |
 | `Route.addTab(id, {parse, format, resolve, words})` | from an `early` script: the tab's own routes. Without it, `#<id>/a/b` is `{tab: id, path: ['a', 'b']}`. `parse(seg)` gets the hash split on `/` (undecoded), `format(route)` returns a `#...` hash, `resolve(route, defaults)` fills in what a short link leaves out, `words` are other words that open the tab (an old name). A grammar that throws gives the plain route. |
 
 The router reads the URL after every script has run, so a deep link into a plugin's tab works from a cold load. A
@@ -200,7 +201,7 @@ under Node by a test or by the plugin's server code) loads them itself: the benc
 
 A plugin's terminal commands are declared in its `plugin.json`, not registered: dash-cli decides what a command line is
 before it talks to any server, and works offline. It finds the plugins as the dashboard does (`dashboard.config.json`
-`plugins` and `LLDASH_PLUGINS`, relative to the LL-Dash checkout: `$LLDASH_DIR`, else the one dash-cli sits in), reads
+`plugins` and `LMDASH_PLUGINS`, relative to the LM-Dash checkout: `$LMDASH_DIR`, else the one dash-cli sits in), reads
 their manifests, and lists their commands beside its own (`llama-cli help`). A command named like one of dash-cli's own
 (`models`, `profile`, `tunnel`, `start`, `stop`, `help`) is left out, and so is one another plugin took first. The
 server checks the same entries when it loads the plugin, and `GET /api/plugins` lists them.
@@ -219,11 +220,11 @@ code a server sends: on a machine without the plugin, its commands are unknown c
 
 A plugin's tests live in its own `test/` folder as `*.test.js` (`node --test`), and the dashboard's `npm test` runs them
 with its own (`plugins/*/test/*.test.js`). They reach the core through one helper, never by `../../..`: the bench
-plugin's `test/dash.js` finds the LL-Dash checkout as its `lib/core.js` does (`$LLDASH_DIR`, else the checkout the
+plugin's `test/dash.js` finds the LM-Dash checkout as its `lib/core.js` does (`$LMDASH_DIR`, or the older `$LLDASH_DIR`, else the checkout the
 plugin sits in). So the same tests run from a copy of the plugin anywhere:
 
 ```sh
-LLDASH_DIR=~/code/LL-Dash NODE_PATH=~/code/LL-Dash/node_modules node --test test/*.test.js
+LMDASH_DIR=~/code/LM-Dash NODE_PATH=~/code/LM-Dash/node_modules node --test test/*.test.js
 ```
 
 `NODE_PATH` lends the plugin the core's npm packages until it carries its own. The core's tests load no plugin: the

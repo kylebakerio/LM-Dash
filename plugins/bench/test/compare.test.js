@@ -2,7 +2,7 @@
 // (ui/shared/leaderboard.js compareRows / taskOutcome). Pure: two folded task maps in, counts and lists out.
 
 const test = require('node:test');
-const { need, dash } = require('./dash');   // the LL-Dash checkout under test
+const { need, dash } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');

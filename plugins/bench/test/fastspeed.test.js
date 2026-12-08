@@ -5,7 +5,7 @@
 // fastestSpeedConfig (the rule), modelSeconds, fastSpeedOf (the re-pricing), speedConfigShare (the warning), relIndexOf.
 
 const test = require('node:test');
-const { need, dash } = require('./dash');   // the LL-Dash checkout under test
+const { need, dash } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');

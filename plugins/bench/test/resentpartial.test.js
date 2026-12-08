@@ -4,7 +4,7 @@
 //     CODEBENCH_RESEND_ON_EARLY_STOP) is marked on the Solve map like pass*: display only, the score is unchanged;
 //  B. with the Solve map's "sub-tests" cells on, strength is fitted from partial points (each task once).
 const test = require('node:test');
-const { dash } = require('./dash');   // the LL-Dash checkout under test
+const { dash } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');

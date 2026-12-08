@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 /* =============================================================================================
-   LL-Dash design layer (2026-10-01 visual overhaul).
+   LM-Dash design layer (2026-10-01 visual overhaul).
    Two levers restyle the whole app without touching its ~2,000 utility uses:
      1. tailwind.config.js remaps the gray/indigo palettes and the font stacks;
      2. this file gives bare elements (inputs, selects, tables, details, scrollbars) and a few

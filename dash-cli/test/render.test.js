@@ -68,7 +68,7 @@ test('Monitor mode shows the offline screen when disconnected', async (t) => {
   t.after(view.unmount);
   await sleep(50);
   const out = view.lastFrame() || '';
-  assert.match(out, /LL-Dash offline/);
+  assert.match(out, /LM-Dash offline/);
   assert.match(out, /pm2 start ecosystem\.config\.js/);
 });
 

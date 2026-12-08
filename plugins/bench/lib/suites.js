@@ -39,8 +39,8 @@ function start(opts) {
     if (state && state.running) throw new Error('a suite is already running');
     const s = SUITES[opts.suite]; if (!s) throw new Error(`unknown suite ${opts.suite}`);
     if (!s.ready()) throw new Error(`${opts.suite} is not installed/cloned yet`);
-    const workdir = path.join(os.tmpdir(), 'lldash-suites', `${opts.suite}-${Date.now()}`); fs.mkdirSync(workdir, { recursive: true });
-    const o = { endpoint: 'http://127.0.0.1:8080/v1', model: opts.model || 'local', dataset: opts.dataset || 'humaneval', runName: `lldash-${Date.now()}`, threads: opts.threads, numTests: opts.numTests, editFormat: opts.editFormat, workdir };
+    const workdir = path.join(os.tmpdir(), 'lmdash-suites', `${opts.suite}-${Date.now()}`); fs.mkdirSync(workdir, { recursive: true });
+    const o = { endpoint: 'http://127.0.0.1:8080/v1', model: opts.model || 'local', dataset: opts.dataset || 'humaneval', runName: `lmdash-${Date.now()}`, threads: opts.threads, numTests: opts.numTests, editFormat: opts.editFormat, workdir };
     state = { running: true, suite: opts.suite, opts: o, startedAt: Date.now(), finishedAt: null, log: '', result: null, exitCode: null };
     const args = s.cmd(o); proc = spawn(args[0], args.slice(1), { env: { ...process.env, PATH: `${path.join(os.homedir(), '.local', 'bin')}:${process.env.PATH}` } });
     const push = (b) => { state.log += b.toString(); if (state.log.length > 400000) state.log = state.log.slice(-300000); };

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>LL-Dash</title>
+    <title>LM-Dash</title>
     <!-- KBIO tile (2026-10-22; source set + make.py in experiment-1/favicon-kbio/), served from this dir by server4.js -->
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -14,7 +14,7 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="LL-Dash">
+    <meta name="apple-mobile-web-app-title" content="LM-Dash">
     <!-- the theme (Auto / Dark / Light / E-ink, 2026-11-28): sets <html data-theme> before anything paints -->
     <script src="./ui/shared/themepref.js"></script>
     <link rel="stylesheet" href="./vendor/fonts.css">
@@ -209,7 +209,7 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7l8-4 8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4"/><path d="M4 17l8 4 8-4"/></svg>
                 </div>
                 <div class="leading-tight min-w-0">
-                    <h1 class="text-[15px] font-semibold text-white tracking-tight">LL-Dash</h1>
+                    <h1 class="text-[15px] font-semibold text-white tracking-tight">LM-Dash</h1>
                     <div class="text-[11px] text-gray-500">llama.cpp control room</div>
                 </div>
             </div>
@@ -822,7 +822,7 @@
                  telemetry tick as the sidebar. Hidden with no lane busy; then the single card below shows. -->
             <div id="monitor-servers" class="hidden grid gap-4"></div>
             <!-- One lane's live conversation, opened by its card's "Transcript" toggle (script.js syncMonitorTranscript; the
-                 conversation is a plugin's: LLDash.provide('monitor.transcript')). Hidden until one is open. -->
+                 conversation is a plugin's: LMDash.provide('monitor.transcript')). Hidden until one is open. -->
             <section id="monitor-transcript" class="hidden flex-col gap-2 bg-gray-900 border border-gray-800 rounded-xl p-4" aria-label="Transcript">
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
                     <h3 id="monitor-tx-title" class="text-sm font-semibold text-gray-100"></h3>
@@ -1366,7 +1366,7 @@
     <script src="./ui/shared/poll.js"></script> <!-- every poll's rules: nothing while the page is hidden, never two at once (2026-10-22); before script.js, which reads globalThis.Poll -->
     <script src="./ui/shared/launchimages.js"></script> <!-- the launcher's Images row: what it shows, how a profile is saved (2026-11-13); before script.js, which reads globalThis.LaunchImages -->
     <script src="./ui/shared/launchprojection.js"></script> <!-- the launcher's Projection row (2026-11-21); before script.js, which reads globalThis.LaunchProjection -->
-    <script src="./ui/shared/lldash.js"></script> <!-- the page's plugin API (window.LLDash: plugin tabs, stream events; 2026-11-26); before the plugins' early scripts and script.js -->
+    <script src="./ui/shared/lmdash.js"></script> <!-- the page's plugin API (window.LMDash: plugin tabs, stream events; 2026-11-26); before the plugins' early scripts and script.js -->
     <!-- plugin:early -->
     <script src="./vendor/purify.min.js"></script> <!-- DOMPurify 3.4.18 (vendor/VENDOR.md): safemd.js's second stage -->
     <script src="./ui/shared/safemd.js"></script> <!-- model markdown, sanitized (2026-12-02); before script.js, which reads globalThis.SafeMarkdown -->
@@ -1378,7 +1378,7 @@
     <script src="./ui/shared/sidegroups.js"></script> <!-- launch-sidebar group state + header summaries -->
     <!-- plugin:scripts -->
     <script type="module" src="./ui/profilepicker/index.js"></script>
-    <script type="module" src="./ui/laneengines/index.js"></script> <!-- the launcher's profile picker: by model, how each profile fits this machine (2026-11-26: the core's again; a plugin may rank it, LLDash.provide) -->
+    <script type="module" src="./ui/laneengines/index.js"></script> <!-- the launcher's profile picker: by model, how each profile fits this machine (2026-11-26: the core's again; a plugin may rank it, LMDash.provide) -->
     <script type="module" src="./ui/occhat/index.js"></script> <!-- opencode chats (2026-12-01): the composer's opencode chip + settings, an agent chat's view; lab dashboard only -->
     <script type="module" src="./ui/takeoverclock/index.js"></script> <!-- a card taken over for Chat: its give-back time above the composer, "Keep 30 more min"; being in Chat counts as using it (2026-12-07) -->
     <script type="module" src="./ui/simplelaunch/index.js"></script> <!-- the Simple launcher (2026-12-02): Simple | Advanced at the top of the launch sidebar; lab dashboard only -->

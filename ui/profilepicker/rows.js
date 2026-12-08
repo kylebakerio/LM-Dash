@@ -1,7 +1,7 @@
 // The launch panel's profile picker, the DOM-free half: what each saved profile runs (model,
 // context, KV cache, devices, MTP), how it fits THIS machine, and the order the picker lists them
 // in: by model, by name. A plugin may rank the models instead (2026-11-26: the bench plugin's
-// "best quality first", through LLDash.provide('profilepicker.rank')): it then says which model a
+// "best quality first", through LMDash.provide('profilepicker.rank')): it then says which model a
 // path is (keyOf) and each model's place, name and header (a `ranking`, below).
 //
 // Names and context sizes are the page's one rule: globalThis.ModelName and globalThis.CtxLabel

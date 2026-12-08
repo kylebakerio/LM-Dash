@@ -10,7 +10,7 @@ const path = require('path');
 const L = require('../lib/labmanager.js');
 const I = require('../lib/labinbox.js');
 
-const DASH = process.env.LLDASH_DIR ? path.resolve(process.env.LLDASH_DIR) : path.resolve(__dirname, '..', '..', '..');
+const DASH = (process.env.LMDASH_DIR || process.env.LLDASH_DIR) ? path.resolve(process.env.LMDASH_DIR || process.env.LLDASH_DIR) : path.resolve(__dirname, '..', '..', '..');
 
 function setup(cfgOver = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'labmgr-'));

@@ -2,7 +2,7 @@
 // This plugin's catalog keys over the core's model scan (lib/modelscan.js): fillDiskBytes by catalog key, and the
 // picker's gguf key on the part-1 path the scan lists. Split from test/modelscan.test.js 2026-11-26, which keeps the scan.
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert/strict');
 const S = need('lib/modelscan');
 

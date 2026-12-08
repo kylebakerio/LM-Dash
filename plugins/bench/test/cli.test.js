@@ -5,7 +5,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 
 const PLUGIN = path.join(__dirname, '..');
 

@@ -25,7 +25,7 @@ function fakeSpawn(handler) {
 }
 
 test('AgyServe streams tool calls, text deltas, usage, and resumes by captured conversation_id', async () => {
-    const store = fs.mkdtempSync(path.join(os.tmpdir(), 'lldash-agy-'));
+    const store = fs.mkdtempSync(path.join(os.tmpdir(), 'lmdash-agy-'));
     const calls = [];
     const srv = new AgyServe({
         bin: 'agy',

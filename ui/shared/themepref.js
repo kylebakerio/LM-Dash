@@ -11,7 +11,7 @@
 //           colors where it uses it so that green or red are clear and don't look like a bunch of gray/black on white"): the rule and
 //           the palette are in ui/shared/themecss.js (EINK), under data-theme="light" + data-motion="off", which only E-ink sets together
 //
-// The choice is this device's (localStorage `lldash.theme`; a private window or blocked storage falls back to Auto
+// The choice is this device's (localStorage `lmdash.theme`, else `lldash.theme` from before LM-Dash; a private window or blocked storage falls back to Auto
 // every load). `?theme=light` (or dark / eink / auto) in the address picks it and keeps it -- for a reader's bookmark or
 // an installed app's start page. Any element with `data-theme-toggle` becomes the switch: a click steps to the next
 // choice, and its `[data-theme-label]` child (or the element itself) shows the current one.
@@ -21,13 +21,14 @@
 (function (root) {
     'use strict';
     if (!root || !root.document) return;
-    const KEY = 'lldash.theme';
+    const KEY = 'lmdash.theme';
+    const OLD_KEY = 'lldash.theme';   // the key before the project became LM-Dash (2026-12-08): read when the new one is unset
     const CHOICES = ['auto', 'dark', 'light', 'eink'];
     const LABEL = { auto: 'Auto', dark: 'Dark', light: 'Light', eink: 'E-ink' };
     const doc = root.document;
     const mq = (q) => { try { return root.matchMedia ? root.matchMedia(q) : null; } catch { return null; } };
     const valid = (v) => (CHOICES.includes(v) ? v : null);
-    function stored() { try { return valid(root.localStorage.getItem(KEY)); } catch { return null; } }
+    function stored() { try { return valid(root.localStorage.getItem(KEY)) || valid(root.localStorage.getItem(OLD_KEY)); } catch { return null; } }
     function store(v) { try { root.localStorage.setItem(KEY, v); } catch { /* storage blocked: this load only */ } }
     function fromUrl() { try { return valid(new URLSearchParams(root.location.search).get('theme')); } catch { return null; } }
 

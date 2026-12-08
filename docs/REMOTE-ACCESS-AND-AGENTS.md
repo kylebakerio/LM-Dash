@@ -2,7 +2,7 @@
 
 The easy way is the setup wizard. It asks a few questions and does the password, Tailscale and agent-chat steps for you:
 
-- in a terminal on the dashboard's machine: `lldash-cli setup` (from a checkout: `node dash-cli/cli.js setup`)
+- in a terminal on the dashboard's machine: `lmdash-cli setup` (from a checkout: `node dash-cli/cli.js setup`)
 - or in a browser **on that same machine**: `http://127.0.0.1:3000/setup` (the page says so on first start)
 
 For remote access, Tailscale (section 3) is all most people need. Your own domain on Cloudflare (section 4) is
@@ -14,7 +14,7 @@ This guide is the same thing by hand, and explains what each choice means.
 
 ## 1. Start safe: this machine only
 
-LL-Dash can start programs on your computer. Until you choose otherwise, keep it on this machine only.
+LM-Dash can start programs on your computer. Until you choose otherwise, keep it on this machine only.
 
 1. In `dashboard.config.json` (next to `server4.js`), set:
 
@@ -30,7 +30,7 @@ LL-Dash can start programs on your computer. Until you choose otherwise, keep it
 
 ## 2. The dashboard password
 
-Anyone with this password can start and stop models, run the commands LL-Dash knows, and (if you turn them on) use
+Anyone with this password can start and stop models, run the commands LM-Dash knows, and (if you turn them on) use
 agent chats, which can run any command on this computer. Treat it like your login password.
 
 - It lives in a file only you can read: `~/.config/ai-dashboard/tunnel-password`.
@@ -47,7 +47,7 @@ printf '%s' "$P" > ~/.config/ai-dashboard/tunnel-password; unset P
 chmod 600 ~/.config/ai-dashboard/tunnel-password
 ```
 
-Then restart the dashboard. `lldash-cli` on the same machine reads the file itself; scripts send it as
+Then restart the dashboard. `lmdash-cli` on the same machine reads the file itself; scripts send it as
 `Authorization: Bearer <password>`.
 
 ---
@@ -79,7 +79,7 @@ No domain and no open port. Your own devices (laptop, phone) join a private netw
 
 The wizard does steps 1, 2 and 4 for you: it shows the install command, runs `tailscale up` with its login link, and
 allows the tailnet name. Then it checks that the dashboard answers at its tailnet address and asks for its password
-there. To check again after a restart: `lldash-cli setup --check`, or **Check from the tailnet** on the setup page.
+there. To check again after a restart: `lmdash-cli setup --check`, or **Check from the tailnet** on the setup page.
 
 ---
 
@@ -99,11 +99,11 @@ the terminal. It is **experimental: not yet tested against a real Cloudflare acc
 
    ```bash
    cloudflared tunnel login                  # opens a browser: pick your domain
-   cloudflared tunnel create lldash          # prints the tunnel ID and its credentials file
-   cloudflared tunnel route dns lldash dash.example.com
+   cloudflared tunnel create lmdash          # prints the tunnel ID and its credentials file
+   cloudflared tunnel route dns lmdash dash.example.com
    ```
 
-3. **Write its config**, `~/.cloudflared/lldash.yml` (use your tunnel ID and your home folder):
+3. **Write its config**, `~/.cloudflared/lmdash.yml` (use your tunnel ID and your home folder):
 
    ```yaml
    tunnel: <TUNNEL-ID>
@@ -118,7 +118,7 @@ the terminal. It is **experimental: not yet tested against a real Cloudflare acc
    1. Open `https://one.dash.cloudflare.com`. The first time it asks for a team name and a plan: pick the **Free** plan.
    2. Go to **Access > Applications > Add an application** and choose **Self-hosted** (it may read "Self-hosted and
       private").
-   3. Name it `LL-Dash`. Under public hostname, enter `dash.example.com`.
+   3. Name it `LM-Dash`. Under public hostname, enter `dash.example.com`.
    4. Under policies choose **Create new policy**. A panel opens. Its **Policy rules** are at the **top** of that panel:
       under **Include**, set **Selector** to **Emails** and **Value** to your email. Set the action to **Allow**. Save.
    5. Under login methods, keep **One-time PIN**. Save the application.
@@ -129,7 +129,7 @@ the terminal. It is **experimental: not yet tested against a real Cloudflare acc
    ```json
    "remoteAccess": {
      "passwordFile": "~/.config/ai-dashboard/tunnel-password",
-     "tunnelConfig": "~/.cloudflared/lldash.yml",
+     "tunnelConfig": "~/.cloudflared/lmdash.yml",
      "url": "https://dash.example.com",
      "autoStart": true
    }
@@ -141,7 +141,7 @@ the terminal. It is **experimental: not yet tested against a real Cloudflare acc
 
 To undo it by hand: delete the Access application, the DNS record and the tunnel in Cloudflare's dashboard, and remove
 `tunnelConfig`/`autoStart` from `dashboard.config.json`. (The experimental automated setup has its own undo,
-`lldash-cli setup --undo-cloudflare`, which deletes only what it made.)
+`lmdash-cli setup --undo-cloudflare`, which deletes only what it made.)
 
 ---
 
@@ -180,7 +180,7 @@ off until you do the steps below.
 3. **Set the passphrase** (typed twice, not shown):
 
    ```bash
-   lldash-cli agent-passphrase
+   lmdash-cli agent-passphrase
    ```
 
    Only a scrambled copy (a salted hash) is kept, in `~/.config/ai-dashboard/opencode-gate.json`.
@@ -198,7 +198,7 @@ assumptions and open questions at the end), *plan first* (it asks its questions 
 *interactive* (it asks as questions come up). In the last two its questions show in the chat with their options: click
 one or type an answer (no answer in 30 minutes: it goes on with its best judgment). A new chat starts in the mode last
 picked in the terminal (`llm-launch`), else autonomous; a change applies from the chat's next message. The tab above the
-chat says the mode in a word. In `lldash-cli`'s Chat: `/mode`.
+chat says the mode in a word. In `lmdash-cli`'s Chat: `/mode`.
 
 **What the agent may do.** By default it may do everything without asking ("allow everything"). If you set
 **ask before edits and commands** (the agent button's settings, or `"opencode": { "permissions": "ask" }` in the

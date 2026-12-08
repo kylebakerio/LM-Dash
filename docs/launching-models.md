@@ -2,7 +2,7 @@
 
 This page covers:
 
-- how LL-Dash builds and runs a launch;
+- how LM-Dash builds and runs a launch;
 - how saved profiles move between machines;
 - builds, RPC workers and the Strata engine.
 

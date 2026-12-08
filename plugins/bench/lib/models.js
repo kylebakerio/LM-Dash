@@ -1268,7 +1268,7 @@ const FLAG_FACET = (() => {
 
 /**
  * One spelling per setting. The same launch arrives as `--spec-draft-device ROCm0 -ts '75,25'` from an
- * LL-Dash profile and `-devd ROCm0 -ts 3,1` from a battery script; unnormalised, those are two
+ * LM-Dash profile and `-devd ROCm0 -ts 3,1` from a battery script; unnormalised, those are two
  * "configs" of one config. Long flags map to their short form, a tensor split reduces to its
  * ratio, and a flag given at llama-server's default value is dropped.
  */
@@ -1385,7 +1385,7 @@ function filedFacets(facets, ctx) {
 function runDescriptor(run, provider, modelKey, queueCmd = null) {
     const c = run.config || {}, s = run.server || {};
     // A recorded command that disagrees with what the server itself reported is someone else's
-    // launch (LL-Dash remembers the last server IT started, even after a script restarted the
+    // launch (LM-Dash remembers the last server IT started, even after a script restarted the
     // same weights at another context). Unrecorded is honest; that would be wrong.
     const lf = s.launch_command ? parseFlags(s.launch_command) : null;
     const baseName = (x) => String(x || '').split('/').pop();

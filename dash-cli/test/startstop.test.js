@@ -82,7 +82,7 @@ test('stopServer posts /api/stop', async () => {
 
 
 // a kit-engine profile (the 8 GB kit's PolyStrata / EXL3 models, 2026-12-02): sent as saved -- the server resolves it to
-// the kit's lldash-serve -- with only the thinking level the Simple launcher picked on top
+// the kit's lmdash-serve -- with only the thinking level the Simple launcher picked on top
 test('startProfile: a kit-engine profile goes as saved (no llama form), with its thinking override', async () => {
   const { startProfile } = await import('../src/startstop.js');
   const posts = [];

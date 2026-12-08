@@ -178,7 +178,7 @@ async function bootConvs() {
             return jsonRes({});
         },
     });
-    window.addEventListener('lldash:chat-reply', (ev) => replies.push(ev.detail.id));
+    window.addEventListener('lmdash:chat-reply', (ev) => replies.push(ev.detail.id));
     window.ChatHost = { isNewChat: () => true, adoptOc() {}, updateOc() {}, forgetOc() {}, newChat() {}, showWeb() { web.showWeb += 1; }, webState: () => web };
     await import(`../ui/occhat/index.js?convs=${Math.random()}`);
     await new Promise((r) => setTimeout(r, 20));

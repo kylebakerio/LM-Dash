@@ -3,7 +3,7 @@
 // engine config file the queue item launched says how it ran. Display only: no row key moves. (Split from
 // test/stratalaunch.test.js 2026-11-26, which keeps the core's lib/strata.js launchFacts.)
 const test = require('node:test');
-const { need, dash } = require('./dash');   // the LL-Dash checkout under test
+const { need, dash } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');

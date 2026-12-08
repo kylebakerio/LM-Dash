@@ -17,7 +17,7 @@ const W = require('../../lib/setup/wizard.js');
 const CF0 = require('../../lib/setup/cloudflare.js');
 const TS0 = require('../../lib/setup/tailscale.js');
 
-export function dashDirDefault() { return process.env.LLDASH_DIR || path.join(HERE, '..', '..'); }
+export function dashDirDefault() { return process.env.LMDASH_DIR || process.env.LLDASH_DIR || path.join(HERE, '..', '..'); }
 
 const yes = (a) => /^y(es)?$/i.test(String(a || '').trim());
 
@@ -25,7 +25,7 @@ const yes = (a) => /^y(es)?$/i.test(String(a || '').trim());
 export async function runSetup({ dashDir = dashDirDefault(), home = os.homedir(), env = process.env, port = 3000, io, cloudflare = CF0, tailscale = TS0, fetchImpl = globalThis.fetch }) {
   const { ask, askHidden, out } = io;
   let st = W.state({ dashDir, home, env });
-  out(`LL-Dash setup for ${dashDir}`);
+  out(`LM-Dash setup for ${dashDir}`);
   out('Secrets are typed without being shown and kept in ~/.config/ai-dashboard (readable by you only).');
 
   // 1. the dashboard password
@@ -80,10 +80,10 @@ export async function runSetup({ dashDir = dashDirDefault(), home = os.homedir()
   async function checkStep(url, justSet) {
     const password = readPassword(dashDir, home);
     const r = await tailscale.checkDashboard({ url, password, fetchImpl });
-    if (!r.reachable) { out(`     ${justSet ? 'Restart the dashboard (Ctrl-C it, start it again), then check' : r.why}: lldash-cli setup --check`); return false; }
-    if (r.unexpected) { out(`     ${r.unexpected}: restart the dashboard, then lldash-cli setup --check`); return false; }
-    if (!r.asksPassword) { out(`     WARNING: ${url} answers WITHOUT the password: restart the dashboard (it reads the password at start), then lldash-cli setup --check`); return false; }
-    if (!r.passwordWorks) { out(`     ${url} asks for a password, but not this one: restart the dashboard (it reads the password at start), then lldash-cli setup --check`); return false; }
+    if (!r.reachable) { out(`     ${justSet ? 'Restart the dashboard (Ctrl-C it, start it again), then check' : r.why}: lmdash-cli setup --check`); return false; }
+    if (r.unexpected) { out(`     ${r.unexpected}: restart the dashboard, then lmdash-cli setup --check`); return false; }
+    if (!r.asksPassword) { out(`     WARNING: ${url} answers WITHOUT the password: restart the dashboard (it reads the password at start), then lmdash-cli setup --check`); return false; }
+    if (!r.passwordWorks) { out(`     ${url} asks for a password, but not this one: restart the dashboard (it reads the password at start), then lmdash-cli setup --check`); return false; }
     out(`     checked: ${url} answers on the tailnet and asks for the dashboard password.`);
     return true;
   }

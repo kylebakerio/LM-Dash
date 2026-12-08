@@ -1,6 +1,6 @@
 // `llama-cli opencode [dir]` (2026-12-01, Kyle: "We need to have the 'opencode launcher' functionality built into our
 // ll-dash cli tool"): opencode's own window on a model server, set up the way the lab runs it -- the 8 GB kit's
-// llm-launch.py opencode step, for any engine LL-Dash launches. The config is lib/occonfig.js's (shared with the Chat's
+// llm-launch.py opencode step, for any engine LM-Dash launches. The config is lib/occonfig.js's (shared with the Chat's
 // opencode runner and the dashboard's opencode chats); this file finds the server, the directory, and starts opencode.
 //
 // Which server: the dashboard's own running model (its port by server4.js's rule, its context from the server's /props,

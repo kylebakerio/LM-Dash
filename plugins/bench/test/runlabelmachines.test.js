@@ -11,7 +11,7 @@
 // the `machines` table (gpus reduced to vendor / name / vram_mib, the fields naming reads), the device lists are
 // `requests.devices_json` reduced to { id: name }. Pure: no database, no binary, no probe.
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');

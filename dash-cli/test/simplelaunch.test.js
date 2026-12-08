@@ -9,7 +9,7 @@ import {
 } from '../src/simplelaunch.js';
 import { launcherSettings } from '../src/opencode.js';
 
-// `lldash-cli launch` and the TUI's Simple launch (2026-12-02): the 8 GB kit's llm-launch flow -- a tested setup, its
+// `lmdash-cli launch` and the TUI's Simple launch (2026-12-02): the 8 GB kit's llm-launch flow -- a tested setup, its
 // context, its thinking level, how the agent works, start, opencode, stop -- over the dashboard's saved profiles
 // (GET /api/launch/simple). Nothing here talks to a real server or starts opencode.
 
@@ -55,7 +55,7 @@ test('defaultLaunchMode: ~/.llama-cli/config.json launchMode (the last choice), 
   assert.equal(defaultLaunchMode({ cfg: { fromFile: false }, catalog: null }), 'simple');
 });
 
-// Her main model (2026-12-02): Inkling 2 Mini on PolyStrata, a kit-engine profile started by the kit's lldash-serve; its
+// Her main model (2026-12-02): Inkling 2 Mini on PolyStrata, a kit-engine profile started by the kit's lmdash-serve; its
 // thinking level is the kit's (balanced 0.4 by default) and goes with the start.
 const INK_MODEL = { key: 'ink', label: 'Inkling-2-Mini-UD-Q3_K_XL', source: 'kit', engine: 'kit', kitEngine: 'polystrata', defaultProfile: 'ink-131k', lastUsed: null,
   thinking: { levels: ['low', 'balanced', 'medium', 'high', 'max'], default: 'balanced', start: true,
@@ -64,7 +64,7 @@ const INK_MODEL = { key: 'ink', label: 'Inkling-2-Mini-UD-Q3_K_XL', source: 'kit
     { profile: 'ink-262k', ctx: 262144, label: '262,144 tokens · drafting off · KV q8_0', short: '262,144 tokens', isDefault: false, runnable: true, engine: 'kit' },
     { profile: 'ink-131k', ctx: 131072, label: '131,072 tokens · drafting off · KV q8_0', short: '131,072 tokens', isDefault: true, runnable: true, engine: 'kit' }] };
 
-test('lldash-cli launch, Inkling: the kit\'s thinking levels with their numbers; the level goes with the start (Enter: balanced), not to opencode', async () => {
+test('lmdash-cli launch, Inkling: the kit\'s thinking levels with their numbers; the level goes with the start (Enter: balanced), not to opencode', async () => {
   const cat = { ...CATALOG, models: [INK_MODEL, ...CATALOG.models] };
   for (const [answer, want] of [['', 'balanced'], ['5', 'max']]) {
     const r = fakeRun({ catalog: cat, answers: ['1', '', answer, '', ''] });
@@ -141,7 +141,7 @@ function fakeRun({ answers, catalog = CATALOG, startError = null, afterState = '
   return { out, did, run: () => runLaunchCommand({ ask, out: (l) => out.push(l), deps, now: NOW }) };
 }
 
-test('lldash-cli launch: model, context, how the agent works, start, opencode, then "Stop the model server?" -- llm-launch\'s order', async () => {
+test('lmdash-cli launch: model, context, how the agent works, start, opencode, then "Stop the model server?" -- llm-launch\'s order', async () => {
   const r = fakeRun({ answers: ['2', '2', 'p', '', ''] });
   const res = await r.run();
   assert.equal(res.code, 0);
@@ -156,24 +156,24 @@ test('lldash-cli launch: model, context, how the agent works, start, opencode, t
   assert.ok(r.did.asked.some((a) => /Stop the model server\? \[Y\/n\]/.test(a)));
 });
 
-test('lldash-cli launch: one setup asks no context question; the thinking level only where the model takes one; n keeps the server running', async () => {
+test('lmdash-cli launch: one setup asks no context question; the thinking level only where the model takes one; n keeps the server running', async () => {
   const r = fakeRun({ answers: ['1', '', 'n'] });
   await r.run();
   assert.deepEqual(r.did.started.map((s) => s.name), ['bonsai2-9b-262k']);
   assert.ok(!r.did.asked.some((a) => /Context/.test(a)));
   assert.ok(!r.did.asked.some((a) => /Thinking/.test(a)));
   assert.equal(r.did.stopped, 0);
-  assert.match(r.out.join('\n'), /keeps running .*lldash-cli stop/);
+  assert.match(r.out.join('\n'), /keeps running .*lmdash-cli stop/);
 });
 
-test('lldash-cli launch: s lists the saved configs, a number starts that one as saved', async () => {
+test('lmdash-cli launch: s lists the saved configs, a number starts that one as saved', async () => {
   const r = fakeRun({ answers: ['s', '2', '', ''] });
   await r.run();
   assert.deepEqual(r.did.started.map((s) => s.name), ['my qwen']);
   assert.match(r.out.join('\n'), /Saved configs/);
 });
 
-test('lldash-cli launch: a failed start says why and asks nothing more; a card held by the queue is asked about, then forced', async () => {
+test('lmdash-cli launch: a failed start says why and asks nothing more; a card held by the queue is asked about, then forced', async () => {
   const fail = fakeRun({ answers: ['1', ''], startError: new Error('the model server stopped before it was ready: cudaMalloc failed: out of memory') });
   const res = await fail.run();
   assert.equal(res.code, 1);
@@ -184,7 +184,7 @@ test('lldash-cli launch: a failed start says why and asks nothing more; a card h
   assert.deepEqual(busy.did.started.map((s) => [s.name, !!s.force]), [['bonsai2-9b-262k', false], ['bonsai2-9b-262k', true]]);
 });
 
-test('lldash-cli launch: a model already running -> opencode on it, no menu; --no-opencode stops after ready', async () => {
+test('lmdash-cli launch: a model already running -> opencode on it, no menu; --no-opencode stops after ready', async () => {
   const r = fakeRun({ answers: ['', ''], running: 'Ternary-Bonsai-2-9B-PTQ1_0.gguf' });
   await r.run();
   assert.equal(r.did.started.length, 0);
@@ -192,14 +192,14 @@ test('lldash-cli launch: a model already running -> opencode on it, no menu; --n
   const n = fakeRun({ answers: ['1', ''] });
   await runLaunchCommand({ ask: async () => '1', out: (l) => n.out.push(l), deps: { ...{ catalog: async () => CATALOG, status: async () => ({ state: 'stopped' }), start: async (name) => { n.did.started.push({ name }); return {}; }, openOpencode: async () => { throw new Error('not asked'); }, stop: async () => {} } }, opts: { opencode: false }, now: NOW });
   assert.deepEqual(n.did.started.map((s) => s.name), ['bonsai2-9b-262k']);
-  assert.match(n.out.join('\n'), /lldash-cli opencode/);
+  assert.match(n.out.join('\n'), /lmdash-cli opencode/);
 });
 
 
 // 2026-12-07: a build that cannot load the model (409 MODEL_BUILD_MISMATCH through startProfile) is said in the server's
 // words and asked about ("Start anyway? It will most likely fail to load."): y resends with allowBuildMismatch, n leaves the
 // reason and what to do instead. Every start names the card it runs on.
-test('lldash-cli launch: a build that cannot load the model is said in words and asked about; y starts anyway, n says what to do instead', async () => {
+test('lmdash-cli launch: a build that cannot load the model is said in words and asked about; y starts anyway, n says what to do instead', async () => {
   const why = 'Not started: Ternary-Bonsai-2-9B-PTQ1_0 does not load in b12973: its experts are packed the Avalon way (GGUF keys avalon.*), so only an Avalon build loads it. Use the build avalon-1xtx (it loaded there last), or start its saved profile "opt · Avalon".';
   const mismatch = () => Object.assign(new Error(`${why} (--allow-build-mismatch to start anyway)`), { code: 'MODEL_BUILD_MISMATCH' });
   const yes = fakeRun({ answers: ['1', '', 'y', '', ''], startError: mismatch() });
@@ -213,11 +213,11 @@ test('lldash-cli launch: a build that cannot load the model is said in words and
   assert.equal(no.did.started.length, 1);
   assert.equal(no.did.opened.length, 0);
   const text = no.out.join('\n');
-  assert.match(text, /Start the model's own saved profile \(named above\), or pick its build in lldash-cli's Launch screen \(Advanced\)\./);
+  assert.match(text, /Start the model's own saved profile \(named above\), or pick its build in lmdash-cli's Launch screen \(Advanced\)\./);
   assert.doesNotMatch(text, /smaller context/, 'not a memory problem');
 });
 
-test('lldash-cli launch: the card the model runs on is said as soon as the start is accepted', async () => {
+test('lmdash-cli launch: the card the model runs on is said as soon as the start is accepted', async () => {
   const r = fakeRun({ answers: ['1', '', 'n'], startNote: 'runs on RX 7900 XTX #1 (ROCm0)' });
   await r.run();
   const i = r.out.indexOf('   runs on RX 7900 XTX #1 (ROCm0)');
@@ -233,5 +233,5 @@ test('failHint: what to do after a failed start, by why it failed (the web Simpl
   assert.match(failHint('fetch failed', { tui: true }), /Could not reach the dashboard .* r reads the list again/);
   assert.match(failHint('The operation was aborted due to timeout'), /Could not reach the dashboard/);
   assert.match(failHint('cudaMalloc failed: out of memory', { tui: true }), /smaller context needs less memory; Advanced \(a\) changes the setup/);
-  assert.match(failHint('cudaMalloc failed: out of memory'), /lldash-cli \(Launch, Advanced\) changes the setup/);
+  assert.match(failHint('cudaMalloc failed: out of memory'), /lmdash-cli \(Launch, Advanced\) changes the setup/);
 });

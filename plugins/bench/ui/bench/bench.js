@@ -6,7 +6,7 @@
 // isLaunchableModel, buildConfigFromUI, currentTelemetryRateMs, the omni chart helpers (buildOmniDatasets,
 // buildOmniOptions, omniPointLabelsPlugin, omniGapBandsPlugin, omniResetLines, renderOmniChartCore, setOmniDatasets,
 // omniSmoothing, setOmniSmoothing, sessionOmniPreviewChart) and lastKnownServerState / lastKnownServerError -- where
-// the page API (LLDash) has no call for them yet.
+// the page API (LMDash) has no call for them yet.
 
 // --- Bench tab (llama-bench runner) ---
 let benchTabInitialized = false;
@@ -1646,9 +1646,9 @@ function onBenchEvent(ev) {
 }
 
 // ------------------------------------------------------------------------------------------------ wiring
-// The tab (LLDash.onTab): opened -> its controls and run state, and the sub-tab its route names; another tab opened ->
+// The tab (LMDash.onTab): opened -> its controls and run state, and the sub-tab its route names; another tab opened ->
 // its telemetry poll stops.
-LLDash.onTab('speed', {
+LMDash.onTab('speed', {
     show(r, info) {
         const was = info.prev ? info.prev.tab : 'interactive';
         if (was !== 'speed' || info.again === 'tab') benchTabOpened();
@@ -1663,12 +1663,12 @@ for (const b of document.querySelectorAll('[data-speed-view]')) {
 }
 // The page's events: a request's progress and its end (the launch sweep's live block and its capture), the recording
 // rate (this tab's telemetry poll follows it), the charts' smoothing switch
-LLDash.on('progress', (p) => {
+LMDash.on('progress', (p) => {
     const el = document.getElementById('ab-live');
     if (el) el.textContent = p.text;
     updateLiveSweepBlock(p.text);
 });
-LLDash.on('completion', (payload) => {
+LMDash.on('completion', (payload) => {
     if (abCaptureResolve) { const r = abCaptureResolve; abCaptureResolve = null; r(payload); }
     const abLiveC = document.getElementById('ab-live');
     if (abLiveC && abLiveC.textContent) abLiveC.textContent = `last: ${payload.genTokens ?? '?'} tok gen @ ${payload.genTps != null ? Number(payload.genTps).toFixed(1) : '?'} t/s${payload.draftAcceptRate != null ? `, draft acc ${(payload.draftAcceptRate * 100).toFixed(0)}%` : ''}`;
@@ -1678,7 +1678,7 @@ document.getElementById('ab-prompt').addEventListener('input', (e) => {
     const est = Math.ceil(e.target.value.length / 4);
     document.getElementById('ab-prompt-token-count').innerText = `~${est} tokens`;
 });
-LLDash.on('telemetry-rate', () => { if (benchOmniPollTimer) { benchOmniPollTimer.stop(); benchOmniPollTimer = null; startBenchOmniPoll(); } });
-LLDash.on('omni-smoothing', () => { try { if (benchOmniChartInst?.$lastSamples) renderBenchOmni(benchOmniChartInst.$lastSamples); } catch (e) {} });
+LMDash.on('telemetry-rate', () => { if (benchOmniPollTimer) { benchOmniPollTimer.stop(); benchOmniPollTimer = null; startBenchOmniPoll(); } });
+LMDash.on('omni-smoothing', () => { try { if (benchOmniChartInst?.$lastSamples) renderBenchOmni(benchOmniChartInst.$lastSamples); } catch (e) {} });
 // llama-bench's transcript, from the server (lib/llamabench.js)
-LLDash.onStream('bench', (ev) => onBenchEvent(ev));
+LMDash.onStream('bench', (ev) => onBenchEvent(ev));

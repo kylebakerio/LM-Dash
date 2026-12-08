@@ -1,7 +1,7 @@
 'use strict';
 // Lab-only pieces of the core page show only with the bench plugin (2026-12-07, Kyle: "Tools that are lab only should
 // just go but not be visible in the UI unless the bench plugin is active"). The page knows its plugins from the nav
-// buttons the server put in (lib/pluginpage.js: data-plugin on each): LLDash.plugins / LLDash.hasPlugin. Without
+// buttons the server put in (lib/pluginpage.js: data-plugin on each): LMDash.plugins / LMDash.hasPlugin. Without
 // 'bench': the lanes above the chat (ui/laneengines), the take-over's give-back clock and its presence pings
 // (ui/takeoverclock), the agent chat's "Take over a lane" and the push-alerts button render nothing and ask nothing.
 const test = require('node:test');
@@ -10,11 +10,11 @@ const fs = require('fs');
 const path = require('path');
 const { parseHTML } = require('linkedom');
 
-const DIR = process.env.LLDASH_DIR || path.join(__dirname, '..');
+const DIR = process.env.LMDASH_DIR || process.env.LLDASH_DIR || path.join(__dirname, '..');
 const src = (f) => fs.readFileSync(path.join(DIR, f), 'utf8');
 const NAV_BENCH = '<nav><button id="tab-interactive"></button><button type="button" id="tab-lab" class="nav-tab" data-plugin-tab="lab" data-plugin="bench">Lab</button></nav>';
 
-// a page with (or without) the bench plugin's nav button, its LLDash, a fetch that records, a Poll that runs at once
+// a page with (or without) the bench plugin's nav button, its LMDash, a fetch that records, a Poll that runs at once
 function page({ bench, body = '' }) {
     const { window, document } = parseHTML(`<html><head></head><body>${bench ? NAV_BENCH : '<nav><button id="tab-interactive"></button></nav>'}${body}</body></html>`);
     const calls = [];
@@ -23,20 +23,30 @@ function page({ bench, body = '' }) {
     window.document = document;
     globalThis.fetch = async (u) => { calls.push(String(u)); return { ok: true, status: 200, json: async () => ({ lanes: [], ownServer: false, state: 'stopped' }) }; };
     globalThis.Poll = { every: (fn, ms) => { polls.push(ms); fn(); return { now: () => fn(), stop() {} }; } };
-    delete globalThis.LLDash;
-    new Function('globalThis', src('ui/shared/lldash.js').replace('typeof globalThis !== \'undefined\' ? globalThis : this', 'globalThis'))(globalThis);
-    window.LLDash = globalThis.LLDash;
+    delete globalThis.LMDash;
+    new Function('globalThis', src('ui/shared/lmdash.js').replace('typeof globalThis !== \'undefined\' ? globalThis : this', 'globalThis'))(globalThis);
+    window.LMDash = globalThis.LMDash;
     return { window, document, calls, polls };
 }
 
-test('LLDash.plugins / hasPlugin: read from the nav buttons the server put in, no request', () => {
+test('LMDash.plugins / hasPlugin: read from the nav buttons the server put in, no request', () => {
     const on = page({ bench: true });
-    assert.deepStrictEqual(globalThis.LLDash.plugins, ['bench']);
-    assert.strictEqual(globalThis.LLDash.hasPlugin('bench'), true);
+    assert.deepStrictEqual(globalThis.LMDash.plugins, ['bench']);
+    assert.strictEqual(globalThis.LMDash.hasPlugin('bench'), true);
     assert.deepStrictEqual(on.calls, []);
     page({ bench: false });
-    assert.deepStrictEqual(globalThis.LLDash.plugins, []);
-    assert.strictEqual(globalThis.LLDash.hasPlugin('bench'), false);
+    assert.deepStrictEqual(globalThis.LMDash.plugins, []);
+    assert.strictEqual(globalThis.LMDash.hasPlugin('bench'), false);
+});
+
+// 2026-12-08: the project became LM-Dash; LLDash (its name before) stays the same object, and the old path
+// ui/shared/lldash.js still serves the API (a page cached across the update, a plugin written before it)
+test('LLDash is an alias of LMDash (LLDash.hasPlugin works); ui/shared/lldash.js is the same file', () => {
+    page({ bench: true });
+    assert.strictEqual(globalThis.LLDash, globalThis.LMDash);
+    assert.strictEqual(globalThis.LLDash.hasPlugin('bench'), true);
+    assert.deepStrictEqual(globalThis.LLDash.plugins, ['bench']);
+    assert.strictEqual(src('ui/shared/lldash.js'), src('ui/shared/lmdash.js'));
 });
 
 test('the lanes above the chat: without the bench plugin hidden, never asked for; with it, listed', async () => {
@@ -82,10 +92,10 @@ test('each lab-only piece of the core page asks for the bench plugin (a guard on
     }
 });
 
-test('a page whose plugin API predates hasPlugin (a cached lldash.js across an update) keeps the lanes, as before', async () => {
+test('a page whose plugin API predates hasPlugin (a cached lmdash.js across an update) keeps the lanes, as before', async () => {
     const p = page({ bench: false, body: '<section id="lane-engines"></section>' });
-    globalThis.LLDash = { tabs: [] };
-    p.window.LLDash = globalThis.LLDash;
+    globalThis.LMDash = { tabs: [] };
+    p.window.LMDash = globalThis.LMDash;
     await import(`../ui/laneengines/index.js?old=${Math.random()}`);
     await new Promise((r) => setTimeout(r, 10));
     assert.ok(p.calls.includes('/api/launch/lanes'));

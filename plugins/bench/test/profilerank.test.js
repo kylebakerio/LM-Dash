@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { pathToFileURL } = require('url');
-const { need, dash } = require('./dash');   // the LL-Dash checkout under test
+const { need, dash } = require('./dash');   // the LM-Dash checkout under test
 
 // the page's globals the core's rows.js and this plugin's modules read (classic scripts the page loads first)
 need('ui/topology/view.js'); need('ui/shared/modelname.js'); need('ui/shared/ctxlabel.js');
@@ -73,9 +73,9 @@ test('head: strength, interval, coverage and tasks; "not benchmarked"; the thin 
 });
 
 test('the module registers its ranking with the page API when the page has one', async () => {
-    need('ui/shared/lldash.js');
-    await import('../ui/profilepicker/rank.js?with-lldash');
-    const p = globalThis.LLDash.provider('profilepicker.rank');
+    need('ui/shared/lmdash.js');
+    await import('../ui/profilepicker/rank.js?with-lmdash');
+    const p = globalThis.LMDash.provider('profilepicker.rank');
     assert.ok(p && typeof p.load === 'function' && typeof p.keyOf === 'function' && typeof p.head === 'function');
     assert.equal(p.subtitle, 'best quality first');
 });

@@ -8,7 +8,7 @@ const { createQueue } = require('../lib/queue');
 const LM = require('../lib/lanemanager');
 const Lab = require('../lib/labmanager');
 
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lldash-lanemgr-'));
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'lmdash-lanemgr-'));
 let seq = 0;
 
 function makeQueue() {

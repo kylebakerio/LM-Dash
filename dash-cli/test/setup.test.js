@@ -36,7 +36,7 @@ test('first run: generated password (shown once), Tailscale, agent chats in ~/co
   assert.ok(lines.some((l) => l.includes('http://box.tail1.ts.net:3000')));
   assert.deepEqual(checks.at(-1), ['http://box.tail1.ts.net:3000', true], 'it checks the tailnet address with the password');
   assert.deepEqual(w.cfg().allowedHosts, ['box.tail1.ts.net'], 'the tailnet name passes the Host check');
-  assert.ok(lines.some((l) => /lldash-cli setup --check/.test(l)), 'not answering yet: restart, then --check');
+  assert.ok(lines.some((l) => /lmdash-cli setup --check/.test(l)), 'not answering yet: restart, then --check');
   const gate = path.join(w.home, '.config', 'ai-dashboard', 'opencode-gate.json');
   assert.equal(fs.statSync(gate).mode & 0o777, 0o600);
   assert.ok(!lines.join('\n').includes('sesame'), 'the passphrase is never printed');
@@ -47,7 +47,7 @@ test('Cloudflare (advanced, experimental: x): the token page, a dry run shown fi
   const TOKEN = 'cf-token-never-printed-42';
   const calls = [];
   const cloudflare = { tokenTemplateUrl: () => 'https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=x', PERMISSIONS: ['Zone > DNS: Edit'],
-    apply: async (o) => { calls.push(o.dryRun); return { hostname: o.hostname, configFile: path.join(w.home, '.config', 'ai-dashboard', 'cloudflared', 'config.yml'), plan: ['create tunnel: lldash-x'] }; } };
+    apply: async (o) => { calls.push(o.dryRun); return { hostname: o.hostname, configFile: path.join(w.home, '.config', 'ai-dashboard', 'cloudflared', 'config.yml'), plan: ['create tunnel: lmdash-x'] }; } };
   const { lines, io: x } = io(['t', 'x', 'dash.example.dev', 'me@example.dev', 'y', 'n'], ['a typed password', 'a typed password', TOKEN]);
   await runSetup({ dashDir: w.dashDir, home: w.home, env: { PATH: '' }, io: x, tailscale, cloudflare });
   assert.deepEqual(calls, [true, false], 'dry run first, then the real one');

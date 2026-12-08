@@ -149,7 +149,7 @@ test('GET /api/experiments carries each experiment\'s log (newest first, with it
 
 // ------------------------------------------------------------------------------------------------ the page and its address
 test('the address: #lab/experiments is a Lab view; #results/experiments and #bench/codebench/experiments open it', () => {
-    const { need } = require('./dash');   // the LL-Dash checkout under test
+    const { need } = require('./dash');   // the LM-Dash checkout under test
     const R = need('ui/shared/route.js');
     require('../ui/routes.js');
     {

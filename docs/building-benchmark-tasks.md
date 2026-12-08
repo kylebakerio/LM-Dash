@@ -2,7 +2,7 @@
 
 How to build coding tasks for a private benchmark mined from your own repos,
 and how to keep them trustworthy once results arrive. It is written for the
-external harness that LL-Dash can front (see
+external harness that LM-Dash can front (see
 [benchmarking.md](benchmarking.md#external-benchmark-integration-optional)),
 but the method does not depend on a particular harness.
 

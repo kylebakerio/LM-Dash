@@ -225,7 +225,7 @@ test('a bare tick (no agent named): the chat keeps its agent, else the plugin\'s
 });
 
 test('pinned chat enables configured task driver + custom master prompt and upgrades stale registry settings on reload', async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lldash-pin-drv-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lmdash-pin-drv-'));
     const labDir = path.join(tmp, 'lab');
     fs.mkdirSync(labDir, { recursive: true });
     const drv = path.join(tmp, 'opencode-task-driver.js');

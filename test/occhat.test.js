@@ -234,7 +234,7 @@ test('without the bench plugin the agent is offered a saved profile to launch, n
     const backends = [{ id: 'opencode', name: 'opencode', available: true }];
     const p = await bootPage(async (u) => (String(u) === '/api/oc/status' ? jsonRes({ enabled: true, hint: null, backends, pinned: [], launch: { profile: null, ramGiB: {}, ramFreeGiB: 10 } })
         : String(u) === '/api/launch/simple' ? jsonRes({ saved: [{ name: 'Strong', runnable: true, status: 'ready' }] }) : jsonRes({ plain: true })));
-    p.window.LLDash = { hasPlugin: () => false };
+    p.window.LMDash = { hasPlugin: () => false };
     await p.document.getElementById('oc-chip').onclick();
     await new Promise((r) => setTimeout(r, 10));
     const offer = p.document.getElementById('oc-pop').querySelector('[data-oc-offer]');
@@ -252,7 +252,7 @@ test('a local-model agent is offered a lane to take over or a saved profile to l
         : String(u) === '/api/launch/simple' ? jsonRes(saved) : jsonRes({ plain: true })));
     const started = [];
     p.window.LaunchForm = { startProfileAs: async (n) => { started.push(n); return { ok: true }; } };
-    p.window.LLDash = { hasPlugin: (n) => n === 'bench' };   // the lab: the bench plugin's lanes are there to take over
+    p.window.LMDash = { hasPlugin: (n) => n === 'bench' };   // the lab: the bench plugin's lanes are there to take over
     const chip = p.document.getElementById('oc-chip');
     await chip.onclick();
     const pop = p.document.getElementById('oc-pop');
@@ -594,7 +594,7 @@ test('driver tasks push over SSE via lldash.tasks with zero browser polling', as
     const os = require('os');
     const path = require('path');
     const S = require('../lib/ocsessions');
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lldash-tasks-sse-'));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lmdash-tasks-sse-'));
     const proj = path.join(tmp, 'proj');
     const xdg = path.join(tmp, 'xdg');
     const taskDir = path.join(xdg, 'opencode', 'task-driver');

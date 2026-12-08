@@ -3,7 +3,7 @@
     "version": "0.1.0",
     "coreApi": 1,
     "main": "index.js",
-    "description": "Benchmarks for LL-Dash: the codebench queue and its lanes, results, leaderboards, launch sweeps, suites and the lab site",
+    "description": "Benchmarks for LM-Dash: the codebench queue and its lanes, results, leaderboards, launch sweeps, suites and the lab site",
     "cli": {
         "watch-run": {
             "module": "cli/watch-run.mjs",

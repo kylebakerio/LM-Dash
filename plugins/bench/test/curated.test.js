@@ -7,7 +7,7 @@
 // the headline; speed never pooled (the fastest single serving config, named); an official row (lib/officialboard.js, the
 // `official-<set>-` battery dirs) supersedes the preliminary one, which is kept without the official runs.
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');

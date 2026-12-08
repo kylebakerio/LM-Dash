@@ -67,7 +67,7 @@
     const PROTO = typeof CanvasRenderingContext2D !== 'undefined' ? CanvasRenderingContext2D.prototype : null;
     /** Theme a 2D context in place (a Chart.js chart's, or a hand-drawn canvas's: call it once); returns it. */
     function themeCanvas(ctx) {
-        if (!ctx || !PROTO || ctx.$lldashThemed) return ctx;
+        if (!ctx || !PROTO || ctx.$lmdashThemed) return ctx;
         for (const k of ['fillStyle', 'strokeStyle', 'shadowColor']) {
             const desc = Object.getOwnPropertyDescriptor(PROTO, k);
             if (!desc || !desc.set) continue;
@@ -83,10 +83,10 @@
                 return g;
             };
         }
-        Object.defineProperty(ctx, '$lldashThemed', { value: true });
+        Object.defineProperty(ctx, '$lmdashThemed', { value: true });
         return ctx;
     }
-    Chart.register({ id: 'lldashTheme', beforeInit: (chart) => { themeCanvas(chart.ctx); } });
+    Chart.register({ id: 'lmdashTheme', beforeInit: (chart) => { themeCanvas(chart.ctx); } });
 
     // a theme change: the charts on screen draw again (hand-drawn canvases redraw on their next paint)
     if (globalThis.LLTheme) {

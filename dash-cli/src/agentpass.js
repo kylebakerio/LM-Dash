@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const G = require('../../lib/ocgate.js');
 
-export function gateFileFor({ dashDir = process.env.LLDASH_DIR || path.join(HERE, '..', '..'), home = os.homedir() } = {}) {
+export function gateFileFor({ dashDir = process.env.LMDASH_DIR || process.env.LLDASH_DIR || path.join(HERE, '..', '..'), home = os.homedir() } = {}) {
   try {
     const c = JSON.parse(fs.readFileSync(path.join(dashDir, 'dashboard.config.json'), 'utf8'));
     const f = c && c.opencode && typeof c.opencode.gateFile === 'string' && c.opencode.gateFile.trim();

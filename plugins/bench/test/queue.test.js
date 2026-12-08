@@ -5,7 +5,7 @@
 // running remainder / no history), the lanes' clocks, and the queue_meta write endpoint's validation.
 // Nothing here starts a process.
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');

@@ -39,7 +39,7 @@ test('index.html carries each marker once, in the order the page needs', () => {
     const styles = at('styles'), nav = at('nav'), views = at('views'), early = at('early'), scripts = at('scripts'), modules = at('modules');
     assert.ok(styles < html.indexOf('</head>'));
     assert.ok(nav < html.indexOf('</nav>') && nav > html.indexOf('id="tab-monitor"') && nav < html.indexOf('id="tab-history"'));   // the plugins' tabs, then History (the redesign, 2026-11-29)
-    assert.ok(html.indexOf('ui/shared/route.js') < html.indexOf('ui/shared/lldash.js') && html.indexOf('ui/shared/lldash.js') < early);
+    assert.ok(html.indexOf('ui/shared/route.js') < html.indexOf('ui/shared/lmdash.js') && html.indexOf('ui/shared/lmdash.js') < early);
     assert.ok(early < html.indexOf('src="./script.js"') && html.indexOf('src="./script.js"') < scripts && scripts < modules);
     assert.ok(views > nav && views < early);
 });

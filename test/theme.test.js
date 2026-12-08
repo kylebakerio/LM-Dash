@@ -7,7 +7,7 @@ const colors = require('tailwindcss/colors');
 const cfg = require('../tailwind.config.js');
 const T = require('../ui/shared/themecss.js');
 
-const { GRAY, GRAY_LIGHT, THEMED, LIGHT_FROM, ACCENT_PAL, ACCENT_INK } = cfg.lldashTheme;
+const { GRAY, GRAY_LIGHT, THEMED, LIGHT_FROM, ACCENT_PAL, ACCENT_INK } = cfg.lmdashTheme;
 const contrast = (a, b) => { const x = T.lum(T.parse(a)), y = T.lum(T.parse(b)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 const hex = (trip) => `rgb(${trip.split(' ').join(',')})`;
 

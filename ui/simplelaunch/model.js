@@ -17,7 +17,7 @@ function initialMode({ stored = null, configDefault = null } = {}) {
     return 'simple';
 }
 
-// What a start sends beside its profile: the thinking level of a kit-engine model (lldash-serve writes it into the run
+// What a start sends beside its profile: the thinking level of a kit-engine model (lmdash-serve writes it into the run
 // config: a start setting, the kit's default when none was picked); null for any other model (its level goes to the
 // chat and to opencode).
 function startOverrides(model, choice) {
@@ -144,10 +144,10 @@ function shWord(s) {
     return `'${s.replace(/'/g, "'\\''")}'`;
 }
 
-// The terminal line for opencode on this server (dash-cli `lldash-cli opencode`, lib/occonfig.js), with only the
+// The terminal line for opencode on this server (dash-cli `lmdash-cli opencode`, lib/occonfig.js), with only the
 // choices that differ from what it does anyway.
 function opencodeCommand({ dir = '', agent = {}, choice = {} } = {}) {
-    const parts = ['lldash-cli', 'opencode'];
+    const parts = ['lmdash-cli', 'opencode'];
     if (dir && String(dir).trim()) parts.push(shWord(String(dir).trim()));
     const a = agent || {};
     if (a.fixed) {

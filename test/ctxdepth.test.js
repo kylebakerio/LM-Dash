@@ -179,7 +179,7 @@ function monitorTooltip(points) {
     return (i) => chart.options.plugins.tooltip.callbacks.afterBody([{ dataIndex: i }]);
 }
 
-test('Monitor tooltip: a lane point (cache_n) and an LL-Dash point (depthEnd) show the true context', () => {
+test('Monitor tooltip: a lane point (cache_n) and an LM-Dash point (depthEnd) show the true context', () => {
     const tip = monitorTooltip([
         { promptTokens: CASE.prompt, genTokens: CASE.gen, cacheTokens: CASE.start },
         { promptTokens: CASE.prompt, genTokens: CASE.gen, depthEnd: CASE.end },

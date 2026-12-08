@@ -6,7 +6,7 @@
 // theirs, run on the real file (split 2026-11-26).
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 const R = need('ui/shared/route.js');
 require('../ui/routes.js');
 

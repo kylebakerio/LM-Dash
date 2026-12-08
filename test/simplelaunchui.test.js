@@ -75,7 +75,7 @@ test('progress: the status stream read as idle / starting / loading / ready / fa
     assert.equal(failed.error, 'cudaMalloc failed: out of memory');
     assert.equal(M.progress(failed, { state: 'stopped' }, 8000).phase, 'failed', 'a failure stays on screen until the next Start');
     // a refusal before anything started (403 from the allowlist, a declined busy card)
-    const refused = M.refused(M.started(M.progress(null, { state: 'stopped' }, 0), 'x', 1), 'Not started: /tmp/x is not an engine LL-Dash launches');
+    const refused = M.refused(M.started(M.progress(null, { state: 'stopped' }, 0), 'x', 1), 'Not started: /tmp/x is not an engine LM-Dash launches');
     assert.equal(refused.phase, 'failed');
     // a server already running when the page opens: ready, no Start needed
     assert.equal(M.progress(null, { state: 'ready', launchConfig: { port: 8190 } }, 0).url, 'http://127.0.0.1:8190/v1');
@@ -91,15 +91,15 @@ test('serverUrl: the port the dashboard\'s own server listens on (occonfig ownSe
     assert.equal(M.serverUrl(null, '/x/llama-server -m a'), 'http://127.0.0.1:8080/v1');
 });
 
-test('opencodeCommand: lldash-cli opencode in the folder, with only what differs from the defaults', async () => {
+test('opencodeCommand: lmdash-cli opencode in the folder, with only what differs from the defaults', async () => {
     const M = await load();
     const kit = { source: 'kit', fixed: true, sidebar: true, modes: [{ id: 'autonomous' }, { id: 'plan-first' }], modeDefault: 'autonomous' };
-    assert.equal(M.opencodeCommand({ dir: '~/code/app', agent: kit, choice: { mode: 'autonomous', sidebar: true, thinking: 'default' } }), 'lldash-cli opencode ~/code/app');
+    assert.equal(M.opencodeCommand({ dir: '~/code/app', agent: kit, choice: { mode: 'autonomous', sidebar: true, thinking: 'default' } }), 'lmdash-cli opencode ~/code/app');
     assert.equal(M.opencodeCommand({ dir: '/home/u/my app', agent: kit, choice: { mode: 'plan-first', sidebar: false, thinking: 'high' } }),
-        "lldash-cli opencode '/home/u/my app' --mode plan-first --no-sidebar --think high");
+        "lmdash-cli opencode '/home/u/my app' --mode plan-first --no-sidebar --think high");
     const lab = { source: 'config', fixed: false, defaults: { driver: true, prompt: true, sidebar: true } };
-    assert.equal(M.opencodeCommand({ dir: '', agent: lab, choice: { driver: false, prompt: true, sidebar: true } }), 'lldash-cli opencode --no-driver');
-    assert.equal(M.opencodeCommand({ dir: "it's", agent: lab, choice: {} }), "lldash-cli opencode 'it'\\''s'");
+    assert.equal(M.opencodeCommand({ dir: '', agent: lab, choice: { driver: false, prompt: true, sidebar: true } }), 'lmdash-cli opencode --no-driver');
+    assert.equal(M.opencodeCommand({ dir: "it's", agent: lab, choice: {} }), "lmdash-cli opencode 'it'\\''s'");
 });
 
 test('agentChatSettings: what the agent chat (ui/occhat) gets from the Simple choices', async () => {
@@ -128,7 +128,7 @@ test('the page: index.html loads the Simple launcher; script.js hands it the Adv
     const js = fs.readFileSync(path.join(__dirname, '..', 'script.js'), 'utf8');
     assert.match(js, /window\.LaunchForm = \{/);
     assert.match(js, /document\.getElementById\('btn-start-server'\)\.addEventListener\('click', \(\) => \{ startLaunchFromForm\(\); \}\);/);
-    assert.match(js, /new CustomEvent\('lldash:state', \{ detail: data \}\)/);
+    assert.match(js, /new CustomEvent\('lmdash:state', \{ detail: data \}\)/);
     // the stream's first frame can come before the module boots: the panel starts from the page's last one
     assert.match(js, /lastState: \(\) => lastSseFrame,/);
     const ui = fs.readFileSync(path.join(__dirname, '..', 'ui', 'simplelaunch', 'index.js'), 'utf8');

@@ -353,7 +353,7 @@ export function lanesLine(lanes) {
         : gen != null ? `gen ${gen >= 100 ? Math.round(gen) : Math.round(gen * 10) / 10} t/s`
           : (l.phase ? String(l.phase) : (l.connected === false ? 'not connected' : 'running'));
     const at = num(l.index) != null && num(l.total) ? ` · ${num(l.index)}/${num(l.total)}` : '';
-    return `${l.own ? 'LL-Dash' : l.lane}${l.label ? ` (${l.label})` : ''} ${rate}${at}`;
+    return `${l.own ? 'LM-Dash' : l.lane}${l.label ? ` (${l.label})` : ''} ${rate}${at}`;
   }).join('   ')}`;
 }
 

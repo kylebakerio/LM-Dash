@@ -2,7 +2,7 @@
 // re-uploaded quant under the same name is a row of its own, while copies and moved snapshots of the same bytes stay one
 // row. Split from test/weightsid.test.js 2026-11-26, which keeps the fingerprint and its registry.
 const test = require('node:test');
-const { need } = require('./dash');   // the LL-Dash checkout under test
+const { need } = require('./dash');   // the LM-Dash checkout under test
 const assert = require('node:assert');
 
 const W = need('lib/weightsid.js');

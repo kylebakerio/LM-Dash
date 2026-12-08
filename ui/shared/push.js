@@ -1,5 +1,5 @@
 'use strict';
-// Browser-side PWA Web Push subscription manager for LL-Dash.
+// Browser-side PWA Web Push subscription manager for LM-Dash.
 // Registers /sw.js, binds #push-toggle in the top bar, and lets the user enable/test/disable Lab manager push alerts.
 (function (root) {
     let swReg = null;
@@ -71,7 +71,7 @@
 
     async function enable() {
         if (!supported()) {
-            alert('Push notifications are not available in this browser context. On iOS, add LL-Dash to your Home Screen first.');
+            alert('Push notifications are not available in this browser context. On iOS, add LM-Dash to your Home Screen first.');
             return false;
         }
         const perm = await Notification.requestPermission();
@@ -180,7 +180,7 @@
     function init() {
         // only the bench plugin sends alerts (its Lab manager): without it the button is not shown (2026-12-07); the
         // service worker below still registers, for the installed app
-        const lab = !(root.LLDash && typeof root.LLDash.hasPlugin === 'function') || root.LLDash.hasPlugin('bench');   // (an lldash.js from before hasPlugin: shown, as before)
+        const lab = !(root.LMDash && typeof root.LMDash.hasPlugin === 'function') || root.LMDash.hasPlugin('bench');   // (an lmdash.js from before hasPlugin: shown, as before)
         const btn = document.getElementById('push-toggle');
         if (btn && !lab) { btn.hidden = true; btn.style.display = 'none'; }
         if (btn && lab) {
@@ -206,5 +206,5 @@
         else init();
     }
 
-    root.LldashPush = { enable, disable, sendTest, refresh, supported };
+    root.LmdashPush = { enable, disable, sendTest, refresh, supported };
 })(window);
