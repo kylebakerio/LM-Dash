@@ -538,3 +538,18 @@ test('model aliases: every key the session used stays an alias of the live model
     assert.strictEqual(cfg2.model, 'lldash/lldash-128k');
     assert.ok(cfg2.provider.lldash.models['lldash-103k'] && cfg2.provider.lldash.models['lldash-256k'], 'remembered across the restart');
 });
+
+// 2026-12-07: the manager's info() is what GET /api/oc/status and a chat's config tell the page -- the defaults (driver
+// and prompt on where their files are) and their labels. A second `info` key (the serve/chat counts, 12-01) shadowed
+// it from 12-02 on: the settings read "Task driver (none configured)", unticked, and a Save turned the driver and the
+// prompt OFF for every new chat (the 8 GB kit's agent chats ran plain).
+test('info(): the defaults and the driver / prompt labels, with the serve and chat counts', () => {
+    const { m } = setup();
+    const i = m.info();
+    assert.strictEqual(i.defaults.driver, true, 'the driver is on by default where its file is');
+    assert.strictEqual(i.defaults.prompt, true);
+    assert.match(String(i.driver), /driver/i, 'the driver is named');
+    assert.ok(i.prompt, 'the prompt is named');
+    assert.strictEqual(i.serves, 0);
+    assert.strictEqual(i.chats, 0);
+});
