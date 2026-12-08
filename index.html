@@ -195,6 +195,8 @@
            scroll beyond that (2026-12-07: on a phone three lane cards took the whole screen and the chat -- with its plan
            panel -- had no room left) */
         #lane-engines { max-height: 34vh; overflow-y: auto; overscroll-behavior: contain; }
+        /* a web reply still streaming while an agent chat shows (ChatHost.parkWeb): its Abort and "Generating" stay with it */
+        body.web-parked #abort-btn, body.web-parked #status-indicator { display: none !important; }
     </style>
 </head>
 <body class="bg-gray-950 text-gray-100 font-sans h-screen flex flex-col md:flex-row overflow-hidden" data-layout="chat">

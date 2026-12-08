@@ -3471,6 +3471,28 @@ let lastThinkTps = 0;
 let lastAnswerTps = 0;
 let lastOcSendAt = 0;
 
+// THE WEB CHAT AMONG SEVERAL CONVERSATIONS (2026-12-07, Kyle: "several concurrent conversations to switch between"): the
+// switcher above the chat (ui/occhat) lists the web chat beside the agent chats. While an agent chat shows, the web chat's
+// page is parked (ChatHost.parkWeb) when a reply is still streaming into it, so it goes on and is there on the way back.
+let lastWebId = null;      // the web chat last on screen (its session id)
+let webStreaming = false;  // a web reply is streaming
+let webUnread = 0;         // web replies finished while the web chat was off screen
+function webOnScreen() {
+    const c = document.getElementById('chat-container');
+    return !!c && !c.classList.contains('hidden') && !document.hidden && !(window.OcChat && window.OcChat.isActive && window.OcChat.isActive());
+}
+function webReplied() {
+    if (webOnScreen()) return;
+    webUnread += 1;
+    try { window.dispatchEvent(new CustomEvent('lldash:chat-reply', { detail: { id: 'web', title: 'Web chat' } })); } catch { /* old browser */ }
+    if (window.OcChat && window.OcChat.refreshSwitcher) window.OcChat.refreshSwitcher();
+}
+function dropParkedWeb() {
+    const h = document.getElementById('chat-parked');
+    if (h) h.remove();
+    document.body.classList.remove('web-parked');
+}
+
 // A chat message's time, compact ("4:19 PM"; the day too before today) -- the agent chats' format (ui/shared/chatlive.js)
 const chatStamp = () => (window.ChatLive ? ChatLive.fmtTime(Date.now()) : new Date().toLocaleTimeString());
 
@@ -3504,6 +3526,11 @@ async function submitPrompt(forceInterrupt = false) {
             return;
         }
     }
+    // This reply's own session (2026-12-07, several conversations): it is saved there however the chat is switched meanwhile
+    const webSid = currentSessionId, webCtx = chatContext;
+    lastWebId = webSid;
+    webStreaming = true;
+    if (window.OcChat && window.OcChat.refreshSwitcher) window.OcChat.refreshSwitcher();
     // Clear immediately on send, not at completion -- clearing at completion
     // both delayed the visual feedback of having sent (the box kept showing
     // the just-submitted text for the whole generation) and blew away
@@ -4107,9 +4134,9 @@ async function submitPrompt(forceInterrupt = false) {
         }
         // Persist any web-search tool exchange into the history so the NEXT
         // turn replays it (citations stay grounded in the same results).
-        for (const ex of toolExchange) chatContext.push(ex);
+        for (const ex of toolExchange) webCtx.push(ex);
         if (thinkView && fullReasoning && timeToFirstContent === 0) thinkView.finish(fullReasoning);   // thinking only, no answer
-        chatContext.push({ role: 'assistant', content: fullContent, reasoning: fullReasoning, timestamp: chatStamp(), prefillMetrics, thinkMetrics, answerMetrics, responseMetrics, prefillSamples: activePrefillSamples, templateKwargs: Object.keys(templateKwargs).length > 0 ? templateKwargs : null });
+        webCtx.push({ role: 'assistant', content: fullContent, reasoning: fullReasoning, timestamp: chatStamp(), prefillMetrics, thinkMetrics, answerMetrics, responseMetrics, prefillSamples: activePrefillSamples, templateKwargs: Object.keys(templateKwargs).length > 0 ? templateKwargs : null });
         // Store kwargs on the raw button so the "View Raw" toggle can display
         // them as a red annotation (THINKING OFF, custom kwargs, etc.)
         if (rawBtn && Object.keys(templateKwargs).length > 0) {
@@ -4126,7 +4153,9 @@ async function submitPrompt(forceInterrupt = false) {
         hwChartInst = null;
         activeTimelineEls = null;
         activePrefillSamples = [];
-        saveChatSession(); // Save updated session history
+        saveChatSession(webSid, webCtx); // Save updated session history
+        if (currentSessionId === webSid && chatContext !== webCtx) chatContext = [...webCtx];   // the same chat, drawn again meanwhile
+        webReplied();
 
         window.chartEvents.push({ time: Date.now(), label: 'Resp Done', color: '#4ade80', offset: 40 });
 
@@ -4150,6 +4179,8 @@ async function submitPrompt(forceInterrupt = false) {
         
     } catch (err) { if(err.name!=='AbortError') contentBody.insertAdjacentHTML('beforeend', `<br>Error: ${escapeHtml(err.message)}`); }
     finally {
+        webStreaming = false;
+        if (window.OcChat && window.OcChat.refreshSwitcher) window.OcChat.refreshSwitcher();
         clearInterval(tpsLoop); clearInterval(slotsLoop); abortController = null;
         inputEl.disabled = false; inputEl.focus(); document.getElementById('submit-btn').disabled = false;
         document.getElementById('status-indicator').classList.add('hidden'); document.getElementById('abort-btn').classList.add('hidden');
@@ -5613,6 +5644,8 @@ function buildStaticTimelineSvg(msg) {
 
 function renderChatSession(messages, scrollToIndex = -1) {
     const chatBox = document.getElementById('chat-container');
+    dropParkedWeb();   // another web chat on screen: a parked one is not coming back (its reply still saves to its session)
+    if (!(allChatSessions.find((x) => x.id === currentSessionId) || {}).oc) { lastWebId = currentSessionId; webUnread = 0; }
     chatBox.innerHTML = '';
     
     if (!messages || messages.length === 0) {
@@ -5807,8 +5840,7 @@ function renderChatHistory() {
         
         header.onclick = () => {
             if (session.oc && window.OcChat) {
-                currentSessionId = session.id;
-                chatContext = [];
+                // the agent chat shows; the web chat stays the one it was (the switcher goes back to it)
                 window.OcChat.show(session.oc);
                 return;
             }
@@ -5857,16 +5889,54 @@ window.ChatHost = {
         renderChatHistory();
     },
     newChat: () => document.getElementById('btn-new-chat').click(),
+    // several conversations (2026-12-07): the web chat's side of the switcher (ui/occhat)
+    parkWeb() {
+        const c = document.getElementById('chat-container');
+        if (!c || !webStreaming || c.querySelector('.oc-view')) return;   // nothing streaming: it is drawn again from its messages
+        let holder = document.getElementById('chat-parked');
+        if (!holder) { holder = document.createElement('div'); holder.id = 'chat-parked'; holder.hidden = true; c.parentNode.insertBefore(holder, c.nextSibling); }
+        holder.replaceChildren(...c.childNodes);
+        document.body.classList.add('web-parked');
+    },
+    showWeb() {
+        if (window.OcChat) window.OcChat.leave();
+        const c = document.getElementById('chat-container');
+        const holder = document.getElementById('chat-parked');
+        webUnread = 0;
+        if (holder && holder.childNodes.length) {
+            c.replaceChildren(...holder.childNodes);
+            dropParkedWeb();
+            chatStickToBottom = true;
+            scrollChatToBottom();
+        } else {
+            dropParkedWeb();
+            const cur = allChatSessions.find((x) => x.id === currentSessionId);
+            const back = cur && cur.oc ? allChatSessions.find((x) => x.id === lastWebId && !x.oc) : (chatContext.length ? { id: currentSessionId, messages: chatContext } : null);
+            if (back && back.messages.length) { currentSessionId = back.id; chatContext = [...back.messages]; renderChatSession(chatContext, -1); }
+            else document.getElementById('btn-new-chat').click();
+        }
+        syncAgentComposer();
+        if (window.OcChat && window.OcChat.refreshSwitcher) window.OcChat.refreshSwitcher();
+    },
+    webState() {
+        const cur = allChatSessions.find((x) => x.id === currentSessionId);
+        const msgs = cur && cur.oc ? ((allChatSessions.find((x) => x.id === lastWebId && !x.oc) || {}).messages || []) : chatContext;
+        const first = (msgs.find((m) => m.role === 'user') || {}).content || '';
+        const words = String(first).replace(/\s+/g, ' ').trim();
+        return { title: words ? `web · ${words.length > 24 ? `${words.slice(0, 24)}…` : words}` : 'Web chat', busy: webStreaming, unread: webUnread };
+    },
     syncComposer: () => syncAgentComposer(),   // ui/occhat/index.js: its settings, status or open chat changed (2026-12-04)
 };
 
-function saveChatSession() {
+// sid / ctx: the session a reply belongs to (2026-12-07: a web reply still streaming while another conversation shows is
+// saved into its own session, never into the one on screen)
+function saveChatSession(sid = currentSessionId, ctx = chatContext) {
     // Strip .media from messages before persisting — base64 data (images,
     // and now much larger video/audio payloads) would blow past the ~5MB
     // localStorage quota on a single attachment.
-    const msgsWithoutMedia = chatContext.map(({ media: _drop, ...rest }) => rest);
-    const existingIndex = allChatSessions.findIndex(s => s.id === currentSessionId);
-    const session = { id: currentSessionId, messages: msgsWithoutMedia };
+    const msgsWithoutMedia = ctx.map(({ media: _drop, ...rest }) => rest);
+    const existingIndex = allChatSessions.findIndex(s => s.id === sid);
+    const session = { id: sid, messages: msgsWithoutMedia };
     if (existingIndex > -1 && allChatSessions[existingIndex].oc) session.oc = allChatSessions[existingIndex].oc;   // an opencode chat stays one
     if (existingIndex > -1) {
         allChatSessions[existingIndex] = session;
@@ -5918,6 +5988,8 @@ document.getElementById('btn-clear-history').addEventListener('click', () => {
 // --- New Chat button ---
 document.getElementById('btn-new-chat').addEventListener('click', () => {
     if (window.OcChat) window.OcChat.leave();
+    dropParkedWeb();
+    webUnread = 0;
     if (chatContext.length > 0) saveChatSession();
     chatContext = [];
     currentSessionId = Date.now().toString();

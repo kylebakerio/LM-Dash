@@ -231,6 +231,17 @@ const CSS = `
 .oc-tool-body .oc-pre{margin:4px 0;max-height:320px;overflow:auto}
 .oc-tool-more{padding:1px 9px;border:1px dashed var(--border-strong);border-radius:999px;background:transparent;font-family:var(--font-mono);font-size:11.5px;line-height:1.6;color:var(--text-3);cursor:pointer}
 .oc-fold-reason>summary{display:block;white-space:normal;overflow:hidden}
+.oc-switch{display:flex;gap:6px;align-items:center;flex:0 0 auto;overflow-x:auto;overflow-y:hidden;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--surface-1);max-width:100%;box-sizing:border-box;scrollbar-width:thin}
+.oc-switch[hidden]{display:none}
+.oc-tab{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;max-width:16rem;padding:3px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface-2);color:var(--text-2);font-size:12px;line-height:1.5;cursor:pointer;white-space:nowrap}
+.oc-tab.is-on{border-color:var(--text-1);color:var(--text-1);font-weight:600;box-shadow:inset 0 -2px 0 var(--text-1)}
+.oc-tab-title{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.oc-tab-words{flex:none;font-size:11px;font-weight:600;color:var(--text-3)}
+.oc-tab.is-busy .oc-tab-words{color:var(--accent)}
+.oc-tab.is-asking{border-color:var(--warn)}.oc-tab.is-asking .oc-tab-words{color:var(--warn)}
+.oc-tab-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);animation:oc-dot 1.1s ease-in-out infinite}
+.oc-tab.is-asking .oc-tab-dot{background:var(--warn)}
+@keyframes oc-dot{50%{opacity:.3}}
 .oc-plan{position:sticky;top:0;z-index:3;border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface-1);box-shadow:0 2px 10px rgba(0,0,0,.14);min-width:0;max-width:100%;box-sizing:border-box}
 .oc-plan[hidden]{display:none}
 .oc-plan>summary{cursor:pointer;padding:5px 10px;font-size:12px;font-weight:600;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none}
@@ -1107,7 +1118,14 @@ function boot() {
 
     let cfg = null;
     let setup = { enabled: true, hint: null };   // GET /api/oc/status
-    let active = null;   // { chat, state, es, tasks, error, loading }
+    // SEVERAL CONVERSATIONS (2026-12-07, Kyle: "several concurrent conversations to switch between in the chat"): every agent
+    // chat opened in this page session is a conversation kept here -- its state, its stream, its unread replies -- and the
+    // switcher above the chat (#chat-switcher) moves between them and the web chat at once. The one on screen is `active`;
+    // a busy one off screen keeps its stream (it goes on streaming), an idle one off screen closes it (a browser has few
+    // connections per site) and is followed by the 5 s status poll, which reopens its stream when it starts working.
+    const convs = new Map();   // chat id -> { chat, state, es, tasks, error, loading, greeting, unread, polledBusy }
+    let active = null;         // the conversation on screen, or null (the web chat / a new chat)
+    const MAX_BG_STREAMS = 2;
     let pending = false;
     const queueEdits = new Map();   // queued message id -> the text being edited (renderView opts.queueEdits)
     let resume = null;              // GET /api/launch/resume: the model the dashboard is bringing back after a restart
@@ -1214,7 +1232,7 @@ function boot() {
                 backends: (cfg && cfg.backends) || setup.backends || [],
                 onControl: (key, value) => api('POST', `/api/oc/chats/${active.chat.id}/control`, { key, value }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
                 onBackend: (backend) => api('POST', `/api/oc/chats/${active.chat.id}/backend`, { backend }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
-                onClose: () => { const id = active.chat.id; api('DELETE', `/api/oc/chats/${id}`).catch(() => {}); if (window.ChatHost) window.ChatHost.forgetOc(id); OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); },
+                onClose: () => { const id = active.chat.id; api('DELETE', `/api/oc/chats/${id}`).catch(() => {}); if (window.ChatHost) window.ChatHost.forgetOc(id); drop(id); OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); },
             });
             syncComposer();
         });
@@ -1249,51 +1267,169 @@ function boot() {
         loadResume();
     }
 
-    function open(chat) {
-        OcChat.leave();
-        queueEdits.clear();
-        // the history loads (2026-12-07): a visible line until the first snapshot, an error line after 20 s or a closed stream
-        active = { chat, state: null, es: null, tasks: null, error: null, loading: { since: Date.now(), failed: null } };
-        loadConfig(chat.id).then(draw);
-        loadResume();
-        const es = new EventSource(`/api/oc/chats/${chat.id}/events`);
-        active.es = es;
-        const mine = active;
-        const tick = setInterval(() => {
-            if (active !== mine || !mine.loading || mine.loading.failed) { clearInterval(tick); return; }
-            if (Date.now() - mine.loading.since >= LOAD_GIVE_UP_MS) mine.loading = { ...mine.loading, failed: `nothing arrived in ${LOAD_GIVE_UP_MS / 1000} s (the dashboard may be busy or restarting)` };
-            draw();
-        }, 1000);
+    // ---- conversations
+    const chatTabShown = () => { const c = container(); return !!c && !(c.classList && c.classList.contains('hidden')); };
+    const onScreen = (conv) => conv === active && chatTabShown() && !doc.hidden;
+    function convOf(chat) {
+        let conv = convs.get(chat.id);
+        if (!conv) { conv = { chat: { ...chat }, state: null, es: null, tasks: null, error: null, loading: null, greeting: null, unread: 0, polledBusy: false }; convs.set(chat.id, conv); }
+        return conv;
+    }
+    function drop(id) {
+        const conv = convs.get(id);
+        if (!conv) return;
+        disconnect(conv);
+        convs.delete(id);
+        drawSwitcher();
+    }
+    // a reply came while this conversation was off screen: one unread (the switcher's count; the Chat tab's badge -- E)
+    function replied(conv) {
+        if (onScreen(conv)) return;
+        conv.unread += 1;
+        try { window.dispatchEvent(new CustomEvent('lldash:chat-reply', { detail: { id: conv.chat.id, title: conv.chat.title || '' } })); } catch { /* old browser */ }
+    }
+    function handleEvent(conv, e) {
+        const wasBusy = !!(conv.state && conv.state.busy);
+        if (e.type === 'lldash.snapshot') { conv.loading = null; conv.state = e.state; conv.chat = { ...conv.chat, ...e.chat }; conv.polledBusy = false; if (window.ChatHost) window.ChatHost.updateOc(conv.chat.id, { title: e.chat.title, dir: e.chat.dir }); }
+        else if (e.type === 'lldash.tasks') conv.tasks = { tasks: Array.isArray(e.tasks) ? e.tasks : [] };
+        else if (e.type === 'lldash.sent') {
+            conv.state = { ...M.noteSent(conv.state || M.initial(null), e.text), busy: true };
+            const q = [...(conv.chat.queued || [])], i = q.findIndex((x) => (x && typeof x === 'object' ? x.text : x) === e.text);   // a queued message went in
+            if (i >= 0) { q.splice(i, 1); conv.chat = { ...conv.chat, queued: q }; }
+        } else if (e.type === 'lldash.automated') {
+            if (conv.state && Array.isArray(e.details)) conv.state = { ...conv.state, details: { ...(conv.state.details || {}), [e.text]: e.details } };
+        } else if (e.type === 'lldash.queued') conv.chat = { ...conv.chat, queued: [...(conv.chat.queued || []), e.id ? { id: e.id, text: e.text } : e.text] };
+        else if (e.type === 'lldash.queue') {
+            conv.chat = { ...conv.chat, queued: Array.isArray(e.queued) ? e.queued : [] };
+            if (conv === active) for (const id of [...queueEdits.keys()]) if (!conv.chat.queued.some((x) => x && x.id === id)) queueEdits.delete(id);   // sent or removed meanwhile
+        }
+        else if (e.type === 'lldash.error') conv.error = e.error;
+        else if (e.type === 'lldash.settings') conv.chat = { ...conv.chat, settings: e.settings };
+        else if (e.type === 'lldash.controls') conv.chat = { ...conv.chat, controls: e.controls };
+        else if (conv.state) conv.state = M.reduce(conv.state, e);
+        const nowBusy = !!(conv.state && conv.state.busy);
+        const asks = !!(conv.state && (((conv.state.permissions || []).length) || ((conv.state.questions || []).length)));
+        if (e.type !== 'lldash.snapshot' && wasBusy && !nowBusy) replied(conv);
+        if (wasBusy !== nowBusy || asks !== !!conv._asks || e.type === 'lldash.snapshot') { conv._asks = asks; drawSwitcher(); if (!nowBusy) manageStreams(); }
+        if (conv === active) draw();
+    }
+    function connect(conv) {
+        if (conv.es) return;
+        const es = new EventSource(`/api/oc/chats/${conv.chat.id}/events`);
+        conv.es = es;
         es.onmessage = (m) => {
-            if (!active || active.es !== es) return;
+            if (conv.es !== es) return;
             let e;
             try { e = JSON.parse(m.data); } catch { return; }
-            if (e.type === 'lldash.snapshot') { active.loading = null; active.state = e.state; active.chat = { ...active.chat, ...e.chat }; if (window.ChatHost) window.ChatHost.updateOc(chat.id, { title: e.chat.title, dir: e.chat.dir }); }
-            else if (e.type === 'lldash.tasks') active.tasks = { tasks: Array.isArray(e.tasks) ? e.tasks : [] };
-            else if (e.type === 'lldash.sent') {
-                active.state = { ...M.noteSent(active.state, e.text), busy: true };
-                const q = [...(active.chat.queued || [])], i = q.findIndex((x) => (x && typeof x === 'object' ? x.text : x) === e.text);   // a queued message went in
-                if (i >= 0) { q.splice(i, 1); active.chat = { ...active.chat, queued: q }; }
-            } else if (e.type === 'lldash.automated') {
-                if (active.state && Array.isArray(e.details)) active.state = { ...active.state, details: { ...(active.state.details || {}), [e.text]: e.details } };
-            } else if (e.type === 'lldash.queued') active.chat = { ...active.chat, queued: [...(active.chat.queued || []), e.id ? { id: e.id, text: e.text } : e.text] };
-            else if (e.type === 'lldash.queue') {
-                active.chat = { ...active.chat, queued: Array.isArray(e.queued) ? e.queued : [] };
-                for (const id of [...queueEdits.keys()]) if (!active.chat.queued.some((x) => x && x.id === id)) queueEdits.delete(id);   // sent or removed meanwhile
-            }
-            else if (e.type === 'lldash.error') active.error = e.error;
-            else if (e.type === 'lldash.settings') active.chat = { ...active.chat, settings: e.settings };
-            else if (e.type === 'lldash.controls') active.chat = { ...active.chat, controls: e.controls };
-            else if (active.state) active.state = M.reduce(active.state, e);
-            draw();
+            handleEvent(conv, e);
         };
         es.onerror = () => {
-            if (!active || active.es !== es || es.readyState !== EventSource.CLOSED) return;
-            if (active.loading) active.loading = { ...active.loading, failed: 'the dashboard closed the event stream' };
-            active.error = 'this opencode chat is not on the dashboard any more (Forget removes it from the list)';
-            draw();
+            if (conv.es !== es || es.readyState !== EventSource.CLOSED) return;
+            conv.es = null;
+            if (conv.loading) conv.loading = { ...conv.loading, failed: 'the dashboard closed the event stream' };
+            conv.error = 'this opencode chat is not on the dashboard any more (Forget removes it from the list)';
+            if (conv === active) draw();
+            drawSwitcher();
         };
+    }
+    function disconnect(conv) { if (conv.es) { try { conv.es.close(); } catch { /* gone */ } conv.es = null; } }
+    // which conversations keep a stream: the one on screen, and up to MAX_BG_STREAMS working ones
+    function manageStreams() {
+        let bg = 0;
+        for (const conv of convs.values()) {
+            const working = !!((conv.state && conv.state.busy) || conv.polledBusy);
+            let want = conv === active;
+            if (!want && working && bg < MAX_BG_STREAMS) { want = true; bg += 1; }
+            if (want) connect(conv); else disconnect(conv);
+        }
+    }
+    // the history loads (2026-12-07): a visible line until the first snapshot, an error line after 20 s or a closed stream
+    function watchLoading(conv) {
+        const tick = setInterval(() => {
+            if (!conv.loading || conv.loading.failed || !convs.has(conv.chat.id)) { clearInterval(tick); return; }
+            if (Date.now() - conv.loading.since >= LOAD_GIVE_UP_MS) conv.loading = { ...conv.loading, failed: `nothing arrived in ${LOAD_GIVE_UP_MS / 1000} s (the dashboard may be busy or restarting)` };
+            if (conv === active) draw();
+        }, 1000);
+    }
+    function open(chat) {
+        const conv = convOf(chat);
+        if (active === conv) { draw(); return; }
+        // the web chat's page is kept while an agent chat shows (a web reply still streaming goes on into it: ChatHost)
+        if (!active && window.ChatHost && typeof window.ChatHost.parkWeb === 'function') { try { window.ChatHost.parkWeb(); } catch { /* the page's */ } }
+        queueEdits.clear();
+        active = conv;
+        conv.unread = 0;
+        if (!conv.state && !conv.loading) { conv.loading = { since: Date.now(), failed: null }; watchLoading(conv); }
+        const c = container();
+        if (c) c._ocStickBottom = true;
+        loadConfig(chat.id).then(draw);
+        loadResume();
+        manageStreams();
+        drawSwitcher();
         draw();
+    }
+
+    // ---- the switcher (2026-12-07): above the chat, one tab per conversation -- the web chat and each agent chat of this page
+    // session -- with its state in words (working, waiting for you, N new). Shown once there are two to switch between.
+    let switcherEl = null;
+    function ensureSwitcher() {
+        if (switcherEl && switcherEl.isConnected !== false) return switcherEl;
+        const c = container();
+        if (!c || !c.parentNode) return null;
+        switcherEl = doc.getElementById('chat-switcher');
+        if (!switcherEl) {
+            switcherEl = el(doc, 'nav', 'oc-switch');
+            switcherEl.id = 'chat-switcher';
+            switcherEl.setAttribute('aria-label', 'Conversations');
+            switcherEl.setAttribute('role', 'tablist');
+            c.parentNode.insertBefore(switcherEl, c);
+            // it goes with the chat: shown and hidden with #chat-container (script.js's tabs)
+            if (typeof MutationObserver === 'function') new MutationObserver(() => drawSwitcher()).observe(c, { attributes: true, attributeFilter: ['class'] });
+        }
+        return switcherEl;
+    }
+    function convWords(conv) {
+        const st = conv.state || {};
+        if ((st.permissions || []).length || (st.questions || []).length) return 'waiting for you';
+        if (st.busy || conv.polledBusy) return 'working';
+        if (conv.unread) return `${conv.unread} new`;
+        return '';
+    }
+    let switcherSig = null;
+    function drawSwitcher() {
+        const sw = ensureSwitcher();
+        if (!sw) return;
+        const web = (window.ChatHost && typeof window.ChatHost.webState === 'function' && window.ChatHost.webState()) || { title: 'Web chat', busy: false, unread: 0 };
+        const tabs = [{ key: 'web', title: web.title || 'Web chat', words: web.busy ? 'working' : web.unread ? `${web.unread} new` : '', on: !active, busy: !!web.busy }];
+        for (const conv of convs.values()) {
+            const base = conv.chat.dir ? String(conv.chat.dir).split('/').pop() : '';
+            const t = conv.chat.pinned ? (conv.chat.title || 'Lab manager') : `${conv.chat.title || 'agent'}${base && base !== conv.chat.title ? ` · ${base}` : ''}`;
+            tabs.push({ key: conv.chat.id, title: t, words: convWords(conv), on: conv === active, busy: convWords(conv) === 'working', asks: convWords(conv) === 'waiting for you' });
+        }
+        const show = convs.size > 0 && chatTabShown();
+        const sig = JSON.stringify([show, tabs]);
+        if (sig === switcherSig) return;
+        switcherSig = sig;
+        sw.hidden = !show;
+        sw.textContent = '';
+        if (!show) return;
+        for (const t of tabs) {
+            const b = el(doc, 'button', `oc-tab${t.on ? ' is-on' : ''}${t.busy ? ' is-busy' : ''}${t.asks ? ' is-asking' : ''}`);
+            b.type = 'button';
+            b.setAttribute('role', 'tab');
+            b.setAttribute('aria-selected', t.on ? 'true' : 'false');
+            b.setAttribute('data-conv', t.key);
+            b.title = `${t.title}${t.words ? ` (${t.words})` : ''}`;
+            if (t.busy || t.asks) { const d = el(doc, 'span', 'oc-tab-dot'); d.setAttribute('aria-hidden', 'true'); b.appendChild(d); }
+            b.appendChild(el(doc, 'span', 'oc-tab-title', t.title));
+            if (t.words) b.appendChild(el(doc, 'span', 'oc-tab-words', t.words));
+            b.onclick = () => {
+                if (t.key === 'web') { if (active && window.ChatHost && typeof window.ChatHost.showWeb === 'function') window.ChatHost.showWeb(); return; }
+                const conv = convs.get(t.key);
+                if (conv) open(conv.chat);
+            };
+            sw.appendChild(b);
+        }
     }
 
     // The settings' data (defaults, allowed roots, the model, the agents) is an open chat's (GET /api/oc/chats/:id/config,
@@ -1614,10 +1750,21 @@ function boot() {
     async function decorate() {
         pinnedEntry();
         const heads = [...doc.querySelectorAll('[data-oc-id]')];
-        if (!heads.length || doc.hidden) return;
+        // the conversations without a stream (idle, off screen): does one work now? then its stream opens (2026-12-07)
+        const quiet = [...convs.values()].filter((c) => !c.es).map((c) => c.chat.id);
+        const ids = [...new Set([...heads.map((h) => h.dataset.ocId), ...quiet])];
+        if (!ids.length || doc.hidden) return;
         let st;
-        try { st = await api('POST', '/api/oc/chats/status', { ids: heads.map((h) => h.dataset.ocId) }); } catch { return; }
+        try { st = await api('POST', '/api/oc/chats/status', { ids }); } catch { return; }
         const by = new Map((st.chats || []).map((c) => [c.id, c]));
+        let moved = false;
+        for (const id of quiet) {
+            const conv = convs.get(id), c = by.get(id);
+            if (!conv || !c || conv.es || conv.polledBusy === !!c.busy) continue;
+            conv.polledBusy = !!c.busy;
+            moved = true;
+        }
+        if (moved) { manageStreams(); drawSwitcher(); }
         for (const h of heads) {
             const c = by.get(h.dataset.ocId);
             const s = h.querySelector('[data-oc-status]');
@@ -1684,10 +1831,12 @@ function boot() {
             if (active && r.greeting) { active.greeting = String(r.greeting); draw(); }
             return true;
         },
-        show(oc) { open({ id: oc.id, dir: oc.dir, title: oc.title, settings: {} }); },
+        show(oc) { open({ id: oc.id, dir: oc.dir, title: oc.title, settings: {}, ...(oc.pinned ? { pinned: oc.pinned } : {}) }); },
+        // the agent chat goes off screen; it stays a conversation (its stream kept while it works)
         leave() {
-            if (active && active.es) active.es.close();
             active = null;
+            manageStreams();
+            drawSwitcher();
             const slot = doc.getElementById('composer-agent-slot');
             if (slot) { slot._ocSig = null; slot.textContent = ''; }
             const statusSlot = doc.getElementById('composer-status-slot');
@@ -1700,6 +1849,9 @@ function boot() {
         isPinnedUnlocked: (key) => unlockedPins.has(key),
         isOcUnlocked: (oc) => !!(oc && ((oc.pinned && unlockedPins.has(oc.pinned)) || (oc.id && unlockedIds.has(oc.id)))),
         isActive: () => !!active,
+        // the switcher again (script.js: the web chat started or finished a reply, or another web chat shows)
+        refreshSwitcher: () => drawSwitcher(),
+        conversations: () => [...convs.values()].map((c) => ({ id: c.chat.id, title: c.chat.title || '', pinned: c.chat.pinned || null, busy: !!(c.state && c.state.busy), unread: c.unread, streaming: !!c.es, onScreen: c === active })),
         // does agent mode take the next message without the dashboard's model server (composerAgent)? -> { backend, placeholder } | null
         composerAgent: () => composerAgent({ mode: !!lsGet(LS_MODE, false), settings: settings(), setup, active,
             newChat: !!(window.ChatHost && window.ChatHost.isNewChat && window.ChatHost.isNewChat()),

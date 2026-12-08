@@ -154,3 +154,76 @@ test('the plan panel: tasks and todos together, sticky, one line folded (counts 
     renderView(r, { ...s, todos: [] }, { chat: CHAT, tasks: { tasks: [] } });
     assert.strictEqual(r.querySelector('details.oc-plan').hidden, true, 'nothing to show: hidden');
 });
+
+// D (Kyle 12-07: "several concurrent conversations to switch between in the chat"): every agent chat of this page session is
+// a conversation in the switcher above the chat, beside the web chat; the one off screen keeps streaming while it works,
+// an idle one gives its stream up and the 5 s status poll brings it back when it starts working; a reply that came off
+// screen is "1 new" on its tab until it is shown.
+async function bootConvs() {
+    const { window, document } = parseHTML('<html><head></head><body><main><section id="lane-engines"></section><div id="chat-container"></div></main><textarea id="user-prompt"></textarea><select id="chat-thinking"><option value="">d</option></select></body></html>');
+    const store = new Map([['occhat.mode', 'true'], ['occhat.settings', JSON.stringify({ dir: '/home/u/code/p' })]]);
+    const streams = [];
+    const status = new Map();
+    class ES { constructor(u) { this.url = u; this.closed = false; streams.push(this); } close() { this.closed = true; } emit(e) { if (!this.closed && this.onmessage) this.onmessage({ data: JSON.stringify(e) }); } }
+    ES.CLOSED = 2;
+    const web = { showWeb: 0, title: 'web · hello', busy: false, unread: 0 };
+    const replies = [];
+    Object.assign(globalThis, {
+        window, document, localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) },
+        requestAnimationFrame: (f) => setTimeout(f, 0), EventSource: ES, CustomEvent: window.CustomEvent || class { constructor(t, o) { this.type = t; this.detail = o && o.detail; } },
+        fetch: async (u, o) => {
+            const url = String(u);
+            if (url === '/api/oc/status') return jsonRes({ enabled: true, hint: null });
+            if (url === '/api/oc/chats/status') return jsonRes({ chats: JSON.parse(o.body).ids.filter((id) => status.has(id)).map((id) => ({ id, ...status.get(id) })) });
+            return jsonRes({});
+        },
+    });
+    window.addEventListener('lldash:chat-reply', (ev) => replies.push(ev.detail.id));
+    window.ChatHost = { isNewChat: () => true, adoptOc() {}, updateOc() {}, forgetOc() {}, newChat() {}, showWeb() { web.showWeb += 1; }, webState: () => web };
+    await import(`../ui/occhat/index.js?convs=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 20));
+    return { window, document, streams, status, replies, web };
+}
+const jsonRes = (o) => ({ ok: true, status: 200, json: async () => o });
+const tick = () => new Promise((r) => setTimeout(r, 15));
+const snap = (id, busy, title) => ({ type: 'lldash.snapshot', chat: { id, title, dir: '/home/u/code/p' }, state: { ...M.initial(`ses_${id[0]}`), busy, status: busy ? 'busy' : 'idle' } });
+
+test('several conversations: a switcher tab each (and the web chat); an idle one off screen gives up its stream, a working one keeps it', async () => {
+    const p = await bootConvs();
+    const A = 'a'.repeat(32), B = 'b'.repeat(32);
+    p.window.OcChat.show({ id: A, dir: '/home/u/code/p', title: 'alpha' });
+    p.streams[0].emit(snap(A, false, 'alpha'));
+    await tick();
+    const sw = p.document.getElementById('chat-switcher');
+    assert.ok(sw && !sw.hidden, 'the switcher shows once there are two conversations');
+    assert.deepStrictEqual([...sw.querySelectorAll('[data-conv]')].map((b) => b.getAttribute('data-conv')), ['web', A]);
+    p.window.OcChat.show({ id: B, dir: '/home/u/code/q', title: 'beta' });
+    p.streams[1].emit(snap(B, false, 'beta'));
+    await tick();
+    assert.strictEqual(p.streams[0].closed, true, 'A is idle and off screen: its stream closed');
+    assert.strictEqual(p.streams[1].closed, false);
+    assert.strictEqual(sw.querySelector('[aria-selected="true"]').getAttribute('data-conv'), B);
+    // A starts working (a lab wake, say): the status poll sees it and its stream opens again; it streams off screen
+    p.status.set(A, { busy: true });
+    p.window.OcChat.decorateHistory();
+    await tick();
+    const a2 = p.streams[2];
+    assert.ok(a2 && a2.url.endsWith(`${A}/events`) && !a2.closed, 'A streams again');
+    a2.emit(snap(A, true, 'alpha'));
+    await tick();
+    assert.match(sw.querySelector(`[data-conv="${A}"]`).textContent, /working/);
+    a2.emit({ type: 'session.status', properties: { sessionID: 'ses_a', status: { type: 'idle' } } });
+    await tick();
+    assert.match(sw.querySelector(`[data-conv="${A}"]`).textContent, /1 new/, 'its reply came off screen');
+    assert.deepStrictEqual(p.replies, [A]);
+    assert.strictEqual(a2.closed, true, 'idle again: the stream goes');
+    // back to A: on screen, read; the web tab goes to the web chat
+    sw.querySelector(`[data-conv="${A}"]`).click();
+    await tick();
+    assert.strictEqual(sw.querySelector('[aria-selected="true"]').getAttribute('data-conv'), A);
+    assert.doesNotMatch(sw.querySelector(`[data-conv="${A}"]`).textContent, /new/);
+    assert.ok(p.streams.length === 4 && !p.streams[3].closed, 'on screen: a stream again');
+    sw.querySelector('[data-conv="web"]').click();
+    assert.strictEqual(p.web.showWeb, 1);
+    p.window.OcChat.leave();
+});
