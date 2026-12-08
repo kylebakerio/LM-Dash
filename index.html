@@ -1025,6 +1025,8 @@
              agent/Lab-manager settings, system prompt, extra kwargs, logs, and (on mobile) secondary controls. -->
         <div id="chat-input-bar" class="px-2 md:px-8 pt-1.5 pb-2 md:pb-4 shrink-0">
             <div class="max-w-4xl mx-auto relative flex flex-col">
+                <!-- a card taken over for Chat: when it goes back to the tests, and "Keep 30 more min" (ui/takeoverclock/, 2026-12-07) -->
+                <div id="takeover-clock" hidden></div>
                 <div id="composer-card" class="composer">
                     <div id="composer-drawer" class="composer-drawer" hidden>
                         <div id="composer-agent-slot" class="composer-drawer-sec"></div>
@@ -1377,6 +1379,7 @@
     <script type="module" src="./ui/profilepicker/index.js"></script>
     <script type="module" src="./ui/laneengines/index.js"></script> <!-- the launcher's profile picker: by model, how each profile fits this machine (2026-11-26: the core's again; a plugin may rank it, LLDash.provide) -->
     <script type="module" src="./ui/occhat/index.js"></script> <!-- opencode chats (2026-12-01): the composer's opencode chip + settings, an agent chat's view; lab dashboard only -->
+    <script type="module" src="./ui/takeoverclock/index.js"></script> <!-- a card taken over for Chat: its give-back time above the composer, "Keep 30 more min"; being in Chat counts as using it (2026-12-07) -->
     <script type="module" src="./ui/simplelaunch/index.js"></script> <!-- the Simple launcher (2026-12-02): Simple | Advanced at the top of the launch sidebar; lab dashboard only -->
     <script type="module" src="./ui/setup/banner.js"></script> <!-- first run: a link to /setup while there is no password (this machine only) -->
     <!-- plugin:modules -->

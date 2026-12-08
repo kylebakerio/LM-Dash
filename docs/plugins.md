@@ -119,6 +119,13 @@ Each action has a `label` and a `style` (`primary`, `danger` or none), and one o
 
 Any action may also carry `confirm: '<text>'`: the card asks that question first.
 
+A record held for the user that goes back on its own also carries `giveBackAt` (ISO time) and `idleMinutes`; with
+`keep: {post, body, minutes, maxAheadMinutes}` and `presence: {post}` the core shows the time above the composer
+(ui/takeoverclock/, 2026-12-07: "RX 7900 XTX #2 goes back to tests at 16:19" and a "Keep 30 more min" button that sends
+`POST keep.post` with `keep.body` -> `{ok, giveBackAt, capped}`), and sends `POST presence.post` with `{}` at most once a
+minute while the Chat tab is shown, the page is visible, and the user did something on it in the last 3 minutes (keys,
+taps, the wheel; never for the page merely being open) -> `{ok, lanes: [{lane, giveBackAt}]}`.
+
 `/api/start` takes `env` (2026-11-27): the engine's tuning variables only, `GGML_*` and `LLAMA_ARG_*` other than the
 port and host. A card-picking variable (`HIP_VISIBLE_DEVICES`, `CUDA_VISIBLE_DEVICES`, ...) is refused with a 400:
 the busy-card guard reads the cards from the command's `-dev`, so the command has to name them. It also takes `loopback: false`: no
@@ -138,6 +145,8 @@ its cards, stops its task for continuance, and queues the rest of its work; the 
 a model of one's own (a runner that keeps no engine: "Load in Chat" starts what it was running), and "Give back"
 returns the card to the lane -- or the plugin does after 30 minutes
 without Chat using it (`bench.takeoverIdleMinutes`), stopping the dashboard's engine first when it is on that card.
+The user on the Chat page counts as using it (`POST /api/lanes/takeover/presence`), and "Keep 30 more min"
+(`POST /api/lanes/takeover/keep {lane}`) moves the give-back 30 minutes later, at most 3 hours ahead.
 
 ## The page
 

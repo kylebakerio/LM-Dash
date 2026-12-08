@@ -43,10 +43,17 @@
 //               later of the card being freed, the dashboard's engine starting, and Chat's last request or answer
 //               (ctx.launchState().lastChatAt). The dashboard's own engine is stopped first when it is on the held card
 //               (its -dev names one of them, or names none), so the lane never starts on top of it.
+//               2026-12-07 (Kyle: the give-back "felt early" -- the clock ran from the model's last answer, 15:49 -> 16:19,
+//               not from his reading and typing): Kyle on the Chat page counts too. The page pings presence() at most once
+//               a minute, only after a real interaction there (typing, a tap, a scroll by hand; never for the page merely
+//               being visible: an e-ink tablet left on Chat would hold the card for good), and "Keep 30 more min" (keep())
+//               moves the give-back 30 minutes later, at most KEEP_MAX_MS (3 h) ahead of now. Both are kept on the take-over
+//               (takeover.json), so they survive a restart like the rest of the idle clock.
 //
 // What a take-over is doing survives a dashboard restart (stateFile): a lane left "stopping" is waited for again.
 //
-// createTakeover(deps) -> { records(), plan(lane, {force}), start(lane, {force}), giveBack(lane), launch(lane), state() }
+// createTakeover(deps) -> { records(), plan(lane, {force}), start(lane, {force}), giveBack(lane), launch(lane), presence(),
+//                            keep(lane), state() }
 //   deps.queue        lib/queue.js createQueue() (holdLane, releaseLane, control, insert, freeLabel, open)
 //   deps.readQueue    lib/queuestate.js read(): { running: {lane: item}, runtimes: {lane: runtime} }
 //   deps.laneRecords  () -> the lanes module's last records (lib/lanes.js last()): card, engine, task, index, total
@@ -59,6 +66,7 @@
 //                     our engine; deps.attachEngine (info) / deps.detachEngine (owner): Chat on an engine we did not start
 //   deps.kill         (pid, signal) (process.kill; tests stub it)
 //   deps.idleMs       () -> how long a taken-over card may sit unused before it is given back (default 30 min)
+//   deps.keepMs, deps.keepMaxMs  what one "Keep N more min" adds (30 min) and how far ahead of now it may reach (3 h)
 //   deps.pollMs, deps.waitMs, deps.idleCheckMs, deps.now, deps.log
 const fs = require('fs');
 const path = require('path');
@@ -71,6 +79,8 @@ const VIS_EXTRA = new Set(['GPU_DEVICE_ORDINAL']);
 const PASS_ENV = /^(GGML_[A-Z0-9_]+|LLAMA_ARG_[A-Z0-9_]+)$/;
 const DROP_ENV = new Set(['LLAMA_ARG_PORT', 'LLAMA_ARG_HOST']);
 const PORT_RANGE = [8180, 8199];
+const KEEP_MS = 30 * 60 * 1000;
+const KEEP_MAX_MS = 3 * 60 * 60 * 1000;
 
 // ------------------------------------------------------------------ reading what a lane runs
 const lastFlag = (argv, names) => { let v = null; for (let i = 0; i < argv.length - 1; i++) if (names.includes(argv[i])) v = argv[i + 1]; return v; };
@@ -279,6 +289,8 @@ function createTakeover(deps) {
         return h;
     };
     const idleMs = () => { const v = typeof deps.idleMs === 'function' ? deps.idleMs() : deps.idleMs; return Number(v) > 0 ? Number(v) : 30 * 60 * 1000; };
+    const keepMs = Number(deps.keepMs) > 0 ? Number(deps.keepMs) : KEEP_MS;
+    const keepMaxMs = Number(deps.keepMaxMs) > 0 ? Number(deps.keepMaxMs) : KEEP_MAX_MS;
     const tokenize = deps.tokenize || ((str) => require('./core').lib('cmdline').tokenizeCommand(str));
     const iso = (t) => new Date(t).toISOString();
 
@@ -365,8 +377,14 @@ function createTakeover(deps) {
                 id: t.lane, lane: t.lane, ...d, item: { id: t.itemId, label: t.label },
                 kept: kept ? { port: Number(kept.port), engine: kept.engine || d.engine || null } : null, inChat: inChat(t.lane),
                 task: null, state: t.phase === 'free' ? 'yours' : t.phase, since: t.at, error: t.error || null,
-                giveBackAt: t.phase === 'free' ? iso(idleSince(t) + idleMs()) : null, idleMinutes: Math.round(idleMs() / 60000),
+                giveBackAt: t.phase === 'free' ? iso(dueAt(t)) : null, idleMinutes: Math.round(idleMs() / 60000),
                 queued: t.queued || [], actions: actionsFor(t.lane, t.phase === 'free' ? 'yours' : t.phase, d),
+                // the Chat page's give-back line (the core's ui/takeoverclock/): its "Keep 30 more min", and where it says
+                // Kyle is there (docs/plugins.md "Lane actions")
+                ...(t.phase === 'free' ? {
+                    keep: { post: '/api/lanes/takeover/keep', body: { lane: t.lane }, minutes: Math.round(keepMs / 60000), maxAheadMinutes: Math.round(keepMaxMs / 60000) },
+                    presence: { post: '/api/lanes/takeover/presence' },
+                } : {}),
             });
         }
         // A paused lane whose card or :8080 proxy is held by the dashboard's own running model (e.g. local-gpu paused
@@ -615,6 +633,32 @@ function createTakeover(deps) {
         const ls = launchState() || {};
         return Math.max(at(t.freedAt || t.at), at(ls.lastChatAt), at(t.activeAt), (ls.ownServer || ls.attached) ? at(ls.startedAt) : 0);
     }
+    /** When it goes back: idle for idleMs since its last use, and not before a "Keep N more min" (t.keepUntil). The one
+     *  rule for both the time the page shows (records().giveBackAt) and the give-back itself (checkIdle). */
+    const dueAt = (t) => Math.max(idleSince(t) + idleMs(), at(t.keepUntil));
+    /** Kyle is on the Chat page (2026-12-07): its presence ping, sent only after a real interaction there. Counts as use
+     *  of every card taken over for Chat (t.activeAt, kept in takeover.json). -> {ok, lanes: [{lane, giveBackAt}]} */
+    function presence() {
+        const out = [];
+        for (const t of Object.values(st.lanes)) {
+            if (t.phase !== 'free') continue;
+            t.activeAt = Math.max(at(t.activeAt), now());
+            out.push({ lane: t.lane, giveBackAt: iso(dueAt(t)) });
+        }
+        if (out.length) save();
+        return { ok: true, lanes: out };
+    }
+    /** "Keep 30 more min": the give-back moves keepMs later than the time shown (or than now, when that has gone by),
+     *  never more than keepMaxMs ahead of now. -> {ok, lane, giveBackAt, capped} | {ok: false, reason} */
+    function keep(lane) {
+        const t = st.lanes[lane];
+        if (!t || t.phase !== 'free') return { ok: false, reason: t ? `the take-over is ${t.phase}` : `${lane} is not taken over` };
+        const want = Math.max(dueAt(t), now()) + keepMs;
+        const cap = now() + keepMaxMs;
+        t.keepUntil = Math.max(at(t.keepUntil), Math.min(want, cap));
+        save();
+        return { ok: true, lane, giveBackAt: iso(dueAt(t)), capped: want > cap };
+    }
     /** Is our engine on any of these cards? Its -dev names one of them, or it names none (it may use every card). */
     function ownOn(devices) {
         const ls = launchState() || {};
@@ -632,7 +676,7 @@ function createTakeover(deps) {
         for (const t of Object.values(st.lanes)) if (t.phase === 'free' && seen > at(t.activeAt)) { t.activeAt = seen; dirty = true; }
         if (dirty) save();
         for (const t of Object.values(st.lanes)) {
-            if (t.phase !== 'free' || now() - idleSince(t) < idleMs()) continue;
+            if (t.phase !== 'free' || now() < dueAt(t)) continue;
             const mins = Math.round(idleMs() / 60000);
             if (inChat(t.lane)) { log(`[takeover] ${t.lane}: ${mins} min idle -- Chat lets go of its engine`); detachEngine(owner(t.lane)); }
             else if (ownOn(t.devices)) { log(`[takeover] ${t.lane}: ${mins} min idle -- stopping the dashboard's engine on ${t.devices.join(', ')}`); try { stopEngine(); } catch (err) { log(`[takeover] stop: ${err.message}`); } }
@@ -684,7 +728,7 @@ function createTakeover(deps) {
     // a take-over left stopping by a restart is followed again
     for (const t of Object.values(st.lanes)) if (t.phase === 'stopping') follow(t.lane);
 
-    return { records, plan, start, launch, attach, reattach, free, giveBack, handBack, ownModelBlocks, checkIdle, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
+    return { records, plan, start, launch, attach, reattach, free, giveBack, handBack, ownModelBlocks, checkIdle, presence, keep, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
 }
 
 // ------------------------------------------------------------------ the dashboard's own engine holds its cards too
@@ -742,4 +786,4 @@ function keptEngines(queue, { runtimes = {}, alive = () => true } = {}) {
     return out;
 }
 
-module.exports = { keptEngines, createChatHold, CHAT_LANE, programOf, forkOf, createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE };
+module.exports = { keptEngines, createChatHold, CHAT_LANE, programOf, forkOf, createTakeover, readProc, physicalArgs, relaunchCommand, engineOf, modelName, freePort, toolRunner, quote, PORT_RANGE, KEEP_MS, KEEP_MAX_MS };

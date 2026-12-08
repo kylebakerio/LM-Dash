@@ -595,3 +595,161 @@ test('takeover: the idle clock survives a dashboard restart; nothing is given ba
     assert.strictEqual(tk2.state().lanes['local-rocm1'], undefined);
     tk2.stop();
 });
+
+// ---------------------------------------------------------------- presence and "Keep 30 more min" (2026-12-07)
+// Kyle 12-07: the give-back "felt early" -- the 30-minute clock ran from the model's last answer (15:49 -> 16:19), not
+// from his reading and typing. The Chat page pings presence after a real interaction (never for visibility alone): that
+// counts as use of a taken-over card. "Keep 30 more min" moves the give-back 30 minutes later, never more than 3 hours
+// ahead of now. Both are kept in takeover.json, like the idle clock.
+const at = (hm) => Date.parse(`2026-12-07T${hm}:00Z`);
+async function freedAt(hm, more = {}) {
+    const c = { t: at(hm) };
+    const ls = { ownServer: false, lastChatAt: null, startedAt: null, command: null };
+    const w = world({ extra: { now: () => c.t, launchState: () => ls, stopEngine: () => {}, idleMs: () => 30 * 60000, ...more } });
+    await w.tk.start('local-rocm1');
+    w.q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(w.item.id);
+    assert.ok(await until(() => w.tk.state().lanes['local-rocm1'].phase === 'free'));
+    return { ...w, c, ls };
+}
+const laneRow = (w) => w.q.lanes().find((l) => l.lane === 'local-rocm1');
+
+test('presence: Kyle in Chat counts as use -- the card stays while it is recent and goes back 30 min after it', async () => {
+    const w = await freedAt('10:00');
+    w.c.t = at('10:25');
+    assert.deepStrictEqual(w.tk.presence(), { ok: true, lanes: [{ lane: 'local-rocm1', giveBackAt: '2026-12-07T10:55:00.000Z' }] });
+    assert.strictEqual(w.tk.records()[0].giveBackAt, '2026-12-07T10:55:00.000Z', 'the line shows the later time');
+    w.c.t = at('10:40');
+    w.tk.checkIdle();
+    assert.ok(w.tk.state().lanes['local-rocm1'], '10:40: 15 min after he was last there, still his');
+    assert.strictEqual(laneRow(w).paused, 1);
+    w.c.t = at('10:56');
+    w.tk.checkIdle();
+    assert.strictEqual(w.tk.state().lanes['local-rocm1'], undefined, '10:56: 31 min after it, given back');
+    assert.strictEqual(laneRow(w).paused, 0);
+    w.tk.stop();
+});
+
+test('presence: one older than the idle limit does not keep the card; nothing held -> nothing to note', async () => {
+    const w = await freedAt('10:00');
+    w.c.t = at('10:05');
+    w.tk.presence();
+    w.c.t = at('10:36');
+    w.tk.checkIdle();
+    assert.strictEqual(w.tk.state().lanes['local-rocm1'], undefined, '31 min after the last presence: given back');
+    assert.deepStrictEqual(w.tk.presence(), { ok: true, lanes: [] }, 'no take-over: nothing changes');
+    w.tk.stop();
+});
+
+test('presence: a take-over still stopping is not touched (its clock has not started)', async () => {
+    let clock = at('10:00');
+    const w = world({ extra: { now: () => clock, launchState: () => ({}), idleMs: () => 30 * 60000 } });
+    await w.tk.start('local-rocm1');
+    assert.strictEqual(w.tk.state().lanes['local-rocm1'].phase, 'stopping');
+    clock = at('10:05');
+    assert.deepStrictEqual(w.tk.presence(), { ok: true, lanes: [] });
+    assert.strictEqual(w.tk.state().lanes['local-rocm1'].activeAt, undefined);
+    w.tk.stop();
+});
+
+test('keep: "Keep 30 more min" moves the give-back 30 minutes later, and the card is kept until then', async () => {
+    const w = await freedAt('10:00');
+    assert.strictEqual(w.tk.records()[0].giveBackAt, '2026-12-07T10:30:00.000Z');
+    w.c.t = at('10:10');
+    assert.deepStrictEqual(w.tk.keep('local-rocm1'), { ok: true, lane: 'local-rocm1', giveBackAt: '2026-12-07T11:00:00.000Z', capped: false });
+    assert.strictEqual(w.tk.records()[0].giveBackAt, '2026-12-07T11:00:00.000Z');
+    w.c.t = at('10:45');
+    w.tk.checkIdle();
+    assert.ok(w.tk.state().lanes['local-rocm1'], '10:45: kept (the plain clock said 10:30)');
+    // presence later than the kept time: the later of the two
+    w.c.t = at('10:50');
+    w.tk.presence();
+    assert.strictEqual(w.tk.records()[0].giveBackAt, '2026-12-07T11:20:00.000Z');
+    w.c.t = at('11:10');
+    w.tk.checkIdle();
+    assert.ok(w.tk.state().lanes['local-rocm1'], '11:10: presence at 10:50 holds it');
+    w.c.t = at('11:21');
+    w.tk.checkIdle();
+    assert.strictEqual(w.tk.state().lanes['local-rocm1'], undefined, '11:21: given back');
+    assert.strictEqual(laneRow(w).paused, 0);
+    w.tk.stop();
+});
+
+test('keep: each click adds 30 min to the time shown, never more than 3 hours ahead of now', async () => {
+    const w = await freedAt('10:00');
+    w.c.t = at('10:10');
+    const shown = [];
+    for (let i = 0; i < 7; i++) { const k = w.tk.keep('local-rocm1'); shown.push([k.giveBackAt.slice(11, 16), k.capped]); }
+    assert.deepStrictEqual(shown, [['11:00', false], ['11:30', false], ['12:00', false], ['12:30', false], ['13:00', false], ['13:10', true], ['13:10', true]],
+        'capped at 10:10 + 3 h');
+    assert.strictEqual(w.tk.records()[0].giveBackAt, '2026-12-07T13:10:00.000Z');
+    // a gone-by give-back time is counted from now (the tick has not run yet)
+    w.c.t = at('13:30');
+    assert.deepStrictEqual(w.tk.keep('local-rocm1'), { ok: true, lane: 'local-rocm1', giveBackAt: '2026-12-07T14:00:00.000Z', capped: false });
+    const rec = w.tk.records()[0];
+    assert.deepStrictEqual(rec.keep, { post: '/api/lanes/takeover/keep', body: { lane: 'local-rocm1' }, minutes: 30, maxAheadMinutes: 180 });
+    assert.deepStrictEqual(rec.presence, { post: '/api/lanes/takeover/presence' });
+    w.tk.stop();
+});
+
+test('keep: refused for a lane not taken over or still stopping; a running lane offers neither keep nor presence', async () => {
+    const w = world({ extra: { launchState: () => ({}) } });
+    const run = w.tk.records()[0];
+    assert.strictEqual(run.state, 'running');
+    assert.strictEqual(run.keep, undefined);
+    assert.strictEqual(run.presence, undefined);
+    assert.strictEqual(w.tk.keep('local-rocm1').ok, false);
+    assert.match(w.tk.keep('local-rocm1').reason, /not taken over/);
+    await w.tk.start('local-rocm1');
+    const k = w.tk.keep('local-rocm1');
+    assert.strictEqual(k.ok, false);
+    assert.match(k.reason, /stopping/);
+    w.tk.stop();
+});
+
+test('presence and keep survive a dashboard restart (takeover.json): the same give-back time, nothing given back early', async () => {
+    const w = await freedAt('10:00');
+    w.c.t = at('10:20');
+    w.tk.presence();
+    w.tk.keep('local-rocm1');   // 10:50 + 30 = 11:20
+    assert.strictEqual(w.tk.records()[0].giveBackAt, '2026-12-07T11:20:00.000Z');
+    w.tk.stop();
+    // a new instance: nothing in memory, the core's lastChatAt gone
+    let clock = at('10:30');
+    const tk2 = T.createTakeover({ queue: w.q, readQueue: () => ({ running: {}, runtimes: {} }), laneRecords: () => [], tokenize: tokenizeCommand,
+        stateFile: path.join(w.dir, 'takeover.json'), now: () => clock, launchState: () => ({ ownServer: false, lastChatAt: null }), stopEngine: () => {},
+        idleMs: () => 30 * 60000, idleCheckMs: 3600000 });
+    assert.strictEqual(tk2.records()[0].giveBackAt, '2026-12-07T11:20:00.000Z');
+    clock = at('11:15');
+    tk2.checkIdle();
+    assert.ok(tk2.state().lanes['local-rocm1'], '11:15: kept until 11:20');
+    assert.strictEqual(laneRow(w).paused, 1);
+    clock = at('11:21');
+    tk2.checkIdle();
+    assert.strictEqual(tk2.state().lanes['local-rocm1'], undefined);
+    assert.strictEqual(laneRow(w).paused, 0);
+    tk2.stop();
+});
+
+// the routes: POST only (a GET that holds a card could be fetched by anything that follows a link)
+test('routes: POST /api/lanes/takeover/presence and /keep; keep needs a lane; refused -> 409', async () => {
+    const routes = [];
+    const ctx = { route: (r) => routes.push(r), parseBody: async (req) => req.body || '' };
+    const calls = [];
+    const fake = { state: () => ({}), presence: () => { calls.push('presence'); return { ok: true, lanes: [] }; },
+        keep: (lane) => { calls.push(`keep ${lane}`); return lane === 'local-rocm1' ? { ok: true, lane, giveBackAt: 'x', capped: false } : { ok: false, reason: `${lane} is not taken over` }; } };
+    require('../routes/takeover.js')(ctx, fake);
+    const find = (m, p) => routes.find((r) => r.method === m && r.path === p);
+    assert.ok(find('POST', '/api/lanes/takeover/presence'));
+    assert.ok(find('POST', '/api/lanes/takeover/keep'));
+    assert.ok(!routes.some((r) => r.method !== 'POST' && /presence|keep/.test(r.path)), 'never on GET');
+    const call = async (p, body) => {
+        const res = { code: 0, out: '', writeHead(c) { this.code = c; }, end(s) { this.out = s; } };
+        await find('POST', p).handle({ body: body == null ? '' : JSON.stringify(body) }, res);
+        return { code: res.code, body: JSON.parse(res.out) };
+    };
+    assert.deepStrictEqual(await call('/api/lanes/takeover/presence', {}), { code: 200, body: { ok: true, lanes: [] } });
+    assert.strictEqual((await call('/api/lanes/takeover/keep', {})).code, 400);
+    assert.strictEqual((await call('/api/lanes/takeover/keep', { lane: 'local-rocm1' })).code, 200);
+    assert.strictEqual((await call('/api/lanes/takeover/keep', { lane: 'other' })).code, 409);
+    assert.deepStrictEqual(calls, ['presence', 'keep local-rocm1', 'keep other']);
+});
