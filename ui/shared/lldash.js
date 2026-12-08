@@ -21,7 +21,8 @@
     if (root.Route) for (const id of tabs) if (!root.Route.TABS.includes(id)) root.Route.addTab(id);
 
     // The page's own events a plugin may follow (LLDash.on), told by script.js:
-    //   progress        {phase: 'prefill' | 'gen', text}: the dashboard's own server's request, in the words of the top strip
+    //   progress        {phase: 'prefill' | 'gen', text, ...numbers}: the dashboard's own server's request, in the words of
+    //                   the top strip; prefill also {progress (0..1), tps, nTokens}, gen {tps, nDecoded} (2026-12-07)
     //   completion      the Monitor row of a finished request (the status stream's COMPLETION payload)
     //   telemetry-rate  ms: the recording rate changed (the sidebar's rate switch)
     //   omni-smoothing  on: the telemetry charts' smoothing switch changed

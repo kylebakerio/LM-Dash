@@ -192,7 +192,8 @@
                 }
                 if (!text) continue;
                 const det = st.details && Array.isArray(st.details[text]) ? st.details[text] : null;   // a lab wake's raw lines (2026-12-04)
-                out.push({ kind: 'user', id: m.info.id, text, from: sent.has(text) ? 'you' : 'followup', ...(det ? { details: det } : {}) });
+                const uAt = msgCreatedMs(m);
+                out.push({ kind: 'user', id: m.info.id, text, from: sent.has(text) ? 'you' : 'followup', ...(det ? { details: det } : {}), ...(uAt ? { at: uAt } : {}) });
                 continue;
             }
             if (isCompactionAssistant(m.info)) {
@@ -201,13 +202,18 @@
             }
             const agent = m.info.agent || null;   // a pinned thread's record names its agent (12-04)
             const n0 = out.length;
+            // each entry's time (2026-12-07, "timestamps on every message"): the part's start, else its message's creation
+            const mAt = msgCreatedMs(m);
+            const atOf = (t) => { const v = t && Number(t.start); return Number.isFinite(v) && v > 0 ? v : mAt; };
             for (const x of m.parts || []) {
-                if (x.type === 'reasoning' && x.text) out.push({ kind: 'reasoning', id: x.id, text: x.text, ...(x.time && x.time.end ? { ended: true } : {}) });
-                else if (x.type === 'text' && x.text && !x.synthetic) out.push({ kind: 'text', id: x.id, text: x.text });
+                let e = null;
+                if (x.type === 'reasoning' && x.text) e = { kind: 'reasoning', id: x.id, text: x.text, ...(x.time && x.time.end ? { ended: true } : {}), at: atOf(x.time) };
+                else if (x.type === 'text' && x.text && !x.synthetic) e = { kind: 'text', id: x.id, text: x.text, at: atOf(x.time) };
                 else if (x.type === 'tool') {
                     const s = x.state || {};
-                    out.push({ kind: 'tool', id: x.id, tool: x.tool, status: s.status || 'pending', title: s.title || '', input: s.input || {}, output: s.output != null ? s.output : ((s.metadata && s.metadata.output) || ''), error: s.error || null, metadata: s.metadata || {}, time: s.time || null });
+                    e = { kind: 'tool', id: x.id, tool: x.tool, status: s.status || 'pending', title: s.title || '', input: s.input || {}, output: s.output != null ? s.output : ((s.metadata && s.metadata.output) || ''), error: s.error || null, metadata: s.metadata || {}, time: s.time || null, at: atOf(s.time) };
                 }
+                if (e) { if (e.at == null) delete e.at; out.push(e); }
             }
             if (agent) for (let i = n0; i < out.length; i += 1) out[i].agent = agent;
             if (m.info.error) out.push({ kind: 'error', id: m.info.id + ':err', text: errText(m.info.error) });

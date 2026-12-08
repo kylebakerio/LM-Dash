@@ -2810,15 +2810,76 @@ function toggleRaw(btnEl, isMarkdown) {
 function toggleReasoning(headerEl) {
     const body = headerEl.nextElementSibling;
     const icon = headerEl.querySelector('.r-icon');
+    const box = headerEl.parentElement;
+    const line = box && box.querySelector('.reasoning-line');
     if (body.style.maxHeight) {
         body.style.maxHeight = null;
         body.classList.remove('fade-bottom');
         icon.innerText = '▲';
+        // opened: the whole text (a folded block's body is not rewritten on every token, 2026-12-07)
+        if (line) line.hidden = true;
+        body.hidden = false;
+        if (box._clText != null && body._clShown !== box._clText) { body.innerText = box._clText; body._clShown = box._clText; }
     } else {
         body.style.maxHeight = '4.5rem';
         body.classList.add('fade-bottom');
         icon.innerText = '▼';
+        if (line && line.dataset.mode) { line.hidden = false; body.hidden = true; }
     }
+}
+
+// The web chat's thinking block, folded (2026-12-07, Kyle; ui/shared/chatlive.js, the same rules as the agent chats):
+// while it streams faster than anyone reads, whole sentences from it one at a time instead of the racing text; once
+// done, its last two sentences stay on the folded block. Opened, the full text as before.
+// -> { update(text) -> true when the line shows it (the caller then leaves the folded body alone), finish(text) }
+function webThinkView(box) {
+    const L = window.ChatLive;
+    if (!L || !box) return null;
+    L.ensureStyle(document);
+    const body = box.querySelector('.reasoning-body');
+    const header = box.firstElementChild;
+    let line = box.querySelector('.reasoning-line');
+    if (!line) {
+        line = document.createElement('div');
+        line.className = 'reasoning-line';
+        line.hidden = true;
+        line.title = 'Show the whole thinking';
+        line.addEventListener('click', () => toggleReasoning(header));
+        box.appendChild(line);
+    }
+    const text = document.createElement('span');
+    line.replaceChildren(text);
+    const meter = L.rateMeter();
+    let flash = null;
+    const folded = () => !!body.style.maxHeight;
+    const setMode = (mode) => {
+        line.dataset.mode = mode || '';
+        if (!mode || !folded()) { line.hidden = true; body.hidden = false; return; }
+        line.hidden = false; body.hidden = true;
+    };
+    return {
+        update(t) {
+            box._clText = t;
+            meter.push(t.length, Date.now());
+            if (meter.fast()) {
+                if (!flash) { flash = L.flashController(text); flash.start(); }
+                flash.update(t);
+                setMode('flash');
+                return folded();
+            }
+            if (flash) { flash.stop(); flash = null; }
+            setMode(null);
+            return false;
+        },
+        finish(t) {
+            if (flash) { flash.stop(); flash = null; }
+            box._clText = t;
+            text.textContent = L.lastSentences(t);
+            text.title = text.textContent;
+            setMode('frozen');
+            if (!folded()) { body.innerText = t; body._clShown = t; }
+        },
+    };
 }
 
 // Chat auto-scroll: follow the newest output while the user is at the bottom,
@@ -2970,6 +3031,7 @@ let activeGenSamples = [];
 // Monitor tab's Live Request card -- driven by the same broadcasts as the
 // sidebar so it reflects requests from any client, not just this chat.
 let prefillEtaState = null; // { p0, t0, lastP } -- progress-rate baseline for the ETA
+let webPrefillEta = null;   // the chat bubble's own (ChatLive.prefillEta)
 function updateLiveRequestCard(phase, data) {
     const phaseEl = document.getElementById('live-req-phase');
     if (!phaseEl) return;
@@ -3055,7 +3117,8 @@ function handlePrefillProgress(progress, tps, nTokens, cumTps) {
     if (isMonitorModeActive) renderMonitorTable();
     // the request's progress in words, for a plugin (LLDash.on('progress'): the bench plugin's launch sweep)
     const abLiveText = `prefill ${(progress * 100).toFixed(1)}% — ${isNaN(nTokens) ? '?' : nTokens.toLocaleString()} tok @ ${isNaN(tps) ? '?' : tps.toFixed(1)} t/s`;
-    if (window.LLDash) LLDash._emit('progress', { phase: 'prefill', text: abLiveText });
+    // + the numbers (2026-12-07): the agent chat draws its own bar from them (ui/occhat, ui/shared/chatlive.js)
+    if (window.LLDash) LLDash._emit('progress', { phase: 'prefill', text: abLiveText, progress, tps, nTokens });
     const pct = isNaN(progress) ? 0 : (progress * 100).toFixed(1);
     // status-indicator's ticking text is owned solely by submitPrompt's own
     // tpsLoop (1s interval) -- it used to also get overwritten from here,
@@ -3072,20 +3135,17 @@ function handlePrefillProgress(progress, tps, nTokens, cumTps) {
         if (!isNaN(nTokens)) document.getElementById('metric-prefill-tokens').innerText = `${nTokens} tokens`;
     }
 
-    // Update the prefill loading bar inside the active response bubble
+    // The prompt being read, in the active reply's bubble: the same bar and words as the agent chats and the transcript
+    // viewer (2026-12-07, ui/shared/chatlive.js): the fraction, the new tokens, the speed and the time left
     const activeBubble = document.getElementById('active-ast');
-    if (activeBubble) {
+    if (activeBubble && window.ChatLive) {
         const barContainer = activeBubble.querySelector('.prefill-loading-bar-container');
         if (barContainer) {
             barContainer.classList.remove('hidden');
-            const fill = barContainer.querySelector('.prefill-bar-fill');
-            const pctSpan = barContainer.querySelector('.prefill-bar-pct');
-            const tokensSpan = barContainer.querySelector('.prefill-bar-tokens');
-            const tpsSpan = barContainer.querySelector('.prefill-bar-tps');
-            if (fill) fill.style.width = `${pct}%`;
-            if (pctSpan) pctSpan.innerText = `${pct}%`;
-            if (tokensSpan) tokensSpan.innerText = isNaN(nTokens) ? '0' : nTokens.toLocaleString();
-            if (tpsSpan) tpsSpan.innerText = isNaN(tps) ? '0' : tps.toFixed(0);
+            let strip = barContainer.querySelector('[data-cl-prefill]');
+            if (!strip) { strip = ChatLive.prefillStrip(document); barContainer.appendChild(strip); }
+            webPrefillEta = ChatLive.prefillEta(webPrefillEta && webPrefillEta.state, progress, Date.now());
+            ChatLive.paintPrefill(strip, { progress, nTokens, tps }, webPrefillEta.secs);
         }
     }
 
@@ -3343,7 +3403,7 @@ function handleGenProgress(avgTps, instTps, nDecoded) {
     // instTps (master) is the instantaneous rate; a plugin's live text (the launch sweep's block) shows
     // the same text as the top strip so the two can't drift.
     const abLiveGText = `generating ${isNaN(nDecoded) ? '?' : nDecoded.toLocaleString()} tok @ ${isNaN(instTps) ? '?' : instTps.toFixed(1)} t/s`;
-    if (window.LLDash) LLDash._emit('progress', { phase: 'gen', text: abLiveGText });
+    if (window.LLDash) LLDash._emit('progress', { phase: 'gen', text: abLiveGText, tps: instTps, nDecoded });
 
     // Sidebar card gets the instantaneous speed (current, not average); the lanes' sum instead while
     // 2+ local lanes run (renderLaneSum).
@@ -3411,6 +3471,9 @@ let lastThinkTps = 0;
 let lastAnswerTps = 0;
 let lastOcSendAt = 0;
 
+// A chat message's time, compact ("4:19 PM"; the day too before today) -- the agent chats' format (ui/shared/chatlive.js)
+const chatStamp = () => (window.ChatLive ? ChatLive.fmtTime(Date.now()) : new Date().toLocaleTimeString());
+
 async function submitPrompt(forceInterrupt = false) {
     const inputEl = document.getElementById('user-prompt');
     const text = inputEl.value.trim();
@@ -3449,7 +3512,7 @@ async function submitPrompt(forceInterrupt = false) {
     inputEl.value = '';
     syncComposerSize();
 
-    const timestamp = new Date().toLocaleTimeString();
+    const timestamp = chatStamp();
     chatContext.push({
         role: 'user', content: text, timestamp,
         media: attachedMedia.length > 0 ? attachedMedia.map(({ kind, dataUrl, dataB64, name, previewUrl }) => ({ kind, dataUrl, dataB64, name, previewUrl })) : null,
@@ -3551,16 +3614,8 @@ async function submitPrompt(forceInterrupt = false) {
                     <div class="label-think text-blue-500/80 font-mono hidden">Think: <span class="val"></span></div>
                     <div class="label-answer text-green-500/80 font-mono hidden">Answer: <span class="val"></span></div>
                 </div>
-                <!-- Prefill Loading Bar -->
-                <div class="prefill-loading-bar-container hidden mt-2 space-y-1">
-                    <div class="flex justify-between text-[9px] font-mono">
-                        <span class="prefill-bar-label text-yellow-400">Processing Prompt...</span>
-                        <span class="prefill-bar-stats text-gray-400"><span class="prefill-bar-pct">0%</span> &mdash; <span class="prefill-bar-tokens">0</span> tokens @ <span class="prefill-bar-tps">0</span> t/s</span>
-                    </div>
-                    <div class="w-full bg-gray-950 rounded-full h-2 overflow-hidden border border-gray-800">
-                        <div class="prefill-bar-fill bg-gradient-to-r from-yellow-600 to-yellow-400 h-full rounded-full transition-all duration-150 ease-out" style="width: 0%"></div>
-                    </div>
-                </div>
+                <!-- the prompt being read: a bar with its words (ui/shared/chatlive.js prefillStrip, filled by handlePrefillProgress) -->
+                <div class="prefill-loading-bar-container hidden mt-2"></div>
                 <div class="hw-chart-container hidden mt-2 border border-gray-800/60 rounded-lg bg-gray-950/50 p-2 cursor-pointer" style="height:140px" onclick="expandHwChart(this)">
                     <canvas class="hw-chart-canvas"></canvas>
                 </div>
@@ -3594,6 +3649,7 @@ async function submitPrompt(forceInterrupt = false) {
     const reasoningBody = astEl.querySelector('.reasoning-body');
     const reasoningTokens = astEl.querySelector('.r-tokens');
     const rawBtn = astEl.querySelector('.raw-btn');
+    const thinkView = webThinkView(reasoningBox);   // sentences when too fast to read, the last two when done (2026-12-07)
 
     abortController = new AbortController();
     let tokenCount = 0; 
@@ -3931,14 +3987,18 @@ async function submitPrompt(forceInterrupt = false) {
                                 
                                     fullReasoning += delta.reasoning_content;
                                     reasoningBox.classList.remove('hidden');
-                                    reasoningBody.innerText = fullReasoning;
+                                    if (!(thinkView && thinkView.update(fullReasoning))) {
+                                        reasoningBody.innerText = fullReasoning;
+                                        reasoningBody._clShown = fullReasoning;
+                                        reasoningBody.scrollTop = reasoningBody.scrollHeight;
+                                    }
                                     reasoningTokens.innerText = `(~${Math.ceil(fullReasoning.length/4)} tokens)`;
-                                    reasoningBody.scrollTop = reasoningBody.scrollHeight;
                                 }
                                 if (delta.content) {
                                     if (timeToFirstContent === 0) {
                                         // Phase transition: think → answer
                                         currentResponsePhase = 'answer';
+                                        if (thinkView && fullReasoning) thinkView.finish(fullReasoning);
                                         timeToFirstContent = ((Date.now() - startTime) / 1000) - timeToFirstToken;
                                         timelineEls.aLbl.classList.remove('hidden');
                                     
@@ -3989,7 +4049,7 @@ async function submitPrompt(forceInterrupt = false) {
             // one implementation shared with the CLI chat mode) and feed the
             // results back as tool messages; the next iteration streams the
             // follow-up turn into the same bubble.
-            const roundAssistant = { role: 'assistant', content: fullContent.slice(roundTextStart) || null, tool_calls: roundToolCalls, timestamp: new Date().toLocaleTimeString() };
+            const roundAssistant = { role: 'assistant', content: fullContent.slice(roundTextStart) || null, tool_calls: roundToolCalls, timestamp: chatStamp() };
             toolExchange.push(roundAssistant);
             requestMessages.push({ role: 'assistant', content: roundAssistant.content, tool_calls: roundAssistant.tool_calls });
             for (const call of roundToolCalls) {
@@ -4033,7 +4093,7 @@ async function submitPrompt(forceInterrupt = false) {
                         toolContent = JSON.stringify({ error: err.message });
                     }
                 }
-                const toolMsg = { role: 'tool', tool_call_id: call.id, content: toolContent, timestamp: new Date().toLocaleTimeString() };
+                const toolMsg = { role: 'tool', tool_call_id: call.id, content: toolContent, timestamp: chatStamp() };
                 toolExchange.push(toolMsg);
                 requestMessages.push({ role: 'tool', tool_call_id: call.id, content: toolContent });
             }
@@ -4048,7 +4108,8 @@ async function submitPrompt(forceInterrupt = false) {
         // Persist any web-search tool exchange into the history so the NEXT
         // turn replays it (citations stay grounded in the same results).
         for (const ex of toolExchange) chatContext.push(ex);
-        chatContext.push({ role: 'assistant', content: fullContent, reasoning: fullReasoning, timestamp: new Date().toLocaleTimeString(), prefillMetrics, thinkMetrics, answerMetrics, responseMetrics, prefillSamples: activePrefillSamples, templateKwargs: Object.keys(templateKwargs).length > 0 ? templateKwargs : null });
+        if (thinkView && fullReasoning && timeToFirstContent === 0) thinkView.finish(fullReasoning);   // thinking only, no answer
+        chatContext.push({ role: 'assistant', content: fullContent, reasoning: fullReasoning, timestamp: chatStamp(), prefillMetrics, thinkMetrics, answerMetrics, responseMetrics, prefillSamples: activePrefillSamples, templateKwargs: Object.keys(templateKwargs).length > 0 ? templateKwargs : null });
         // Store kwargs on the raw button so the "View Raw" toggle can display
         // them as a red annotation (THINKING OFF, custom kwargs, etc.)
         if (rawBtn && Object.keys(templateKwargs).length > 0) {
@@ -5621,6 +5682,12 @@ function renderChatSession(messages, scrollToIndex = -1) {
     });
     
     collapseLongMessagesIn(chatBox);
+    // a saved reply's thinking, folded: its last two sentences (2026-12-07)
+    for (const box of chatBox.querySelectorAll('.reasoning-container')) {
+        const body = box.querySelector('.reasoning-body');
+        const v = body && body.textContent ? webThinkView(box) : null;
+        if (v) v.finish(body.textContent);
+    }
     setTimeout(() => {
         if (scrollToIndex >= 0) {
             const target = document.getElementById(`msg-${scrollToIndex}`);

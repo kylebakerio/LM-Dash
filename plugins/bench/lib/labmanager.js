@@ -99,9 +99,11 @@ function toMessages(recs) {
     const out = [];
     recs.forEach((r, i) => {
         const id = `thread_${i}_${Date.parse(r.at) || i}`;
+        const at = Date.parse(r.at || '');
+        const time = Number.isFinite(at) ? { time: { created: at } } : {};   // the chat shows each message's time (12-07)
         if (r.role === 'owner' || r.role === 'event' || r.role === 'note') {
             const text = r.role === 'note' ? `[${r.text}]` : String(r.text || '');
-            out.push({ info: { id, role: 'user', ...(r.role === 'owner' ? { from: 'owner' } : {}) }, parts: [{ id: `${id}:0`, type: 'text', text }] });
+            out.push({ info: { id, role: 'user', ...time, ...(r.role === 'owner' ? { from: 'owner' } : {}) }, parts: [{ id: `${id}:0`, type: 'text', text }] });
             return;
         }
         const parts = [];
@@ -110,7 +112,7 @@ function toMessages(recs) {
             parts.push({ id: `${id}:t${k}`, type: 'tool', tool: m[1] || String(t), state: { status: /^error/.test(m[3] || '') ? 'error' : 'completed', title: m[2] || '', input: {}, error: /^error/.test(m[3] || '') ? m[3] : undefined } });
         });
         if (r.text) parts.push({ id: `${id}:x`, type: 'text', text: String(r.text) });
-        out.push({ info: { id, role: 'assistant', ...(r.backend ? { agent: r.backend } : {}), ...(r.error ? { error: r.error } : {}) }, parts });
+        out.push({ info: { id, role: 'assistant', ...time, ...(r.backend ? { agent: r.backend } : {}), ...(r.error ? { error: r.error } : {}) }, parts });
     });
     return out;
 }

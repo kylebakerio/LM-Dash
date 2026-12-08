@@ -283,3 +283,17 @@ test('a wake lists the per-item digests (newest 6, the rest counted) under the p
     assert.doesNotMatch(text, /other:/);
     assert.ok(text.split('\n').length <= 12, text);
 });
+
+// 2026-12-07 (Kyle: "timestamps on chat messages"): the thread's records carry `at`; the chat's history keeps it as each
+// message's time, so the Lab manager's older turns show their time too, not only the live ones.
+test('toMessages: each record\'s time (at) is its message\'s created time; a record without one has none', () => {
+    const { toMessages } = require('../lib/labmanager');
+    const out = toMessages([
+        { at: '2026-12-07T22:49:00.000Z', role: 'owner', text: 'hi' },
+        { at: '2026-12-07T22:49:30.000Z', role: 'assistant', text: 'hello', tools: ['bash: ls -> done'], backend: 'opencode' },
+        { role: 'note', text: 'stopped by you' },
+    ]);
+    assert.strictEqual(out[0].info.time.created, Date.parse('2026-12-07T22:49:00.000Z'));
+    assert.strictEqual(out[1].info.time.created, Date.parse('2026-12-07T22:49:30.000Z'));
+    assert.strictEqual(out[2].info.time, undefined);
+});

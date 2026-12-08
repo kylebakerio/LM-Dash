@@ -15,8 +15,10 @@
 // Agent text is never put into the page as HTML: it is escaped, then a few markdown forms are drawn (fences, inline code,
 // bold) -- an agent reads untrusted files, and this page can drive a shell.
 import './model.js';
+import '../shared/chatlive.js';
 
 const M = globalThis.OcChatModel;
+const L = globalThis.ChatLive;
 const LS_MODE = 'occhat.mode';
 const LS_SETTINGS = 'occhat.settings';
 const LS_DIRS = 'occhat.dirs';
@@ -213,6 +215,27 @@ const CSS = `
 .oc-drawer-active .oc-chip{white-space:normal;overflow-wrap:anywhere;border-radius:8px;padding:4px 8px;flex-wrap:wrap;max-width:100%;min-width:0;overflow:visible}
 .oc-drawer-active .oc-chip select,.oc-drawer-active .oc-chip input{max-width:100%;min-width:0}
 @media (max-width:767px){.oc-seg-btn{padding:2px 6px;font-size:11px}}
+.oc-user[data-oc-time]::after,.oc-text[data-oc-time]::after{content:attr(data-oc-time);display:block;margin-top:3px;font-family:var(--font-mono);font-size:10.5px;line-height:1.2;font-style:normal;color:var(--text-muted)}
+.oc-user[data-oc-time]::after{text-align:right}
+.oc-tools{display:flex;flex-wrap:wrap;gap:4px;align-items:flex-start;min-width:0;max-width:100%}
+.oc-tool{display:inline-block;max-width:100%;min-width:0}
+.oc-tool>summary{list-style:none;display:block;max-width:min(100%,24rem);padding:1px 9px;border:1px solid var(--border);border-radius:999px;background:var(--surface-1);font-family:var(--font-mono);font-size:11.5px;line-height:1.6;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;user-select:none;box-sizing:border-box}
+.oc-tool>summary::-webkit-details-marker{display:none}
+.oc-tool[open]{flex-basis:100%;width:100%}
+.oc-tool[open]>summary{max-width:100%;border-color:var(--border-strong);color:var(--text-1)}
+.oc-tool[data-status=error]>summary{color:var(--bad);border-color:var(--bad);border-style:dashed}
+.oc-tool[data-status=running]>summary,.oc-tool[data-status=pending]>summary{color:var(--accent);border-color:var(--accent-line);font-weight:600;background-image:linear-gradient(90deg,transparent 0%,var(--accent-soft) 45%,var(--accent-line) 50%,var(--accent-soft) 55%,transparent 100%);background-size:250% 100%;background-repeat:no-repeat;animation:oc-chip-run 1.4s linear infinite}
+.oc-tool[data-waiting]>summary{color:var(--warn);border-color:var(--warn);border-width:2px;font-weight:600;animation:none;background-image:none}
+@keyframes oc-chip-run{from{background-position:150% 0}to{background-position:-50% 0}}
+.oc-tool-body{padding:2px 0 4px}
+.oc-tool-body .oc-pre{margin:4px 0;max-height:320px;overflow:auto}
+.oc-tool-more{padding:1px 9px;border:1px dashed var(--border-strong);border-radius:999px;background:transparent;font-family:var(--font-mono);font-size:11.5px;line-height:1.6;color:var(--text-3);cursor:pointer}
+.oc-fold-reason>summary{display:block;white-space:normal;overflow:hidden}
+.oc-think-line{display:block;margin-top:2px;min-width:0;font-size:12px;line-height:1.45;color:var(--text-muted)}
+.oc-think-line .oc-think-tail{display:flex}
+.oc-think-line [data-oc-frozen],.oc-think-line [data-oc-flash]{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;overflow-wrap:anywhere;font-family:var(--font-sans);font-style:italic}
+.oc-fold-reason[open] .oc-think-line{display:none}
+@media (prefers-reduced-motion: reduce){.oc-tool>summary{animation:none!important}}
 `;
 
 // ---------------------------------------------------------------- rendering (DOM-generic: tests use linkedom)
@@ -276,14 +299,46 @@ function setTail(doc, summary, tailText) {
     }
 }
 
-function patchReasoningNode(doc, d, e, live) {
-    const metaText = `thinking · ${e.text.length.toLocaleString()} chars`;
+// A thinking block (2026-12-07, Kyle): folded, its line under "thinking · N chars" says what it is doing --
+//   tail    live, at a readable speed: the newest words, one line
+//   flash   live, faster than anyone reads (ChatLive.rateMeter): whole sentences from it, one at a time (chatlive.js
+//           flashController: fades, or a plain swap with reduced motion / on e-ink)
+//   frozen  finished: its last two sentences stay on the folded line
+// The full text is in the body only while it is open (a long block is not rewritten on every token while folded).
+function thinkLine(doc, d, mode, e) {
+    const line = d.querySelector('.oc-think-line');
+    const want = mode === 'tail' ? 'data-oc-tail' : mode === 'flash' ? 'data-oc-flash' : 'data-oc-frozen';
+    let cur = line.firstElementChild;
+    if (!cur || !cur.hasAttribute(want)) {
+        line.textContent = '';
+        if (mode === 'tail') { cur = el(doc, 'span', 'oc-think-tail'); cur.appendChild(el(doc, 'span', null, '')); }
+        else cur = el(doc, 'span', null, '');
+        cur.setAttribute(want, '');
+        line.appendChild(cur);
+    }
+    if (mode !== 'flash' && d._ocFlash) { d._ocFlash.stop(); d._ocFlash = null; }
+    if (mode === 'tail') { const t = liveTail(e.text); if (cur.firstChild.textContent !== t) cur.firstChild.textContent = t; }
+    else if (mode === 'frozen') { const t = L.lastSentences(e.text); if (cur.textContent !== t) { cur.textContent = t; cur.title = t; } }
+    else {
+        if (!d._ocFlash) d._ocFlash = L.flashController(cur);
+        d._ocFlash.update(e.text);
+        d._ocFlash.start();
+    }
+}
+function fillThinkBody(d) {
+    const body = d.querySelector('.oc-think');
+    const want = d.open ? (d._ocText || '') : '';
+    if (body._ocRaw !== want) { body.textContent = want; body._ocRaw = want; }
+}
+function patchReasoningNode(doc, d, e, mode = 'frozen', rate = 0) {
+    const metaText = `thinking · ${e.text.length.toLocaleString()} chars${mode === 'flash' ? ` · skimming: whole sentences (${Math.round(rate).toLocaleString()} chars/s)` : ''}`;
     const sm = d.querySelector('summary');
     const meta = sm.querySelector('.oc-think-meta');
     if (meta.textContent !== metaText) meta.textContent = metaText;
-    setTail(doc, sm, live ? liveTail(e.text) : '');
-    const body = d.querySelector('.oc-think');
-    if (body._ocRaw !== e.text) { body.textContent = e.text; body._ocRaw = e.text; }
+    if (e.at) sm.title = `thinking · ${L.fullTime(e.at)}`;
+    d._ocText = e.text;
+    thinkLine(doc, d, mode, e);
+    fillThinkBody(d);
 }
 
 function patchCompactionNode(doc, d, e, now) {
@@ -322,31 +377,91 @@ function patchCompactionNode(doc, d, e, now) {
     }
 }
 
+// A tool call is a chip (2026-12-07, Kyle: "tool reads more collapsed yet more visually interesting while they
+// happen"): "$ [running · 4s] bash: pytest -q" -- its kind as a glyph, its state in words (e-ink), a running one marked
+// and moving; a click opens its input and output under the row. That body is built only while it is open (a long
+// transcript keeps one line per call, not its outputs).
+const TOOL_ICONS = [[/^(bash|shell|exec|run)/i, '$'], [/^read/i, '📄'], [/^(edit|write|patch|multiedit|apply)/i, '✎'], [/^(grep|glob|list|ls|find|search|codesearch)$/i, '🔍'],
+    [/^(webfetch|websearch|web_?fetch|web_?search|fetch)$/i, '🌐'], [/^todo/i, '☑'], [/^question$/i, '?'], [/^task$/i, '⧉']];
+export function toolIcon(name) { for (const [re, ic] of TOOL_ICONS) if (re.test(String(name || ''))) return ic; return '⚙'; }
+function toolSig(e, waiting) {
+    return `${e.status}|${waiting ? 1 : 0}|${(e.input && JSON.stringify(e.input).length) || 0}|${String(e.output || '').length}|${String((e.metadata && e.metadata.diff) || '').length}|${e.error || ''}`;
+}
+function fillToolBody(doc, f) {
+    const body = f.querySelector('.oc-tool-body');
+    const e = f._ocEntry;
+    if (!f.open || !e) { if (f._ocSig) { body.textContent = ''; f._ocSig = null; } return; }
+    const sig = toolSig(e, f._ocWaiting);
+    if (f._ocSig === sig) return;
+    f._ocSig = sig;
+    body.textContent = '';
+    body.appendChild(preNode(doc, JSON.stringify(e.input, null, 2)));
+    const diffStr = (e.metadata && e.metadata.diff) ? String(e.metadata.diff) : '';
+    const outStr = e.output ? String(e.output).slice(0, 20000) : '';
+    if (diffStr) body.appendChild(patchNode(doc, diffStr));
+    if (outStr) body.appendChild(preNode(doc, outStr));
+    if (e.error) body.appendChild(el(doc, 'div', 'oc-err', String(e.error)));
+}
 function patchToolNode(doc, f, e, waitId, now) {
     const waiting = e.id === waitId;
     const base = M.toolLine({ ...e, status: 'x' }).replace(/ -> x$/, '');
     const t0 = e.time && Number(e.time.start);
     const running = t0 && e.status !== 'completed' && e.status !== 'error' && !waiting;
-    const outStr = e.output ? String(e.output).slice(0, 20000) : '';
-    const diffStr = (e.metadata && e.metadata.diff) ? String(e.metadata.diff) : '';
-    const errStr = e.error ? String(e.error) : '';
-    const inStr = JSON.stringify(e.input, null, 2);
-    const sig = `${e.status}|${waiting ? 1 : 0}|${base}|${t0 || ''}|${inStr.length}|${diffStr.length}|${outStr.length}|${errStr}`;
+    const icon = toolIcon(e.tool);
     f.dataset.status = e.status;
+    if (waiting) f.setAttribute('data-waiting', ''); else f.removeAttribute('data-waiting');
     const sm = f.querySelector('summary');
-    if (running) { sm.dataset.ocStart = String(t0); sm.dataset.ocBase = base; }
-    else { delete sm.dataset.ocStart; delete sm.dataset.ocBase; }
-    const sumText = `⚙ [${M.toolState(e, now, waiting)}] ${base}`;
+    if (running) { sm.dataset.ocStart = String(t0); sm.dataset.ocBase = base; sm.dataset.ocIcon = icon; }
+    else { delete sm.dataset.ocStart; delete sm.dataset.ocBase; delete sm.dataset.ocIcon; }
+    const sumText = `${icon} [${M.toolState(e, now, waiting)}] ${base}`;
     if (sm.textContent !== sumText) sm.textContent = sumText;
-    if (f._ocSig !== sig) {
-        f._ocSig = sig;
-        const body = f.querySelector('.oc-tool-body');
-        body.textContent = '';
-        body.appendChild(preNode(doc, inStr));
-        if (diffStr) body.appendChild(patchNode(doc, diffStr));
-        if (outStr) body.appendChild(preNode(doc, outStr));
-        if (errStr) body.appendChild(el(doc, 'div', 'oc-err', errStr));
+    const title = `${base}${e.at ? ` · ${L.fullTime(e.at)}` : ''}`;
+    if (sm.title !== title) sm.title = title;
+    f._ocEntry = e;
+    f._ocWaiting = waiting;
+    fillToolBody(doc, f);
+}
+function createToolChip(doc, e, waitId, now) {
+    const f = el(doc, 'details', 'oc-tool');
+    f.dataset.key = e.id;
+    f.appendChild(el(doc, 'summary', null, ''));
+    f.appendChild(el(doc, 'div', 'oc-tool-body'));
+    if (typeof f.addEventListener === 'function') f.addEventListener('toggle', () => fillToolBody(doc, f));
+    patchToolNode(doc, f, e, waitId, now);
+    return f;
+}
+// One run of tool calls (no text or thinking between them): one row of chips. A finished run longer than FOLD_AT shows
+// its last KEEP calls and a "+N earlier" chip that shows the rest.
+const FOLD_AT = 8, KEEP = 5;
+function patchTools(doc, g, run, waitId, now) {
+    g._ocRun = run; g._ocWait = waitId;
+    const active = run.some((t) => t.status !== 'completed' && t.status !== 'error');
+    const hide = !g._ocShowAll && !active && run.length > FOLD_AT ? run.length - KEEP : 0;
+    const specs = [];
+    if (hide) {
+        const label = `+${hide} earlier step${hide === 1 ? '' : 's'}`;
+        specs.push({
+            key: 'more', kind: 'more',
+            create: () => {
+                const b = el(doc, 'button', 'oc-tool-more', label);
+                b.type = 'button'; b.setAttribute('data-oc-more', ''); b.title = `show all ${run.length} calls`;
+                b.addEventListener('click', () => { g._ocShowAll = true; patchTools(doc, g, g._ocRun, g._ocWait, Date.now()); });
+                return b;
+            },
+            patch: (b) => { if (b.textContent !== label) b.textContent = label; },
+        });
     }
+    for (const t of run.slice(hide)) specs.push({ key: `e:${t.id}`, kind: 'tool', create: () => createToolChip(doc, t, waitId, now), patch: (n) => patchToolNode(doc, n, t, waitId, now) });
+    reconcileList(g, specs);
+}
+
+// A message's time (2026-12-07, Kyle: "timestamps on chat messages"): compact local time drawn after the text (CSS
+// ::after from data-oc-time: the text itself stays what was said), the full time on hover.
+function stampTime(node, e) {
+    const t = e && e.at ? L.fmtTime(e.at) : '';
+    if ((node.getAttribute('data-oc-time') || '') === t) return;
+    if (t) { node.setAttribute('data-oc-time', t); node.title = L.fullTime(e.at); }
+    else { node.removeAttribute('data-oc-time'); node.removeAttribute('title'); }
 }
 
 // Create or patch one entry of M.view. Reusing the existing node keeps <details> open/closed state and prevents click loss
@@ -357,28 +472,33 @@ function createEntryNode(doc, e, waitId, opts, live, now) {
         d.appendChild(el(doc, 'div', 'oc-wake-text', e.text));
         d.appendChild(foldNode(doc, `ev:${e.id}`, `show events (${e.details.length})`, (b) => b.appendChild(preNode(doc, e.details.join('\n')))));
         d._ocRaw = `${e.text}|${e.details.length}`;
+        stampTime(d, e);
         return d;
     }
     if (e.kind === 'user') {
         const txt = followupText(e, opts && opts.chat);
         const d = el(doc, 'div', `oc-user${e.from === 'followup' ? ' oc-followup' : ''}`, txt);
         d._ocRaw = txt;
+        stampTime(d, e);
         return d;
     }
     if (e.kind === 'text') {
         const d = el(doc, 'div', 'oc-text prose');
         d.innerHTML = renderMarkdown(e.text);
         d._ocRaw = e.text;
+        stampTime(d, e);
         return d;
     }
     if (e.kind === 'reasoning') {
-        const d = el(doc, 'details', 'oc-fold oc-fold-think');
+        const d = el(doc, 'details', 'oc-fold oc-fold-think oc-fold-reason');
         d.dataset.key = e.id;
         const sm = el(doc, 'summary', null);
         sm.appendChild(el(doc, 'span', 'oc-think-meta', ''));
+        sm.appendChild(el(doc, 'span', 'oc-think-line', ''));
         d.appendChild(sm);
         d.appendChild(el(doc, 'div', 'oc-think', ''));
-        patchReasoningNode(doc, d, e, live);
+        if (typeof d.addEventListener === 'function') d.addEventListener('toggle', () => fillThinkBody(d));
+        patchReasoningNode(doc, d, e, live, opts && opts.rate);
         return d;
     }
     if (e.kind === 'compaction') {
@@ -391,14 +511,7 @@ function createEntryNode(doc, e, waitId, opts, live, now) {
         patchCompactionNode(doc, d, e, now);
         return d;
     }
-    if (e.kind === 'tool') {
-        const f = el(doc, 'details', 'oc-fold');
-        f.dataset.key = e.id;
-        f.appendChild(el(doc, 'summary', null, ''));
-        f.appendChild(el(doc, 'div', 'oc-tool-body'));
-        patchToolNode(doc, f, e, waitId, now);
-        return f;
-    }
+    if (e.kind === 'tool') return createToolChip(doc, e, waitId, now);
     if (e.kind === 'error') {
         const d = el(doc, 'div', 'oc-err', e.text);
         d._ocRaw = e.text;
@@ -408,16 +521,18 @@ function createEntryNode(doc, e, waitId, opts, live, now) {
 }
 
 function patchEntryNode(doc, node, e, waitId, opts, live, now) {
-    if (e.kind === 'reasoning') { patchReasoningNode(doc, node, e, live); return; }
+    if (e.kind === 'reasoning') { patchReasoningNode(doc, node, e, live, opts && opts.rate); return; }
     if (e.kind === 'compaction') { patchCompactionNode(doc, node, e, now); return; }
     if (e.kind === 'tool') { patchToolNode(doc, node, e, waitId, now); return; }
     if (e.kind === 'text') {
         if (node._ocRaw !== e.text) { node.innerHTML = renderMarkdown(e.text); node._ocRaw = e.text; }
+        stampTime(node, e);
         return;
     }
     if (e.kind === 'user' && !(e.details && e.details.length)) {
         const txt = followupText(e, opts && opts.chat);
         if (node._ocRaw !== txt) { node.textContent = txt; node._ocRaw = txt; }
+        stampTime(node, e);
         return;
     }
     if (e.kind === 'error') {
@@ -468,7 +583,7 @@ export function whoOf(chat, model) {
 
 // the running times tick without a redraw (every second): a running tool's line, compaction prefill, and the busy chip
 export function tickTimes(root, now = Date.now()) {
-    for (const sm of root.querySelectorAll('summary[data-oc-start]')) sm.textContent = `⚙ [running · ${M.elapsed(now - Number(sm.dataset.ocStart))}] ${sm.dataset.ocBase || ''}`;
+    for (const sm of root.querySelectorAll('summary[data-oc-start]')) sm.textContent = `${sm.dataset.ocIcon || '⚙'} [running · ${M.elapsed(now - Number(sm.dataset.ocStart))}] ${sm.dataset.ocBase || ''}`;
     for (const m of root.querySelectorAll('summary [data-oc-compact-start]')) m.textContent = `compacting context · ${M.elapsed(now - Number(m.dataset.ocCompactStart))}`;
     for (const c of root.querySelectorAll('[data-oc-busy][data-oc-start]')) c.textContent = `working · running ${c.dataset.ocTool || ''} ${M.elapsed(now - Number(c.dataset.ocStart))}`;
     for (const c of root.querySelectorAll('[data-oc-busy][data-oc-compact-start]')) c.textContent = `working · compacting ${M.elapsed(now - Number(c.dataset.ocCompactStart))}`;
@@ -779,11 +894,16 @@ export function renderView(root, state, opts = {}) {
     }
     const waitId = ((state && state.permissions) || []).length ? ([...entries].reverse().find((x) => x.kind === 'tool' && x.status !== 'completed' && x.status !== 'error') || {}).id || null : null;
     let lastAgent = null;
+    const agentOf = (e) => (e.agent && !INTERNAL_MODES.has(e.agent) ? (AGENT_NAMES[e.agent] || e.agent) : who);
+    // the live thinking block's speed (chars/s), per block, across renders: past reading speed it shows sentences
+    if (!root._ocMeters) root._ocMeters = new Map();
+    const meters = root._ocMeters;
+    const liveIds = new Set();
     for (let idx = 0; idx < entries.length; idx += 1) {
         const e = entries[idx];
         if (e.kind === 'user') lastAgent = null;
         else if (['text', 'tool', 'reasoning'].includes(e.kind)) {
-            const a = e.agent && !INTERNAL_MODES.has(e.agent) ? (AGENT_NAMES[e.agent] || e.agent) : who;
+            const a = agentOf(e);
             if (a !== lastAgent) {
                 const label = `— ${a} —`;
                 msgSpecs.push({
@@ -794,12 +914,48 @@ export function renderView(root, state, opts = {}) {
                 lastAgent = a;
             }
         }
+        if (e.kind === 'tool') {
+            // a run of calls by the same agent: one row of chips, keyed by its first call (it grows in place)
+            const run = [];
+            let j = idx;
+            while (j < entries.length && entries[j].kind === 'tool' && agentOf(entries[j]) === agentOf(e)) run.push(entries[j++]);
+            msgSpecs.push({
+                key: `g:${e.id}`, kind: 'tools',
+                create: () => { const g = el(doc, 'div', 'oc-tools'); g.setAttribute('data-oc-tools', ''); patchTools(doc, g, run, waitId, now); return g; },
+                patch: (g) => patchTools(doc, g, run, waitId, now),
+            });
+            idx = j - 1;
+            continue;
+        }
         const live = busy && e.kind === 'reasoning' && !e.ended && idx === entries.length - 1;
+        let mode = null, rate = 0;
+        if (e.kind === 'reasoning') {
+            if (live) {
+                liveIds.add(e.id);
+                if (!meters.has(e.id)) meters.set(e.id, L.rateMeter());
+                const m = meters.get(e.id);
+                m.push(e.text.length, now);
+                rate = m.rate();
+                mode = m.fast() ? 'flash' : 'tail';
+            } else mode = 'frozen';
+        }
+        const eo = mode ? { ...opts, rate } : opts;
         const entryKind = e.kind === 'user' && e.details && e.details.length ? 'user-wake' : e.kind;
         msgSpecs.push({
             key: `e:${e.id}`, kind: entryKind,
-            create: () => createEntryNode(doc, e, waitId, opts, live, now),
-            patch: (n) => patchEntryNode(doc, n, e, waitId, opts, live, now),
+            create: () => createEntryNode(doc, e, waitId, eo, mode || live, now),
+            patch: (n) => patchEntryNode(doc, n, e, waitId, eo, mode || live, now),
+        });
+    }
+    for (const id of [...meters.keys()]) if (!liveIds.has(id)) meters.delete(id);
+    // the prompt being read (2026-12-07, Kyle: "prompt-processing progress shown like the transcript viewer"): the
+    // caller's reading of the model server's progress lines (opts.prefill), as a bar with its words, last in the chat
+    if (opts.prefill) {
+        const pf = opts.prefill;
+        msgSpecs.push({
+            key: 'prefill', kind: 'prefill',
+            create: () => { const n = L.prefillStrip(doc); L.paintPrefill(n, pf, pf.eta); return n; },
+            patch: (n) => L.paintPrefill(n, pf, pf.eta),
         });
     }
     // Queued messages (2026-12-07, Kyle: "add the edit and delete for queued messages"): each with Edit (its text, before
@@ -995,6 +1151,24 @@ function boot() {
         return j;
     }
 
+    // The prompt being read (2026-12-07): the page's progress events (script.js, from the model server's log) while the open
+    // chat's turn runs on the local model -- a bar with its words, like the transcript viewer's. Gone at the first token
+    // (the 'gen' phase), when the reading is done, or when nothing came for 15 s.
+    let lastProg = null, prefEta = null;
+    if (window.LLDash && typeof window.LLDash.on === 'function') {
+        window.LLDash.on('progress', (p) => {
+            lastProg = p ? { ...p, at: Date.now() } : null;
+            if (lastProg && lastProg.phase === 'prefill') prefEta = L.prefillEta(prefEta && prefEta.state, Number(lastProg.progress), lastProg.at);
+            if (active && active.state && active.state.busy) draw();
+        });
+    }
+    function prefillNow() {
+        if (!active || !active.state || !active.state.busy || (active.chat.backend || 'opencode') !== 'opencode') return null;
+        const p = lastProg;
+        if (!p || p.phase !== 'prefill' || Date.now() - p.at > 15000 || !(Number(p.progress) < 1)) return null;
+        return { progress: Number(p.progress), nTokens: Number(p.nTokens), tps: Number(p.tps), eta: prefEta ? prefEta.secs : null };
+    }
+
     function draw() {
         if (pending) return;
         pending = true;
@@ -1007,7 +1181,7 @@ function boot() {
             const statusSlot = doc.getElementById('composer-status-slot');
             renderView(c, active.state, {
                 chat: active.chat, model: cfg && cfg.model && cfg.model.model, window: (active.chat.settings && active.chat.settings.window) || (cfg && cfg.model && cfg.model.ctx),
-                tasks: active.tasks, error: active.error, greeting: active.greeting || null, loading: active.loading || null,
+                tasks: active.tasks, error: active.error, greeting: active.greeting || null, loading: active.loading || null, prefill: prefillNow(),
                 resume, onRelaunch: relaunchModel,
                 queueEdits, redraw: draw,
                 onQueueEdit: (qid, text) => queueOp({ id: qid, text }),
