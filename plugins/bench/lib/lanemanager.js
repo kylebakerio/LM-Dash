@@ -308,13 +308,12 @@ function createLaneManager(deps = {}) {
         while (!stopped) {
             const ls = launchState() || {};
             if (ls.state === 'stopped' || ls.state === 'error' || !ls.ownServer) return `engine ${ls.state || 'gone'}`;
+            // the chat's agent first, busy or not: a Claude Code / Gemini turn after a switch keeps the chat busy, never the card
+            let b = null;
+            try { b = await chatBackend(); } catch { /* unknown: keep */ }
+            if (b && b !== 'opencode') { log(`[lab-lane] ${lane}: the chat moved to ${b}; giving the card back`); return ''; }
             if (await isBusy()) lastActive = now();
-            else {
-                let b = null;
-                try { b = await chatBackend(); } catch { /* unknown: keep */ }
-                if (b && b !== 'opencode') { log(`[lab-lane] ${lane}: the chat moved to ${b}; giving the card back`); return ''; }
-                if (now() - Math.max(lastActive, ownerAt) >= settings().idleMinutes * 60 * 1000) { log(`[lab-lane] ${lane}: idle ${settings().idleMinutes} min; giving the card back`); return ''; }
-            }
+            else if (now() - Math.max(lastActive, ownerAt) >= settings().idleMinutes * 60 * 1000) { log(`[lab-lane] ${lane}: idle ${settings().idleMinutes} min; giving the card back`); return ''; }
             await sleep(pollMs);
         }
         return 'dashboard shutting down';
@@ -366,6 +365,7 @@ function createLaneManager(deps = {}) {
         const l = laneRow(activeLane);
         if (!l || !l.paused || l.paused_by !== ACTOR) {
             log(`[lab-lane] ${activeLane} hold is no longer ours; standing down`);
+            if (sticky) note(`the wait for ${activeLane}'s card was dropped (the lane was resumed or taken by someone else); your next message to the local agent asks again, or switch to Claude Code / Gemini`);
             clearWaitTimer();
             phase = 'idle'; activeLane = null; activeDevices = []; activeProfile = null; sticky = false;
             return { phase };

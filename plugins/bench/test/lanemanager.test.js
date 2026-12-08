@@ -385,3 +385,49 @@ test('switching away from local while the lane still waits for its item drops th
     assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'the lane is free again');
     mgr.stop();
 });
+
+test('switch-away gives the card back even while the chat stays busy on its new agent; a wait whose hold was taken says so', async () => {
+    const { q } = makeQueue();
+    const ls = { state: 'stopped', ownServer: false };
+    let backend = 'opencode';
+    const events = [];
+    const notes = [];
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'p', laneManager: { lane: 'local-rocm1', maxMinutes: 0 } }),
+        queue: q,
+        readQueue: () => ({ running: {}, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: () => ls,
+        startProfile: async () => { ls.ownServer = true; ls.state = 'ready'; return { ok: true }; },
+        stopEngine: async () => { events.push('stop'); ls.ownServer = false; ls.state = 'stopped'; },
+        onReady: async () => ({ delivered: true }),
+        chatBackend: async () => backend,
+        isBusy: async () => true,   // a Claude Code turn runs after the switch: the chat is busy the whole time
+        note: (x) => notes.push(x),
+        pollMs: 5,
+        waitPollMs: 100000,
+    });
+    await mgr.forOwner();
+    for (let i = 0; i < 100 && mgr.phase() !== 'running'; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(mgr.phase(), 'running');
+    backend = 'claude';
+    for (let i = 0; i < 100 && mgr.phase() !== 'idle'; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(mgr.phase(), 'idle', 'not held while Claude Code keeps the chat busy');
+    assert.deepStrictEqual(events, ['stop']);
+    // a wait whose hold someone else released
+    const busyQ = makeQueue().q;
+    const m2 = LM.createLaneManager({
+        config: () => ({ launchProfile: 'p', laneManager: { lane: 'local-rocm1' } }),
+        queue: busyQ,
+        readQueue: () => ({ running: { 'local-rocm1': { id: 1, label: 'x', env: { CODEBENCH_DEVICES: 'ROCm1' } } }, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: () => ({ state: 'stopped' }),
+        startProfile: async () => ({ ok: true }),
+        note: (x) => notes.push(x),
+        waitPollMs: 100000,
+    });
+    await m2.forOwner();
+    busyQ.releaseLane('local-rocm1', { actor: 'lab-manager', note: 'resumed by hand' });
+    await m2.advance();
+    assert.strictEqual(m2.phase(), 'idle');
+    assert.ok(notes.some((x) => /wait for local-rocm1's card was dropped/.test(x)), notes.join(' | '));
+    mgr.stop(); m2.stop();
+});
