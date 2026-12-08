@@ -140,3 +140,92 @@ test('the page: index.html loads the Simple launcher; script.js hands it the Adv
     assert.match(js, /function postLaunch\(config, risk\)/);
     assert.match(ui, /F\.startProfileAs\(name, /);
 });
+
+// Kyle 12-07: "Simple launcher = preset configs first; model/context/thinking collapsed by default; while a model runs
+// only Kill + the running config show, the rest collapsed so chat history/tabs get the space".
+test('panelLayout: idle shows the saved configs first (open) and the model picker folded; a running model shows only its status and Kill', async () => {
+    const M = await load();
+    const idle = M.progress(null, { state: 'stopped' }, 0);
+    let L = M.panelLayout({ frame: { state: 'stopped' }, prog: idle });
+    assert.equal(L.active, false);
+    assert.equal(L.kill, false);
+    assert.deepEqual(L.parts, ['status', 'saved', 'picker'], 'the saved configs come before the model picker');
+    assert.deepEqual(L.open, { saved: true, picker: false, others: false }, 'the picker is folded unless this browser opened it');
+    assert.equal(M.panelLayout({ frame: { state: 'stopped' }, prog: idle, open: { picker: true } }).open.picker, true, 'the browser\'s own choice');
+    // nothing heard yet (no frame): idle
+    assert.equal(M.panelLayout({ frame: null, prog: idle }).active, false);
+    // a server this dashboard did not start (frame stopped, `external` set) is not running here: Kill cannot stop it
+    L = M.panelLayout({ frame: { state: 'stopped', external: { port: 8080, model: 'x.gguf' } }, prog: idle });
+    assert.equal(L.active, false);
+    assert.equal(L.kill, false);
+    // the page opened while a model is up: running, though this panel started nothing
+    L = M.panelLayout({ frame: { state: 'ready', model: 'x.gguf' }, prog: idle });
+    assert.equal(L.active, true);
+    assert.equal(L.kill, true);
+    assert.deepEqual(L.parts, ['status', 'others'], 'only the status (with Kill); the rest in one fold');
+    assert.equal(L.open.others, false, '"Other configs" starts folded');
+    // Start just clicked: the stream has not moved yet -- running, but nothing to kill yet
+    L = M.panelLayout({ frame: { state: 'stopped' }, prog: M.started(idle, 'b-97k', 1) });
+    assert.equal(L.active, true);
+    assert.equal(L.kill, false);
+    assert.deepEqual(L.parts, ['status', 'others']);
+    // starting / loading: Kill shows; stopping: on its way down, no Kill
+    for (const s of ['starting', 'loading']) assert.equal(M.panelLayout({ frame: { state: s }, prog: M.progress(idle, { state: s }, 1) }).kill, true, s);
+    L = M.panelLayout({ frame: { state: 'stopping' }, prog: M.progress(idle, { state: 'stopping' }, 1) });
+    assert.equal(L.active, true);
+    assert.equal(L.kill, false);
+    // a failed start: idle again, the failure on top, the saved configs open below it
+    const failed = M.refused(M.started(idle, 'x', 1), 'Not started');
+    L = M.panelLayout({ frame: { state: 'stopped' }, prog: failed });
+    assert.equal(L.active, false);
+    assert.deepEqual(L.parts, ['status', 'saved', 'picker']);
+    // the panel's heading says which it is
+    assert.equal(M.panelLayout({ frame: { state: 'stopped' }, prog: idle }).title, 'Start a model');
+    assert.equal(M.panelLayout({ frame: { state: 'ready' }, prog: idle }).title, 'Running model');
+});
+
+test('panelLayout folds: a start folds "Other configs" shut, redraws while it runs keep what was opened, a stop opens the saved configs again', async () => {
+    const M = await load();
+    const idle = M.progress(null, { state: 'stopped' }, 0);
+    const up = M.progress(idle, { state: 'loading' }, 1);
+    const ready = M.progress(up, { state: 'ready' }, 2);
+    // idle -> running: "Other configs" shut, whatever it was before
+    let L = M.panelLayout({ frame: { state: 'loading' }, prog: up, wasActive: false, open: { saved: true, picker: true, others: true } });
+    assert.equal(L.open.others, false);
+    assert.equal(L.open.picker, true, 'the picker keeps this browser\'s choice inside the fold');
+    // loading -> ready: the same run; the fold stays as the user left it
+    L = M.panelLayout({ frame: { state: 'ready' }, prog: ready, wasActive: true, open: { ...L.open, others: true } });
+    assert.equal(L.open.others, true);
+    // running -> stopped: the saved configs come back open, even when they were folded
+    L = M.panelLayout({ frame: { state: 'stopped' }, prog: M.progress(ready, { state: 'stopped' }, 3), wasActive: true, open: { saved: false, picker: false, others: true } });
+    assert.equal(L.active, false);
+    assert.equal(L.open.saved, true);
+    assert.equal(L.open.others, false);
+    // idle redraws keep a fold the user shut
+    L = M.panelLayout({ frame: { state: 'stopped' }, prog: idle, wasActive: false, open: { saved: false, picker: true } });
+    assert.deepEqual(L.open, { saved: false, picker: true, others: false });
+});
+
+test('runningNames: the running model\'s file name and the config it was started as (when this panel started it)', async () => {
+    const M = await load();
+    assert.deepEqual(M.runningNames({ profile: 'b-97k', model: '/w/models/Qwen4-35B.gguf' }, { state: 'ready' }), { model: 'Qwen4-35B.gguf', config: 'b-97k' });
+    assert.deepEqual(M.runningNames({ profile: null }, { state: 'loading', model: '/w/a.gguf' }), { model: 'a.gguf', config: null }, 'the frame\'s model when the panel has none');
+    assert.deepEqual(M.runningNames(null, null), { model: '', config: null });
+});
+
+test('the Simple panel draws the layout: saved configs before the picker fold, Kill beside the running status, the ids other code uses', () => {
+    const ui = fs.readFileSync(path.join(__dirname, '..', 'ui', 'simplelaunch', 'index.js'), 'utf8');
+    assert.match(ui, /panelLayout\(\{ frame: lastFrame, prog/);
+    for (const id of ['sl-start', 'sl-stop', 'sl-status', 'sl-saved', 'sl-model', 'sl-variant', 'sl-thinking', 'sl-pick', 'sl-others']) assert.match(ui, new RegExp(`(id: |fold\\()'${id}'`), id);
+    assert.match(ui, /id: 'sl-stop', text: 'Kill'/, 'the same word as Advanced\'s Kill button');
+    assert.match(ui, /'launch\.simple\.pickerOpen'/, 'the picker fold is remembered by this browser');
+    assert.ok(!/Stop it first/.test(ui), 'disabled Starts say Kill, as the button does');
+});
+
+// Kyle: "...the rest collapsed so chat history/tabs get the space" -- the list under the launcher must grow into it, not
+// only move up: while a model runs the panel marks the body, and in Simple mode the Chat history list loses its 12rem cap.
+test('while a model runs, the Chat history list below the Simple panel takes the room it frees', () => {
+    const ui = fs.readFileSync(path.join(__dirname, '..', 'ui', 'simplelaunch', 'index.js'), 'utf8');
+    assert.match(ui, /document\.body\.toggleAttribute\('data-launch-running', !!L\.active\)/);
+    assert.match(ui, /body\[data-launch-mode="simple"\]\[data-launch-running\] #history-list\{max-height:none/);
+});

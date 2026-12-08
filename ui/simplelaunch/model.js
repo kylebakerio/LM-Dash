@@ -94,6 +94,49 @@ function progress(p, data, now) {
 
 function seconds(p, now) { return p && p.since ? Math.max(0, Math.round((now - p.since) / 1000)) : 0; }
 
+// ---------------------------------------------------------------- layout
+// Kyle 12-07: "Simple launcher = preset configs first; model/context/thinking collapsed by default; while a model runs
+// only Kill + the running config show, the rest collapsed so chat history/tabs get the space".
+//
+// Is a model up, or on its way up or down: the server's own state, or this panel's (Start was just clicked and the
+// stream has not moved yet). A server this dashboard did not start (a stopped frame with `external` set) is not.
+const ACTIVE_PHASES = ['starting', 'loading', 'ready', 'stopping'];
+function isActive(frame, prog) {
+    const s = frame && frame.state;
+    if (s && s !== 'stopped') return true;
+    return ACTIVE_PHASES.includes(prog && prog.phase);
+}
+
+// The panel's parts, top to bottom, and which folds are open. Idle: the launch's status when it has something to say (a
+// failure), the saved configs (open: each one click from Start), then the model / context / thinking / agent picker
+// (folded unless this browser opened it). Running: only the status, with Kill while there is a server to stop
+// (starting, loading, ready -- not while it is already stopping), and one fold "Other configs" holding the rest.
+// `open`: the folds as they are now ({ saved, picker, others }); `wasActive`: the last draw's `active` (null: first
+// draw). A start folds "Other configs" shut; a stop opens the saved configs again; any other redraw keeps them.
+function panelLayout({ frame = null, prog = null, open = {}, wasActive = null } = {}) {
+    const active = isActive(frame, prog);
+    const s = frame && frame.state;
+    const o = open || {};
+    const changed = wasActive != null && wasActive !== active;
+    return {
+        active,
+        kill: s === 'starting' || s === 'loading' || s === 'ready',
+        title: active ? 'Running model' : 'Start a model',
+        parts: active ? ['status', 'others'] : ['status', 'saved', 'picker'],
+        open: {
+            saved: changed && !active ? true : o.saved !== false,
+            picker: !!o.picker,
+            others: changed ? false : !!o.others,
+        },
+    };
+}
+
+// The running model's file name and the saved config it was started as (known when this panel started it).
+function runningNames(prog, frame) {
+    const p = prog || {};
+    return { model: String(p.model || (frame && frame.model) || '').split('/').pop(), config: p.profile || null };
+}
+
 // ---------------------------------------------------------------- opencode
 // A shell word: as it is when it is plain, else in single quotes ('it'\''s'). ~ at the start stays unquoted.
 function shWord(s) {
@@ -155,7 +198,7 @@ function savedRows(saved, now = Date.now()) {
     });
 }
 
-const api = { initialMode, startOverrides, thinkingLabel, selectionFor, selectionForProfile, modelOf, serverUrl, started, refused, progress, seconds, opencodeCommand, agentChatSettings, ago, savedRows };
+const api = { initialMode, startOverrides, thinkingLabel, selectionFor, selectionForProfile, modelOf, serverUrl, started, refused, progress, seconds, isActive, panelLayout, runningNames, opencodeCommand, agentChatSettings, ago, savedRows };
 root.SimpleLaunchModel = api;
 if (typeof module === 'object' && module && module.exports) module.exports = api;
 })(globalThis);
