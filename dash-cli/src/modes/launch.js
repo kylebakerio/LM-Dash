@@ -18,6 +18,7 @@ import {
   profileRow, profileListRows, availabilityCounts, filterRows, profileLaunchPlan, normalizeBusy, isCardBusyError, isRunningError,
   isUnavailableHereError, availabilityFromError, startBody, devicesListingNote,
   runningSummary, launchRisks, planCards, planSplit, strataLaunchConfig,
+  dryRunBody, isBuildMismatchError, compatSupported, dryRunOutcome,
 } from '../launchplan.js';
 import {
   STRATA_FIELDS, strataDraft, strataDraftToConfig, commitStrataField, fieldKind as strataKind, fieldLabel as strataLabel,
@@ -270,9 +271,16 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
   //     preview: { loading, command, error, warnings, devices, busy },
   //     step: 'review'|'risk', late (a 409 CARD_BUSY arrived), lateMessage,
   //     override (O was pressed on a profile this machine can't run, or the
-  //     dashboard refused the launch for that reason: `refused`) }
+  //     dashboard refused the launch for that reason: `refused`),
+  //     dry (the dashboard's dry run of it, launchplan.js dryRunOutcome:
+  //     the card it runs on, the build verdict; absent while asked / never),
+  //     buildCompat (a 409 MODEL_BUILD_MISMATCH's verdict: this build cannot
+  //     load this model) }
   const [pending, setPending] = useState(null);
   const pendingSeq = useRef(0);
+  // Does this dashboard know the build check and the dry run (GET /api/launch/compat answers with a verdict)? Asked
+  // once per review until it says yes; only then is a dry run ever sent (an older server would start the model).
+  const dryRunKnown = useRef(false);
   const [strataConfigs, setStrataConfigs] = useState(null);
   // The one directory an older server's Strata list covers (no `installs` in
   // its answer); null once the list spans every configured install.
@@ -636,6 +644,27 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
     }
   }
 
+  // The dry run of a launch under review (2026-12-07): POST /api/start with dryRun: true -- the command, the card it
+  // runs on (the server's idle-card pick included) and whether this build can load the model, nothing started. Only to
+  // a dashboard that answers GET /api/launch/compat with a verdict (that route came with dryRun; an older server would
+  // answer "Running" or START the model), and only ever with dryRun: true (dryRunBody). Tolerant: any failure just
+  // leaves the review as it was. A 409 build or busy refusal is data (dryRunOutcome).
+  async function fetchDry(id, config) {
+    if (!config) return;
+    try {
+      if (!dryRunKnown.current) {
+        const j = await client.getJson('/api/launch/compat', { timeoutMs: 8000 }).catch(() => null);
+        if (!compatSupported(j)) return;
+        dryRunKnown.current = true;
+      }
+      if (pendingSeq.current !== id) return;
+      let dry;
+      try { dry = dryRunOutcome({ res: await client.postJson('/api/start', dryRunBody(config), { timeoutMs: 15000 }) }); }
+      catch (err) { dry = dryRunOutcome({ err }); }
+      patchPending(id, { dry });
+    } catch { /* the review goes on without it */ }
+  }
+
   function openConfirm(p) {
     const id = ++pendingSeq.current;
     setStatus(null);
@@ -651,6 +680,7 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
     const plan = await profileLaunchPlan(client, row.config);
     if (pendingSeq.current !== id) return;
     patchPending(id, { config: plan.config, notes: plan.notes, problem: plan.problem });
+    if (!plan.problem) fetchDry(id, plan.config);
     const preview = plan.problem ? EMPTY_PREVIEW : await fetchPreview(plan.config);
     patchPending(id, { preview });
   }
@@ -663,6 +693,7 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
     const config = draftToConfig(draft);
     const row = profileRow({ name: activeProfile || baseProfile || '', config, lastLoadedAt: 1 }, { models: catalog.allModels, topology: buildTopology });
     const id = openConfirm({ kind: 'draft', origin: 'editor', name: activeProfile, row, config, notes: restoreNotes, preview: { ...EMPTY_PREVIEW, loading: true } });
+    fetchDry(id, config);
     const preview = await fetchPreview(config);
     // The draft has no saved availability: the preview's own `status` is its
     // fit on this machine. Only "can't run here" changes the panel (the
@@ -743,6 +774,7 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
     const name = activeProfile || baseProfile || '';
     const row = profileRow({ name, config: saved, lastLoadedAt: 1 }, { strata: strataConfigs, strataScope, topology });
     const id = openConfirm({ kind: 'draft', origin: 'strata', name: activeProfile, row, config, preview: { ...EMPTY_PREVIEW, loading: true } });
+    fetchDry(id, config);
     const preview = await fetchPreview(config);
     if (pendingSeq.current !== id) return;
     patchPending(id, { preview });
@@ -781,6 +813,21 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
   // it; only the explicit override (O) takes it on to the second step.
   const blockedHere = (p) => !!(p && p.row && p.row.avail && p.row.avail.status === 'unavailable');
 
+  // The busy cards that matter for this launch: the preview's list -- unless
+  // the dry run answered 200, which a non-forced start only does when no card
+  // it ends up on is busy (the server moved it to an idle identical card, or
+  // the queue let go). Then the preview's warning is stale, and saying yes to
+  // it would send `force`, which skips that move and takes the busy card. Not
+  // while our own server runs (the dry run counts its cards as taken; the
+  // launch stops it first) nor after a late 409 CARD_BUSY.
+  const busyOf = (p) => (p.dry && p.dry.status === 'ok' && !p.late && !run.active ? [] : (p.preview.busy || []));
+  // The build verdict: a late 409's, else the dry run's.
+  const buildOf = (p) => p.buildCompat || (p.dry && p.dry.compat) || null;
+  const buildBad = (p) => { const b = buildOf(p); return !!(b && b.verdict === 'bad'); };
+  // The dry run's card line ("runs on RX 7900 XTX #1 (ROCm0)", or the idle card it moves to): not while our own
+  // server runs -- it is stopped before this starts, so the pick then may differ.
+  const cardNoteOf = (p) => (p.dry && p.dry.status === 'ok' && !run.active ? p.dry.note : null);
+
   // What this launch does beyond starting a server (see launchRisks) -- any
   // entry sends Enter to the second, explicit [y/N] step.
   function risksFor(p) {
@@ -788,7 +835,8 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
     const avail = p.row.avail || null;
     return launchRisks({
       running: run,
-      busy: p.preview.busy,
+      busy: busyOf(p),
+      build: buildOf(p),
       missingWhy: p.row.missing ? p.row.missingWhy : '',
       filePath: p.row.filePath,
       avail: blockedHere(p) && !p.override ? null : avail,
@@ -809,18 +857,22 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
   }
 
   // The one path to /api/start. A running server is stopped first (the
-  // confirm step has said so). `force` and `allowUnavailable` are added to
-  // the request only -- never to the draft or a profile (launchplan.js
-  // startBody) -- and each only after its own question was answered yes:
-  // `force` is the busy-card override and nothing else; `allowUnavailable`
-  // goes with the O override of a profile this machine can't run (the config
-  // itself is still sent exactly as saved). A 409 CARD_BUSY that arrives
-  // anyway (the queue moved since the preview, or an older preview had no
-  // `busy`) reopens the confirm view on its second step with the server's
-  // list; a 409 UNAVAILABLE_HERE that arrives anyway (a draft or a restart
-  // the preview called runnable) reopens it there too, with the server's
-  // reason, as the same override question.
-  async function runLaunch(p, { force = false, allowUnavailable = !!p.override, stopFirst = s.server.state !== 'stopped' } = {}) {
+  // confirm step has said so). `force`, `allowUnavailable` and
+  // `allowBuildMismatch` are added to the request only -- never to the draft
+  // or a profile (launchplan.js startBody) -- and each only after its own
+  // question was answered yes: `force` is the busy-card override and nothing
+  // else; `allowUnavailable` goes with the O override of a profile this
+  // machine can't run (the config itself is still sent exactly as saved);
+  // `allowBuildMismatch` is the "launch anyway" for a build the dashboard
+  // says cannot load the model. A 409 CARD_BUSY that arrives anyway (the
+  // queue moved since the preview, or an older preview had no `busy`) reopens
+  // the confirm view on its second step with the server's list; a 409
+  // UNAVAILABLE_HERE that arrives anyway (a draft or a restart the preview
+  // called runnable) reopens it there too, with the server's reason, as the
+  // same override question; so does a 409 MODEL_BUILD_MISMATCH (no dry run
+  // warned: an older dashboard's review, a restart), with its words. Each
+  // answer given stays on the pending launch, so a second refusal keeps it.
+  async function runLaunch(p, { force = false, allowUnavailable = !!p.override, allowBuildMismatch = false, stopFirst = s.server.state !== 'stopped' } = {}) {
     // With a worker enabled, /api/start first auto-starts it over SSH and
     // waits (~25s) for its RPC port before spawning llama-server -- say so,
     // and give the request enough time that the CLI doesn't report a timeout
@@ -837,12 +889,14 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
         await client.postJson('/api/stop');
         stopped = true;
       }
-      await startWithRetry(startBody(p.config, { force, allowUnavailable }),
+      const res = await startWithRetry(startBody(p.config, { force, allowUnavailable, allowBuildMismatch }),
         { timeoutMs: workers.length ? 90000 : 30000, retryRunning: stopped || p.kind === 'restart' });
       // Shared "last used" stamp (web's dropdown sorts on it too) --
       // best-effort, never blocks the launch.
       if (p.kind === 'profile' && p.name) markProfileLoaded(client, p.name).catch(() => {});
-      flash('Launch requested — switching to Monitor');
+      // where it runs (2026-12-07: every start answers it, moved to an idle identical card or not)
+      const note = res && typeof res.note === 'string' && res.note ? res.note : '';
+      flash(`Launch requested${note ? ` — ${note}` : ''} — switching to Monitor`);
       setTimeout(onLaunched, 250);
     } catch (err) {
       if (isCardBusyError(err)) {
@@ -852,6 +906,13 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
           preview: { ...p.preview, loading: false, busy: busyNow.length ? busyNow : p.preview.busy },
           step: 'risk', late: true, lateMessage: err.message,
         });
+      } else if (isBuildMismatchError(err) && !allowBuildMismatch) {
+        // The dashboard's verdict goes on the pending launch: the panel says
+        // why (and which build / profile works), the second step asks.
+        const compat = err.data.compat && err.data.compat.verdict === 'bad'
+          ? err.data.compat
+          : { verdict: 'bad', reason: String(err.message || '').replace(/^Not started:\s*/, ''), suggest: null, profile: null };
+        openConfirm({ ...p, preview: { ...p.preview, loading: false }, step: 'risk', buildCompat: compat });
       } else if (isUnavailableHereError(err) && !allowUnavailable) {
         // The row takes the server's verdict, so the panel shows the reason
         // and the second step asks the override question; yes resends with
@@ -1202,9 +1263,9 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
     if (!p) { setView('list'); return; }
     if (p.step === 'risk') {
       if (input === 'y') {
-        const force = p.late || p.preview.busy.length > 0;
+        const force = p.late || busyOf(p).length > 0;
         setPending({ ...p, step: 'review' });
-        runLaunch(p, { force, allowUnavailable: !!p.override });
+        runLaunch(p, { force, allowUnavailable: !!p.override, allowBuildMismatch: buildBad(p) });
       } else if (key.escape || input === 'n' || input === 'q') {
         // A restart that the dashboard refused has already stopped the old
         // server: there is nothing to go back and review.
@@ -1764,6 +1825,7 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
       ...header,
       h(LaunchConfirm, {
         pending, risks, builds: catalog.builds, cols,
+        busy: busyOf(pending), cardNote: cardNoteOf(pending), build: buildOf(pending),
         topology: pending.kind === 'draft' ? buildTopology : topology,
         maxRows: termRows - CONFIRM_CHROME_ROWS - (offlineWarn ? 1 : 0),
       }),
