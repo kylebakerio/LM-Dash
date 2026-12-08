@@ -576,3 +576,39 @@ export function sortProfileEntries(profiles) {
     }))
     .sort((a, b) => (b.lastLoadedAt || b.savedAt) - (a.lastLoadedAt || a.savedAt) || a.name.localeCompare(b.name));
 }
+
+// ---- model x build (2026-12-07) ----
+// What the config editor does when its model or build changes, from GET /api/launch/compat (the dashboard's
+// lib/buildcompat.js check + foreignDraft): the web form's checkModelBuild (script.js), field for field. A MODEL pick
+// switches a build that cannot load the model ('bad') or was never used with it ('unknown') to the model's own build --
+// only one the editor offers (`builds`, /api/builds) -- and replaces an MTP head that belongs to another model with this
+// model's (compat.drafts[0]) or clears it; every other field is kept. A BUILD picked by hand is never overridden: a bad
+// one is only warned about. Returns { build: the build to switch to | null, specDraftModel: the new head ('' = cleared)
+// | undefined (unchanged), text: the note ('' = nothing to say), tone: 'ok' | 'warn' | 'bad' }.
+export function modelBuildChange(compat, { build = '', builds = [], fromModel = false } = {}) {
+  const none = { build: null, specDraftModel: undefined, text: '', tone: 'ok' };
+  if (!compat || typeof compat.verdict !== 'string') return none;
+  const parts = [];
+  let tone = 'ok';
+  let next = null;
+  let head;
+  const was = build || 'the build in the form';
+  const reason = String(compat.reason || 'this build cannot load this model').replace(/\.$/, '');
+  const sug = compat.suggest && compat.suggest.build ? compat.suggest : null;
+  const switchable = !!sug && (builds || []).some((b) => b && b.id === sug.build);
+  if (fromModel && switchable && (compat.verdict === 'bad' || compat.verdict === 'unknown')) {
+    next = sug.build;
+    parts.push(`Build switched to ${sug.build}${sug.why ? ` (${sug.why})` : ''}${compat.verdict === 'bad' ? `: ${was} cannot load this model -- ${reason}.` : `; ${was} was never used with this model.`}`);
+  } else if (compat.verdict === 'bad') {
+    tone = 'bad';
+    parts.push(`${reason}.`);
+    if (switchable) parts.push(`${sug.build} can (Enter on Build).`);
+  }
+  if (fromModel && compat.foreignDraft) {
+    head = (Array.isArray(compat.drafts) && compat.drafts[0]) || '';
+    parts.push(`MTP head ${head ? `switched to ${String(head).split('/').pop()}` : 'cleared'}: the one in the form belongs to another model.`);
+  }
+  if (parts.length && compat.profile && tone !== 'bad') { tone = 'warn'; parts.push(`Other settings were kept: its saved profile "${compat.profile}" has the tested setup.`); }
+  else if (parts.length && compat.profile) parts.push(`Or start its saved profile "${compat.profile}".`);
+  return { build: next, specDraftModel: head, text: parts.join(' '), tone };
+}

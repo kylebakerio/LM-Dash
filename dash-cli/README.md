@@ -318,6 +318,24 @@ stack, sampling and jinja all carry over (a 262k f16-KV launch prefills
 as the q8_0-KV launch it really was). The group-tab line shows which
 profile the form came from (`profile: X (edited — p saves)` once changed).
 
+**The build goes with the model** (2026-12-07, as the web form). Picking a
+model asks the dashboard whether the form's build can load it (`GET
+/api/launch/compat`, `lib/buildcompat.js`). When it cannot, or was never used
+with it, and the dashboard names the model's own build (its last good launch,
+its saved profiles', else the newest build of the fork the file needs) among
+the builds offered, the Build field switches to it, with a note above the
+command: `Build switched to avalon-… (it loaded there last): b12973 cannot
+load this model -- …` (or `… was never used with this model`). An MTP head
+that belongs to another model is replaced by this model's, or cleared — said
+in the same note (for `draft-mtp` the Draft model field is hidden, so the note
+is where you see it). With the model's saved profile, the note adds that its
+saved profile has the tested setup; every other field is kept. A build picked
+by hand afterwards is never switched back — a build that cannot load the
+model only gets a red warning naming the build that can. Loading a profile
+asks nothing: its build is its own. An older dashboard answers no verdict:
+nothing happens. The default port is 8097 (the dashboard's own model server
+always runs there, else 8180-8199).
+
 | Key | Action |
 |---|---|
 | `↑/↓` (or `j/k`) | move between fields |

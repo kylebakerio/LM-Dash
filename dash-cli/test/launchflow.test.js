@@ -891,3 +891,56 @@ test('after a launch the flash names the card it runs on (the start\'s note)', a
   await sleep(120);
   assert.match(frame(), /Launch requested — runs on RX 7900 XTX #1 \(ROCm0\) — switching to Monitor/);
 });
+
+// The config editor (2026-12-07, the web form's checkModelBuild): picking a model asks GET /api/launch/compat; a build
+// that cannot load it is switched to the model's own (one the editor offers), with a note saying what changed and why; a
+// build picked by hand afterwards stays, with a warning.
+test('editor: picking a model switches a build that cannot load it, says why; a build picked by hand is only warned about', async (t) => {
+  const AVALON_PATH = '/models/beta-Avalon-IQ3KS.gguf';
+  const reason = 'beta-Avalon-IQ3KS does not load in all: its experts are packed the Avalon way (GGUF keys avalon.*), so only an Avalon build loads it';
+  const client = fakeDashboard({ busy: [] });
+  const base = client.getJson;
+  const asked = [];
+  client.getJson = async (p) => {
+    if (p === '/api/models') return [...await base(p), { name: 'beta-Avalon-IQ3KS.gguf', path: AVALON_PATH, size: '90', source: 'local', kind: 'model' }];
+    if (p === '/api/builds') return { builds: [{ id: 'all', label: 'CUDA + ROCm + Vulkan', path: '/x/build-all/bin/llama-server' }, { id: 'avalon-1xtx', label: 'Avalon main', path: '/x/avalon/llama-server' }] };
+    if (p.startsWith('/api/launch/compat')) {
+      const q = new URL(p, 'http://x').searchParams;
+      asked.push(Object.fromEntries(q));
+      if (!q.get('model')) return { verdict: 'unknown', reason: null, suggest: null, profile: null, drafts: [], foreignDraft: false };
+      const bad = q.get('model') === AVALON_PATH && q.get('build') !== 'avalon-1xtx';
+      return bad
+        ? { verdict: 'bad', reason, build: q.get('build'), suggest: { build: 'avalon-1xtx', why: 'it loaded there last' }, profile: 'opt · Avalon 262k', drafts: [], foreignDraft: false }
+        : { verdict: 'ok', reason: null, suggest: null, profile: null, drafts: [], foreignDraft: false };
+    }
+    return base(p);
+  };
+  const { frame, press } = mount(t, client, stoppedStore());
+  await sleep(150);
+  await press('e');
+  await sleep(300);
+  assert.match(frame(), /Build\s+CUDA \+ ROCm \+ Vulkan\s+\[all\]/);
+  assert.equal(asked.length, 0, 'loading a profile asks nothing (its build is its own)');
+  // Model: Enter opens the picker; filter to the Avalon file
+  await press(ENTER);
+  await press('Avalon');
+  await press(ENTER);
+  await sleep(200);
+  let out = frame();
+  assert.equal(asked.length, 1);
+  assert.deepEqual({ model: asked[0].model, build: asked[0].build }, { model: AVALON_PATH, build: 'all' });
+  assert.match(out, /Build\s+Avalon main\s+\[avalon-1xtx\]/, 'switched to the model\'s own build');
+  const flat = out.replace(/\s+/g, ' ');
+  assert.match(flat, /Build switched to avalon-1xtx \(it loaded there last\): all cannot load this model -- beta-Avalon-IQ3KS does not load in all/);
+  assert.match(flat, /Other settings were kept: its saved profile "opt · Avalon 262k" has the tested setup\./);
+  assert.match(out, /Context\s+131072/, 'every other field kept');
+  // Build by hand: back to all -> warned, never switched back
+  await press(DOWN, ENTER);
+  await press('CUDA');
+  await press(ENTER);
+  await sleep(200);
+  out = frame();
+  assert.equal(asked.length, 2);
+  assert.match(out, /Build\s+CUDA \+ ROCm \+ Vulkan\s+\[all\]/, 'the hand pick stays');
+  assert.match(out.replace(/\s+/g, ' '), /beta-Avalon-IQ3KS does not load in all: .* avalon-1xtx can \(Enter on Build\)\. Or start its saved profile "opt · Avalon 262k"\./);
+});

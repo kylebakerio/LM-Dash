@@ -50,6 +50,8 @@ const HELP = {
     ['\u2191/\u2193 or j/k', 'move between fields'],
     ['tab / \u2190', 'next / previous field group (core, hw, cache, spec, sample, chat, raw)'],
     ['Enter / \u2192', 'edit the focused field (toggles just flip)'],
+    ['Model pick', 'a build that cannot load the new model (or was never used with it) switches to the model\u2019s own, with a note; another model\u2019s MTP head is replaced or cleared'],
+    ['Build pick', 'never switched back; a build that cannot load the model gets a red warning naming the one that can'],
     ['click', 'group tabs, field rows, and toggle fields are all clickable'],
     ['p', 'save profile (shared with the web dashboard)'],
     ['/', 'flag reference for the build (Enter inserts into raw args)'],

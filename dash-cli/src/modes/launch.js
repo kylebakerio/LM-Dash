@@ -13,6 +13,7 @@ import {
   hasEnabledWorker, pollableWorkers, findBackend,
   toggleDeviceAt, adjustShareAt, setShareAt, moveDeviceAt, cycleBackendAt,
   unnamedDeviceNotes, uniqueWarnings, splitProblem, configSplitMode, setSplitMode, describeSplitMode, repointNotes,
+  modelBuildChange,
 } from '../launchconfig.js';
 import {
   profileRow, profileListRows, availabilityCounts, filterRows, profileLaunchPlan, normalizeBusy, isCardBusyError, isRunningError,
@@ -304,6 +305,10 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
   // Notes from converting a config without `devices` (the server preview's
   // warnings) -- shown with the preview's own until the next load or edit.
   const [restoreNotes, setRestoreNotes] = useState([]);
+  // The editor's model x build note (2026-12-07, modelBuildChange): what a model pick switched and why, or a warning
+  // for a build picked by hand that cannot load the model. { text, tone } | null; a profile load clears it.
+  const [buildNote, setBuildNote] = useState(null);
+  const modelBuildSeq = useRef(0);
   const [busy, setBusy] = useState('');
   const [status, setStatus] = useState(null);
   // activeProfile: the saved profile the draft still equals (any edit clears
@@ -663,6 +668,27 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
       catch (err) { dry = dryRunOutcome({ err }); }
       patchPending(id, { dry });
     } catch { /* the review goes on without it */ }
+  }
+
+  // A model or build picked in the editor (never a profile load, the prefill or the restore: their build is their own):
+  // ask the dashboard whether this build can load this model (GET /api/launch/compat) and apply modelBuildChange --
+  // a model pick switches a build that cannot load it (or was never used with it) to the model's own and replaces
+  // another model's MTP head; a build picked by hand only gets a warning. An older dashboard answers no verdict:
+  // nothing happens. A newer pick drops an older answer.
+  async function checkModelBuild({ fromModel, model, build, draftModel }) {
+    const seq = ++modelBuildSeq.current;
+    if (!model) { setBuildNote(null); return; }
+    const cardsN = rows.filter((r) => r.entry.enabled && !r.entry.worker).length;
+    const q = new URLSearchParams({ model, build: build || '', cards: cardsN ? String(cardsN) : '', draft: draftModel || '' });
+    let j = null;
+    try { j = await client.getJson(`/api/launch/compat?${q}`, { timeoutMs: 8000 }); } catch { j = null; }
+    if (seq !== modelBuildSeq.current) return;
+    if (!compatSupported(j)) { setBuildNote(null); return; }
+    const ch = modelBuildChange(j, { build, builds: catalog.builds, fromModel });
+    if (ch.build || ch.specDraftModel !== undefined) {
+      setDraft((d) => ({ ...d, ...(ch.build ? { build: ch.build } : {}), ...(ch.specDraftModel !== undefined ? { specDraftModel: ch.specDraftModel } : {}) }));
+    }
+    setBuildNote(ch.text ? { text: ch.text, tone: ch.tone } : null);
   }
 
   function openConfirm(p) {
@@ -1234,6 +1260,8 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
     setRestoreNotes(uniqueWarnings(resolved && row.availNote ? [`loaded for this machine: ${row.availNote}`] : [], conv ? conv.warnings : [], unnamedDeviceNotes(loaded.devices)));
     setActiveProfile(row.name);
     setBaseProfile(row.name);
+    modelBuildSeq.current += 1; // a check still in flight is about the old model
+    setBuildNote(null); // a profile's build is its own
     prefilledRef.current = true; // the profile, not the running config, owns the form now
     pendingSeq.current += 1;
     setPending(null);
@@ -1704,6 +1732,9 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
           }
           return next;
         });
+        // the build (and MTP head) that go with the model (2026-12-07): switched on a model pick, warned about on a build pick
+        if (editor.field === 'modelPath') checkModelBuild({ fromModel: true, model: it.value, build: draft.build, draftModel: draft.specDraftModel });
+        else if (editor.field === 'build') checkModelBuild({ fromModel: false, model: draft.modelPath, build: it.value, draftModel: draft.specDraftModel });
         setEditor(null);
         setActiveProfile(null);
       },
@@ -1912,6 +1943,9 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
     !editor
       ? h(Box, { flexDirection: 'column' },
         devicesNote ? h(Text, { dimColor: true, wrap: 'truncate-end' }, `· ${devicesNote}`) : null,
+        buildNote
+          ? h(Text, { color: buildNote.tone === 'bad' ? 'red' : buildNote.tone === 'warn' ? 'yellow' : undefined, dimColor: buildNote.tone === 'ok', wrap: 'wrap' }, `${buildNote.tone === 'ok' ? '·' : '⚠'} ${buildNote.text}`)
+          : null,
         warnings.length > 0
           ? h(Text, { color: 'yellow', wrap: 'wrap' }, `⚠ ${warnings.join(' · ')}`)
           : null,
