@@ -429,9 +429,13 @@ mode works unchanged when the dashboard is reached through a tunnel.
 - **Thinking control** — `^t` cycles the chat template's thinking level
   (`xhigh → medium → low → off → xhigh …`), sent per request as
   `chat_template_kwargs: { enable_thinking, reasoning_effort }`. `^o`
-  cycles how the model's reasoning is *displayed*: last 8 lines → full
-  (every line, for reviewing the chain) → hidden (the model still thinks
-  either way). `^w` toggles the **web search tool**:
+  cycles how the model's reasoning is *displayed* (2026-12-07, as the web
+  chat folds it): **one line** (the default: a finished block keeps its last
+  two sentences, a live one shows its newest words, and when it streams
+  faster than anyone reads -- over ~45 chars/s -- whole sentences from it,
+  one at a time, each a few seconds) → last 8 lines → full (every line) →
+  hidden (the model still thinks either way). `^w` toggles the **web
+  tools** (on by default, unlimited, as in the web chat since 12-04):
   when on, the model may answer with a `web_search` tool call, which the
   CLI executes server-side (`POST /api/web-search`, keyless DuckDuckGo) and
   feeds back (top 5 results: title, url and a short snippet each), plus a
@@ -458,6 +462,12 @@ mode works unchanged when the dashboard is reached through a tunnel.
   `GEN_PROGRESS` / `CTX_LIVE` stream Monitor's panel does. After the reply,
   the final `COMPLETION` event's t/s + token counts are shown under the
   message.
+- **The prompt being read** (2026-12-07) — while the dashboard's own model
+  reads the prompt, one row: `▕█████░░░░░▏ reading the prompt · 52% · 9,000
+  new tokens · 950 t/s · ~10s left` (the server's `PREFILL_PROGRESS` lines;
+  never a benchmark lane's server), gone at the first token.
+- **A time on every message** — `4:19 PM` after its text (`Dec 6 4:19 PM`
+  before today), as in the web chat.
 - **Survives tab switches** — Chat stays mounted while you look at
   Monitor/Launch, so an in-flight reply (and its thinking stream) keeps
   running and is right there when you switch back.
@@ -465,25 +475,94 @@ mode works unchanged when the dashboard is reached through a tunnel.
 | Key | Action |
 |---|---|
 | `Enter` | send (multi-line via backslash at line end) |
-| `Esc` | cancel the in-flight request |
-| `^t` | cycle thinking level (xhigh/medium/low/off) |
-| `^o` | cycle thinking display: last 8 lines → full → hidden (display only) |
-| `^w` | web search off / back to the last setting (default unlimited) |
-| `/new` | clear the conversation |
+| `Esc` | cancel the in-flight request / stop an agent's turn |
+| `^t` | cycle the conversation's thinking level (raw chat: xhigh/medium/low/off) |
+| `^o` | cycle thinking display: one line → last 8 lines → full → hidden (display only) |
+| `^p` | the plan (an agent conversation): open / fold |
+| `^w` | web calls off / back to the last setting (default on, unlimited) |
+| `Tab` / `Shift+Tab` | next / previous conversation |
+| `/new` | a new conversation (the raw chat, cleared) |
 | `/model` | show the running model |
 | `/temp <0..2>` | set the temperature for this session (`/temp reset`: model default) |
 | `/think` · `/web` · `/show` · `/hide` | set thinking level · web search on/off · thinking display (`thinking`/`full`) · hide thinking |
 | `/searches <n>` | web searches per answer: `0` = off, `n` = up to n, `-1` = unlimited |
 | `/m` · `/l` · `/1`../`/3` · `/exit` | jump to Monitor / Launch / that tab / quit the TUI |
-| `/help` | the mode's keymap · `/exit` also exits the TUI from here |
+| `/help` | the mode's keymap (paged when it is taller than the terminal) · `/exit` also exits the TUI from here |
+
+**Several conversations** (2026-12-07, as the web chat's switcher) — the raw
+chat, the opencode runner (`/oc`) and every dashboard agent chat opened in
+this TUI are conversations of their own. With more than one, a row above the
+transcript lists them with their state in words (` 1 chat  2 agent · proj ·
+working  3 Lab manager · 2 new  Tab ⇄`): `working`, `waiting for you` (a
+permission or a question), `N new` (replies that finished while it was off
+screen). `Tab` / `Shift+Tab` or `/conv n` switch; `/conv` lists them. One off
+screen keeps streaming. Replies that finish while Monitor or Launch is in
+front count on the tab: ` 3 Chat (2 new) `, cleared when Chat opens.
+
+**The dashboard's agent chats** (2026-12-07, `src/agentchat.js`) — the
+chats the DASHBOARD runs (`lib/ocsessions.js`: opencode, Claude Code or agy
+sessions in a folder of its `agentDirs`), the web chat's *Agent* mode.
+`/agent on [dir]` makes a NEW conversation's first message go to the
+dashboard (`POST /api/oc/first`), which decides what it is: a plain message
+is sent to the model as the plain chat it is (nothing is said); an agent chat
+opens with the dashboard's own greeting, then `loading this chat's history…`
+until its first snapshot, as a conversation of its own; a dashboard that does
+not answer leaves the text in the input, unsent. `/agent off` (or `/chat`)
+goes back to plain chats; `/agent` alone says what is set (or, when agent
+chats are off on that dashboard, its own set-up steps). The chat's owner
+cookie lives in the TUI's memory only: a TUI started again has none of its
+chats, as a reloaded page has none. Inside an agent chat:
+
+- `Enter` sends; while a turn runs the dashboard **queues** it, listed under
+  the transcript (`queued 1 -- delivered when the current turn ends: …`):
+  `/edit n` opens it in the input (Enter saves, Esc cancels), `/del n` takes
+  it out, `/now` stops the turn so the queue goes in (`/now <text>` sends with
+  an interrupt). One already sent answers in words.
+- **Questions** (opencode's question tool): the question, its options
+  numbered and when it goes on by itself (the dashboard answers for you after
+  30 min); a number (numbers for a multiple choice) picks, other text is a
+  typed answer, `/dismiss` rejects it (as Esc's stop does).
+- **Permissions**: `y` / `a` / `n` on an empty input line.
+- **The plan** pinned at the top: the task driver's tasks and the todos,
+  folded to one line (`▸ plan · tasks 1/3 · todo 2/4 · now: …`), `^p` opens
+  both lists.
+- Tool calls are **chips** with their state in words (`$ [running · 4s]
+  bash: pytest -q`, `[waiting for your approval]`, `[done]`, `[failed]`); a
+  finished run longer than 8 keeps its last 5 and `+N earlier steps`;
+  compaction is said (`⇣ compacting context · 1m 2s`).
+- The header says who answers (`answering: Claude Code`, `opencode · <model>`)
+  and what it is doing (`working · running bash 4m 12s`); `^t` cycles that
+  agent's own levels (Claude Code's `--effort`, opencode's from the chat's
+  config). Pictures pasted as paths go along to a Claude Code chat.
+- `/forget` drops the chat from the dashboard's list (opencode keeps the
+  session); `/agent perms|driver|prompt|docs …` changes the open chat's
+  settings from its next message.
+
+After a dashboard restart that could not bring its model back, a line above
+the input says why, and `/relaunch` starts it again (`GET`/`POST
+/api/launch/resume`); while it comes back it says so.
+
+**Lab only** (the bench plugin; nothing of it shows, and nothing of it is
+requested, on a dashboard without it -- `GET /api/plugins` decides):
+`/lab` makes new conversations go to the **Lab manager** (the plugin's
+pinned chat, its one thread; `/backend <agent>` and `/control <key> <value>`
+inside it), and a card taken over for Chat shows when it goes back: `RX 7900
+XTX #2 goes back to tests at 16:19 · /keep: 30 more min` above the input
+(`/keep [lane]`). A key typed in Chat counts as using the card (at most once
+a minute, only after a key within the last 3 minutes), as on the web page.
 
 **opencode runner** (2026-12-01, `src/ocrunner.js`) — `/oc on [dir]` sends the
 conversation to an **opencode session in that directory** instead of the raw
 model endpoint: a local `opencode serve` (random password, 127.0.0.1) on the
 dashboard's running model, configured like `llama-cli opencode` below (driver
 driver / prompt you configured, window = the server's context, compaction at window − 22,528).
-The agent's text, thinking and every tool call (`⚙ bash: ls -> done`) stream
+The agent's text, thinking and every tool call (chips: `$ [done] bash: ls`) stream
 into the transcript; the task driver's own follow-up turns show as `Driver:`.
+It is a conversation of its own (the switcher: `Tab` back to the raw chat).
+Since 12-07 it answers opencode's **question tool** (as above; no answer in 30
+min: the agent is told to go on with its best judgment), a message sent while a
+turn runs is **queued** (`/edit`, `/del`) and goes in as one next turn, and the
+task driver's tasks (its own file) join the todos in the plan at the top.
 The session lasts across messages; `Esc` aborts the running turn (`POST
 /session/:id/abort`); `^t`'s level goes with each message (an opencode variant)
 and is the session's base level, which the driver's follow-ups use. Permissions
@@ -491,7 +570,7 @@ default to **allow** (as the GUI's); `/oc perms ask` makes edits and commands
 ask, answered with `y` (once) / `a` (always) / `n` (deny) on an empty input
 line. The header says where it runs (`runner: opencode in <dir>`) and how much
 context the session uses. `/oc off` stops opencode and goes back to the raw
-chat, which stays the default. Local only: opencode runs next to the model, so
+chat. Local only: opencode runs next to the model, so
 a CLI on the tunnel cannot start one. The model server is the dashboard's own
 running one; a server the dashboard did not start (often a benchmark lane's) is
 never used.
@@ -686,7 +765,15 @@ src/app.js             mode router, global keys, input gating, help overlay
 src/modes/monitor.js   Mode 1
 src/modes/launch.js    Mode 2 (profiles -> review -> launch; config editor)
 src/modes/chat.js      Mode 3 (streaming chat: image attach, thinking
-                       levels, web-search tool loop, middle-click paste)
+                       levels, web-search tool loop, middle-click paste;
+                       conversations, agent mode, queued / question input)
+src/chatview.js        pure: every conversation as rows wrapped to the width
+                       (times, thinking line, tool chips, plan, question,
+                       queued, prompt bar, switcher, restart line)
+src/agentchat.js       the dashboard's agent chats: first message, owner
+                       cookie (memory only), event stream, actions
+src/ocrunner.js        Chat's local opencode runner (questions, queue, tasks)
+src/takeover.js        lab only: the take-over's give-back clock (/keep)
 src/components/        sparklines, bars, fuzzy list, status bar, help,
                        launchviews (running line, profile list, confirm panel)
 ```
