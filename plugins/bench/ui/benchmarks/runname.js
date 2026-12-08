@@ -101,8 +101,11 @@ export function describeRun(it) {
     const ctx = ctxShort(flag(argv, ['-c', '--ctx-size', '--max-context']));
     if (ctx && !out.chips.includes(ctx)) out.chips.push(ctx);
     if (env.CODEBENCH_PROMPT_LEVEL) out.chips.push(env.CODEBENCH_PROMPT_LEVEL);
-    // the system prompt and task driver variant, as the official board names it: "v1.3 + 4.3-2"
-    if (env.CODEBENCH_SYSPROMPT || env.CODEBENCH_TASK_DRIVER) out.chips.push([env.CODEBENCH_SYSPROMPT ? 'v' + env.CODEBENCH_SYSPROMPT.replace(/^v/, '').replace(/-/g, '.') : '', env.CODEBENCH_TASK_DRIVER ? env.CODEBENCH_TASK_DRIVER.replace(/^v/, '') : ''].filter(Boolean).join(' + '));
+    // the system prompt and task driver variant, as the official board names it: "v1.3 + 4.3-2"; the candidate keys by their released
+    // names (2026-12-08: prompt cand-1201b2 = v1.3b, driver cand-1203b4 = 4.4's build, shown "4.4 (B4)"; driver cand-1201b2 is B2, as it is)
+    const SP_ALIAS = { 'cand-1201b2': 'v1.3b' }, TD_ALIAS = { 'cand-1203b4': '4.4 (B4)' };
+    const sp = env.CODEBENCH_SYSPROMPT, td = env.CODEBENCH_TASK_DRIVER;
+    if (sp || td) out.chips.push([sp ? (SP_ALIAS[sp] || 'v' + sp.replace(/^v/, '').replace(/-/g, '.')) : '', td ? (TD_ALIAS[td] || td.replace(/^v/, '')) : ''].filter(Boolean).join(' + '));
     const tasks = it.resolved_tasks || it.tasks;
     if (Array.isArray(tasks) && tasks.length) out.chips.push(tasks.length === 1 ? tasks[0] : `${tasks.length} tasks`);
     if (!out.model) out.model = it.label || `#${it.id}`;

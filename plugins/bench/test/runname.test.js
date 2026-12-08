@@ -19,6 +19,14 @@ test('a local llama-server item: the weights name and quant, context, level, the
     assert.match(d.title, /^official-v1-avalon3f0b/, 'the label stays, for the hover');
 });
 
+test('the setup chip names the released versions: v1.3b + 4.4, and a B4 item as 4.4 (B4) (Kyle 12-08)', async () => {
+    const R = await load();
+    const chip = (env) => R.describeRun({ id: 1, label: 'x', kind: 'run', launch_cmd: '/x/llama-server -m /m/M-Q4_K_M.gguf -c 131072', env }).chips.find((c) => /\+/.test(c));
+    assert.equal(chip({ CODEBENCH_SYSPROMPT: 'v1-3b', CODEBENCH_TASK_DRIVER: 'v4.4' }), 'v1.3b + 4.4');
+    assert.equal(chip({ CODEBENCH_SYSPROMPT: 'cand-1201b2', CODEBENCH_TASK_DRIVER: 'cand-1203b4' }), 'v1.3b + 4.4 (B4)');
+    assert.equal(chip({ CODEBENCH_SYSPROMPT: 'v1-3', CODEBENCH_TASK_DRIVER: 'v4.3-2' }), 'v1.3 + 4.3-2');
+});
+
 test('weights names split into model and quant; a context in words', async () => {
     const R = await load();
     assert.deepEqual(R.splitWeights('/m/Qwen3.8-27B-UD-Q4_K_XL.gguf'), { model: 'Qwen3.8-27B', quant: 'UD-Q4_K_XL' });

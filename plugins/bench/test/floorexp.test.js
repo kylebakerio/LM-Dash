@@ -213,3 +213,9 @@ test('docs: a problem the config scored, waits on or has queued WITHOUT the docs
     assert.ok(r.items.every((x) => x.fields.env.CODEBENCH_DOCS === 'on'));
     assert.ok(r.strength && Object.values(r.strength).some((s) => s.row === 'dOff'), 'the row found through its docs-off dirs');
 });
+
+test('the released driver 4.4 is allowed for new work by default, beside B4 and the DualDriver arms (Kyle 12-08: B4 released as 4.4)', () => {
+    const d = AQ.DEFAULT_SETTINGS.floor.experimentDrivers;
+    for (const k of ['v4.4', 'cand-1203b4', 'dualdriver-*']) assert.ok(d.includes(k), k);
+    assert.ok(!d.includes('v4.3-2'), '4.3-2 stays retired for new work');
+});

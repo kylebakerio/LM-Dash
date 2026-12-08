@@ -194,10 +194,15 @@ export function curatedSetup(pl) {
     const bits = v == null ? [] : v.split('+').map((b) => b.trim()).filter((b) => b && b.toLowerCase() !== 'docs');
     return bits.length ? bits.join('+') : null;
 }
+// THE RELEASED NAMES OF TWO CANDIDATE KEYS (2026-12-08, Kyle: "call the matching candidate prompt 1.3b and B4 to 4.4"): by part, display
+// only -- the stored rows keep their keys. cand-1201b2 as a PROMPT is v1.3b's text byte for byte; cand-1203b4 as a DRIVER is 4.4's build
+// (only its version differs), named "(B4)" so a B4 row and a v4.4 row of one model stay told apart. cand-1201b2 as a DRIVER is B2: unchanged.
+const SETUP_ALIAS = { 'sysprompt-cand-1201b2': 'system prompt v1.3b', 'taskdriver-cand-1203b4': 'driver v4.4 (B4)' };
 /** A setup in words, for a row's config line. */
 export function curatedSetupWords(setup) {
     if (!setup) return null;
     return String(setup).split('+').map((b) => {
+        if (SETUP_ALIAS[b]) return SETUP_ALIAS[b];
         const m = /^(sysprompt|taskdriver)-v(.+)$/.exec(b);
         if (!m) return b;
         return m[1] === 'sysprompt' ? `system prompt v${m[2].replace(/-/g, '.')}` : `driver v${m[2]}`;
