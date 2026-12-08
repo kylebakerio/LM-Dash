@@ -63,6 +63,13 @@ export function SimpleLaunch({ appStore, client, modeGateRef, visible = true, on
   const folds = useRef({ saved: true, picker: false, others: false });
   const wasActive = useRef(null);
   useEffect(() => () => { mounted.current = false; }, []);
+  // the rows are cut to the terminal's width here: draw again when it changes (Ink alone would re-wrap the old cut)
+  useEffect(() => {
+    if (!stdout || typeof stdout.on !== 'function') return undefined;
+    const onResize = () => tick((n) => n + 1);
+    stdout.on('resize', onResize);
+    return () => { if (typeof stdout.off === 'function') stdout.off('resize', onResize); };
+  }, [stdout]);
 
   async function load() {
     try {
@@ -228,7 +235,7 @@ export function SimpleLaunch({ appStore, client, modeGateRef, visible = true, on
     const sideRoom = room - b.length - 3;
     return h(Box, { key: r.key },
       marker(f, '  '), label(title), h(Text, { bold: f, color: f ? 'cyan' : undefined }, b),
-      side && sideRoom >= 8 ? h(Text, { dimColor: true }, `   ${clip(side, sideRoom)}`) : null);
+      side && sideRoom >= 8 ? h(Text, { dimColor: true, wrap: 'truncate-end' }, `   ${clip(side, sideRoom)}`) : null);
   };
   const foldRow = (r, text, side) => {
     const f = cur && cur.key === r.key;
@@ -236,8 +243,8 @@ export function SimpleLaunch({ appStore, client, modeGateRef, visible = true, on
     const head = clip(`[${open ? '-' : '+'}] ${text}`, cols - 4);
     const sideRoom = cols - 1 - 3 - head.length - 2;
     return h(Box, { key: r.key },
-      marker(f), h(Text, { bold: true, color: f ? 'cyan' : undefined }, head),
-      !open && side && sideRoom >= 8 ? h(Text, { dimColor: true }, `  ${clip(side, sideRoom)}`) : null);
+      marker(f), h(Text, { bold: true, color: f ? 'cyan' : undefined, wrap: 'truncate-end' }, head),
+      !open && side && sideRoom >= 8 ? h(Text, { dimColor: true, wrap: 'truncate-end' }, `  ${clip(side, sideRoom)}`) : null);
   };
 
   // the status: what is running, or why the last start failed
@@ -278,8 +285,13 @@ export function SimpleLaunch({ appStore, client, modeGateRef, visible = true, on
   for (const r of pickerRows) {
     if (r.kind === 'pickerHead') { picker.push(foldRow(r, 'Pick a model (context, thinking, agent)', pickerSide)); continue; }
     if (r.kind === 'model') picker.push(fieldRow(r, 'Model', `‹ ${m.label} ›`, `${SOURCE[m.source] || ''}${engineNote(m)} · ${m.variants.length} setup${m.variants.length === 1 ? '' : 's'} (${models.indexOf(m) + 1}/${models.length})`));
-    // each variant names its build (2026-12-07: a profile is a tested model + build pair; the card is picked at Start)
-    else if (r.kind === 'variant') picker.push(fieldRow(r, 'Context', `‹ ${v.short || v.label} ›`, v.runnable ? [v.kv ? `KV ${v.kv}` : null, v.build ? `build ${v.build}` : null, v.isDefault ? 'suggested' : null].filter(Boolean).join(' · ') : `can't run here: ${v.reason}`));
+    // each variant names its build (2026-12-07: a profile is a tested model + build pair; the card is picked at Start) --
+    // on a row of its own under the context, as the web's note under its select: a lab profile's label is long
+    else if (r.kind === 'variant') {
+      picker.push(fieldRow(r, 'Context', `‹ ${v.short || v.label} ›`));
+      const facts = v.runnable ? [v.kv ? `KV ${v.kv}` : null, v.build ? `build ${v.build}` : null, v.isDefault ? 'suggested' : null].filter(Boolean).join(' · ') : `can't run here: ${v.reason || 'unavailable'}`;
+      if (facts) picker.push(h(Text, { key: 'facts', color: v.runnable ? undefined : 'yellow', dimColor: v.runnable, wrap: 'truncate-end' }, `${' '.repeat(15)}${clip(facts, cols - 16)}`));
+    }
     else if (r.kind === 'thinking') {
       const lv = m.thinking.levels.includes(choice.thinking) ? choice.thinking : m.thinking.default;
       picker.push(fieldRow(r, 'Thinking', `‹ ${thinkingLabel(m.thinking, lv)} ›`, m.thinking.start ? 'sent with the start · higher levels write more tokens' : 'higher levels write more tokens'));
@@ -329,9 +341,11 @@ export function SimpleLaunch({ appStore, client, modeGateRef, visible = true, on
     const used = APP_HEADER + out.length + others + 1 /* saved title */ + picker.length + 1 /* advanced */ + 1 /* keys */ + 1;
     const room = Math.max(3, rows - used);
     const first = Math.max(0, Math.min(saved.length - room, (cur && cur.kind === 'saved' ? cur.i : 0) - Math.floor(room / 2)));
-    savedBlock.push(h(Text, { key: 'svt', bold: true, wrap: 'truncate-end' }, ` Saved configs (${saved.length}) `, h(Text, { dimColor: true, bold: false }, L.active ? '— start one once this one is stopped' : '— Enter starts one as saved')));
+    const last = Math.min(saved.length, first + room);
+    const shown = saved.length > room ? `, ${first + 1}–${last} shown` : '';   // the list scrolls with the focus
+    savedBlock.push(h(Text, { key: 'svt', bold: true, wrap: 'truncate-end' }, ` Saved configs (${saved.length}${shown}) `, h(Text, { dimColor: true, bold: false }, L.active ? '— start one once this one is stopped' : '— Enter starts one as saved')));
     if (!saved.length) savedBlock.push(h(Text, { key: 'sv-none', dimColor: true, wrap: 'truncate-end' }, '   None saved yet (Advanced: p saves a profile).'));
-    for (let i = first; i < Math.min(saved.length, first + room); i++) {
+    for (let i = first; i < last; i++) {
       const f = cur && cur.kind === 'saved' && cur.i === i;
       savedBlock.push(h(Text, { key: `sv${i}`, color: f ? 'cyan' : saved[i].runnable === false ? 'gray' : undefined, bold: f, wrap: 'truncate-end' }, `${f ? ' ▸ ' : '   '}${lines[i].slice(0, cols - 4)}`));
     }

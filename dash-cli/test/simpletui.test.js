@@ -377,7 +377,7 @@ function sized(el, { columns, rows }) {
   const stdin = Object.assign(new EventEmitter(), { isTTY: true, q: [], setRawMode() {}, setEncoding() {}, resume() {}, pause() {}, ref() {}, unref() {} });
   stdin.read = () => (stdin.q.length ? stdin.q.shift() : null);
   const inst = inkRender(el, { stdout, stdin, stderr: new EventEmitter(), debug: true, exitOnCtrlC: false, patchConsole: false });
-  return { inst, frame: () => last, write: (k) => { stdin.q.push(k); stdin.emit('readable'); stdin.emit('data', k); } };
+  return { inst, stdout, frame: () => last, write: (k) => { stdin.q.push(k); stdin.emit('readable'); stdin.emit('data', k); } };
 }
 
 test('Simple at 60x24: every row fits (no wrap), idle with the picker open and while a model runs', async (t) => {
@@ -405,4 +405,38 @@ test('Simple at 60x24: every row fits (no wrap), idle with the picker open and w
   await sleep(80);
   const lines = check('running');
   assert.ok(lines.some((l) => /Other configs/.test(l)));
+});
+
+test('Simple: a saved list longer than the screen says which rows it shows, and scrolls with the focus', async (t) => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ name: `cfg ${String(i + 1).padStart(2, '0')}`, engine: 'llama', model: 'm', ctx: 4096, lastLoadedAt: null, runnable: true, tag: null }));
+  const view = await mount(t, { client: fakeDashboard({ catalog: { ...CATALOG, saved: many } }), appStore: stopped(), launchMode: 'simple' });
+  view.stdin.write('2');
+  await sleep(150);
+  let out = view.lastFrame();
+  const m = /Saved configs \(30, 1–(\d+) shown\)/.exec(out);
+  assert.ok(m, out);
+  const n = Number(m[1]);
+  assert.ok(n >= 3 && n < 30);
+  assert.ok(out.includes(`cfg ${String(n).padStart(2, '0')}`) && !out.includes(`cfg ${String(n + 1).padStart(2, '0')}`));
+  for (let i = 0; i < n + 2; i++) { view.stdin.write(DOWN); await sleep(15); }
+  await sleep(40);
+  out = view.lastFrame();
+  assert.match(out, new RegExp(`▸ cfg ${String(n + 3).padStart(2, '0')}`), 'the focus stays in view');
+  assert.doesNotMatch(out, /Saved configs \(30, 1–/);
+});
+
+test('Simple: a terminal made narrower is drawn again at its new width (no row wraps)', async (t) => {
+  const appStore = stopped();
+  const v = sized(React.createElement(App, { client: fakeDashboard(), appStore, serverUrl: 'http://localhost:3000', launchMode: 'simple' }), { columns: 100, rows: 24 });
+  t.after(() => v.inst.unmount());
+  await sleep(80);
+  v.write('2');
+  await sleep(150);
+  assert.match(v.frame(), /\[\+\] Pick a model \(context, thinking, agent\) {2}Ternary/);
+  v.stdout.columns = 60;
+  v.stdout.emit('resize');
+  await sleep(120);
+  for (const l of v.frame().split('\n')) assert.ok(l.length <= 60, `a ${l.length}-column row: "${l}"`);
+  assert.ok(v.frame().split('\n').some((l) => /^ {3}\[\+\] Pick a model \(context, thinking, agent\)/.test(l)), 'the fold row is one row');
+  assert.ok(!v.frame().split('\n').some((l) => /^ +thinking, agent\)/.test(l)), 'not wrapped');
 });
