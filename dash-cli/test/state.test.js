@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createAppStore } from '../src/state.js';
+import { createAppStore, hasPlugin } from '../src/state.js';
 import { THREE_DEVICE_STATS } from './panels.test.js';
 
 test('SSE events drive the store', () => {
@@ -135,4 +135,40 @@ test('external-server events (dashboard polling a llama-server it did not launch
 
   appStore.onSSEEvent({ state: 'stopped', model: '' });
   assert.equal(appStore.store.getState().server.external, null);
+});
+
+// 2026-12-07 (the chat's prompt-reading line, like the web's ui/shared/chatlive.js): the dashboard's own server's
+// PREFILL_PROGRESS as {progress, nTokens, tps, at}; gone at the first token (GEN_PROGRESS) and at COMPLETION. A lane's
+// server (a frame with `external` set) is never the chat's.
+test('live.prefill: own server only, cleared by the first token and by COMPLETION', () => {
+  const s = createAppStore();
+  const base = { state: 'ready', model: '/m/a.gguf', external: null };
+  s.onSSEEvent({ ...base, log: 'PREFILL_PROGRESS:0.52:900.00:9000:950.00' });
+  const p = s.store.getState().live.prefill;
+  assert.equal(p.progress, 0.52);
+  assert.equal(p.nTokens, 9000);
+  assert.equal(p.tps, 950);
+  assert.ok(p.at > 0);
+  s.onSSEEvent({ ...base, log: 'GEN_PROGRESS:30.0:31.0:5' });
+  assert.equal(s.store.getState().live.prefill, null, 'the first token ends the reading');
+  s.onSSEEvent({ ...base, log: 'PREFILL_PROGRESS:0.10:100.00:500:' });
+  assert.equal(s.store.getState().live.prefill.tps, 100, 'no instantaneous rate: the cumulative one');
+  s.onSSEEvent({ ...base, log: 'COMPLETION:' + JSON.stringify({ runId: 'x1' }) });
+  assert.equal(s.store.getState().live.prefill, null);
+  s.onSSEEvent({ state: 'stopped', external: { port: 8080, busy: true }, log: 'PREFILL_PROGRESS:0.30:500.00:3000:500.00' });
+  assert.equal(s.store.getState().live.prefill, null, 'a lane\'s server is not the chat\'s');
+});
+
+// The plugins the dashboard runs (GET /api/plugins): the lab-only parts of the TUI show only with the bench plugin.
+test('plugins: unknown until the dashboard says; hasPlugin reads the names', () => {
+  const s = createAppStore();
+  assert.equal(s.store.getState().plugins, null);
+  assert.equal(hasPlugin(s.store.getState(), 'bench'), false);
+  s.onPlugins({ coreApi: 1, plugins: [{ name: 'bench', version: '0.1.0' }] });
+  assert.deepEqual(s.store.getState().plugins, ['bench']);
+  assert.equal(hasPlugin(s.store.getState(), 'bench'), true);
+  s.onPlugins({ plugins: [] });
+  assert.equal(hasPlugin(s.store.getState(), 'bench'), false);
+  s.onPlugins(null);
+  assert.deepEqual(s.store.getState().plugins, [], 'an answer without a list: none');
 });

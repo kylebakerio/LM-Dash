@@ -4,7 +4,7 @@
 // it with its UI: the question and its options in the chat, an answer by a click or typed, sent through opencode's API
 // (POST /question/:id/reply {answers: [[label]]}) so the turn goes on; Stop still rejects it; with no answer in
 // questionTimeoutMs (30 min) the agent is told to go on on its own judgment and say what it assumed -- said in the chat.
-// dash-cli's chat has no such UI: it keeps the deny.
+// dash-cli's Chat runner answers it too since 12-07 (dash-cli/src/ocrunner.js passes questions: true); the default stays deny.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('fs');
@@ -33,7 +33,7 @@ test('the reducer: a question asked is listed; replied or rejected, it goes', ()
     assert.strictEqual(M.busyLine({ ...st, busy: true }), 'working · waiting for your answer');
 });
 
-test('config: serve mode keeps the question tool only when the caller has the UI for it (the dashboard), dash-cli keeps the deny', () => {
+test('config: serve mode keeps the question tool only when the caller has the UI for it (questions: true), else the deny', () => {
     const TARGET = { baseURL: 'http://127.0.0.1:8095/v1', ctx: 65536, model: '/m/q.gguf', port: 8095 };
     const p = C.agentPaths(os.tmpdir(), {});
     const cli = C.buildConfig({ target: TARGET, settings: { driver: false, prompt: false }, paths: p, mode: 'serve' });

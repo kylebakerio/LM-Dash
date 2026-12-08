@@ -79,7 +79,12 @@ export function createAppStore() {
       gpus: {},
       net: [], promptTps: [], genTps: [],
     },
-    live: { promptTps: null, genTps: null, genInst: null, ctxUsed: 0, ctxTotal: 0, active: false },
+    // prefill: the prompt the dashboard's OWN server is reading now ({ progress 0-1, nTokens, tps, at }), else null --
+    // the chat's "reading the prompt" line (2026-12-07); never a lane's server (a frame with `external`).
+    live: { promptTps: null, genTps: null, genInst: null, ctxUsed: 0, ctxTotal: 0, active: false, prefill: null },
+    // The dashboard's plugins by name (GET /api/plugins), null until it has said. The lab-only parts of the TUI (the
+    // take-over's give-back clock, the Lab manager's chat) show only with 'bench' (Kyle 12-07).
+    plugins: null,
     completions: [], // newest last
     logTail: [],
   });
@@ -164,8 +169,14 @@ export function createAppStore() {
         // servers omit it, so fall back to the cumulative one.
         const inst = parseFloat(parts[4]);
         const tps = Number.isFinite(inst) ? inst : parseFloat(parts[2]);
+        const progress = parseFloat(parts[1]);
+        const nTokens = parseInt(parts[3], 10);
+        const own = !evt.external;
         store.setState((st) => ({
-          live: { ...st.live, promptTps: Number.isFinite(tps) ? tps : st.live.promptTps, active: true },
+          live: {
+            ...st.live, promptTps: Number.isFinite(tps) ? tps : st.live.promptTps, active: true,
+            prefill: own ? { progress: Number.isFinite(progress) ? progress : null, nTokens: Number.isFinite(nTokens) ? nTokens : null, tps: Number.isFinite(tps) ? tps : null, at: Date.now() } : st.live.prefill,
+          },
         }));
         const now = Date.now();
         if (Number.isFinite(tps) && !lanesHold() && now - lastLivePush.promptTps > LIVE_PUSH_MIN_GAP_MS) {
@@ -182,6 +193,7 @@ export function createAppStore() {
             genTps: Number.isFinite(avg) ? avg : st.live.genTps,
             genInst: Number.isFinite(inst) ? inst : st.live.genInst,
             active: true,
+            prefill: evt.external ? st.live.prefill : null,   // the first token: the prompt is read
           },
         }));
         const now = Date.now();
@@ -214,11 +226,17 @@ export function createAppStore() {
         }
         noteCompletion(row);
         store.setState((st) => ({
-          live: { ...st.live, promptTps: null, genTps: null, genInst: null, active: false },
+          live: { ...st.live, promptTps: null, genTps: null, genInst: null, active: false, prefill: null },
         }));
       } else {
         store.setState((st) => ({ logTail: [...st.logTail, log].slice(-LOG_CAP) }));
       }
+    },
+
+    // GET /api/plugins: { plugins: [{ name, ... }] } -> the names; anything else -> none.
+    onPlugins(answer) {
+      const list = answer && Array.isArray(answer.plugins) ? answer.plugins.map((p) => p && p.name).filter((n) => typeof n === 'string') : [];
+      store.setState({ plugins: list });
     },
 
     // A topology answer (/api/topology, or the copy sent with /api/profiles).
@@ -293,6 +311,11 @@ export function createAppStore() {
   };
 
   return api;
+}
+
+// Does the dashboard run this plugin (false while unknown: lab-only parts stay hidden until it has said)?
+export function hasPlugin(state, name) {
+  return !!(state && Array.isArray(state.plugins) && state.plugins.includes(name));
 }
 
 // React hook: subscribe a component to the store.

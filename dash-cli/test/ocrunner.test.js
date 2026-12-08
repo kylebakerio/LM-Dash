@@ -36,6 +36,8 @@ class FakeServe {
   async prompt(sid, dir, text, o) { this.calls.push(['prompt', sid, dir, text, o]); setTimeout(() => { for (const e of EVENTS) this.listener && this.listener(e); }, 5); }
   async abort(sid, dir) { this.calls.push(['abort', sid, dir]); }
   async replyPermission(id, dir, r) { this.calls.push(['reply', id, dir, r]); }
+  async replyQuestion(id, dir, answers) { this.calls.push(['answer', id, dir, answers]); }
+  async rejectQuestion(id, dir) { this.calls.push(['reject', id, dir]); }
   async stop() { this.calls.push(['stop']); }
   killNow() {}
 }
@@ -48,7 +50,8 @@ test('OcRunner: a serve-mode launch (yolo by default, the configured driver + pr
   assert.deepEqual({ ...RUNNER_DEFAULTS }, { docs: false, permissions: 'allow', agent: 'build' }, 'driver / prompt: on where configured');
   assert.equal(await r.start(), true);
   const cfg = JSON.parse(FakeServe.last.o.env.OPENCODE_CONFIG_CONTENT);
-  assert.deepEqual(cfg.permission, { '*': 'allow', task: 'deny', question: 'deny' });
+  // 2026-12-07: Chat answers opencode's question tool (as the dashboard's agent chats do since 7e88ab1): it is offered
+  assert.deepEqual(cfg.permission, { '*': 'allow', task: 'deny' });
   assert.ok(!cfg.provider.lldash.models['lldash-32k'].options, 'thinking default: no base level (the server template decides)');
   assert.equal(FakeServe.last.o.cwd, dir);
   await r.send('please run ls', { variant: 'low' });
@@ -176,4 +179,72 @@ test('chat: /oc with a directory that does not exist says so and starts nothing'
   await type(view, '/oc on /no/such/dir/here');
   assert.equal(record.length, 0);
   assert.match(view.lastFrame(), /not a directory/);
+});
+
+// 2026-12-07: the question tool in Chat (the dashboard's chats answer it since 7e88ab1), queued messages, the driver's tasks
+const ASK = { type: 'question.asked', properties: { id: 'que_1', sessionID: SID, questions: [{ question: 'Which lane?', options: [{ label: 'laptop-3060' }] }] } };
+const BUSY = { type: 'session.status', properties: { sessionID: SID, status: { type: 'busy' } } };
+const IDLE = { type: 'session.idle', properties: { sessionID: SID } };
+
+async function readyRunner(o = {}) {
+  const { home, p } = labHome();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ocwork-'));
+  const r = new OcRunner({ dir, target: { baseURL: 'http://127.0.0.1:9/v1', port: 9, ctx: 32768, model: 'm', engine: 'llama' }, paths: p, home, env: { XDG_DATA_HOME: path.join(home, 'xdg') }, ServeImpl: FakeServe, ...o });
+  await r.start();
+  return { r, home, dir, serve: FakeServe.last };
+}
+
+test('OcRunner: a question asked is answered (or dismissed) through opencode\'s own calls; it says when it goes on by itself', async () => {
+  const { r, dir, serve } = await readyRunner();
+  serve.listener(ASK);
+  assert.equal(r.state.questions.length, 1);
+  assert.ok(r.state.questions[0].expiresAt > Date.now() + 29 * 60000, 'it goes on without an answer in 30 min');
+  await r.answer('que_1', [['laptop-3060']]);
+  assert.deepEqual(serve.calls.find((c) => c[0] === 'answer'), ['answer', 'que_1', dir, [['laptop-3060']]]);
+  await r.dismiss('que_2');
+  assert.deepEqual(serve.calls.find((c) => c[0] === 'reject'), ['reject', 'que_2', dir]);
+  await r.stop();
+});
+
+test('OcRunner: a question nobody answers in time: the agent is told to go on with its best judgment', async () => {
+  const { r, serve } = await readyRunner({ questionTimeoutMs: 30 });
+  serve.listener(ASK);
+  await sleep(80);
+  const a = serve.calls.find((c) => c[0] === 'answer');
+  assert.ok(a, 'answered for the owner');
+  assert.match(a[3][0][0], /no answer within .*: the user may be away\. Go on with your best judgment/);
+  serve.listener({ ...ASK, properties: { ...ASK.properties, id: 'que_2', questions: [{ question: 'Pick', options: [{ label: 'a' }], custom: false }] } });
+  await sleep(80);
+  assert.ok(serve.calls.some((c) => c[0] === 'reject' && c[1] === 'que_2'), 'one that takes no typed answer is dismissed');
+  await r.stop();
+});
+
+test('OcRunner: a message while a turn runs is queued; edited, deleted; the rest goes in as ONE next turn', async () => {
+  const { r, serve } = await readyRunner();
+  serve.listener(BUSY);
+  assert.equal(r.state.busy, true);
+  const a = await r.send('first extra');
+  const b = await r.send('second extra');
+  assert.equal(a.queued, true);
+  assert.deepEqual(r.snapshot().queued.map((q) => q.text), ['first extra', 'second extra']);
+  r.editQueued(b.id, 'second, changed');
+  assert.throws(() => r.removeQueued('nope'), /already sent/);
+  assert.equal(serve.calls.filter((c) => c[0] === 'prompt').length, 0, 'nothing sent while busy');
+  serve.listener(IDLE);
+  await sleep(20);
+  const sent = serve.calls.filter((c) => c[0] === 'prompt');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0][3], 'first extra\n\nsecond, changed');
+  assert.deepEqual(r.snapshot().queued, []);
+  await r.stop();
+});
+
+test('OcRunner: the task driver\'s tasks for the session, from its own file', async () => {
+  const { r, home } = await readyRunner({ tasksMs: 20 });
+  const f = path.join(home, 'xdg', 'opencode', 'task-driver', `${SID}.json`);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, JSON.stringify({ tasks: [{ id: 1, title: 'read the code', status: 'done' }, { id: 2, title: 'fix it', status: 'open' }] }));
+  await sleep(80);
+  assert.deepEqual(r.snapshot().tasks.tasks.map((t) => t.title), ['read the code', 'fix it']);
+  await r.stop();
 });

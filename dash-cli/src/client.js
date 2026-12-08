@@ -106,6 +106,42 @@ export class McClient {
     return res;
   }
 
+  // Any method, with headers of its own (2026-12-07: the dashboard's agent chats -- the chat owner's cookie). Never
+  // throws for an HTTP status: -> { status, data, setCookies, retryAfter } and the caller reads the code (a 429, a 404,
+  // a 409 'already sent'). A request that reached no server throws with err.network = true.
+  async request(method, p, body, { headers = {}, timeoutMs = 20000 } = {}) {
+    const hasBody = body !== undefined && method !== 'GET' && method !== 'DELETE';
+    let res;
+    try {
+      res = await this._fetch(this.baseUrl + p, {
+        method,
+        headers: { ...(hasBody ? { 'Content-Type': 'application/json' } : {}), ...this._authHeaders(), ...headers },
+        ...(hasBody ? { body: JSON.stringify(body ?? {}) } : {}),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      const e = new Error(`${p}: ${err && err.name === 'TimeoutError' ? 'no answer' : (err && err.message) || 'unreachable'}`);
+      e.network = true;
+      throw e;
+    }
+    const text = await res.text().catch(() => '');
+    let data;
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text || `HTTP ${res.status}` }; }
+    const setCookies = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie()
+      : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie')] : []);
+    const ra = parseInt(res.headers.get('retry-after') || '', 10);
+    return { status: res.status, ok: res.ok, data, setCookies, retryAfter: Number.isFinite(ra) ? ra : null };
+  }
+
+  // A long-lived GET (an agent chat's event stream) with headers of its own: the Response, read by the caller. No
+  // timeout (a live stream is alive); `signal` closes it.
+  async openStream(p, { headers = {}, signal } = {}) {
+    return this._fetch(this.baseUrl + p, {
+      headers: { Accept: 'text/event-stream', ...this._authHeaders(), ...headers },
+      ...(signal ? { signal } : {}),
+    });
+  }
+
   async deleteJson(p, { timeoutMs = 10000 } = {}) {
     const res = await this._fetch(this.baseUrl + p, {
       method: 'DELETE',

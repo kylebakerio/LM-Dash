@@ -94,3 +94,57 @@ test('REST: getJson/postJson surface errors cleanly', async (t) => {
   await assert.rejects(() => client.postJson('/err', {}), /nope/);
   await assert.rejects(() => client.getJson('/missing'), /HTTP 404/);
 });
+
+// 2026-12-07 (the dashboard's agent chats in Chat): a request with its own headers (the chat owner's cookie), the
+// status, body and Set-Cookie of the answer -- never thrown for a non-2xx (the caller reads the code); and a stream
+// opened with the same headers (a chat's event stream).
+test('request: method, extra headers and the bearer token go out; status, data and set-cookie come back without a throw', async (t) => {
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, cookie: req.headers.cookie || null, auth: req.headers.authorization || null, body });
+      if (req.url === '/api/oc/first') {
+        res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'oc_owner=abcdefghijklmnopqrstuvwxyz012345; HttpOnly; SameSite=Strict; Path=/api/oc/; Max-Age=43200' });
+        return res.end(JSON.stringify({ opencode: true }));
+      }
+      if (req.url === '/api/oc/busy') { res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '3' }); return res.end(JSON.stringify({ error: 'try again later' })); }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+      res.write(`data: ${JSON.stringify({ type: 'lldash.snapshot' })}\n\n`);
+      setTimeout(() => res.end(), 30);
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const client = new McClient(url, { token: 'pw' });
+
+  const r = await client.request('POST', '/api/oc/first', { text: 'x' }, { headers: { Cookie: 'oc_owner=old' } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data, { opencode: true });
+  assert.deepEqual(r.setCookies, ['oc_owner=abcdefghijklmnopqrstuvwxyz012345; HttpOnly; SameSite=Strict; Path=/api/oc/; Max-Age=43200']);
+  assert.deepEqual(seen[0], { method: 'POST', url: '/api/oc/first', cookie: 'oc_owner=old', auth: 'Bearer pw', body: '{"text":"x"}' });
+
+  const busy = await client.request('POST', '/api/oc/busy', {});
+  assert.equal(busy.status, 429);
+  assert.equal(busy.data.error, 'try again later');
+  assert.equal(busy.retryAfter, 3);
+
+  const g = await client.request('GET', '/api/oc/x');
+  assert.equal(seen[2].method, 'GET');
+  assert.equal(seen[2].body, '', 'a GET sends no body');
+  assert.equal(g.status, 200);
+
+  const res = await client.openStream('/api/oc/chats/abc/events', { headers: { Cookie: 'oc_owner=new' } });
+  assert.equal(res.status, 200);
+  const text = await res.text();
+  assert.match(text, /lldash\.snapshot/);
+  assert.equal(seen[3].cookie, 'oc_owner=new');
+  assert.equal(seen[3].auth, 'Bearer pw');
+});
+
+test('request: a server that does not answer is an error with network: true (the caller keeps the message unsent)', async () => {
+  const client = new McClient('http://127.0.0.1:9');
+  await assert.rejects(() => client.request('POST', '/api/oc/first', {}, { timeoutMs: 2000 }), (err) => err.network === true);
+});
