@@ -160,7 +160,9 @@ function load(file = FILE) {
 }
 
 // B4 released as v4.4 (2026-12-08): the run's prompt parts and the item's env, spelled the candidate's way (one row)
-const ENV_ALIAS = Object.freeze({ CODEBENCH_SYSPROMPT: { 'v1-3b': 'cand-1201b2' }, CODEBENCH_TASK_DRIVER: { 'v4.4': 'cand-1203b4' } });
+// v4.4b's item set v4.4b: its pre-edge battery (level +taskdriver-v4.4) is the B4 row's run; its own battery's level (+taskdriver-v4.4b) is
+// another suffix, so the env alias never lets the final grade into a B4 entry
+const ENV_ALIAS = Object.freeze({ CODEBENCH_SYSPROMPT: { 'v1-3b': 'cand-1201b2' }, CODEBENCH_TASK_DRIVER: { 'v4.4': 'cand-1203b4', 'v4.4b': 'cand-1203b4' } });
 const canonLevel = (lvl) => String(lvl || '').split('+').map((b) => require('./models').PROMPT_BIT_ALIAS[b.trim()] || b).join('+');
 const canonEnv = (env) => Object.fromEntries(Object.entries(env || {}).map(([k, v]) => [k, (ENV_ALIAS[k] && ENV_ALIAS[k][v]) || v]));
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -208,7 +210,7 @@ function queueLaunches(db) {
     const out = new Map();
     try { for (const q of db.prepare('SELECT label, launch_cmd, env_json FROM queue_items').all()) out.set(q.label, `${q.launch_cmd || ''} ${q.env_json || ''}`); }
     catch { /* no queue table: only the results' own launch_command */ }
-    return out;
+    return require('./models').addPreedgeTwins(out);   // v4.4b's <label>-preedge battery is its item's run (2026-12-08)
 }
 
 /** label -> the queue item's parsed env ({} when unreadable); what a variant entry's env values are checked against. */
@@ -220,7 +222,7 @@ function queueEnvs(db) {
             out.set(q.label, env);
         }
     } catch { /* no queue table */ }
-    return out;
+    return require('./models').addPreedgeTwins(out);   // v4.4b's <label>-preedge battery: its item's env (2026-12-08)
 }
 
 /** The runs table's per-attempt columns a `detail` count reads (lib/officialgrid.js), each as itself or NULL when the table

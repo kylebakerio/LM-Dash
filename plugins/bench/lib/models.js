@@ -850,7 +850,14 @@ function queueLaunchByBattery() {
             }
         } finally { ro.close(); }
     } catch { /* no database: every Strata battery is the stock one, as before */ }
-    return out;
+    return addPreedgeTwins(out);
+}
+/** Task driver v4.4b (codebench harness/edge_check.py, 2026-12-08): a run writes its pre-edge grade as the battery <label>-preedge, which no
+ *  queue item names; it is that item's run (its launch, its declared row variant), so it is filed by the item's command. A battery that
+ *  really carries such a name keeps its own. */
+function addPreedgeTwins(map) {
+    for (const [b, cmd] of [...map]) if (!/-preedge$/.test(b) && !map.has(b + '-preedge')) map.set(b + '-preedge', cmd);
+    return map;
 }
 const HELPER_LABEL = { 'qwen3.8-27b-gsq-rco-iq2-xs': 'Qwen3.8-27B GSQ-RCO IQ2_XS',
     'qwen3.8-27b-ud-q8-k-xl': 'Qwen3.8-27B UD-Q8_K_XL', 'qwen3.8-27b-ud-q4-k-xl': 'Qwen3.8-27B UD-Q4_K_XL' };
@@ -3862,7 +3869,7 @@ module.exports = {
     MAYA_QUALITY_WORDS, MAYA_FIELDS, MAYA_ARGS, mayaClassify, mayaFacets, mayaServing, strataServing, strataServingKey, speedServing, hipfireLabel, requestSpeedKey, runServed, servedOf, launchSnapOf, speedLaunchKey, speedConfigsFor, servingSpeedOf, normalizeLaunch,
     splitGgufName, parseFlags, configKey, ctxLabel, effectiveContext, filedFacets, withScaffold, withLocalVariant, controlVectorVariant, withWeightsFile, batteryIdentity, primeWeights, readRequests, queueLaunchByBattery, buildIndex, rowVariant, isInternalRow, reliabilityNotes, buildIdFor, strataVariant, strataLaunchName, strataLaunchInfo, mayaLaunch, mayaLaunchName, mayaVariant, mayaIdentity, requestModel, describeRunning, runDescriptor, parseBestConfigs, parseTaskYaml, retiredTaskIds, diagnosticTaskIds, isDiagnosticTask, scoredTaskTotal, foldDiagnosticRows, diagnosticMap,
     parseLlamaBenchLog, foldQualityRows, aggregateQuality, bucketPrompt, prefillCurve, readSkills, skillsOf, readTaskMeta, overflowedOfRuns, conditionalOfRuns,
-    promptLevelOf, promptWithoutLevel, PROMPT_BIT_ALIAS, problemId, problemOf, metaOf, withLevelProblems, LEVEL_MIN_CONFIGS, isUnscoredProblem,
+    promptLevelOf, promptWithoutLevel, PROMPT_BIT_ALIAS, addPreedgeTwins, problemId, problemOf, metaOf, withLevelProblems, LEVEL_MIN_CONFIGS, isUnscoredProblem,
     mean, median, spread, quantile, matchBestConfigs, splitCsvLine, runSpeed, sumRunSpeed,
     OPENCODE_ALIAS, BATTERY_MODEL, CLOUD, STATUS_ORDER, EXCLUDED_STATUS,
 };

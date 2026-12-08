@@ -174,7 +174,7 @@ const DEFAULT_SETTINGS = {
         // (lib/experiments.js queueing) whose lanes include the lane gets its next items. Off until switched on (experimentTier); a lane's
         // look-ahead (items of one experiment waiting there) defaults to experimentLookahead; a task driver outside experimentDrivers (a name or
         // a prefix*) is retired for new work; officialFillScript runs the official-fill feeders; a feeder call may take feederTimeoutS.
-        experimentTier: false, experimentLookahead: 2, experimentDrivers: ['v4.4', 'cand-1203b4', 'dualdriver-*'], feederTimeoutS: 180,   // v4.4: B4 released (12-08)
+        experimentTier: false, experimentLookahead: 2, experimentDrivers: ['v4.4b', 'v4.4', 'cand-1203b4', 'dualdriver-*'], feederTimeoutS: 180,   // v4.4: B4 released; v4.4b: + the edge check (12-08)
         officialFillScript: path.join(require('./core').ROOT_DIR, 'sweeps', 'official-set-1122', 'official-fill.py'),
         // never fed, whatever a config list says: a launch matching one of these, or a template item whose notes say BACKBURNER
         never: [{ pattern: 'Flash-Next-UD-Q2_K_XL', why: 'Kyle 10-21: Flash-Next UD-Q2_K_XL on one XTX (experts streamed from /data) is on the backburner, "too inefficient to run as a single card config"' },

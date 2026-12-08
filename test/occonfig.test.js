@@ -210,7 +210,7 @@ test('prepareLaunch: no sidebar when the driver is off, or when the user set OPE
 
 test('settings: normalizeSettings fills the lab defaults and rejects what opencode would not take', () => {
     const s = C.normalizeSettings({});
-    assert.deepStrictEqual(s, { thinking: 'default', driver: true, prompt: true, sidebar: true, docs: false, permissions: 'config', reserved: 22528, window: null, agent: 'build', mode: null });
+    assert.deepStrictEqual(s, { thinking: 'default', driver: true, prompt: true, sidebar: true, docs: false, permissions: 'config', reserved: 22528, window: null, agent: 'build', mode: null, edgeCheck: true });
     assert.strictEqual(C.normalizeSettings({ permissions: 'allow' }, { permissions: 'ask' }).permissions, 'allow');
     assert.strictEqual(C.normalizeSettings({}, { permissions: 'allow' }).permissions, 'allow');
     assert.throws(() => C.normalizeSettings({ reserved: -1 }), /reserved/);
@@ -316,4 +316,17 @@ test('buildConfig aliases: the ids a session used become the live model too (lld
     assert.ok(models['lldash-103k'] && models['lldash-224k']);
     assert.strictEqual(models['lldash-103k'].limit.context, 262144);
     assert.ok(!models['gpt-4o'] && !models['lldash-../x'], 'nothing else');
+});
+
+test('buildConfig: the driver\'s edge check (0.4.4b) is on unless the settings turn it off; off passes edgeCheck: false (the Lab manager\'s own turns)', () => {
+    const { p } = labHome();
+    assert.strictEqual(C.DEFAULTS.edgeCheck, true);
+    const on = C.buildConfig({ target: TARGET, settings: { driver: true, prompt: false }, paths: p, mode: 'serve' });
+    assert.deepStrictEqual(on.plugin, [['file://' + p.driver, { mode: 'focus' }]], 'default: the driver\'s own default (on in 0.4.4b)');
+    for (const v of [false, 'off', 'false', 0]) {
+        const off = C.buildConfig({ target: TARGET, settings: { driver: true, prompt: false, edgeCheck: v }, paths: p, mode: 'serve' });
+        assert.deepStrictEqual(off.plugin, [['file://' + p.driver, { mode: 'focus', edgeCheck: false }]], String(v));
+    }
+    assert.strictEqual(C.normalizeSettings({ edgeCheck: 'off' }).edgeCheck, false);
+    assert.strictEqual(C.normalizeSettings({}).edgeCheck, true);
 });

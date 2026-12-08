@@ -88,3 +88,39 @@ test('the official board: a B4 variant entry counts the v4.4 runs (level suffix 
         assert.deepEqual(e.problems, { t1: { attempts: 2, passes: 1, fresh: 1 }, 't2@L3': { attempts: 1, passes: 1, fresh: 0 } });
     } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('v4.4b: the -preedge twin battery is its item\'s (launch, row variant, env), so the pre-edge grade files in the B4 row; the final grade is its own v4.4b row', () => {
+    const m = M.addPreedgeTwins(new Map([['floor-qwen4-l2-1', '/b/llama-server -m x #row-variant=v44-qwen4'], ['floor-qwen4-l2-1-preedge', 'own']]));
+    assert.equal(m.get('floor-qwen4-l2-1-preedge'), 'own', 'a battery of that name keeps its own');
+    const m2 = M.addPreedgeTwins(new Map([['floor-qwen4-l2-2', '/b/llama-server -m x #row-variant=v44-qwen4']]));
+    assert.equal(m2.get('floor-qwen4-l2-2-preedge'), '/b/llama-server -m x #row-variant=v44-qwen4');
+    assert.equal(m2.has('floor-qwen4-l2-2-preedge-preedge'), false);
+    // the final grade's level is v4.4b: its own row, never the B4 one
+    assert.equal(M.promptWithoutLevel('L3+docs+sysprompt-v1-3b+taskdriver-v4.4b'), 'L2+docs+sysprompt-cand-1201b2+taskdriver-v4.4b');
+});
+
+test('the official board: a v4.4b run\'s pre-edge twin counts in the B4 entry through its item; the final v4.4b grade does not', () => {
+    const OB = require('../lib/officialboard');
+    const Database = require('better-sqlite3');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v44brows-'));
+    const db = new Database(path.join(dir, 'bench.sqlite'));
+    try {
+        db.exec(`CREATE TABLE runs (result_path TEXT, battery TEXT, task TEXT, prompt_level TEXT, status TEXT, wall_s REAL, timeout_s REAL, started_at TEXT,
+            launch_command TEXT, model_path TEXT, n_ctx INTEGER, excluded INTEGER, build_info TEXT, runner TEXT);
+            CREATE TABLE requests (completed_at TEXT, model_path TEXT, prompt_tokens INTEGER, depth_end INTEGER, gen_tokens INTEGER, prefill_tps REAL, gen_tps REAL, aborted INTEGER);
+            CREATE TABLE queue_items (label TEXT, launch_cmd TEXT, env_json TEXT);`);
+        const qi = db.prepare('INSERT INTO queue_items VALUES (?,?,?)'), ins = db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        qi.run('floor-qwen4-rocm1-v44b-l2-1', LAUNCH, JSON.stringify({ CODEBENCH_DOCS: 'on', CODEBENCH_SYSPROMPT: 'v1-3b', CODEBENCH_TASK_DRIVER: 'v4.4b' }));
+        let n = 0;
+        const run = (bat, task, lvl, status) => ins.run(`results/${bat}/${task}-${n++}.json`, bat, task, lvl, status, 900, 7200, '2026-12-08T20:00:00Z', LAUNCH, Q4, 131072, 0, 'b12973', 'opencode');
+        run('floor-qwen4-rocm1-v44b-l2-1-preedge', 't1', `L2+docs${V44}`, 'fail');                  // the pre-edge grade: the B4 row's attempt
+        run('floor-qwen4-rocm1-v44b-l2-1', 't1', 'L2+docs+sysprompt-v1-3b+taskdriver-v4.4b', 'pass'); // the final grade: the v4.4b row's
+        const f = path.join(dir, 'official-board.json');
+        const VB4 = { CODEBENCH_SYSPROMPT: 'cand-1201b2', CODEBENCH_TASK_DRIVER: 'cand-1203b4' };
+        fs.writeFileSync(f, JSON.stringify({ current: 'official-v1.1', sets: { 'official-v1.1': { status: 'current', problems: ['t1'], attempts: 3, cap_s: 7200 } },
+            entries: [{ set: 'official-v1.1', id: 'qwen4-candb4', label: 'Qwen4 + B4', row: `local|Qwen4-35B-A3B|UD-IQ4_XS~${B4.slice(1)}|llama.cpp:b12973`,
+                fresh_prefix: 'official-v1-qwen4-candb4-', filter: { model_path_like: ['%Qwen4-35B-A3B-UD-IQ4_XS%'], n_ctx: 131072, level_suffix: B4, variant_env: VB4 } }] }));
+        const [e] = OB.compute(OB.load(f), db, { readResult: () => null, members: () => null }).entries;
+        assert.deepEqual(e.problems, { t1: { attempts: 1, passes: 0, fresh: 0 } });
+    } finally { db.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});

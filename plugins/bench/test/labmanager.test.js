@@ -297,3 +297,8 @@ test('toMessages: each record\'s time (at) is its message\'s created time; a rec
     assert.strictEqual(out[1].info.time.created, Date.parse('2026-12-07T22:49:30.000Z'));
     assert.strictEqual(out[2].info.time, undefined);
 });
+
+test('the Lab manager\'s own opencode session never gets the driver\'s edge-check turn (0.4.4b: settings.edgeCheck false)', () => {
+    const o = setup();
+    assert.equal(o.lm.def.settings.edgeCheck, false);
+});
