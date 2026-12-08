@@ -23,10 +23,15 @@
 // - PROMPT LIST: the risky commands ASK Kyle in the chat (Claude Code: ask rules + the dashboard's permission bridge;
 //   opencode: its "ask" permission). The lab's own queue tool (sweeps/lab-manager/bin/labq) asks through
 //   POST /api/lab-manager/ask for what the lab's rules hold back (cloud runs, passes 2-3, BACKBURNER releases).
+// - REQUESTS FROM CLAUDE AGENTS (2026-12-08, lib/labrequests.js): a local requests file (bin/ask-manager) relayed into
+//   the thread like the lane events and under the same wake policy, each headed "[from Claude, automated] (agent, request
+//   id)", in a turn of its own (never riding on Kyle's message); the answer is recorded against the request id in the
+//   outbox (replies.jsonl). Files only: no HTTP route.
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { createInbox } = require('./labinbox');
+const R = require('./labrequests');
 const { LANE_OPTIONS } = require('./lanemanager');
 
 const KEY = 'lab';
@@ -91,7 +96,7 @@ function createThread(file) {
 }
 
 const when = (at) => { const d = new Date(at); return Number.isNaN(d.getTime()) ? '' : `${d.toISOString().slice(5, 10)} ${d.toISOString().slice(11, 16)}Z`; };
-const who = (r) => (r.role === 'owner' ? 'Kyle' : r.role === 'event' ? 'lane feed' : r.role === 'note' ? 'note' : `manager (${r.backend || '?'})`);
+const who = (r) => (r.role === 'owner' ? 'Kyle' : r.role === 'event' ? (r.source === 'claude' ? `Claude (agent ${r.agent || '?'})` : 'lane feed') : r.role === 'note' ? 'note' : `manager (${r.backend || '?'})`);
 const clip = (s, n) => { const t = String(s || ''); return t.length > n ? `${t.slice(0, n)} [...]` : t; };
 
 // The thread as chat messages (the core's view of them)
@@ -157,6 +162,28 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         const t = thread().file;
         return createInbox({ file: home(c.inbox), cursorFile: t.replace(/\.jsonl$/, '') + '.inbox-cursor.json' });
     };
+    // Claude agents' requests (files beside the thread unless labManager.requests / .replies say otherwise)
+    const requests = () => {
+        const t = thread().file;
+        return R.createRequests({ file: home(cfg().requests || path.join(path.dirname(t), 'requests.jsonl')),
+            cursorFile: `${t.replace(/\.jsonl$/, '')}.requests-cursor.json`, repliesFile: home(cfg().replies || path.join(path.dirname(t), 'replies.jsonl')), now });
+    };
+    // one wake message: the requests first (headed by theirs), then the lane events block
+    const wakeText = (ib, lines, reqs, rq, catchUpNow) => [reqs.length ? rq.compose(reqs) : null, lines.length ? ib.compose(lines, { catchUp: catchUpNow }) : null].filter(Boolean).join('\n\n');
+    // a thread record: a request event is labelled (source claude, its agents and ids); an answer to one goes to the outbox
+    function recordTurn(turn) {
+        let rec = { at: new Date(now()).toISOString(), ...turn };
+        if (turn.role === 'event') {
+            const hs = R.parseHeaders(turn.text);
+            if (hs.length) rec = { ...rec, source: 'claude', agent: [...new Set(hs.map((h) => h.agent))].join(', '), agents: hs.map((h) => h.agent), requests: hs.map((h) => h.id) };
+        } else if (turn.role === 'assistant') {
+            try {
+                const q = R.answeredRequest(R.tailRecords(thread().file));
+                if (q) requests().reply(q, turn);
+            } catch (err) { log(`request reply: ${err.message}`); }
+        }
+        thread().append(rec);
+    }
     const yolo = () => cfg().yolo !== false;
     const auditFile = () => home(cfg().audit || path.join(path.dirname(thread().file), 'audit.jsonl'));
     const alertsFile = () => home(cfg().alerts || path.join(path.dirname(path.dirname(thread().file)), 'lanewatch.alerts'));
@@ -208,7 +235,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         // Inherit configured task driver and custom master prompt (defaults); subagent `task` tool is always denied in serve mode.
         settings: { docs: false, permissions: 'allow' },
         history: () => toMessages(thread().read()),
-        record: (turn) => thread().append({ at: new Date(now()).toISOString(), ...turn }),
+        record: (turn) => recordTurn(turn),
         prelude: ({ automated, fresh, backend }) => {
             const parts = [];
             if (fresh) {
@@ -299,14 +326,32 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         refuse: () => null,
     };
 
-    /** Deliver all unread inbox events right now (used by laneManager once it has loaded a local model). */
-    async function deliverNow() {
+    // what is unread: the lane feed's events and the Claude agents' requests
+    function unread() {
         const ib = inbox();
-        if (!ib) return { delivered: false, reason: 'no inbox' };
-        const { lines, end } = ib.unseen();
-        if (!lines.length) return { delivered: false, reason: 'no events' };
-        const r = await chats.deliver(KEY, ib.compose(lines, { catchUp: true }), { details: ib.details ? ib.details(lines) : null });
-        if (r && r.delivered) { ib.commit(end); lastWake = now(); catchUp = false; log(`${lines.length} event(s) delivered (between-runs borrow)`); }
+        const ev = ib ? ib.unseen() : { lines: [], end: 0 };
+        const rq = requests();
+        const rs = rq.unseen();
+        return { ib, lines: ev.lines, end: ev.end, rq, reqs: rs.requests, reqEnd: rs.end, reqAny: rs.any };
+    }
+    // the cursors move (and the outbox says delivered) only once the message reached the agent
+    function delivered(u, how) {
+        if (u.ib && u.lines.length) u.ib.commit(u.end);
+        if (u.reqAny) { u.rq.commit(u.reqEnd); u.rq.delivered(u.reqs); }
+        lastWake = now(); catchUp = false;
+        log(`${u.lines.length} event(s)${u.reqs.length ? ` + ${u.reqs.length} Claude request(s)` : ''} delivered${how}`);
+    }
+
+    /** Deliver all unread inbox events and requests right now (used by laneManager once it has loaded a local model). */
+    async function deliverNow() {
+        const u = unread();
+        if (!u.ib && !u.reqAny) return { delivered: false, reason: 'no inbox' };
+        if (!u.lines.length && !u.reqs.length) {
+            if (u.reqAny) u.rq.commit(u.reqEnd);   // malformed request lines only: passed over
+            return { delivered: false, reason: 'no events' };
+        }
+        const r = await chats.deliver(KEY, wakeText(u.ib, u.lines, u.reqs, u.rq, true), { details: u.ib && u.ib.details && u.lines.length ? u.ib.details(u.lines) : null });
+        if (r && r.delivered) delivered(u, ' (between-runs borrow)');
         return r || { delivered: false };
     }
 
@@ -316,13 +361,16 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         if (ticking || !dir() || cfg().wake === false) return { delivered: false, reason: 'off' };
         ticking = true;
         try {
-            const ib = inbox();
-            if (!ib) return { delivered: false, reason: 'no inbox' };
-            const { lines, end } = ib.unseen();
-            if (!lines.length) {
+            const u = unread();
+            const { ib, lines } = u;
+            if (!ib && !u.reqAny) return { delivered: false, reason: 'no inbox' };
+            if (!lines.length && !u.reqs.length) {
+                if (u.reqAny) u.rq.commit(u.reqEnd);   // malformed request lines only: passed over
                 if (laneManager && laneManager.phase() === 'waiting') await laneManager.advance();
                 return { delivered: false, reason: 'no events' };
             }
+            // what wakes "between tests": an item ended, an alert, or a Claude agent's request (the rest ride along)
+            const trigger = u.reqs.length > 0 || lines.some((e) => e.kind === 'ended' || e.kind === 'alert');
             const w = wakeOf(cfg());
             const live = await chats.live(KEY);
             if (!live.live) {
@@ -334,7 +382,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
                         return { delivered: false, reason: `lane-borrow:${b.phase || b.reason || 'active'}` };
                     }
                     if (w.mode !== 'off') {
-                        const wantBetween = w.mode !== 'between' || lines.some((e) => e.kind === 'ended' || e.kind === 'alert');
+                        const wantBetween = w.mode !== 'between' || trigger;
                         const prev = lastEventAt();
                         const intervalOk = !prev || now() - prev >= w.minutes * 60 * 1000;
                         if (wantBetween && intervalOk) {
@@ -350,11 +398,11 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
             if (!due) {
                 if (w.mode === 'off') return { delivered: false, reason: 'wake off' };
                 // between tests: an item finished (or an alert); starts and idle ticks ride along with the next one
-                if (w.mode === 'between' && !lines.some((e) => e.kind === 'ended' || e.kind === 'alert')) return { delivered: false, reason: 'no item finished' };
+                if (w.mode === 'between' && !trigger) return { delivered: false, reason: 'no item finished' };
                 if (lastWake && now() - lastWake < w.minutes * 60 * 1000) return { delivered: false, reason: 'too soon' };
             }
-            const r = await chats.deliver(KEY, ib.compose(lines, { catchUp: due }), { details: ib.details ? ib.details(lines) : null });
-            if (r && r.delivered) { ib.commit(end); lastWake = now(); catchUp = false; log(`${lines.length} event(s) delivered${due ? ' (catch-up)' : ''}`); }
+            const r = await chats.deliver(KEY, wakeText(ib, lines, u.reqs, u.rq, due), { details: ib && ib.details && lines.length ? ib.details(lines) : null });
+            if (r && r.delivered) delivered(u, due ? ' (catch-up)' : '');
             return r || { delivered: false };
         } catch (err) {
             return { delivered: false, reason: err.message };

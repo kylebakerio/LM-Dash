@@ -1,13 +1,18 @@
 'use strict';
 // LANE MANAGER MODE (2026-12-06; sweeps/lab-manager/DESIGN.md (f)):
 // Borrows a designated benchmark GPU lane BETWEEN items (never interrupting a running test) so a local-model Lab
-// manager can wake up, run its survey turn with a hard wall-time cap, stop its engine cleanly, and return the card
-// before the next benchmark item starts.
+// manager can wake up, run its survey turn, stop its engine cleanly, and return the card before the next benchmark
+// item starts.
+//
+// NO WALL CAP (2026-12-08, Kyle: "No reason to put a ten minute limit on the wake. Let it run as long as it needs
+// to."): laneManager.maxMinutes 0 / null = the turn runs to its end (a positive value is still a cap; a missing key
+// keeps the old 10-minute default). The model's load has its own timeout (laneManager.readyMinutes, default 15), and a
+// turn whose engine went away (stopped / crashed) is aborted, so neither a stuck load nor a dead server holds the card.
 //
 // Lifecycle:
 //   idle -> waiting (queue.holdLane paused_by='lab-manager', stops NEXT item only)
-//        -> launching (card free; launches saved profile via dashboard /api/start)
-//        -> running (delivers unseen inbox events, waits for turn to finish or wall cap)
+//        -> launching (card free; launches saved profile via dashboard /api/start; ready within readyMinutes)
+//        -> running (delivers unseen inbox events and Claude requests, waits for the turn to finish [or a set cap])
 //        -> releasing (stops own engine FIRST, then queue.releaseLane) -> idle
 //
 // Crash safety: recover() runs on dashboard startup and immediately releases any stale paused_by='lab-manager' hold.
@@ -112,8 +117,13 @@ function createLaneManager(deps = {}) {
         const lane = rawLane && rawLane !== 'off' ? rawLane : null;
         const profile = (typeof lm.profile === 'string' && lm.profile.trim())
             || (typeof cfg.launchProfile === 'string' && cfg.launchProfile.trim()) || null;
-        const maxMin = Number(lm.maxMinutes);
-        return { lane, profile, maxMinutes: Number.isFinite(maxMin) && maxMin >= 2 ? Math.min(maxMin, 60) : 10 };
+        // maxMinutes: 0 / null = no wall cap on the turn (Kyle 12-08); a missing key = the old 10-minute default
+        let maxMinutes = 10;
+        if (lm.maxMinutes === null || lm.maxMinutes === 0 || lm.maxMinutes === '0' || lm.maxMinutes === 'none') maxMinutes = null;
+        else if (Number.isFinite(Number(lm.maxMinutes)) && Number(lm.maxMinutes) > 0) maxMinutes = Math.max(2, Number(lm.maxMinutes));
+        const rdy = Number(lm.readyMinutes);
+        const readyMinutes = Number.isFinite(rdy) && rdy > 0 ? Math.min(Math.max(rdy, 2), 60) : 15;
+        return { lane, profile, maxMinutes, readyMinutes };
     }
 
     function clearWaitTimer() {
@@ -191,19 +201,20 @@ function createLaneManager(deps = {}) {
         waitTimer.unref?.();
     }
 
-    async function runBorrowedSession(lane, devices, profile, maxMinutes) {
-        const deadline = now() + maxMinutes * 60 * 1000;
+    async function runBorrowedSession(lane, devices, profile, maxMinutes, readyMinutes = 15) {
         let startedOwn = false;
         let errMsg = null;
         try {
             phase = 'launching';
             startedAt = now();
-            log(`[lab-lane] ${lane} is between items; launching "${profile}" on ${devices.join(', ')} (cap ${maxMinutes} min)`);
+            log(`[lab-lane] ${lane} is between items; launching "${profile}" on ${devices.join(', ')} (${maxMinutes ? `cap ${maxMinutes} min` : 'no wall cap'}; ready within ${readyMinutes} min)`);
             const sr = await startProfile(profile, devices);
             if (!sr || !sr.ok) throw new Error((sr && sr.error) || 'profile launch failed');
             startedOwn = true;
 
-            while (!stopped && now() < deadline) {
+            // the load has its own timeout: a load that never finishes still fails (and the card goes back)
+            const readyBy = now() + readyMinutes * 60 * 1000;
+            while (!stopped && now() < readyBy) {
                 const ls = launchState() || {};
                 if (ls.state === 'ready') break;
                 if (ls.state === 'stopped' || ls.state === 'error' || (!ls.ownServer && !ls.pending)) {
@@ -212,24 +223,31 @@ function createLaneManager(deps = {}) {
                 await sleep(pollMs);
             }
             if (stopped) throw new Error('dashboard shutting down');
-            if ((launchState() || {}).state !== 'ready') throw new Error(`model did not become ready within ${maxMinutes} min`);
+            if ((launchState() || {}).state !== 'ready') throw new Error(`model did not become ready within ${readyMinutes} min`);
 
             phase = 'running';
             const dr = await deliver();
             if (!dr || !dr.delivered) {
                 log(`[lab-lane] ${lane}: delivery skipped (${(dr && dr.reason) || 'unknown'})`);
             } else {
-                // Wait for the wake-up turn to finish, enforcing the hard wall cap.
+                // Wait for the wake-up turn to finish: no wall cap unless one is set (maxMinutes); an engine that went
+                // away mid-turn ends the wait (its turn can never finish on its own)
+                const deadline = maxMinutes ? now() + maxMinutes * 60 * 1000 : Infinity;
+                let gone = null;
                 while (!stopped && now() < deadline) {
                     if (!(await isBusy())) break;
+                    const ls = launchState() || {};
+                    if (ls.state === 'stopped' || ls.state === 'error' || !ls.ownServer) { gone = ls.state || 'gone'; break; }
                     await sleep(pollMs);
                 }
                 if (!stopped && await isBusy()) {
-                    log(`[lab-lane] ${lane}: wall cap (${maxMinutes} min) hit; aborting turn`);
+                    log(gone ? `[lab-lane] ${lane}: the engine stopped during the turn (${gone}); aborting turn`
+                        : `[lab-lane] ${lane}: wall cap (${maxMinutes} min) hit; aborting turn`);
                     try { await abortTurn(); } catch (err) { log(`[lab-lane] abort: ${err.message}`); }
                     const settleEnd = now() + 5000;
                     while (now() < settleEnd && await isBusy()) await sleep(200);
                 }
+                if (gone) throw new Error(`engine stopped during the turn (${gone})`);
             }
         } catch (err) {
             errMsg = err && err.message ? err.message : String(err);
@@ -284,7 +302,7 @@ function createLaneManager(deps = {}) {
         const lane = activeLane;
         const devs = activeDevices.slice();
         const prof = activeProfile || s.profile;
-        runBorrowedSession(lane, devs, prof, s.maxMinutes).catch(() => {});
+        runBorrowedSession(lane, devs, prof, s.maxMinutes, s.readyMinutes).catch(() => {});
         return { phase: 'launching', lane };
     }
 

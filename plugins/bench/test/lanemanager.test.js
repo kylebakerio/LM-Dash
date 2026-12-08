@@ -189,3 +189,92 @@ test('labmanager triggers laneManager borrow on ENDED event when opencode has no
     assert.strictEqual(pushes[0].title, 'Lane crashed');
     assert.strictEqual(pushes[1].title, 'Lab manager needs approval');
 });
+
+// 2026-12-08 (Kyle: "No reason to put a ten minute limit on the wake. Let it run as long as it needs to."):
+// maxMinutes 0 / null = no wall cap on the turn; the model's READY wait keeps its own timeout (readyMinutes, default 15),
+// and a turn whose engine went away no longer holds the card.
+function noCapHarness({ laneCfg, onStart, isBusyFn, launchStateFn }) {
+    const { q } = makeQueue();
+    const clock = { t: 5_000_000 };
+    const ls = { state: 'stopped', ownServer: false, attached: null, pending: false };
+    const seen = { aborted: 0, stopped: 0, logs: [] };
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'qwen4-profile', laneManager: { lane: 'local-rocm1', ...laneCfg } }),
+        queue: q,
+        readQueue: () => ({ running: {}, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: launchStateFn ? () => launchStateFn(ls, clock) : () => ls,
+        startProfile: async () => { onStart(ls); return { ok: true }; },
+        stopEngine: async () => { seen.stopped += 1; ls.ownServer = false; ls.state = 'stopped'; },
+        deliver: async () => ({ delivered: true }),
+        isBusy: async () => isBusyFn(clock, ls),
+        abortTurn: async () => { seen.aborted += 1; },
+        now: () => clock.t,
+        pollMs: 1,
+        log: (m) => seen.logs.push(m),
+    });
+    return { q, mgr, clock, ls, seen };
+}
+
+test('settings: maxMinutes 0 or null = no wall cap; a missing key keeps the 10-minute default; readyMinutes defaults to 15', () => {
+    const s = (lm) => LM.createLaneManager({ config: () => ({ launchProfile: 'p', laneManager: { lane: 'local-rocm1', ...lm } }), queue: { lanes: () => [] } }).settings();
+    assert.strictEqual(s({ maxMinutes: 0 }).maxMinutes, null);
+    assert.strictEqual(s({ maxMinutes: null }).maxMinutes, null);
+    assert.strictEqual(s({}).maxMinutes, 10, 'missing key: unchanged default');
+    assert.strictEqual(s({ maxMinutes: 25 }).maxMinutes, 25);
+    assert.strictEqual(s({}).readyMinutes, 15);
+    assert.strictEqual(s({ readyMinutes: 4 }).readyMinutes, 4);
+});
+
+test('no wall cap: a 2-hour turn runs to its end, is never aborted, and the card goes back when it ends', async () => {
+    const h = noCapHarness({
+        laneCfg: { maxMinutes: 0 },
+        onStart: (ls) => { ls.ownServer = true; ls.state = 'ready'; },
+        // each poll is 1 fake minute; the turn ends after 120 of them
+        isBusyFn: (clock) => { clock.t += 60 * 1000; return clock.t < 5_000_000 + 120 * 60 * 1000; },
+    });
+    await h.mgr.maybeBorrow();
+    for (let i = 0; i < 400 && h.mgr.phase() !== 'idle'; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(h.mgr.phase(), 'idle');
+    assert.strictEqual(h.seen.aborted, 0, 'never aborted: no wall cap');
+    assert.ok(h.clock.t >= 5_000_000 + 120 * 60 * 1000, 'the turn ran its full 2 hours');
+    assert.strictEqual(h.seen.stopped, 1);
+    assert.strictEqual(h.q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'card returned at the turn\'s end');
+    assert.ok(h.seen.logs.some((m) => /no wall cap/.test(m)), h.seen.logs.join('\n'));
+    h.mgr.stop();
+});
+
+test('no wall cap still fails a load that never becomes ready, at readyMinutes (not at a turn cap)', async () => {
+    const h = noCapHarness({
+        laneCfg: { maxMinutes: 0, readyMinutes: 3 },
+        onStart: (ls) => { ls.ownServer = true; ls.state = 'loading'; ls.pending = true; },
+        isBusyFn: () => false,
+        launchStateFn: (ls, clock) => { clock.t += 30 * 1000; return ls; },
+    });
+    await h.mgr.maybeBorrow();
+    for (let i = 0; i < 400 && h.mgr.phase() !== 'idle'; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(h.mgr.phase(), 'idle');
+    assert.match(String(h.mgr.state().lastError), /did not become ready within 3 min/);
+    // every launchState() read is 30 fake seconds (a few happen outside the load loop): ~3 min, well short of the old 10
+    assert.ok(h.clock.t - 5_000_000 < 6 * 60 * 1000, `failed at ~3 min, not at 10 (${(h.clock.t - 5_000_000) / 60000} min)`);
+    assert.strictEqual(h.seen.stopped, 1, 'its own engine stopped');
+    assert.strictEqual(h.q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'card returned');
+    h.mgr.stop();
+});
+
+test('no wall cap: an engine that dies mid-turn ends the wait (turn aborted, card returned), it never holds the lane forever', async () => {
+    let polls = 0;
+    const h = noCapHarness({
+        laneCfg: { maxMinutes: 0 },
+        onStart: (ls) => { ls.ownServer = true; ls.state = 'ready'; },
+        // the turn stays busy forever; after 5 polls the engine is gone
+        isBusyFn: (clock, ls) => { clock.t += 60 * 1000; polls += 1; if (polls === 5) { ls.ownServer = false; ls.state = 'stopped'; } return true; },
+    });
+    await h.mgr.maybeBorrow();
+    for (let i = 0; i < 400 && h.mgr.phase() !== 'idle'; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(h.mgr.phase(), 'idle');
+    assert.strictEqual(h.seen.aborted, 1, 'the orphaned turn is aborted');
+    assert.ok(polls < 30, `stopped waiting soon after the engine went (${polls} polls)`);
+    assert.match(String(h.mgr.state().lastError), /engine stopped during the turn/);
+    assert.strictEqual(h.q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'card returned');
+    h.mgr.stop();
+});
