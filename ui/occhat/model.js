@@ -18,7 +18,7 @@
     'use strict';
 
     function initial(sessionID, { sent = [] } = {}) {
-        return { sessionID, busy: false, status: 'idle', messages: [], permissions: [], todos: [], diff: [], error: null, compactions: 0, tokens: null, sent: sent.slice(-50) };
+        return { sessionID, busy: false, status: 'idle', messages: [], permissions: [], questions: [], todos: [], diff: [], error: null, compactions: 0, tokens: null, sent: sent.slice(-50) };
     }
 
     function sidOf(p) {
@@ -48,6 +48,8 @@
         const sid = sidOf(p);
         if (sid && sid !== prev.sessionID) return prev;
         if (!sid && evt.type !== 'permission.replied') return prev;
+        // opencode's question tool (2026-12-07): question.asked {id, sessionID, questions: [{question, header, options:
+        // [{label, description}], multiple, custom}], tool}; question.replied / question.rejected {sessionID, requestID}
         const st = { ...prev, messages: prev.messages.slice() };
         switch (evt.type) {
             case 'message.updated': {
@@ -112,6 +114,13 @@
                 return st;
             case 'permission.replied':
                 st.permissions = prev.permissions.filter((x) => x.id !== (p.requestID || p.permissionID || p.id));
+                return st;
+            case 'question.asked':
+                st.questions = (prev.questions || []).filter((x) => x.id !== p.id).concat([{ id: p.id, questions: Array.isArray(p.questions) ? p.questions : [], tool: p.tool || null }]);
+                return st;
+            case 'question.replied':
+            case 'question.rejected':
+                st.questions = (prev.questions || []).filter((x) => x.id !== (p.requestID || p.id));
                 return st;
             case 'todo.updated':
                 st.todos = Array.isArray(p.todos) ? p.todos : [];
@@ -251,6 +260,7 @@
     function busyLine(st, now = Date.now()) {
         if (!st || !st.busy) return 'idle';
         if ((st.permissions || []).length) return 'working · waiting for your approval';
+        if ((st.questions || []).length) return 'working · waiting for your answer';
         const v = view(st);
         for (let i = v.length - 1; i >= 0; i -= 1) {
             const e = v[i];

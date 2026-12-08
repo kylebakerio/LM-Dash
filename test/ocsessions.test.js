@@ -75,8 +75,9 @@ test('open + prompt: yolo by default, the lab setup, a minimal env; the stream l
     assert.match(chat.id, /^[0-9a-f]{32}$/, 'an unguessable id: it is the chat\'s key');
     const sv = FakeServe.all[0];
     const cfg = JSON.parse(sv.o.env.OPENCODE_CONFIG_CONTENT);
-    assert.deepStrictEqual(cfg.permission, { '*': 'allow', task: 'deny', question: 'deny' });
-    assert.strictEqual(cfg.tools.question, false);
+    // 2026-12-07: the dashboard's chats answer opencode's question tool (test/ocquestion.test.js); the task tool stays off
+    assert.deepStrictEqual(cfg.permission, { '*': 'allow', task: 'deny' });
+    assert.strictEqual(cfg.tools.question, undefined);
     assert.strictEqual(cfg.plugin.length, 2);
     assert.strictEqual(sv.o.cwd, fs.realpathSync(a));
     assert.ok(!('SECRET_TOKEN' in sv.o.env), 'the dashboard\'s own env does not reach the agent');
@@ -318,7 +319,7 @@ test('without a task driver or prompt configured, a chat is plain opencode (the 
     const cfg = JSON.parse(FakeServe.all[0].o.env.OPENCODE_CONFIG_CONTENT);
     assert.ok(!cfg.plugin);
     // (2026-12-06, 71a89b2) serve mode always denies the subagent task tool too, driver or not (test/occonfig.test.js pins the order)
-    assert.deepStrictEqual(cfg.permission, { '*': 'allow', task: 'deny', question: 'deny' }, 'yolo by default, task and question disabled');
+    assert.deepStrictEqual(cfg.permission, { '*': 'allow', task: 'deny' }, 'yolo by default, task disabled (the question tool is answered by the page since 12-07)');
     assert.strictEqual(c.settings.driver, false);
 });
 
@@ -328,7 +329,7 @@ test('the owner\'s default permissions (dashboard.config.json opencode.permissio
     const dir = path.join(home, 'work'); fs.mkdirSync(dir);
     const m = S.createManager({ home, paths: C.agentPaths(home, {}), allowRoots: [dir], permissions: 'ask', ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0 });
     await m.open({ dir, settings: {} });
-    assert.deepStrictEqual(JSON.parse(FakeServe.all[0].o.env.OPENCODE_CONFIG_CONTENT).permission, { edit: 'ask', bash: 'ask', external_directory: 'ask', task: 'deny', question: 'deny' });
+    assert.deepStrictEqual(JSON.parse(FakeServe.all[0].o.env.OPENCODE_CONFIG_CONTENT).permission, { edit: 'ask', bash: 'ask', external_directory: 'ask', task: 'deny' });
 });
 
 // 2026-12-04 (Kyle typed "hello" while the lab manager's catch-up turn ran -> a second claude on the same session): one turn at a time

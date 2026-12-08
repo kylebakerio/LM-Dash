@@ -242,6 +242,15 @@ const CSS = `
 .oc-tab-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);animation:oc-dot 1.1s ease-in-out infinite}
 .oc-tab.is-asking .oc-tab-dot{background:var(--warn)}
 @keyframes oc-dot{50%{opacity:.3}}
+.oc-ask{border:2px solid var(--warn);border-radius:var(--radius);padding:8px 10px;display:flex;flex-direction:column;gap:7px;background:var(--surface-1);max-width:100%;box-sizing:border-box}
+.oc-ask-head{font-size:12px;font-weight:700;color:var(--text-1)}.oc-ask-head span{font-weight:400;color:var(--text-3)}
+.oc-ask-q{font-size:13.5px;line-height:1.45;overflow-wrap:anywhere}
+.oc-ask-opts{display:flex;flex-wrap:wrap;gap:6px}
+.oc-opt{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px;max-width:100%;padding:5px 10px;border:1px solid var(--border-strong);border-radius:8px;background:var(--surface-2);color:var(--text-1);font-size:12.5px;text-align:left;cursor:pointer;overflow-wrap:anywhere}
+.oc-opt.is-picked{border:2px solid var(--text-1);font-weight:600}
+.oc-opt-desc{font-size:11px;font-weight:400;color:var(--text-3)}
+.oc-ask input[type=text]{width:100%;box-sizing:border-box;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:6px;color:var(--text-1);font:inherit;font-size:13px;padding:5px 8px}
+.oc-ask-actions{display:flex;gap:6px;flex-wrap:wrap}
 .oc-plan{position:sticky;top:0;z-index:3;border:1px solid var(--border-strong);border-radius:var(--radius);background:var(--surface-1);box-shadow:0 2px 10px rgba(0,0,0,.14);min-width:0;max-width:100%;box-sizing:border-box}
 .oc-plan[hidden]{display:none}
 .oc-plan>summary{cursor:pointer;padding:5px 10px;font-size:12px;font-weight:600;color:var(--text-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none}
@@ -288,7 +297,7 @@ function patchNode(doc, patch) {
 
 // System/automated bracketed lines ([stopped by you], [loop guard: ...], [agent switched to ...], [lab event...]) are
 // never labeled "task driver:".
-const NON_DRIVER_RE = /^\[(?:stopped by you|loop guard:|agent switched to |lab events?)/i;
+const NON_DRIVER_RE = /^\[(?:stopped by you|loop guard:|question:|agent switched to |lab events?)/i;
 
 function followupText(e, chat) {
     if (e.from !== 'followup') return e.text;
@@ -554,6 +563,91 @@ function patchEntryNode(doc, node, e, waitId, opts, live, now) {
     if (e.kind === 'error') {
         if (node._ocRaw !== e.text) { node.textContent = e.text; node._ocRaw = e.text; }
     }
+}
+
+// OPENCODE'S QUESTION TOOL (2026-12-07, Kyle: "support opencode's 'ask a question' in the chat"): the agent's question(s)
+// with their options. One question, one pick: a click answers it. Several picks (multiple) or a typed answer: Send.
+// Dismiss rejects it (as Stop does). The picks and the typed text are kept through redraws (drafts, by question id). When
+// it goes on without an answer (the dashboard's timeout) is said in words. Every state in words: "✓ " marks a pick.
+function questionBox(doc, q, opts, drafts) {
+    const qs = Array.isArray(q.questions) && q.questions.length ? q.questions : [{ question: '(no question text)', options: [] }];
+    if (!drafts.has(q.id)) drafts.set(q.id, { picks: qs.map(() => new Set()), text: qs.map(() => ''), sent: false });
+    const d = drafts.get(q.id);
+    const box = el(doc, 'div', 'oc-ask');
+    box.setAttribute('data-oc-question', q.id);
+    box.setAttribute('role', 'group');
+    const head = el(doc, 'div', 'oc-ask-head', 'The agent asks');
+    if (q.expiresAt) head.appendChild(el(doc, 'span', null, ` · it goes on without an answer at ${L.fmtTime(q.expiresAt)}`));
+    box.appendChild(head);
+    const answers = () => qs.map((x, i) => {
+        const typed = String(d.text[i] || '').trim();
+        const picked = [...d.picks[i]];
+        if (!typed) return picked;
+        return x.multiple ? [...picked, typed] : [typed];
+    });
+    // sent once (the box goes when opencode says it was answered); a send that failed opens it again
+    const lock = (on) => { d.sent = on; for (const b of box.querySelectorAll('button')) b.disabled = on; };
+    const send = (a) => {
+        if (d.sent || !opts.onAnswer) return;
+        lock(true);
+        Promise.resolve(opts.onAnswer(q.id, a)).then((ok) => { if (ok === false) lock(false); }, () => lock(false));
+    };
+    qs.forEach((x, i) => {
+        const qd = el(doc, 'div', 'oc-ask-q');
+        if (x.header) { qd.appendChild(el(doc, 'strong', null, x.header)); qd.appendChild(doc.createTextNode(' ')); }
+        qd.appendChild(doc.createTextNode(String(x.question || '')));
+        box.appendChild(qd);
+        const row = el(doc, 'div', 'oc-ask-opts');
+        for (const o of Array.isArray(x.options) ? x.options : []) {
+            const label = String(o && o.label != null ? o.label : o);
+            const b = el(doc, 'button', 'oc-opt');
+            b.type = 'button';
+            b.setAttribute('data-oc-option', label);
+            const paint = () => {
+                const on = d.picks[i].has(label);
+                b.className = `oc-opt${on ? ' is-picked' : ''}`;
+                b.setAttribute('aria-pressed', on ? 'true' : 'false');
+                b.textContent = '';
+                b.appendChild(el(doc, 'span', 'oc-opt-label', `${on ? '✓ ' : ''}${label}`));
+                if (o && o.description) b.appendChild(el(doc, 'span', 'oc-opt-desc', String(o.description)));
+            };
+            paint();
+            b.addEventListener('click', () => {
+                if (!x.multiple) { d.picks[i] = new Set([label]); for (const sib of row.querySelectorAll('[data-oc-option]')) if (sib !== b && sib._ocPaint) sib._ocPaint(); }
+                else if (d.picks[i].has(label)) d.picks[i].delete(label); else d.picks[i].add(label);
+                paint();
+                if (qs.length === 1 && !x.multiple) send([[label]]);
+            });
+            b._ocPaint = paint;
+            row.appendChild(b);
+        }
+        box.appendChild(row);
+        if (x.custom !== false) {
+            const inp = el(doc, 'input', null);
+            inp.type = 'text';
+            inp.setAttribute('data-oc-answer-text', '');
+            inp.setAttribute('aria-label', 'Your answer');
+            inp.placeholder = x.options && x.options.length ? 'or type your own answer' : 'type your answer';
+            inp.value = d.text[i] || '';
+            inp.addEventListener('input', () => { d.text[i] = inp.value; });
+            inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && !ev.isComposing) { ev.preventDefault(); d.text[i] = inp.value; send(answers()); } });
+            box.appendChild(inp);
+        }
+    });
+    const acts = el(doc, 'div', 'oc-ask-actions');
+    const sendB = el(doc, 'button', 'oc-btn', 'Send answer'); sendB.type = 'button'; sendB.setAttribute('data-oc-answer-send', '');
+    sendB.addEventListener('click', () => {
+        for (const [i, inp] of [...box.querySelectorAll('[data-oc-answer-text]')].entries()) d.text[i] = inp.value;   // the typed text, as it is now
+        const a = answers();
+        if (a.every((x) => !x.length)) return;   // nothing picked or typed yet
+        send(a);
+    });
+    const dis = el(doc, 'button', 'oc-btn oc-danger', 'Dismiss'); dis.type = 'button'; dis.setAttribute('data-oc-answer-dismiss', '');
+    dis.title = 'Reject the question (as Stop does)';
+    dis.addEventListener('click', () => { if (opts.onDismiss) opts.onDismiss(q.id); });
+    acts.append(sendB, dis);
+    box.appendChild(acts);
+    return box;
 }
 
 // Reconcile children of `parent` against `specs` ([{key, kind, create, patch}]): preserves existing DOM nodes by key so
@@ -1031,12 +1125,16 @@ export function renderView(root, state, opts = {}) {
     }
     reconcileList(msgs, msgSpecs);
 
-    // ---- permissions & errors
+    // ---- permissions, questions & errors
     const perms = (state && state.permissions) || [];
-    const permSig = JSON.stringify(perms.map((p) => [p.id, p.permission, p.patterns, p.metadata]));
+    const asks = (state && state.questions) || [];
+    const permSig = JSON.stringify([perms.map((p) => [p.id, p.permission, p.patterns, p.metadata]), asks.map((q) => [q.id, q.expiresAt || 0, q.questions])]);
     if (permsBox._ocSig !== permSig) {
         permsBox._ocSig = permSig;
         permsBox.textContent = '';
+        if (!permsBox._ocDrafts) permsBox._ocDrafts = new Map();
+        for (const id of [...permsBox._ocDrafts.keys()]) if (!asks.some((q) => q.id === id)) permsBox._ocDrafts.delete(id);
+        for (const q of asks) permsBox.appendChild(questionBox(doc, q, opts, permsBox._ocDrafts));
         for (const p of perms) {
             const box = el(doc, 'div', 'oc-perm');
             box.appendChild(el(doc, 'span', null, `Allow ${M.permissionLine(p)}?`));
@@ -1049,7 +1147,7 @@ export function renderView(root, state, opts = {}) {
             permsBox.appendChild(box);
         }
     }
-    permsBox.style.display = perms.length ? '' : 'none';
+    permsBox.style.display = perms.length || asks.length ? '' : 'none';
 
     const errLines = [];
     if (state && state.error) errLines.push(`opencode: ${state.error}`);
@@ -1229,6 +1327,8 @@ function boot() {
                 statusHost: statusSlot || null,
                 onStop: () => api('POST', `/api/oc/chats/${active.chat.id}/abort`).catch((e) => { active.error = e.message; draw(); }),
                 onReply: (id, reply) => api('POST', `/api/oc/chats/${active.chat.id}/permission`, { requestId: id, reply }).catch((e) => { active.error = e.message; draw(); }),
+                onAnswer: (rq, answers) => api('POST', `/api/oc/chats/${active.chat.id}/question`, { requestId: rq, answers }).then(() => true, (e) => { active.error = e.message; draw(); return false; }),
+                onDismiss: (rq) => api('POST', `/api/oc/chats/${active.chat.id}/question`, { requestId: rq, reject: true }).catch((e) => { active.error = e.message; draw(); }),
                 backends: (cfg && cfg.backends) || setup.backends || [],
                 onControl: (key, value) => api('POST', `/api/oc/chats/${active.chat.id}/control`, { key, value }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
                 onBackend: (backend) => api('POST', `/api/oc/chats/${active.chat.id}/backend`, { backend }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
@@ -1304,12 +1404,14 @@ function boot() {
             if (conv === active) for (const id of [...queueEdits.keys()]) if (!conv.chat.queued.some((x) => x && x.id === id)) queueEdits.delete(id);   // sent or removed meanwhile
         }
         else if (e.type === 'lldash.error') conv.error = e.error;
+        else if (e.type === 'lldash.question') { if (conv.state) conv.state = { ...conv.state, questions: (conv.state.questions || []).map((q) => (q.id === e.id ? { ...q, expiresAt: e.expiresAt } : q)) }; }
         else if (e.type === 'lldash.settings') conv.chat = { ...conv.chat, settings: e.settings };
         else if (e.type === 'lldash.controls') conv.chat = { ...conv.chat, controls: e.controls };
         else if (conv.state) conv.state = M.reduce(conv.state, e);
         const nowBusy = !!(conv.state && conv.state.busy);
         const asks = !!(conv.state && (((conv.state.permissions || []).length) || ((conv.state.questions || []).length)));
         if (e.type !== 'lldash.snapshot' && wasBusy && !nowBusy) replied(conv);
+        if (e.type === 'question.asked') replied(conv);   // it waits for Kyle: counted like a reply when he is elsewhere
         if (wasBusy !== nowBusy || asks !== !!conv._asks || e.type === 'lldash.snapshot') { conv._asks = asks; drawSwitcher(); if (!nowBusy) manageStreams(); }
         if (conv === active) draw();
     }
