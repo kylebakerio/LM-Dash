@@ -196,8 +196,9 @@ export function curatedSetup(pl) {
 }
 // THE RELEASED NAMES OF TWO CANDIDATE KEYS (2026-12-08, Kyle: "call the matching candidate prompt 1.3b and B4 to 4.4"): by part, display
 // only -- the stored rows keep their keys. cand-1201b2 as a PROMPT is v1.3b's text byte for byte; cand-1203b4 as a DRIVER is 4.4's build
-// (only its version differs), named "(B4)" so a B4 row and a v4.4 row of one model stay told apart. cand-1201b2 as a DRIVER is B2: unchanged.
-const SETUP_ALIAS = { 'sysprompt-cand-1201b2': 'system prompt v1.3b', 'taskdriver-cand-1203b4': 'driver v4.4 (B4)' };
+// (only its version differs). Since Kyle's "Yes 4.4 and B4 runs count the same" (12-08) they are ONE row, filed under the candidate's keys
+// (lib/models.js PROMPT_BIT_ALIAS), so the row is named by the released names. cand-1201b2 as a DRIVER is B2: unchanged.
+const SETUP_ALIAS = { 'sysprompt-cand-1201b2': 'system prompt v1.3b', 'taskdriver-cand-1203b4': 'driver v4.4', 'sysprompt-v1-3b': 'system prompt v1.3b', 'taskdriver-v4.4': 'driver v4.4' };
 /** A setup in words, for a row's config line. */
 export function curatedSetupWords(setup) {
     if (!setup) return null;

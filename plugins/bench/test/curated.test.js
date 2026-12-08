@@ -755,7 +755,7 @@ test('curatedSetup: the docs are no setup; system prompt and driver are', async 
 test('curatedSetupWords: the released names of the candidate keys (Kyle 12-08: prompt cand-1201b2 = v1.3b, driver B4 = 4.4), by part', async () => {
     const { curatedSetupWords } = await ui('shared/curated.js');
     assert.equal(curatedSetupWords('sysprompt-v1-3b+taskdriver-v4.4'), 'system prompt v1.3b + driver v4.4');
-    assert.equal(curatedSetupWords('sysprompt-cand-1201b2+taskdriver-cand-1203b4'), 'system prompt v1.3b + driver v4.4 (B4)', 'a B4 row stays its own, named apart');
+    assert.equal(curatedSetupWords('sysprompt-cand-1201b2+taskdriver-cand-1203b4'), 'system prompt v1.3b + driver v4.4', 'one row with v4.4 since 12-08 ("count the same")');
     assert.equal(curatedSetupWords('sysprompt-cand-1201b2+taskdriver-cand-1201b2'), 'system prompt v1.3b + taskdriver-cand-1201b2', 'B2 as a DRIVER keeps its key');
     assert.equal(curatedSetupWords('sysprompt-v1-3+taskdriver-v4.3-2'), 'system prompt v1.3 + driver v4.3-2');
 });

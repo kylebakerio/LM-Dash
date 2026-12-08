@@ -864,9 +864,13 @@ const HELPER_LABEL = { 'qwen3.8-27b-gsq-rco-iq2-xs': 'Qwen3.8-27B GSQ-RCO IQ2_XS
 const ROW_VARIANT_LABEL = { subagents: 'sub-agents reminder in the system prompt', ctx229k: '229k context', ctx197k: '197k context', ctx1m: '1M context',
     'review-fn-iq3xxs': "reviewing Strata Flash-Next IQ3_XXS's work", 'review-fn-iq1m': "reviewing Strata Flash-Next coder IQ1_M's work", taskfile: 'task kept in a file',
     'review-swift': "reviewing Swift-Qwen3.8-27B Q4_K_L's work" };
+// 2026-12-08 (B4 released as v4.4, one row): the B4 floor rows were declared candb4-<x>; the same rows under the released name are
+// declared v44-<x>, and file as candb4-<x>
+const rowVariantSlug = (s) => (/^v44-/.test(s) ? 'candb4-' + s.slice(4) : s);
 function rowVariant(queueCmd) {
     const m = /(?:^|\s)#row-variant=([\w.-]+)\s*$/.exec(String(queueCmd || ''));
-    return m ? { key: 'rv:' + m[1].toLowerCase(), bit: ROW_VARIANT_LABEL[m[1].toLowerCase()] || m[1] } : null;
+    const slug = m ? rowVariantSlug(m[1].toLowerCase()) : null;
+    return m ? { key: 'rv:' + slug, bit: ROW_VARIANT_LABEL[slug] || m[1] } : null;
 }
 /**
  * A CONTROL VECTOR ON A LLAMA-SERVER LAUNCH (2026-11-21, the launcher's Projection switch, lib/projection.js). Its flags
@@ -1911,8 +1915,14 @@ function promptLevelOf(pl) {
 }
 /** The prompt with its level (and `+seq`, the problem's too) taken out: 'L2', or 'L2+<variant>' -- the spelling every L2
  *  row already had, so the identity of every L2 config is what it was. */
+// ONE ROW FOR B4 AND v4.4 (2026-12-08, Kyle: "Yes 4.4 and B4 runs count the same."): task driver v4.4 is candidate B4's build released
+// (cand-1203b4, only its version changed) and system prompt v1-3b is cand-1201b2's text byte for byte, so a prompt part spelled with
+// the released name is the candidate's part in every identity (row, schedule key, facets): stored rows, board entries and floor
+// keys keep the candidate's spelling. By part: `taskdriver-cand-1201b2` (B2, a DRIVER) is another build. The browser's copy is
+// ui/shared/leaderboard.js PROMPT_BIT_ALIAS (test/v44rows.test.js holds them equal).
+const PROMPT_BIT_ALIAS = Object.freeze({ 'sysprompt-v1-3b': 'sysprompt-cand-1201b2', 'taskdriver-v4.4': 'taskdriver-cand-1203b4' });
 function promptWithoutLevel(pl) {
-    const bits = String(pl == null ? '' : pl).split('+').slice(1).filter((b) => b && !SEQ_BIT.test(b.trim()));
+    const bits = String(pl == null ? '' : pl).split('+').slice(1).filter((b) => b && !SEQ_BIT.test(b.trim())).map((b) => PROMPT_BIT_ALIAS[b.trim()] || b);
     return bits.length ? `L2+${bits.join('+')}` : 'L2';
 }
 /** The problem a result of `task` at prompt level `level` answers: T at L2, `T@L3` at L3, `T@L3+bonus` for T's bonus,
@@ -3852,7 +3862,7 @@ module.exports = {
     MAYA_QUALITY_WORDS, MAYA_FIELDS, MAYA_ARGS, mayaClassify, mayaFacets, mayaServing, strataServing, strataServingKey, speedServing, hipfireLabel, requestSpeedKey, runServed, servedOf, launchSnapOf, speedLaunchKey, speedConfigsFor, servingSpeedOf, normalizeLaunch,
     splitGgufName, parseFlags, configKey, ctxLabel, effectiveContext, filedFacets, withScaffold, withLocalVariant, controlVectorVariant, withWeightsFile, batteryIdentity, primeWeights, readRequests, queueLaunchByBattery, buildIndex, rowVariant, isInternalRow, reliabilityNotes, buildIdFor, strataVariant, strataLaunchName, strataLaunchInfo, mayaLaunch, mayaLaunchName, mayaVariant, mayaIdentity, requestModel, describeRunning, runDescriptor, parseBestConfigs, parseTaskYaml, retiredTaskIds, diagnosticTaskIds, isDiagnosticTask, scoredTaskTotal, foldDiagnosticRows, diagnosticMap,
     parseLlamaBenchLog, foldQualityRows, aggregateQuality, bucketPrompt, prefillCurve, readSkills, skillsOf, readTaskMeta, overflowedOfRuns, conditionalOfRuns,
-    promptLevelOf, promptWithoutLevel, problemId, problemOf, metaOf, withLevelProblems, LEVEL_MIN_CONFIGS, isUnscoredProblem,
+    promptLevelOf, promptWithoutLevel, PROMPT_BIT_ALIAS, problemId, problemOf, metaOf, withLevelProblems, LEVEL_MIN_CONFIGS, isUnscoredProblem,
     mean, median, spread, quantile, matchBestConfigs, splitCsvLine, runSpeed, sumRunSpeed,
     OPENCODE_ALIAS, BATTERY_MODEL, CLOUD, STATUS_ORDER, EXCLUDED_STATUS,
 };

@@ -550,8 +550,14 @@ export function promptLevel(pl) {
     return (/^L\d+$/.test(l) ? l : 'L2') + (bits.slice(1).some((b) => SEQ_BIT.test(b)) ? '+seq' : '');
 }
 /** 'L2+careful-tone' / 'L3+careful-tone' -> 'careful-tone'; 'L2' / 'L3' / 'L2+seq' / null -> null ('seq' is the problem's). */
+// ONE ROW FOR B4 AND v4.4 (2026-12-08, Kyle: "Yes 4.4 and B4 runs count the same."): task driver v4.4 is candidate B4's build released
+// (cand-1203b4, only its version changed) and system prompt v1-3b is cand-1201b2's text byte for byte, so a prompt part spelled with
+// the released name is the candidate's part in every identity (row, schedule key, facets): stored rows, board entries and floor
+// keys keep the candidate's spelling. By part: `taskdriver-cand-1201b2` (B2, a DRIVER) is another build. The server's copy is
+// lib/models.js PROMPT_BIT_ALIAS (test/v44rows.test.js holds them equal).
+export const PROMPT_BIT_ALIAS = Object.freeze({ 'sysprompt-v1-3b': 'sysprompt-cand-1201b2', 'taskdriver-v4.4': 'taskdriver-cand-1203b4' });
 export function promptVariant(pl) {
-    const bits = String(pl == null ? '' : pl).split('+').slice(1).filter((b) => b && !SEQ_BIT.test(b.trim()));
+    const bits = String(pl == null ? '' : pl).split('+').slice(1).filter((b) => b && !SEQ_BIT.test(b.trim())).map((b) => PROMPT_BIT_ALIAS[b.trim()] || b);
     return bits.length ? bits.join('+') : null;
 }
 /** The problem a result of `task` at `level` answers: T at L2, `T@L3` at L3, `T@L3+bonus` for T's bonus test, `T@L2+seq`

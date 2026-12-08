@@ -159,6 +159,10 @@ function load(file = FILE) {
     return value;
 }
 
+// B4 released as v4.4 (2026-12-08): the run's prompt parts and the item's env, spelled the candidate's way (one row)
+const ENV_ALIAS = Object.freeze({ CODEBENCH_SYSPROMPT: { 'v1-3b': 'cand-1201b2' }, CODEBENCH_TASK_DRIVER: { 'v4.4': 'cand-1203b4' } });
+const canonLevel = (lvl) => String(lvl || '').split('+').map((b) => require('./models').PROMPT_BIT_ALIAS[b.trim()] || b).join('+');
+const canonEnv = (env) => Object.fromEntries(Object.entries(env || {}).map(([k, v]) => [k, (ENV_ALIAS[k] && ENV_ALIAS[k][v]) || v]));
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const SPEED_BANDS = [['32k', 24576, 40960], ['8k', 4096, 12288], ['64k', 32768, 98304]];
 const SPEED_MIN = 5;
@@ -306,7 +310,9 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
     const any = e.filter.any === true;
     const want = any ? null : new Set(set.problems), cap = set.cap_s;
     // a variant entry (2026-11-27): its suffix after L2 / L3, its own env keys exempt from the plain-row check, its values exact
-    const suf = e.filter.level_suffix || '', own = e.filter.variant_env || null;
+    // 2026-12-08 (Kyle: "Yes 4.4 and B4 runs count the same."): the released names are the candidate's, in the run's level, the entry's
+    // suffix and both envs (lib/models.js PROMPT_BIT_ALIAS / ENV_ALIAS below)
+    const suf = canonLevel(e.filter.level_suffix || ''), own = e.filter.variant_env ? canonEnv(e.filter.variant_env) : null;
     const xenv = own ? PLAIN_ONLY_ENV.filter((k) => !Object.prototype.hasOwnProperty.call(own, k)) : PLAIN_ONLY_ENV;
     const envs = own ? (qe || queueEnvs(db)) : null;
     const per = new Map();   // problem -> counted attempts, earliest first
@@ -314,13 +320,13 @@ function countEntry(db, set, e, ql = new Map(), rd = { readResult: () => null, m
     for (const r of rows) {
         if (gone.has(r.battery)) continue;                                       // extended by a later run: that run is the attempt
         if (exc.has(r.battery)) continue;                                        // a battery the entry excludes by name (2026-11-29)
-        let lvl = r.lvl, pid;
+        let lvl = canonLevel(r.lvl), pid;
         if (any) pid = require('./models').problemId(r.task, lvl);             // the Solve map's problem: the task at its level, whatever the prompt setup
         else {
             if (suf) { if (!lvl.endsWith(suf)) continue; lvl = lvl.slice(0, -suf.length); }   // a variant entry: exactly its prompt
             { const dm = DOCS_MARK.exec(lvl); if (dm) lvl = dm[1]; }           // with or without the offline docs: the same row (11-29)
             if (lvl !== 'L2' && lvl !== 'L3') continue;                        // plain prompts only (+ a variant entry's suffix)
-            if (own && envs.has(r.battery) && Object.entries(own).some(([k, v]) => envs.get(r.battery)[k] !== v)) continue;   // another sysprompt / driver
+            if (own && envs.has(r.battery) && Object.entries(own).some(([k, v]) => canonEnv(envs.get(r.battery))[k] !== v)) continue;   // another sysprompt / driver
             pid = lvl === 'L2' ? r.task : `${r.task}@L3`;
             if (!want.has(pid)) continue;
             if ((r.timeout_s || 0) < cap - 5) continue;                        // a shorter cap is another protocol
