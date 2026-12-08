@@ -63,3 +63,13 @@ test('/keep: the record\'s keep route; a capped answer says how far it can go; a
   assert.equal(await none.keep(), 'no card is held for Chat');
   assert.deepEqual(none.rows(), []);
 });
+
+// The web module is an ES module in a folder whose package.json names no type: Node warns on stderr when it loads it,
+// and a warning on stderr lands on the TUI's screen (12-07, seen opening Chat with the bench plugin). Loaded quietly.
+test('loading the clock\'s helpers prints nothing on stderr', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const url = new URL('../src/takeover.js', import.meta.url).href;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(url)}); const H = await m.clockHelpers(); if (typeof H.heldRecords !== 'function') process.exit(3);`], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stderr, '');
+});

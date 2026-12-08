@@ -16,9 +16,20 @@ export const LIST_MS = 45 * 1000;
 export const LIST_MIN_GAP_MS = 30 * 1000;
 
 let helpers = null;
-/** The web module's pure helpers (ui/takeoverclock/index.js): imported on first use only. */
+/**
+ * The web module's pure helpers (ui/takeoverclock/index.js): imported on first use only. It is an ES module in a folder
+ * whose package.json names no type, so Node warns (MODULE_TYPELESS_PACKAGE_JSON) on stderr as it loads it -- and stderr
+ * lands on the TUI's screen. That one warning is dropped while it loads; every other warning goes through.
+ */
 export async function clockHelpers() {
-  if (!helpers) helpers = await import('../../ui/takeoverclock/index.js');
+  if (helpers) return helpers;
+  const emit = process.emitWarning;
+  process.emitWarning = function quiet(w, ...rest) {
+    const code = (w && w.code) || (rest[0] && typeof rest[0] === 'object' ? rest[0].code : rest[1]);
+    if (code === 'MODULE_TYPELESS_PACKAGE_JSON' || /Module type of .*takeoverclock/.test(String((w && w.message) || w))) return undefined;
+    return emit.call(process, w, ...rest);
+  };
+  try { helpers = await import('../../ui/takeoverclock/index.js'); } finally { process.emitWarning = emit; }
   return helpers;
 }
 
