@@ -525,10 +525,17 @@ if (!KNOWN_SUBCOMMANDS.has(sub)) {
   let backfilled = false;
   let topologyAskedAt = 0;
   const TOPOLOGY_REFRESH_MS = 30000;
+  // The dashboard's plugins (GET /api/plugins, 2026-12-07): the lab-only parts of the TUI show only with the bench
+  // plugin. Asked on the topology's timer; an older dashboard without the route has none.
+  let pluginsAskedAt = 0;
   const poll = async () => {
     if (Date.now() - topologyAskedAt >= TOPOLOGY_REFRESH_MS) {
       topologyAskedAt = Date.now();
       client.getJson('/api/topology').then((tp) => appStore.onTopology(tp)).catch(() => {});
+    }
+    if (Date.now() - pluginsAskedAt >= TOPOLOGY_REFRESH_MS) {
+      pluginsAskedAt = Date.now();
+      client.getJson('/api/plugins').then((p) => appStore.onPlugins(p)).catch((err) => { if (err && /HTTP 404/.test(err.message)) appStore.onPlugins(null); });
     }
     try {
       const d = await client.getJson('/api/telemetry/latest');

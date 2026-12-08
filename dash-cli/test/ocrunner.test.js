@@ -8,7 +8,7 @@ import path from 'node:path';
 import React from 'react';
 import { render } from 'ink-testing-library';
 import { createRequire } from 'node:module';
-import { OcRunner, ocEntries, RUNNER_DEFAULTS } from '../src/ocrunner.js';
+import { OcRunner, RUNNER_DEFAULTS } from '../src/ocrunner.js';
 import { createAppStore } from '../src/state.js';
 
 const require = createRequire(import.meta.url);
@@ -76,17 +76,6 @@ test('OcRunner: a start that fails is an error state with the reason; nothing is
   assert.ok(Broken.last.calls.some((c) => c[0] === 'stop'));
 });
 
-test('ocEntries: thinking + answer as one model turn, each tool call its own line', () => {
-  let st = M.initial(SID, { sent: ['please run ls'] });
-  for (const e of EVENTS) st = M.reduce(st, e);
-  const en = ocEntries(st);
-  assert.deepEqual(en.map((e) => e.kind), ['user', 'assistant', 'tool', 'assistant']);
-  assert.equal(en[1].reasoning, 'I should list files.');
-  assert.equal(en[1].text, '');
-  assert.match(en[2].label, /^bash: ls -> done$/);
-  assert.equal(en[3].text, 'Done. Here is my answer from the stub.');
-});
-
 function fakeRunnerFactory(record) {
   return async ({ dir, settings, onState }) => {
     const r = {
@@ -150,7 +139,8 @@ test('chat: /oc on <dir> switches to the opencode runner; a message goes to it w
   await sleep(80);
   assert.deepEqual(record.find((r) => r[0] === 'reply').slice(2), ['once']);
   out = view.lastFrame();
-  assert.match(out, /bash: ls -> done/);
+  // 12-07: tool calls are chips with their state in words (was "bash: ls -> done")
+  assert.match(out, /\$ \[done\] bash: ls/);
   assert.match(out, /Done\. Here is my answer from the stub\./);
   assert.match(out, /You: please run ls/);
 });

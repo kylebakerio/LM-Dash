@@ -1,4 +1,4 @@
-import { Box, Text } from 'ink';
+import { Box, Text, useStdout } from 'ink';
 import { h } from '../h.js';
 
 const HELP = {
@@ -75,26 +75,39 @@ const HELP = {
     ['Esc or l', 'back to the profiles'],
   ],
   mode3: [
-    ['enter', 'send the message'],
-    ['esc', 'cancel the in-flight generation'],
-    ['^t', 'cycle thinking: xhigh / medium / low / off'],
-    ['^w', 'web search off / back to the last setting (default unlimited)'],
-    ['^o', 'thinking display: last 8 lines → full → hidden (cycle)'],
+    ['', 'Chat: the raw chat (the model, through the dashboard)'],
+    ['enter', 'send the message (in an agent chat while it works: queued, delivered when the turn ends)'],
+    ['esc', 'cancel the reply / stop the agent\u2019s turn (closes a list, cancels an edit)'],
+    ['^t', 'cycle thinking: the conversation\u2019s levels (raw chat xhigh / medium / low / off)'],
+    ['^w', 'web calls off / back to the last setting (default on, unlimited)'],
+    ['^o', 'thinking display: one line \u2192 last 8 lines \u2192 full \u2192 hidden'],
+    ['^p', 'the plan: the task driver\u2019s tasks and the todos, open / folded'],
+    ['tab / shift+tab', 'next / previous conversation (the row above the chat when there are several)'],
     ['\u2190/\u2192, ^a/^e', 'move cursor / jump to start / end'],
     ['paste path', 'attach an image, video, or audio file -> [image/video/audio n]'],
     ['middle-click', 'paste the terminal primary selection into the prompt'],
-    ['/new', 'clear the conversation'],
+    ['/new', 'a new conversation (the raw chat, cleared)'],
     ['/model', 'show the loaded model'],
     ['/temp <0..2>', 'set temperature for this session (reset = model default)'],
-    ['/think <lvl>', 'set thinking explicitly (xhigh|medium|low|off)'],
-    ['/web <on|off>', 'toggle web search'],
+    ['/think <lvl>', 'set the conversation\u2019s thinking level'],
+    ['/web <on|off>', 'toggle web calls'],
     ['/searches <n>', 'web calls (searches + page fetches) per answer: 0 = off, n = up to n, -1 = unlimited'],
-    ['/show thinking | /show full', 'thinking: last 8 lines | every line'],
+    ['/show thinking|tail|full', 'thinking: one line | last 8 lines | every line'],
     ['/hide thinking', 'hide thinking blocks'],
-    ['/oc on [dir]', 'run the chat through opencode in dir (default: the last one, else the cwd); /oc off = raw chat'],
+    ['', 'Agents'],
+    ['/oc on [dir]', 'opencode on THIS machine, in dir, as a conversation of its own; /oc off stops it'],
     ['/oc new · /oc dir <p>', 'a new opencode session · move opencode to another directory'],
     ['/oc driver|prompt on|off', 'the configured task driver / system prompt (opencode restarts)'],
     ['/oc perms allow|ask', 'permissions (default allow); with ask, y / a / n answer each question'],
+    ['/agent on [dir]', 'new conversations go to the dashboard\u2019s agent chats (the folder it works in); /agent off'],
+    ['/agent', 'what is set; /agent dir|backend|perms|driver|prompt|docs ... changes it'],
+    ['y / a / n', 'an agent asks to run something: allow once / always / deny (empty input)'],
+    ['a number, text', 'an agent asks a question: pick an option by its number, or type an answer; /dismiss rejects it'],
+    ['/edit [n] · /del [n]', 'change / take out a queued message before it is delivered; /now stops the turn so it goes in'],
+    ['/conv [n]', 'list the conversations / show conversation n'],
+    ['/forget', 'drop the agent chat on screen from the dashboard\u2019s list (its session stays)'],
+    ['/relaunch', 'after a dashboard restart: start the model it could not bring back'],
+    ['', 'Elsewhere'],
     ['/m / /l', 'go to Monitor / Launch mode'],
     ['/1 .. /3', 'jump to that tab (Ctrl+1..3 is unusable: Ctrl+3 = Ctrl+C)'],
     ['/exit', 'quit the TUI'],
@@ -109,21 +122,39 @@ const GLOBAL = [
   ['q', 'quit TUI (server keeps running)'],
 ];
 
-// topic (Launch only): 'editor', 'strata' or 'list' -- the screen `?` was pressed on.
-export function Help({ mode, topic }) {
+// Chat's lab-only commands: listed only when the dashboard runs the bench plugin (Kyle 12-07: lab tools ship, but are
+// not visible without it)
+const LAB_CHAT = [
+  ['/lab', 'new conversations go to the Lab manager (its own thread); /lab off'],
+  ['/backend <agent> · /control', 'in the Lab manager: its agent / its controls (/control <key> <value>)'],
+  ['/keep [lane]', 'a card held for Chat: give it back 30 minutes later (the line above the input says when)'],
+];
+
+// topic (Launch only): 'editor', 'strata' or 'list' -- the screen `?` was pressed on. lab: the bench plugin runs.
+// page: a list longer than the terminal is shown a page at a time (2026-12-07: Chat's list outgrew a 24-row terminal);
+// each row is one line (cut at the box's edge, never wrapped), so a page is exactly what fits.
+export function Help({ mode, topic, lab = false, page = 0 }) {
+  const { stdout } = useStdout();
+  const termRows = stdout && stdout.rows;
   const own = mode === 'mode2'
     ? (topic === 'simple' ? HELP.mode2simple : topic === 'editor' ? HELP.mode2editor : topic === 'strata' ? HELP.mode2strata : topic ? HELP.mode2 : [...HELP.mode2, ...HELP.mode2editor, ...HELP.mode2strata])
-    : (HELP[mode] || []);
-  const rows = [...own, ...GLOBAL];
+    : mode === 'mode3' && lab ? [...HELP.mode3.slice(0, HELP.mode3.findIndex((r) => r[1] === 'Elsewhere')), ...LAB_CHAT, ...HELP.mode3.slice(HELP.mode3.findIndex((r) => r[1] === 'Elsewhere'))]
+      : (HELP[mode] || []);
+  const all = [...own, ...GLOBAL];
+  const per = termRows ? Math.max(5, termRows - 3 - 6) : all.length;   // the app's header; margin, border, title, footer
+  const pages = Math.max(1, Math.ceil(all.length / per));
+  const p = Math.min(Math.max(0, page), pages - 1);
+  const rows = all.slice(p * per, (p + 1) * per);
   return h(Box, { borderStyle: 'round', borderColor: 'blue', paddingX: 1, marginTop: 1 },
     h(Box, { flexDirection: 'column' },
-      h(Text, { bold: true, color: 'blue' }, 'Help'),
+      h(Text, { bold: true, color: 'blue' }, `Help${pages > 1 ? `  (page ${p + 1} of ${pages})` : ''}`),
       rows.map(([k, label]) => (k === ''
-        ? h(Text, { key: label, bold: true }, label)
-        : h(Text, { key: k + label },
+        ? h(Text, { key: label, bold: true, wrap: 'truncate-end' }, label)
+        : h(Text, { key: k + label, wrap: 'truncate-end' },
           h(Text, { color: 'cyan' }, k.padEnd(16)),
           label,
         ))),
+      pages > 1 ? h(Text, { dimColor: true }, `${p + 1 < pages ? 'space or → next page · ' : ''}${p > 0 ? '← back · ' : ''}esc or ? closes`) : null,
     ),
   );
 }

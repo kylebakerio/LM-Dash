@@ -332,7 +332,7 @@ test('thinkingNote: each display mode has a distinct status line', () => {
   assert.match(thinkingNote('hidden'), /hidden/);
   assert.match(thinkingNote('tail'), /8 lines/);
   assert.notEqual(thinkingNote('full'), thinkingNote('hidden'));
-  assert.equal(THINKING_MODES.length, 3);
+  assert.equal(THINKING_MODES.length, 4, '12-07: one line (the default), last 8 lines, full, hidden');
 });
 
 test('liveStatsLine: shows elapsed always, t/s and ctx only when the store has them', () => {

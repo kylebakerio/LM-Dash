@@ -212,27 +212,4 @@ export async function createRunner({ status, serverUrl, dir, settings, onState, 
   return new OcRunner({ dir, target, settings, paths, home, env, onState, ...(ServeImpl ? { ServeImpl } : {}) });
 }
 
-// The state -> Chat's transcript entries: {kind:'user', text, from}, {kind:'assistant', text, reasoning}, {kind:'tool',
-// label, icon}, {kind:'error'} -- thinking and the text after it in one entry, as the raw chat draws a model turn.
-export function ocEntries(state) {
-  if (!state) return [];
-  const out = [];
-  let cur = null;
-  const flush = () => { if (cur) { out.push(cur); cur = null; } };
-  for (const e of M.view(state)) {
-    if (e.kind === 'user') { flush(); out.push({ kind: 'user', text: e.text, media: [], from: e.from }); continue; }
-    if (e.kind === 'reasoning') { flush(); cur = { kind: 'assistant', reasoning: e.text, text: '' }; continue; }
-    if (e.kind === 'text') {
-      if (cur && !cur.text) cur.text = e.text; else { flush(); cur = { kind: 'assistant', reasoning: '', text: e.text }; }
-      flush();
-      continue;
-    }
-    flush();
-    if (e.kind === 'tool') out.push({ kind: 'tool', icon: '⚙', label: M.toolLine(e) });
-    else if (e.kind === 'error') out.push({ kind: 'tool', icon: '✖', label: e.text });
-  }
-  flush();
-  return out;
-}
-
 export { M as OcModel };

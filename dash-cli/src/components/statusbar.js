@@ -14,19 +14,21 @@ const TABS = [
 // testing (cumulative string length = cumulative column width, since every
 // glyph here is a single terminal column). Keeping both derived from the
 // same list is what keeps clicks from silently drifting off their tabs if
-// this ever changes.
-export function tabLayout(mode) {
+// this ever changes. chatUnread (2026-12-07, the web's Chat badge): replies
+// that came while another mode was in front, in words on the Chat tab.
+export function tabLayout(mode, { chatUnread = 0 } = {}) {
   return TABS.map(([key, label, modeId], i) => {
     const active = mode === modeId;
     const prefix = i > 0 ? '  ' : '';
-    const text = `${prefix} ${key} ${label} `;
-    return { modeId, label, active, text };
+    const badge = modeId === 'mode3' && chatUnread > 0 ? ` (${chatUnread} new)` : '';
+    const text = `${prefix} ${key} ${label}${badge} `;
+    return { modeId, label, active, text, badge: !!badge };
   });
 }
 
 // Top lines: brand + model + state + port + uptime + connection dot,
 // then the mode tab strip.
-export function StatusBar({ mode, conn, server, modelUpSince }) {
+export function StatusBar({ mode, conn, server, modelUpSince, chatUnread = 0 }) {
   const { stdout } = useStdout();
   const cols = (stdout && stdout.columns) || 80;
   const running = server.state === 'ready';
@@ -74,13 +76,13 @@ export function StatusBar({ mode, conn, server, modelUpSince }) {
           ? h(Text, { color: 'yellow' }, connText)
           : h(Text, { color: 'red' }, connText),
       brand ? h(Text, { dimColor: true }, brand) : null),
-    h(Box, null, ...tabLayout(mode).map((t, i) => {
+    h(Box, null, ...tabLayout(mode, { chatUnread }).map((t, i) => {
       const prefix = i > 0 ? '  ' : '';
       const body = t.text.slice(prefix.length); // strip the shared prefix back off -- rendered separately below so styling only ever colors the tab's own glyphs
       return h(Text, { key: t.modeId }, prefix,
         t.active
           ? h(Text, { bold: true, color: 'white', backgroundColor: 'blue' }, body)
-          : h(Text, { dimColor: true }, body));
+          : t.badge ? h(Text, { color: 'yellow', bold: true }, body) : h(Text, { dimColor: true }, body));
     })),
   );
 }

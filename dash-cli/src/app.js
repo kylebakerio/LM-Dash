@@ -7,7 +7,7 @@ import { SimpleLaunch } from './modes/simplelaunch.js';
 import { Chat } from './modes/chat.js';
 import { StatusBar, tabLayout } from './components/statusbar.js';
 import { Help } from './components/help.js';
-import { useAppStore } from './state.js';
+import { useAppStore, hasPlugin } from './state.js';
 import { useMouseClicks } from './mouse.js';
 
 const TAB_ROW = 2; // StatusBar's second row, 1-indexed
@@ -22,6 +22,9 @@ export default function App({ client, appStore, serverUrl, launchMode: initialLa
   const [launchMode, setLaunchModeState] = useState(initialLaunchMode === 'simple' ? 'simple' : 'advanced');
   const setLaunchMode = (m) => { setLaunchModeState(m); if (onLaunchMode) onLaunchMode(m); };
   const [showHelp, setShowHelp] = useState(false);
+  // replies that came in Chat while another mode was in front (Chat says; the tab shows it until Chat is opened)
+  const [chatUnread, setChatUnread] = useState(0);
+  const [helpPage, setHelpPage] = useState(0);
   // Set by the active mode while it owns the keyboard (field editors,
   // confirms, in-flight actions). The app-level handler stands down then,
   // except Ctrl-C which always exits.
@@ -48,12 +51,14 @@ export default function App({ client, appStore, serverUrl, launchMode: initialLa
     const busy = showHelp || modeGateRef.current;
     if (busy) {
       if (showHelp && (key.escape || input === '?')) setShowHelp(false);
+      else if (showHelp && (input === ' ' || key.rightArrow || key.pageDown)) setHelpPage((p) => p + 1);
+      else if (showHelp && (key.leftArrow || key.pageUp)) setHelpPage((p) => Math.max(0, p - 1));
       return;
     }
     // length check: a pasted "12" arrives as ONE input event and string-
     // compares as < "3", which would set an invalid mode and blank the
     // main area until a valid key is pressed.
-    if (input === '?') setShowHelp((hh) => !hh);
+    if (input === '?') { setHelpPage(0); setShowHelp((hh) => !hh); }
     else if (input === 'q' && !key.ctrl) exit();
     // Advanced -> Simple from the profile list (Simple's own a goes the other way)
     else if (input === 'a' && mode === 'mode2' && launchMode === 'advanced' && launchViewRef.current === 'list') setLaunchMode('simple');
@@ -69,7 +74,7 @@ export default function App({ client, appStore, serverUrl, launchMode: initialLa
     if (showHelp || modeGateRef.current) return;
     if (y === TAB_ROW) {
       let col = 1;
-      for (const t of tabLayout(mode)) {
+      for (const t of tabLayout(mode, { chatUnread })) {
         if (x >= col && x < col + t.text.length) {
           setMode(t.modeId);
           return;
@@ -80,7 +85,7 @@ export default function App({ client, appStore, serverUrl, launchMode: initialLa
   });
 
   return h(Box, { flexDirection: 'column' },
-    h(StatusBar, { mode, conn: s.conn, server: s.server, modelUpSince: s.modelUpSince }),
+    h(StatusBar, { mode, conn: s.conn, server: s.server, modelUpSince: s.modelUpSince, chatUnread: mode === 'mode3' ? 0 : chatUnread }),
     h(Text, null, ' '),
     // While the help overlay is up it replaces Monitor / Launch on screen
     // (under them it ran past the bottom of a normal-height terminal). Launch
@@ -118,11 +123,12 @@ export default function App({ client, appStore, serverUrl, launchMode: initialLa
     h(Chat, {
       appStore, client, serverUrl,
       modeGateRef,
-      visible: mode === 'mode3',
+      visible: mode === 'mode3' && !showHelp,
       onMode: (m) => setMode(m),
       onExit: exit,
-      onShowHelp: () => setShowHelp(true),
+      onShowHelp: () => { setHelpPage(0); setShowHelp(true); },
+      onUnread: setChatUnread,
     }),
-    showHelp ? h(Help, { mode, topic: mode === 'mode2' ? (launchMode === 'simple' ? 'simple' : launchViewRef.current) : undefined }) : null,
+    showHelp ? h(Help, { mode, topic: mode === 'mode2' ? (launchMode === 'simple' ? 'simple' : launchViewRef.current) : undefined, lab: hasPlugin(s, 'bench'), page: helpPage }) : null,
   );
 }
