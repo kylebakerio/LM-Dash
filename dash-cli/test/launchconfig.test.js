@@ -168,6 +168,13 @@ test('clampVerbosity floors at 3 (unset too, like the web restore)', () => {
   assert.equal(DEFAULT_DRAFT.verbosity, 3);
 });
 
+// 2026-12-06 (lib/ownport.js): the dashboard's own model server always serves on 8097 (else 8180-8199), never :8080 --
+// that port is the local-gpu lane's record-proxy, and the server moves any --port there anyway. The editor's default
+// says what will run.
+test('a new config\'s port is the dashboard\'s own one, 8097 (never 8080)', () => {
+  assert.equal(DEFAULT_DRAFT.port, 8097);
+});
+
 test('sharePercents: 100 for one device, normalized when every share is set, auto otherwise', () => {
   assert.deepEqual(sharePercents([{ id: 'Vulkan1', share: 7 }]), [100]);
   assert.deepEqual(sharePercents([{ id: 'Vulkan1', share: 50 }, { worker: 'laptop', share: 30 }, { id: 'CUDA0', share: 20, enabled: false }]), [63, 38, null]);
@@ -286,4 +293,65 @@ test('gpuOnline, gpuTitles, gpuKey, shortGpuName', () => {
   assert.equal(gpuKey('AMD Radeon RX 7900 XTX (RADV NAVI31)'), gpuKey('AMD Radeon RX 7900 XTX'));
   assert.equal(shortGpuName('NVIDIA GeForce RTX 4090 Laptop GPU'), 'RTX 4090 Laptop');
   assert.equal(shortGpuName('AMD Radeon RX 7900 XTX (RADV NAVI31)'), 'RX 7900 XTX');
+});
+
+// MODEL x BUILD in the editor (2026-12-07, the web form's checkModelBuild, script.js): picking a model switches a build
+// that cannot load it (or was never used with it) to the model's own -- when the editor offers that build -- replaces an
+// MTP head that belongs to another model, and says what changed and why; a build picked by hand is never overridden,
+// only warned about. The answer comes from GET /api/launch/compat (lib/buildcompat.js check + foreignDraft).
+test('modelBuildChange: a model pick switches a bad or never-used build to the model\'s own, and says why', async () => {
+  const { modelBuildChange } = await import('../src/launchconfig.js');
+  const builds = [{ id: 'b12973' }, { id: 'avalon-1xtx' }];
+  const bad = { verdict: 'bad', reason: 'Flash-Next-Avalon-IQ3KS does not load in b12973: its experts are packed the Avalon way (GGUF keys avalon.*), so only an Avalon build loads it',
+    suggest: { build: 'avalon-1xtx', why: 'it loaded there last' }, profile: null, drafts: [], foreignDraft: false };
+  let c = modelBuildChange(bad, { build: 'b12973', builds, fromModel: true });
+  assert.equal(c.build, 'avalon-1xtx');
+  assert.equal(c.specDraftModel, undefined, 'the MTP head is not touched');
+  assert.equal(c.text, `Build switched to avalon-1xtx (it loaded there last): b12973 cannot load this model -- ${bad.reason}.`);
+  assert.equal(c.tone, 'ok');
+  // with the model's saved profile: said, and the note turns to a warning (other settings were kept)
+  c = modelBuildChange({ ...bad, profile: 'opt · Avalon 262k' }, { build: 'b12973', builds, fromModel: true });
+  assert.match(c.text, /Other settings were kept: its saved profile "opt · Avalon 262k" has the tested setup\.$/);
+  assert.equal(c.tone, 'warn');
+  // never used with this model
+  c = modelBuildChange({ verdict: 'unknown', reason: null, suggest: { build: 'avalon-1xtx', why: 'its saved profile "opt · Avalon 262k" uses it' }, profile: null, drafts: [], foreignDraft: false },
+    { build: 'b12973', builds, fromModel: true });
+  assert.equal(c.build, 'avalon-1xtx');
+  assert.equal(c.text, 'Build switched to avalon-1xtx (its saved profile "opt · Avalon 262k" uses it); b12973 was never used with this model.');
+  // a suggested build the editor does not offer: no switch; a bad pair is then only said, in red
+  c = modelBuildChange(bad, { build: 'b12973', builds: [{ id: 'b12973' }], fromModel: true });
+  assert.equal(c.build, null);
+  assert.equal(c.tone, 'bad');
+  assert.equal(c.text, `${bad.reason}.`);
+  // ok, or unknown with nothing to suggest: nothing to say
+  assert.deepEqual(modelBuildChange({ verdict: 'ok', suggest: null, drafts: [] }, { build: 'avalon-1xtx', builds, fromModel: true }), { build: null, specDraftModel: undefined, text: '', tone: 'ok' });
+  assert.deepEqual(modelBuildChange({ verdict: 'unknown', suggest: null, drafts: [] }, { build: 'b12973', builds, fromModel: true }), { build: null, specDraftModel: undefined, text: '', tone: 'ok' });
+  assert.deepEqual(modelBuildChange(null, { build: 'b12973', builds, fromModel: true }), { build: null, specDraftModel: undefined, text: '', tone: 'ok' });
+});
+
+test('modelBuildChange: a build picked by hand is never overridden, only warned about (with the build that can)', async () => {
+  const { modelBuildChange } = await import('../src/launchconfig.js');
+  const builds = [{ id: 'b12973' }, { id: 'avalon-1xtx' }];
+  const bad = { verdict: 'bad', reason: 'x does not load in b12973: packed the Avalon way', suggest: { build: 'avalon-1xtx', why: 'it loaded there last' }, profile: 'opt · Avalon', drafts: ['/m/mtp-x.gguf'], foreignDraft: true };
+  const c = modelBuildChange(bad, { build: 'b12973', builds, fromModel: false });
+  assert.equal(c.build, null, 'never switched');
+  assert.equal(c.specDraftModel, undefined, 'the MTP head is only replaced on a model pick');
+  assert.equal(c.tone, 'bad');
+  assert.equal(c.text, 'x does not load in b12973: packed the Avalon way. avalon-1xtx can (Enter on Build). Or start its saved profile "opt · Avalon".');
+  assert.equal(modelBuildChange({ ...bad, verdict: 'unknown' }, { build: 'b12973', builds, fromModel: false }).text, '', 'unknown: a hand pick is the user\'s call');
+});
+
+test('modelBuildChange: an MTP head that belongs to another model is replaced by this model\'s, or cleared', async () => {
+  const { modelBuildChange } = await import('../src/launchconfig.js');
+  const builds = [{ id: 'avalon-1xtx' }];
+  const ok = { verdict: 'ok', reason: null, suggest: null, profile: null, drafts: ['/m/MTP/mtp-avalon-FR65k.gguf'], foreignDraft: true };
+  let c = modelBuildChange(ok, { build: 'avalon-1xtx', builds, fromModel: true });
+  assert.equal(c.build, null);
+  assert.equal(c.specDraftModel, '/m/MTP/mtp-avalon-FR65k.gguf');
+  assert.equal(c.text, 'MTP head switched to mtp-avalon-FR65k.gguf: the one in the form belongs to another model.');
+  c = modelBuildChange({ ...ok, drafts: [] }, { build: 'avalon-1xtx', builds, fromModel: true });
+  assert.equal(c.specDraftModel, '');
+  assert.equal(c.text, 'MTP head cleared: the one in the form belongs to another model.');
+  c = modelBuildChange({ ...ok, verdict: 'bad', reason: 'r', suggest: { build: 'avalon-1xtx', why: 'w' } }, { build: 'b12973', builds, fromModel: true });
+  assert.equal(c.text, 'Build switched to avalon-1xtx (w): b12973 cannot load this model -- r. MTP head switched to mtp-avalon-FR65k.gguf: the one in the form belongs to another model.');
 });

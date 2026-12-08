@@ -5,6 +5,7 @@ import {
   modelKnown, profileRow, filterRows, profileColumns, fit, planCards, normalizeBusy, busyText,
   isCardBusyError, isRunningError, runningSummary, launchRisks, wrapLines, PROFILE_GUTTER,
   profileListRows, strataVersionOf, isUnavailableHereError, availabilityFromError, startBody, devicesListingNote, fitLabel,
+  dryRunBody, isBuildMismatchError, compatSupported, buildVerdictText, dryRunOutcome,
 } from '../src/launchplan.js';
 
 // Shapes copied from the dashboard: a two-card llama-server profile as the
@@ -232,8 +233,10 @@ test('runningSummary / launchRisks: what is up, and what a launch would cost', (
   assert.equal(idle.active, false);
   assert.equal(idle.external.port, 8080);
 
+  // 2026-12-06 (lib/ownport.js): the dashboard's own model server always runs on 8097 / 8180-8199 and moves any --port
+  // there, so an external llama-server on :8080 is no collision any more (only the header still names it)
   assert.deepEqual(launchRisks({ running: idle, port: 8095 }), []);
-  assert.deepEqual(launchRisks({ running: idle, port: 8080 }).map((r) => r.kind), ['port']);
+  assert.deepEqual(launchRisks({ running: idle, port: 8080 }), [], 'no port risk: the server moves the port');
   const risks = launchRisks({ running: up, busy: normalizeBusy([BUSY]), missingWhy: 'model file not found', filePath: '/m/x.gguf' });
   assert.deepEqual(risks.map((r) => r.kind), ['stop', 'busy', 'missing']);
   assert.match(risks[0].text, /stop the running server \(Qwen3\.8-27B-UD-Q4_K_XL, up 01:02:03\)/);
@@ -379,4 +382,87 @@ test('busyText: an engine a take-over kept on the card (2026-11-28)', () => {
   assert.deepEqual(b.kept, { model: 'Qwen3.6-27B-Q8_0' });
   assert.equal(busyText(b), 'RX 7900 XTX #2 (ROCm1) — lane local-rocm1\'s engine “Qwen3.6-27B-Q8_0”, kept from a take-over (stop it in Chat first)');
   assert.equal('kept' in normalizeBusy([{ card: 'RTX 3060', itemId: 879 }])[0], false, 'an item entry keeps its old shape');
+});
+
+
+// MODEL x BUILD (2026-12-07, the dashboard's lib/buildcompat.js): /api/start refuses a model/build pair that cannot load
+// (409 MODEL_BUILD_MISMATCH, its words naming the build and the saved profile that work); `allowBuildMismatch: true` is
+// the explicit "launch anyway"; `dryRun: true` answers what a start would do without starting anything.
+const AVALON = '/data/models/Flash-Next-Avalon-IQ3KS-00001-of-00033.gguf';
+const BAD = {
+  verdict: 'bad', reason: 'Flash-Next-Avalon-IQ3KS does not load in b12973: its experts are packed the Avalon way (GGUF keys avalon.*), so only an Avalon build loads it',
+  build: 'b12973', fork: null, suggest: { build: 'avalon-1xtx', label: 'Avalon main', why: 'it loaded there last' }, profile: 'opt · Avalon 262k', drafts: ['/m/mtp-avalon.gguf'],
+};
+
+test('startBody: allowBuildMismatch is a one-off answer like force / allowUnavailable, never resent from a stored config; dryRun never leaks into a start', () => {
+  const cfg = { modelPath: AVALON, build: 'b12973', ctx: 4096, devices: [{ id: 'ROCm0' }] };
+  assert.deepEqual(startBody(cfg, { allowBuildMismatch: true }), { ...cfg, allowBuildMismatch: true });
+  assert.equal('force' in startBody(cfg, { allowBuildMismatch: true }), false, 'the build answer is not the busy-card one');
+  assert.equal('allowBuildMismatch' in startBody(cfg, { force: true, allowUnavailable: true }), false, 'and not implied by the others');
+  assert.deepEqual(startBody({ ...cfg, allowBuildMismatch: true, dryRun: true }), cfg, 'leaked into a stored config: dropped');
+  assert.deepEqual(cfg, { modelPath: AVALON, build: 'b12973', ctx: 4096, devices: [{ id: 'ROCm0' }] }, 'the config never gains a flag');
+});
+
+test('dryRunBody: ALWAYS carries dryRun: true (a body without it would start a model), and none of the one-off answers', () => {
+  const cfg = { modelPath: AVALON, build: 'b12973', ctx: 4096, devices: [] };
+  for (const c of [cfg, {}, null, undefined, { ...cfg, dryRun: false }, { ...cfg, dryRun: 'no' }, { ...cfg, force: true, allowUnavailable: true, allowBuildMismatch: true }]) {
+    const b = dryRunBody(c);
+    assert.equal(b.dryRun, true, `dryRun: true for ${JSON.stringify(c)}`);
+    // force skips the server's idle-card pick (the dry run would name the wrong card); the build answer would hide the verdict
+    assert.equal('force' in b, false);
+    assert.equal('allowBuildMismatch' in b, false);
+    assert.equal('allowUnavailable' in b, false);
+  }
+  assert.deepEqual(dryRunBody(cfg), { ...cfg, dryRun: true });
+  assert.equal('dryRun' in cfg, false, 'the config itself is not touched');
+});
+
+test('the build refusal: recognized by status + code; a server that knows dryRun says so by answering /api/launch/compat with a verdict', () => {
+  const err = Object.assign(new Error(`Not started: ${BAD.reason}. Use the build avalon-1xtx (it loaded there last), or start its saved profile "opt · Avalon 262k".`),
+    { status: 409, data: { code: 'MODEL_BUILD_MISMATCH', compat: BAD, command: '/x/llama-server -m x' } });
+  assert.equal(isBuildMismatchError(err), true);
+  assert.equal(isCardBusyError(err), false);
+  assert.equal(isUnavailableHereError(err), false);
+  assert.equal(isBuildMismatchError(Object.assign(new Error('x'), { status: 409, data: { code: 'CARD_BUSY' } })), false);
+  assert.equal(isBuildMismatchError(new Error('does not load in b12973')), false, 'never matched on message text');
+  // the gate: only an object with a verdict (an older server answers 404, or its page; the test fakes answer {})
+  assert.equal(compatSupported({ verdict: 'unknown', reason: null, build: null, suggest: null, profile: null, drafts: [], foreignDraft: false }), true);
+  assert.equal(compatSupported({}), false);
+  assert.equal(compatSupported(null), false);
+  assert.equal(compatSupported('<html>'), false);
+  assert.equal(compatSupported({ verdict: 7 }), false);
+});
+
+test('buildVerdictText: a bad verdict in words with the build and the saved profile that work; nothing for ok / unknown', () => {
+  assert.equal(buildVerdictText(BAD), `${BAD.reason}. Use the build avalon-1xtx (it loaded there last), or start its saved profile "opt · Avalon 262k".`);
+  assert.equal(buildVerdictText({ ...BAD, suggest: null }), `${BAD.reason}. Start its saved profile "opt · Avalon 262k".`);
+  assert.equal(buildVerdictText({ ...BAD, suggest: null, profile: null }), `${BAD.reason}.`);
+  assert.equal(buildVerdictText({ ...BAD, verdict: 'unknown' }), null);
+  assert.equal(buildVerdictText({ verdict: 'ok' }), null);
+  assert.equal(buildVerdictText(null), null);
+});
+
+test('dryRunOutcome: the 200 (card line + verdict), a 409 build or busy refusal (their compat is data, not a failure), anything else says nothing', () => {
+  const ok = dryRunOutcome({ res: { dryRun: true, command: '/x/llama-server', cards: 'RX 7900 XTX #1 (ROCm0)', note: 'runs on RX 7900 XTX #1 (ROCm0)', compat: { verdict: 'ok' } } });
+  assert.deepEqual(ok, { status: 'ok', note: 'runs on RX 7900 XTX #1 (ROCm0)', cards: 'RX 7900 XTX #1 (ROCm0)', compat: { verdict: 'ok' } });
+  const moved = dryRunOutcome({ res: { dryRun: true, note: 'RX 7900 XTX #1 (ROCm0) is busy; running on idle RX 7900 XTX #2 (ROCm1)', cards: 'RX 7900 XTX #2 (ROCm1)', compat: null } });
+  assert.equal(moved.status, 'ok');
+  assert.match(moved.note, /running on idle RX 7900 XTX #2/);
+  const bad = dryRunOutcome({ err: Object.assign(new Error('Not started: x'), { status: 409, data: { code: 'MODEL_BUILD_MISMATCH', compat: BAD } }) });
+  assert.deepEqual(bad, { status: 'build', note: null, cards: null, compat: BAD });
+  const busy = dryRunOutcome({ err: Object.assign(new Error('Card busy'), { status: 409, data: { code: 'CARD_BUSY', busy: [], compat: { verdict: 'unknown' } } }) });
+  assert.deepEqual(busy, { status: 'busy', note: null, cards: null, compat: { verdict: 'unknown' } });
+  for (const err of [Object.assign(new Error('Running'), { status: 400 }), Object.assign(new Error('Not started'), { status: 403, data: { code: 'LAUNCH_NOT_ALLOWED' } }),
+    Object.assign(new Error('x'), { status: 409, data: { code: 'UNAVAILABLE_HERE' } }), new Error('fetch failed')]) {
+    assert.deepEqual(dryRunOutcome({ err }), { status: 'none', note: null, cards: null, compat: null });
+  }
+  assert.deepEqual(dryRunOutcome({ res: { status: 'launching' } }), { status: 'none', note: null, cards: null, compat: null }, 'an answer that is not a dry run is not read as one');
+});
+
+test('launchRisks: a build that cannot load the model needs the second, explicit yes', () => {
+  const risks = launchRisks({ running: { active: false }, build: BAD });
+  assert.deepEqual(risks.map((r) => r.kind), ['build']);
+  assert.match(risks[0].text, /most likely fail to load — Flash-Next-Avalon-IQ3KS does not load in b12973/);
+  assert.deepEqual(launchRisks({ running: { active: false }, build: { ...BAD, verdict: 'unknown' } }), [], 'only a known-bad pair asks');
+  assert.deepEqual(launchRisks({ running: { active: false }, build: null }), []);
 });

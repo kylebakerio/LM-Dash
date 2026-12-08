@@ -1,6 +1,6 @@
 import { Box, Text } from 'ink';
 import { h } from '../h.js';
-import { profileColumns, fit, fitLabel, planCards, planSplit, busyText, wrapLines, PROFILE_GUTTER } from '../launchplan.js';
+import { profileColumns, fit, fitLabel, planCards, planSplit, busyText, wrapLines, buildVerdictText, PROFILE_GUTTER } from '../launchplan.js';
 
 // Presentational pieces of Launch mode's profile-first flow. No input
 // handling here: Launch (modes/launch.js) owns the keyboard and the state,
@@ -193,7 +193,13 @@ function Field({ label, children }) {
 //   topology -- normalizeTopology() of the machine (null = unknown)
 //   maxRows  -- rows the panel may take; the note (3 lines at most), then the
 //               command, are cut to fit -- never the warnings
-export function LaunchConfirm({ pending, risks, builds, cols, maxRows, topology = null }) {
+//   busy     -- the busy cards that matter (launch.js busyOf: the preview's,
+//               unless the dry run says the start would go through)
+//   cardNote -- the dry run's card line ("runs on RX 7900 XTX #1 (ROCm0)", or
+//               the idle identical card it moves to); null = none
+//   build    -- the build verdict (the dry run's, or a 409's): 'bad' gets its
+//               own warning, with the build and the saved profile that work
+export function LaunchConfirm({ pending, risks, builds, cols, maxRows, topology = null, busy: busyIn = null, cardNote = null, build: buildCompat = null }) {
   const p = pending;
   const row = p.row;
   const cfg = p.config || row.config || {};
@@ -206,25 +212,32 @@ export function LaunchConfirm({ pending, risks, builds, cols, maxRows, topology 
   const build = (builds || []).find((b) => b.id === cfg.build);
   const cards = planCards(pv.devices, cfg, topology);
   const split = planSplit(cards.length, pv, cfg);
-  const busy = pv.busy || [];
+  const busy = busyIn || pv.busy || [];
+  const moved = !!cardNote && /running on idle/i.test(cardNote);
+  const buildText = buildVerdictText(buildCompat);
   const avail = row.avail || { status: 'ready', reason: '' };
   const blocked = avail.status === 'unavailable';
   // A profile that runs with a note (ids moved, a stand-in card) says so with
   // the other warnings; one that can't run has the box below.
   const warnings = [...(!blocked && row.availNote ? [row.availNote] : []), ...(p.notes || []), ...(pv.warnings || [])];
-  const quiet = risks.filter((r) => r.kind !== 'busy' && r.kind !== 'unavailable');
+  const quiet = risks.filter((r) => r.kind !== 'busy' && r.kind !== 'unavailable' && r.kind !== 'build');
   const firstCard = topology && topology.cards[0] ? topology.cards[0].label : '';
   const ctxText = row.ctxTokens != null && Number.isFinite(Number(row.ctxTokens))
     ? `${Number(row.ctxTokens).toLocaleString('en-US')} tokens`
     : (row.strata ? 'set by the Strata base config' : 'not set');
-  const textW = Math.max(20, cols - FIELD_LABEL_W - 1);
   // Everything but the note and the command: title + blank, model, path,
   // context, cards (and the split line), the blank under the fields, the
   // not-runnable box, the busy box, the risk list.
-  const fixedRows = 2 + 1 + (row.filePath ? 1 : 0) + 2 + (split ? 1 : 0) + (warnings.length ? 1 : 0) + 1
+  // the card line: 2 lines at most (the idle card a busy one moved to is at its end)
+  const textW = Math.max(20, cols - FIELD_LABEL_W - 1);
+  const cardNoteLines = cardNote ? wrapLines(`→ ${cardNote}`, textW, 2) : [];
+  const baseRows = 2 + 1 + (row.filePath ? 1 : 0) + 2 + cardNoteLines.length + (split ? 1 : 0) + (warnings.length ? 1 : 0) + 1
     + (blocked ? 6 : 0)
     + (busy.length > 0 ? busy.length + 4 : (p.late ? 1 : 0))
     + (p.step === 'risk' ? risks.length + 2 : (quiet.length ? quiet.length + 1 : 0));
+  // the build warning takes what the note + command (3 rows at least) leave, 2 to 4 lines
+  const buildLines = buildText ? wrapLines(`⚠ ${buildText}`, Math.max(20, cols - 2), Math.max(2, Math.min(4, maxRows - baseRows - 3))) : [];
+  const fixedRows = baseRows + buildLines.length;
   const room = Math.max(3, maxRows - fixedRows);
   const commandText = p.problem || (pv.loading ? 'resolving with the dashboard…' : (pv.error || pv.command || '(the dashboard returned no command)'));
   // The command comes first: the note shrinks to one line before it loses any.
@@ -259,6 +272,9 @@ export function LaunchConfirm({ pending, risks, builds, cols, maxRows, topology 
           row.strata
             ? `placed by the Strata engine (its GPU list, else the first card${firstCard ? `: ${firstCard}` : ''})`
             : 'auto — llama-server uses every card it sees')),
+    // what the dashboard's dry run says it will do: the card by name, or the idle identical card it moves to
+    ...cardNoteLines.map((ln, i) => h(Field, { key: `card${i}`, label: '' },
+      h(Text, { color: moved ? 'yellow' : undefined, dimColor: !moved, wrap: 'truncate-end' }, ln))),
     split
       ? h(Field, { label: 'split' },
         h(Text, { color: split.level === 'bad' ? 'red' : split.level === 'warn' ? 'yellow' : undefined, bold: split.level === 'bad', wrap: 'truncate-end' }, split.text))
@@ -270,6 +286,8 @@ export function LaunchConfirm({ pending, risks, builds, cols, maxRows, topology 
     warnings.length > 0
       ? h(Text, { color: 'yellow', wrap: 'truncate-end' }, ` ⚠ ${warnings.join(' · ')}`)
       : null,
+    // a build that cannot load this model (the dashboard's words): Enter asks once more, y sends allowBuildMismatch
+    ...buildLines.map((ln, i) => h(Text, { key: `build${i}`, color: 'red', bold: i === 0, wrap: 'truncate-end' }, ` ${ln}`)),
     h(Text, null, ' '),
     blocked
       ? h(Box, { flexDirection: 'column', borderStyle: 'round', borderColor: 'yellow', paddingX: 1 },

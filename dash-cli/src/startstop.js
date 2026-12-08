@@ -2,7 +2,7 @@
 // /api/start request Launch mode sends (profileLaunchPlan -> startBody: the structured config, never a rawCommand),
 // then follow the server's state until the model is ready or the launch fails.
 import { listProfileState } from './profiles.js';
-import { profileLaunchPlan, startBody, isRunningError } from './launchplan.js';
+import { profileLaunchPlan, startBody, isRunningError, isBuildMismatchError } from './launchplan.js';
 
 // Exact name, then case-insensitive, then a unique case-insensitive prefix.
 export function findProfile(entries, name) {
@@ -38,7 +38,11 @@ export function waitForServer(subscribe, { timeoutMs = 900000 } = {}) {
 
 // `overrides` (2026-12-02): the Simple launcher's thinking level for a kit-engine profile (the kit's PolyStrata models take it
 // at the start); nothing else of a profile is overridden here.
-export async function startProfile(client, name, { force = false, anyway = false, wait = true, subscribe = null, timeoutMs, overrides = null } = {}) {
+// 2026-12-07: a build that cannot load the profile's model file is refused by the dashboard in words (409
+// MODEL_BUILD_MISMATCH, naming the build and the saved profile that work); `allowBuildMismatch` is the explicit "start
+// anyway" (--allow-build-mismatch). Every start answers where it runs (`note`: "runs on RX 7900 XTX #1 (ROCm0)", or the
+// idle identical card it moved to): returned, and handed to `onStarted` as soon as the start is accepted.
+export async function startProfile(client, name, { force = false, anyway = false, allowBuildMismatch = false, wait = true, subscribe = null, timeoutMs, overrides = null, onStarted = null } = {}) {
   const st = await listProfileState(client);
   const entry = findProfile(st.entries, name);
   const avail = st.availability && st.availability[entry.name];
@@ -48,14 +52,21 @@ export async function startProfile(client, name, { force = false, anyway = false
   const plan = await profileLaunchPlan(client, entry.config);
   if (plan.problem) throw new Error(`"${entry.name}": ${plan.problem}`);
   if (overrides && overrides.thinking && plan.config && plan.config.engine === 'kit') plan.config = { ...plan.config, thinking: String(overrides.thinking) };
+  let answer = null;
   try {
-    await client.postJson('/api/start', startBody(plan.config, { force, allowUnavailable: anyway }), { timeoutMs: 120000 });
+    answer = await client.postJson('/api/start', startBody(plan.config, { force, allowUnavailable: anyway, allowBuildMismatch }), { timeoutMs: 120000 });
   } catch (err) {
     if (isRunningError(err)) throw new Error('a model server is already running: llama-cli stop first');
     if (err && err.status === 409 && err.data && err.data.code === 'CARD_BUSY') throw new Error(`${err.message} (--force to start anyway)`);
+    if (isBuildMismatchError(err)) {
+      throw Object.assign(new Error(`${err.message} (--allow-build-mismatch to start anyway)`), { status: 409, code: 'MODEL_BUILD_MISMATCH', compat: err.data.compat || null });
+    }
     throw err;
   }
-  const out = { name: entry.name, config: plan.config, notes: plan.notes };
+  const a = answer && typeof answer === 'object' ? answer : {};
+  const str = (v) => (typeof v === 'string' && v ? v : null);
+  const out = { name: entry.name, config: plan.config, notes: plan.notes, note: str(a.note), cards: str(a.cards), build: str(a.build) };
+  if (onStarted) { try { onStarted(out); } catch { /* a printer's problem is not the launch's */ } }
   if (!wait || !subscribe) return out;
   out.ready = await waitForServer(subscribe, { timeoutMs });
   return out;

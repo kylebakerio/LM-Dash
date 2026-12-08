@@ -121,17 +121,18 @@ test('launchOptions: the kit\'s mode and sidebar, the thinking level, the lab\'s
 });
 
 // A fake dashboard + terminal: answers typed in order, lines written, what was started / stopped / opened.
-function fakeRun({ answers, catalog = CATALOG, startError = null, afterState = 'ready', running = null } = {}) {
+function fakeRun({ answers, catalog = CATALOG, startError = null, afterState = 'ready', running = null, startNote = null } = {}) {
   const out = [];
   const q = [...answers];
   const did = { started: [], stopped: 0, opened: [], asked: [] };
   const deps = {
     catalog: async () => catalog,
     status: async () => (running ? { state: 'ready', model: running, launchConfig: { port: 8080 } } : did.started.length ? { state: did.opened.length ? afterState : 'ready', model: 'm.gguf', launchConfig: { port: 8080 } } : { state: 'stopped' }),
-    start: async (name, flags = {}, overrides = null) => {
+    start: async (name, flags = {}, overrides = null, hooks = {}) => {
       did.started.push({ name, ...flags, ...(overrides ? { overrides } : {}) });
       if (startError && did.started.length === 1) throw startError;
-      return { name, ready: { state: 'ready' } };
+      if (startNote && hooks && hooks.onStarted) hooks.onStarted({ name, note: startNote });
+      return { name, note: startNote, ready: { state: 'ready' } };
     },
     openOpencode: async (opts) => { did.opened.push(opts); return { code: 0 }; },
     stop: async () => { did.stopped++; },
@@ -192,4 +193,45 @@ test('lldash-cli launch: a model already running -> opencode on it, no menu; --n
   await runLaunchCommand({ ask: async () => '1', out: (l) => n.out.push(l), deps: { ...{ catalog: async () => CATALOG, status: async () => ({ state: 'stopped' }), start: async (name) => { n.did.started.push({ name }); return {}; }, openOpencode: async () => { throw new Error('not asked'); }, stop: async () => {} } }, opts: { opencode: false }, now: NOW });
   assert.deepEqual(n.did.started.map((s) => s.name), ['bonsai2-9b-262k']);
   assert.match(n.out.join('\n'), /lldash-cli opencode/);
+});
+
+
+// 2026-12-07: a build that cannot load the model (409 MODEL_BUILD_MISMATCH through startProfile) is said in the server's
+// words and asked about ("Start anyway? It will most likely fail to load."): y resends with allowBuildMismatch, n leaves the
+// reason and what to do instead. Every start names the card it runs on.
+test('lldash-cli launch: a build that cannot load the model is said in words and asked about; y starts anyway, n says what to do instead', async () => {
+  const why = 'Not started: Ternary-Bonsai-2-9B-PTQ1_0 does not load in b12973: its experts are packed the Avalon way (GGUF keys avalon.*), so only an Avalon build loads it. Use the build avalon-1xtx (it loaded there last), or start its saved profile "opt · Avalon".';
+  const mismatch = () => Object.assign(new Error(`${why} (--allow-build-mismatch to start anyway)`), { code: 'MODEL_BUILD_MISMATCH' });
+  const yes = fakeRun({ answers: ['1', '', 'y', '', ''], startError: mismatch() });
+  await yes.run();
+  assert.deepEqual(yes.did.started.map((s) => [s.name, !!s.allowBuildMismatch, !!s.force]), [['bonsai2-9b-262k', false, false], ['bonsai2-9b-262k', true, false]]);
+  assert.ok(yes.did.asked.some((a) => /Start anyway\? It will most likely fail to load\. \[y\/N\]/.test(a)));
+  assert.ok(yes.out.includes(why), 'the server\'s words, without the command-line hint');
+  const no = fakeRun({ answers: ['1', '', 'n'], startError: mismatch() });
+  const res = await no.run();
+  assert.equal(res.code, 1);
+  assert.equal(no.did.started.length, 1);
+  assert.equal(no.did.opened.length, 0);
+  const text = no.out.join('\n');
+  assert.match(text, /Start the model's own saved profile \(named above\), or pick its build in lldash-cli's Launch screen \(Advanced\)\./);
+  assert.doesNotMatch(text, /smaller context/, 'not a memory problem');
+});
+
+test('lldash-cli launch: the card the model runs on is said as soon as the start is accepted', async () => {
+  const r = fakeRun({ answers: ['1', '', 'n'], startNote: 'runs on RX 7900 XTX #1 (ROCm0)' });
+  await r.run();
+  const i = r.out.indexOf('   runs on RX 7900 XTX #1 (ROCm0)');
+  assert.ok(i > 0, r.out.join('\n'));
+  assert.ok(i < r.out.indexOf('   ready.'), 'before ready');
+});
+
+test('failHint: what to do after a failed start, by why it failed (the web Simple launcher\'s hints)', async () => {
+  const { failHint } = await import('../src/simplelaunch.js');
+  assert.match(failHint('Not started: x does not load in b12973: ...', { tui: true }), /own saved profile \(named above\), or pick its build in Advanced \(a\)/);
+  assert.match(failHint('b12973 is a 2-card wrapper (it sets the visible cards to 2); this launch names 1', { tui: true }), /own saved profile/);
+  assert.match(failHint('Card busy: RX 7900 XTX #2 runs queue item 879', { tui: true }), /pause a lane \(or take it over in Chat\), then Start again/);
+  assert.match(failHint('fetch failed', { tui: true }), /Could not reach the dashboard .* r reads the list again/);
+  assert.match(failHint('The operation was aborted due to timeout'), /Could not reach the dashboard/);
+  assert.match(failHint('cudaMalloc failed: out of memory', { tui: true }), /smaller context needs less memory; Advanced \(a\) changes the setup/);
+  assert.match(failHint('cudaMalloc failed: out of memory'), /lldash-cli \(Launch, Advanced\) changes the setup/);
 });

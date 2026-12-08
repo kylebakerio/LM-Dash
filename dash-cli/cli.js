@@ -293,6 +293,7 @@ program
   .description('Launch a saved profile (exact name, or a unique prefix) and wait until the model is ready')
   .option('--force', 'start even if a benchmark job holds a card this needs', false)
   .option('--anyway', 'start even if the dashboard says this machine cannot run the profile as saved', false)
+  .option('--allow-build-mismatch', 'start even if the dashboard says this build cannot load the model (it will most likely fail to load)', false)
   .option('--no-wait', 'return as soon as the launch is accepted')
   .option('--timeout <s>', 'seconds to wait for ready', '900')
   .option('-s, --server <url>', 'Dashboard URL', null)
@@ -305,9 +306,13 @@ program
       return () => c.close();
     };
     try {
-      const r = await startProfile(client, name, { force: opts.force, anyway: opts.anyway, wait: opts.wait, subscribe, timeoutMs: Number(opts.timeout) * 1000 });
+      // the card it runs on (or the idle identical card it moved to), said as soon as the dashboard accepts the start
+      const r = await startProfile(client, name, {
+        force: opts.force, anyway: opts.anyway, allowBuildMismatch: opts.allowBuildMismatch, wait: opts.wait, subscribe, timeoutMs: Number(opts.timeout) * 1000,
+        onStarted: (st) => { if (opts.wait) console.log(`starting: ${st.name}${st.note ? ` -- ${st.note}` : ''}`); },
+      });
       for (const n of r.notes || []) console.log(`note: ${n}`);
-      console.log(opts.wait ? `ready: ${r.name} (${r.config.modelPath}, ctx ${r.config.ctx})` : `launching: ${r.name}`);
+      console.log(opts.wait ? `ready: ${r.name} (${r.config.modelPath}, ctx ${r.config.ctx})` : `launching: ${r.name}${r.note ? ` -- ${r.note}` : ''}`);
       process.exit(0);
     } catch (err) {
       console.error(`Failed: ${err.message}`);
@@ -396,7 +401,7 @@ program
     // the state as it moves (loading, the reason a load failed), printed once each while waiting for ready
     let lastErr = '', lastState = '';
     const watch = (onEvent) => subscribe((ev) => {
-      if (ev && ev.error && !/^(LAUNCH CMD|LOAD WARNING):/.test(ev.error)) lastErr = ev.error;
+      if (ev && ev.error && !/^(LAUNCH CMD|LOAD WARNING|CARD):/.test(ev.error)) lastErr = ev.error;   // CARD: the start's card line, not an error
       if (ev && ev.state && ev.state !== lastState) { lastState = ev.state; if (ev.state === 'loading') console.log('   loading the model...'); }
       onEvent(ev);
     });
@@ -406,8 +411,11 @@ program
         deps: {
           catalog: () => client.getJson('/api/launch/simple'),
           status: () => statusOnce(client, { McClient }),
-          start: async (name, flags, overrides) => {
-            try { return await startProfile(client, name, { force: !!flags.force, anyway: !!flags.anyway, wait: true, subscribe: watch, timeoutMs: Number(opts.timeout) * 1000, overrides }); }
+          start: async (name, flags, overrides, hooks = {}) => {
+            try {
+              return await startProfile(client, name, { force: !!flags.force, anyway: !!flags.anyway, allowBuildMismatch: !!flags.allowBuildMismatch, wait: true, subscribe: watch,
+                timeoutMs: Number(opts.timeout) * 1000, overrides, onStarted: hooks.onStarted });
+            }
             catch (err) { if (lastErr && /stopped before it was ready/.test(err.message)) err.message = `the model server stopped before it was ready: ${lastErr}`; throw err; }
           },
           openOpencode: async (o) => runLauncher({ opts: { ...o, dir }, status: await statusOnce(client, { McClient }), dashboardUrl: client.baseUrl,

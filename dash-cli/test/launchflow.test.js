@@ -726,3 +726,221 @@ test('editing a profile for another build never merges it against the previous b
   const last = client.of('/api/preview-command').pop();
   assert.deepEqual(last.devices, [{ id: 'ROCm0', name: 'AMD Radeon RX 7900 XTX', vramMib: 24560, enabled: true }], 'the card\'s size rides along (the server\'s stand-in check reads it)');
 });
+
+// ---- MODEL x BUILD and the dry run (2026-12-07, the dashboard's lib/buildcompat.js) ----
+// A dashboard that knows the build check answers GET /api/launch/compat with a verdict; only then does the review send a
+// dry run (POST /api/start { dryRun: true }: the command, the card it runs on, the build verdict -- nothing starts). An
+// older one (the fakes above answer {}) never gets one. A build that cannot load the model is a risk that needs the
+// second, explicit yes, which sends allowBuildMismatch: true on that one request.
+const AVALON_BAD = {
+  verdict: 'bad', reason: 'alpha-27b-Q4_K_XL does not load in all: its experts are packed the Avalon way (GGUF keys avalon.*), so only an Avalon build loads it',
+  build: 'all', fork: null, suggest: { build: 'avalon-1xtx', label: 'Avalon main', why: 'it loaded there last' }, profile: 'opt · Avalon 262k', drafts: [],
+};
+function compatDashboard({ dry, start = [], busy = [] } = {}) {
+  const client = fakeDashboard({ busy, start });
+  const base = client.getJson;
+  const basePost = client.postJson;
+  client.getJson = async (p) => (p.startsWith('/api/launch/compat') ? { verdict: 'unknown', reason: null, build: null, suggest: null, profile: null, drafts: [], foreignDraft: false } : base(p));
+  client.postJson = async (p, body) => {
+    if (p === '/api/start' && body && body.dryRun === true) {
+      posts(client).push(['dry', body]);
+      const r = typeof dry === 'function' ? dry(body) : dry;
+      if (r instanceof Error) throw r;
+      return r;
+    }
+    return basePost(p, body);
+  };
+  return client;
+}
+const posts = (client) => client.posts;
+const dryOf = (client) => client.of('dry');
+const realStarts = (client) => client.of('/api/start');
+
+test('review on a dashboard that knows the build check: one dry run (dryRun: true, no one-off answers), its card line shown; Enter then starts for real', async (t) => {
+  const client = compatDashboard({ dry: { dryRun: true, command: PREVIEW_CMD, cards: 'RX 7900 XTX #1 (ROCm0) + RTX 3060 (CUDA0)', note: 'runs on RX 7900 XTX #1 (ROCm0) + RTX 3060 (CUDA0)', compat: { verdict: 'ok', reason: null } } });
+  const { frame, press, launched } = mount(t, client, stoppedStore());
+  await sleep(150);
+  await press(ENTER);
+  await sleep(150);
+  const out = frame();
+  assert.equal(dryOf(client).length, 1, 'one dry run per review');
+  const dryBody = dryOf(client)[0];
+  assert.equal(dryBody.dryRun, true);
+  assert.equal(dryBody.modelPath, DAILY.modelPath);
+  assert.equal('force' in dryBody || 'allowBuildMismatch' in dryBody || 'allowUnavailable' in dryBody, false);
+  assert.equal(realStarts(client).length, 0, 'reviewing starts nothing');
+  assert.match(out, /runs on RX 7900 XTX #1 \(ROCm0\) \+ RTX 3060 \(CUDA0\)/);
+  assert.doesNotMatch(out, /asks once more/);
+  await press(ENTER);
+  await sleep(350);
+  assert.equal(realStarts(client).length, 1);
+  assert.equal('dryRun' in realStarts(client)[0], false, 'the real start is no dry run');
+  assert.equal(launched.length, 1);
+});
+
+test('no dry run against a dashboard without the build check (GET /api/launch/compat has no verdict)', async (t) => {
+  const client = fakeDashboard({ busy: [] });
+  const { press } = mount(t, client, stoppedStore());
+  await sleep(150);
+  await press(ENTER);
+  await sleep(150);
+  assert.equal(client.posts.filter(([p, b]) => p === '/api/start' && b && b.dryRun).length, 0);
+  assert.equal(client.of('/api/start').length, 0);
+});
+
+test('a dry run that the build check refuses: the reason, the build and the profile that work; Enter asks once more, y sends allowBuildMismatch only', async (t) => {
+  const refusal = Object.assign(new Error(`Not started: ${AVALON_BAD.reason}. Use the build avalon-1xtx (it loaded there last), or start its saved profile "opt · Avalon 262k".`),
+    { status: 409, data: { code: 'MODEL_BUILD_MISMATCH', compat: AVALON_BAD, command: PREVIEW_CMD } });
+  const client = compatDashboard({ dry: refusal });
+  const { frame, press, launched } = mount(t, client, stoppedStore());
+  await sleep(150);
+  await press(ENTER);
+  await sleep(150);
+  let out = frame();
+  const flat = out.replace(/\s+/g, ' ');   // the warning wraps (3 lines at most)
+  assert.match(flat, /⚠ alpha-27b-Q4_K_XL does not load in all: its experts are packed the Avalon way/);
+  assert.match(flat, /Use the build avalon-1xtx \(it loaded there last\), or start its saved profile "opt · Avalon 262k"/);
+  assert.match(out, /Enter: launch \(asks once more\)/);
+  await press(ENTER);
+  out = frame();
+  assert.match(out, /Launch anyway\? This will:/);
+  assert.match(out, /• most likely fail to load — alpha-27b-Q4_K_XL does not load in all/);
+  assert.equal(realStarts(client).length, 0, 'first Enter only asks');
+  await press('n');
+  assert.doesNotMatch(frame(), /Launch anyway\?/);
+  await press(ENTER, 'y');
+  await sleep(350);
+  const starts = realStarts(client);
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].allowBuildMismatch, true, 'the explicit yes');
+  assert.equal('force' in starts[0], false, 'not the busy-card answer');
+  assert.equal('dryRun' in starts[0], false);
+  assert.equal(launched.length, 1);
+});
+
+test('a 409 MODEL_BUILD_MISMATCH with no prior warning (an older dry run, or none) opens the second question with its words; y resends with allowBuildMismatch', async (t) => {
+  const refusal = httpError(409, { error: `Not started: ${AVALON_BAD.reason}. Use the build avalon-1xtx (it loaded there last).`, code: 'MODEL_BUILD_MISMATCH', compat: AVALON_BAD });
+  const client = fakeDashboard({ busy: [], start: [refusal] });
+  const { frame, press, launched } = mount(t, client, stoppedStore());
+  await sleep(150);
+  await press(ENTER);
+  await sleep(100);
+  await press(ENTER);
+  await sleep(150);
+  let out = frame();
+  assert.equal(client.of('/api/start').length, 1);
+  assert.equal('allowBuildMismatch' in client.of('/api/start')[0], false, 'first attempt never says yes for you');
+  assert.match(out, /Launch anyway\? This will:/);
+  assert.match(out, /• most likely fail to load — alpha-27b-Q4_K_XL does not load in all/);
+  assert.match(out.replace(/\s+/g, ' '), /Use the build avalon-1xtx/);
+  await press('y');
+  await sleep(350);
+  const starts = client.of('/api/start');
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].allowBuildMismatch, true);
+  assert.deepEqual({ ...starts[1], allowBuildMismatch: undefined }, { ...starts[0], allowBuildMismatch: undefined }, 'same config, plus the answer');
+  assert.equal(launched.length, 1);
+});
+
+test('a yes to the build is kept when the dashboard then says a card is busy: the resend carries both answers', async (t) => {
+  const refusal = httpError(409, { error: `Not started: ${AVALON_BAD.reason}.`, code: 'MODEL_BUILD_MISMATCH', compat: AVALON_BAD });
+  const busyNow = httpError(409, { error: 'Card busy', code: 'CARD_BUSY', busy: BUSY });
+  const client = fakeDashboard({ busy: [], start: [refusal, busyNow] });
+  const { press } = mount(t, client, stoppedStore());
+  await sleep(150);
+  await press(ENTER);
+  await sleep(100);
+  await press(ENTER);
+  await sleep(150);
+  await press('y');
+  await sleep(200);
+  await press('y');
+  await sleep(350);
+  const starts = client.of('/api/start');
+  assert.equal(starts.length, 3);
+  assert.equal(starts[1].allowBuildMismatch, true);
+  assert.equal(starts[2].allowBuildMismatch, true, 'the first yes still stands');
+  assert.equal(starts[2].force, true);
+});
+
+test('a dry run that moves the launch to an idle identical card: the move is said, the stale busy warning goes, and no force is sent', async (t) => {
+  const note = 'RTX 3060 (CUDA0) is busy; running on idle RTX 3060 #2 (CUDA1)';
+  const client = compatDashboard({ busy: BUSY, dry: { dryRun: true, command: PREVIEW_CMD, cards: 'RTX 3060 #2 (CUDA1)', note, compat: null } });
+  const { frame, press, launched } = mount(t, client, stoppedStore());
+  await sleep(150);
+  await press(ENTER);
+  await sleep(150);
+  const out = frame();
+  assert.match(out, /RTX 3060 \(CUDA0\) is busy; running on idle RTX 3060 #2 \(CUDA1\)/);
+  assert.doesNotMatch(out, /CARD BUSY/, 'the server would not take the busy card');
+  await press(ENTER);
+  await sleep(350);
+  const starts = realStarts(client);
+  assert.equal(starts.length, 1, 'one Enter: nothing at stake');
+  assert.equal('force' in starts[0], false, 'force would skip the idle-card pick and take the busy card');
+  assert.equal(launched.length, 1);
+});
+
+test('after a launch the flash names the card it runs on (the start\'s note)', async (t) => {
+  const client = fakeDashboard({ busy: [], start: [{ status: 'launching', note: 'runs on RX 7900 XTX #1 (ROCm0)', cards: 'RX 7900 XTX #1 (ROCm0)' }] });
+  const { frame, press } = mount(t, client, stoppedStore());
+  await sleep(150);
+  await press(ENTER);
+  await sleep(100);
+  await press(ENTER);
+  await sleep(120);
+  assert.match(frame(), /Launch requested — runs on RX 7900 XTX #1 \(ROCm0\) — switching to Monitor/);
+});
+
+// The config editor (2026-12-07, the web form's checkModelBuild): picking a model asks GET /api/launch/compat; a build
+// that cannot load it is switched to the model's own (one the editor offers), with a note saying what changed and why; a
+// build picked by hand afterwards stays, with a warning.
+test('editor: picking a model switches a build that cannot load it, says why; a build picked by hand is only warned about', async (t) => {
+  const AVALON_PATH = '/models/beta-Avalon-IQ3KS.gguf';
+  const reason = 'beta-Avalon-IQ3KS does not load in all: its experts are packed the Avalon way (GGUF keys avalon.*), so only an Avalon build loads it';
+  const client = fakeDashboard({ busy: [] });
+  const base = client.getJson;
+  const asked = [];
+  client.getJson = async (p) => {
+    if (p === '/api/models') return [...await base(p), { name: 'beta-Avalon-IQ3KS.gguf', path: AVALON_PATH, size: '90', source: 'local', kind: 'model' }];
+    if (p === '/api/builds') return { builds: [{ id: 'all', label: 'CUDA + ROCm + Vulkan', path: '/x/build-all/bin/llama-server' }, { id: 'avalon-1xtx', label: 'Avalon main', path: '/x/avalon/llama-server' }] };
+    if (p.startsWith('/api/launch/compat')) {
+      const q = new URL(p, 'http://x').searchParams;
+      asked.push(Object.fromEntries(q));
+      if (!q.get('model')) return { verdict: 'unknown', reason: null, suggest: null, profile: null, drafts: [], foreignDraft: false };
+      const bad = q.get('model') === AVALON_PATH && q.get('build') !== 'avalon-1xtx';
+      return bad
+        ? { verdict: 'bad', reason, build: q.get('build'), suggest: { build: 'avalon-1xtx', why: 'it loaded there last' }, profile: 'opt · Avalon 262k', drafts: [], foreignDraft: false }
+        : { verdict: 'ok', reason: null, suggest: null, profile: null, drafts: [], foreignDraft: false };
+    }
+    return base(p);
+  };
+  const { frame, press } = mount(t, client, stoppedStore());
+  await sleep(150);
+  await press('e');
+  await sleep(300);
+  assert.match(frame(), /Build\s+CUDA \+ ROCm \+ Vulkan\s+\[all\]/);
+  assert.equal(asked.length, 0, 'loading a profile asks nothing (its build is its own)');
+  // Model: Enter opens the picker; filter to the Avalon file
+  await press(ENTER);
+  await press('Avalon');
+  await press(ENTER);
+  await sleep(200);
+  let out = frame();
+  assert.equal(asked.length, 1);
+  assert.deepEqual({ model: asked[0].model, build: asked[0].build }, { model: AVALON_PATH, build: 'all' });
+  assert.match(out, /Build\s+Avalon main\s+\[avalon-1xtx\]/, 'switched to the model\'s own build');
+  const flat = out.replace(/\s+/g, ' ');
+  assert.match(flat, /Build switched to avalon-1xtx \(it loaded there last\): all cannot load this model -- beta-Avalon-IQ3KS does not load in all/);
+  assert.match(flat, /Other settings were kept: its saved profile "opt · Avalon 262k" has the tested setup\./);
+  assert.match(out, /Context\s+131072/, 'every other field kept');
+  // Build by hand: back to all -> warned, never switched back
+  await press(DOWN, ENTER);
+  await press('CUDA');
+  await press(ENTER);
+  await sleep(200);
+  out = frame();
+  assert.equal(asked.length, 2);
+  assert.match(out, /Build\s+CUDA \+ ROCm \+ Vulkan\s+\[all\]/, 'the hand pick stays');
+  assert.match(out.replace(/\s+/g, ' '), /beta-Avalon-IQ3KS does not load in all: .* avalon-1xtx can \(Enter on Build\)\. Or start its saved profile "opt · Avalon 262k"\./);
+});
