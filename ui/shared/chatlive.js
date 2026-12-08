@@ -144,6 +144,8 @@
 .cl-words>span:last-child{overflow:hidden;text-overflow:ellipsis}
 .cl-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);animation:cl-pulse 1s ease-in-out infinite}
 .cl-flash{transition:opacity .3s ease}
+.chat-unread{margin-left:4px;min-width:18px;padding:0 5px;border-radius:999px;background:var(--accent);color:var(--surface-1, #fff);font:700 10.5px/17px var(--font-mono, ui-monospace, monospace);text-align:center}
+.chat-unread[hidden]{display:none}
 .reasoning-line{padding:6px 12px 8px;font-size:12px;line-height:1.45;font-style:italic;color:var(--text-muted);cursor:pointer}
 .reasoning-line>span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .reasoning-line[hidden],.reasoning-body[hidden]{display:none}
@@ -237,7 +239,43 @@
         };
     }
 
-    const api = { fmtTime, fullTime, fmtDur, sentences, lastSentences, pickSentence, rateMeter, prefillText, prefillEta, ensureStyle, prefillStrip, paintPrefill, motion, flashController };
+    // ---------------------------------------------------------------- the Chat tab's badge
+    /** Replies that came while the Chat tab was not in front (another tab, or the app in the background): a count on the
+     *  tab, in words for e-ink and screen readers, and on the installed app's icon where the browser badges one. reply()
+     *  when one finishes, viewed() when the chat is in front again. appBadge: {set(n), clear()} (navigator's by default). */
+    function unreadBadge({ tab, isShown = () => false, appBadge = null } = {}) {
+        let n = 0;
+        const nav = typeof navigator === 'object' && navigator ? navigator : null;
+        const app = appBadge || {
+            set: (k) => { try { if (nav && nav.setAppBadge) nav.setAppBadge(k).catch(() => {}); } catch { /* none */ } },
+            clear: () => { try { if (nav && nav.clearAppBadge) nav.clearAppBadge().catch(() => {}); } catch { /* none */ } },
+        };
+        const label = tab ? (tab.textContent || 'Chat').trim() : 'Chat';
+        function paint() {
+            if (!tab) return;
+            ensureStyle(tab.ownerDocument);
+            let pill = tab.querySelector('[data-chat-unread]');
+            if (!pill) {
+                pill = tab.ownerDocument.createElement('span');
+                pill.setAttribute('data-chat-unread', '');
+                pill.className = 'chat-unread';
+                pill.setAttribute('aria-hidden', 'true');
+                tab.appendChild(pill);
+            }
+            pill.textContent = n ? String(n) : '';
+            pill.hidden = !n;
+            const words = `${n} new repl${n === 1 ? 'y' : 'ies'}`;
+            tab.setAttribute('aria-label', n ? `${label}, ${words}` : label);
+            if (n) tab.title = `${words} in the chat`; else tab.removeAttribute('title');
+        }
+        return {
+            reply() { if (isShown()) return; n += 1; paint(); app.set(n); },
+            viewed() { if (!n) return; n = 0; paint(); app.clear(); },
+            count: () => n,
+        };
+    }
+
+    const api = { unreadBadge, fmtTime, fullTime, fmtDur, sentences, lastSentences, pickSentence, rateMeter, prefillText, prefillEta, ensureStyle, prefillStrip, paintPrefill, motion, flashController };
     root.ChatLive = api;
     if (typeof module === 'object' && module && module.exports) module.exports = api;
 })(globalThis);

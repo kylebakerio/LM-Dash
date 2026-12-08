@@ -94,3 +94,32 @@ test('rateMeter: readings a moment apart are no speed (two tokens in the same mi
     m.push(800, 1600);   // 790 chars in 0.6 s
     assert.strictEqual(m.fast(), true);
 });
+
+// E (Kyle 12-07: "a badge on the top 'Chat' tab when a message is waiting there"): a reply that came while another tab
+// (or another app) was in front counts; opening the Chat tab clears it. In words for e-ink and screen readers; the
+// installed app's icon badge too, where the browser has one.
+test('unreadBadge: counts replies while the Chat tab is not in front, clears on view, says it in words, sets the app badge', () => {
+    const { parseHTML } = require('linkedom');
+    const { document } = parseHTML('<html><body><nav><button id="tab-interactive">Chat</button></nav></body></html>');
+    const tab = document.getElementById('tab-interactive');
+    let shown = false;
+    const app = [];
+    const b = L.unreadBadge({ tab, isShown: () => shown, appBadge: { set: (n) => app.push(n), clear: () => app.push(0) } });
+    b.reply(); b.reply();
+    const pill = tab.querySelector('[data-chat-unread]');
+    assert.strictEqual(pill.textContent, '2');
+    assert.strictEqual(pill.hidden, false);
+    assert.strictEqual(tab.getAttribute('aria-label'), 'Chat, 2 new replies');
+    assert.strictEqual(tab.title, '2 new replies in the chat');
+    assert.deepStrictEqual(app, [1, 2]);
+    shown = true;
+    b.reply();
+    assert.strictEqual(b.count(), 2, 'a reply while the chat is in front is not unread');
+    b.viewed();
+    assert.strictEqual(b.count(), 0);
+    assert.strictEqual(pill.hidden, true);
+    assert.strictEqual(tab.getAttribute('aria-label'), 'Chat');
+    assert.deepStrictEqual(app, [1, 2, 0]);
+    shown = false; b.reply();
+    assert.strictEqual(tab.getAttribute('aria-label'), 'Chat, 1 new reply');
+});

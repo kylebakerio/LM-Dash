@@ -5930,6 +5930,15 @@ window.ChatHost = {
 
 // sid / ctx: the session a reply belongs to (2026-12-07: a web reply still streaming while another conversation shows is
 // saved into its own session, never into the one on screen)
+// THE CHAT TAB'S BADGE (2026-12-07, Kyle: "a badge on the top 'Chat' tab when a message is waiting there"): a reply that
+// finished while another tab or app was in front (ui/occhat and webReplied send lldash:chat-reply) counts on the Chat
+// tab, and on the installed app's icon; opening the Chat tab -- or coming back to the app on it -- clears it.
+var chatUnread = window.ChatLive && ChatLive.unreadBadge   // var: showInteractiveTab may run before this line
+    ? ChatLive.unreadBadge({ tab: document.getElementById('tab-interactive'), isShown: () => isInteractiveModeActive && !document.hidden })
+    : null;
+window.addEventListener('lldash:chat-reply', () => { if (chatUnread) chatUnread.reply(); });
+document.addEventListener('visibilitychange', () => { if (chatUnread && !document.hidden && isInteractiveModeActive) chatUnread.viewed(); });
+
 function saveChatSession(sid = currentSessionId, ctx = chatContext) {
     // Strip .media from messages before persisting — base64 data (images,
     // and now much larger video/audio payloads) would blow past the ~5MB
@@ -8939,6 +8948,7 @@ function showPluginTab(id) {
 function showInteractiveTab() {
     hidePluginViews();
     isInteractiveModeActive = true; syncBootOverlay();
+    if (typeof chatUnread !== 'undefined' && chatUnread) chatUnread.viewed();   // the replies waiting there are seen
     isMonitorModeActive = false;
     isHistoryModeActive = false;
     stopSessionOmniRefresh();
