@@ -16,6 +16,14 @@
 //        -> releasing (stops own engine FIRST, then queue.releaseLane) -> idle
 //
 // Crash safety: recover() runs on dashboard startup and immediately releases any stale paused_by='lab-manager' hold.
+//
+// KYLE'S OWN SWITCH TO LOCAL (2026-12-08, Kyle: "effortlessly switch over to a local model ... when we hit your limits"):
+// forOwner() = the same borrow, asked for by Kyle (the chat switched to local, or his message to it with no model up), not
+// by a wake: no wake conditions, no retry cooldown, and the session is STICKY -- after the model is ready it sends his
+// queued messages (onReady) and the card stays with the chat while he uses it; it goes back to the tests when the chat
+// moves to another agent (chatBackend() is no longer opencode) or after idleMinutes (laneManager.idleMinutes, default 15)
+// with no turn and no message of his. touch() (his message, a switch to local) makes a running wake session sticky too,
+// so a wake that ends never stops the engine under him. waitNote() says what the card is waiting for.
 
 const fs = require('fs');
 const path = require('path');
@@ -91,6 +99,9 @@ function createLaneManager(deps = {}) {
         deliver = async () => ({ delivered: false, reason: 'no deliver' }),
         isBusy = async () => false,
         abortTurn = async () => {},
+        onReady = null,                              // Kyle's borrow: the model is up -> send his queued messages
+        chatBackend = async () => null,              // the Lab manager chat's agent now (opencode = still on local)
+        note = () => {},                             // a line in the chat (the card waits, the card went back)
         pidAlive = (pid) => { try { process.kill(Number(pid), 0); return true; } catch (e) { return e && e.code !== 'ESRCH'; } },
         now = () => Date.now(),
         pollMs = 2000,
@@ -109,6 +120,8 @@ function createLaneManager(deps = {}) {
     let lastDoneAt = 0;
     let waitTimer = null;
     let stopped = false;
+    let sticky = false;      // Kyle's session: the card stays while he uses the local model (forOwner / touch)
+    let ownerAt = 0;         // his last message or switch to local
 
     function settings() {
         const cfg = (typeof config === 'function' ? config() : config) || {};
@@ -123,7 +136,10 @@ function createLaneManager(deps = {}) {
         else if (Number.isFinite(Number(lm.maxMinutes)) && Number(lm.maxMinutes) > 0) maxMinutes = Math.max(2, Number(lm.maxMinutes));
         const rdy = Number(lm.readyMinutes);
         const readyMinutes = Number.isFinite(rdy) && rdy > 0 ? Math.min(Math.max(rdy, 2), 60) : 15;
-        return { lane, profile, maxMinutes, readyMinutes };
+        // Kyle's session: the card goes back after this long with no turn and no message of his (12-08 default 15)
+        const idl = Number(lm.idleMinutes);
+        const idleMinutes = Number.isFinite(idl) && idl > 0 ? Math.min(idl, 24 * 60) : 15;
+        return { lane, profile, maxMinutes, readyMinutes, idleMinutes };
     }
 
     function clearWaitTimer() {
@@ -226,8 +242,13 @@ function createLaneManager(deps = {}) {
             if ((launchState() || {}).state !== 'ready') throw new Error(`model did not become ready within ${readyMinutes} min`);
 
             phase = 'running';
-            const dr = await deliver();
-            if (!dr || !dr.delivered) {
+            // Kyle's borrow: his queued messages go first (their prelude carries the unread events); a wake: the events
+            const dr = sticky && onReady ? await onReady() : await deliver();
+            if (sticky) {
+                if (onReady) note(`the local model is up on ${devices.join(', ')} (lane ${lane} is held for this chat until you switch agent or ${settings().idleMinutes} min pass with nothing to do)`);
+                log(`[lab-lane] ${lane}: Kyle's session is up (${(dr && (dr.delivered ? 'sent' : dr.reason)) || 'ready'})`);
+                errMsg = await stickyWait(lane);
+            } else if (!dr || !dr.delivered) {
                 log(`[lab-lane] ${lane}: delivery skipped (${(dr && dr.reason) || 'unknown'})`);
             } else {
                 // Wait for the wake-up turn to finish: no wall cap unless one is set (maxMinutes); an engine that went
@@ -248,7 +269,10 @@ function createLaneManager(deps = {}) {
                     while (now() < settleEnd && await isBusy()) await sleep(200);
                 }
                 if (gone) throw new Error(`engine stopped during the turn (${gone})`);
+                // Kyle wrote to it (or switched to it) during the wake: the card stays with him
+                if (sticky && !stopped) errMsg = await stickyWait(lane);
             }
+            if (errMsg) throw new Error(errMsg);
         } catch (err) {
             errMsg = err && err.message ? err.message : String(err);
             lastError = errMsg;
@@ -261,6 +285,8 @@ function createLaneManager(deps = {}) {
                 const stopEnd = now() + 15000;
                 while (now() < stopEnd && (launchState() || {}).ownServer) await sleep(200);
             }
+            if (sticky) note(`the local model stopped and ${lane} went back to the tests${errMsg ? ` (${errMsg.slice(0, 120)})` : ''}; a message to the local agent waits for the card again`);
+            sticky = false;
             try {
                 const r = queue.releaseLane(lane, { actor: ACTOR, note: errMsg ? `Lab manager failed (${errMsg.slice(0, 120)}); card returned` : 'Lab manager check-in complete; card returned' });
                 log(`[lab-lane] ${lane} returned to tests${r && r.ok ? '' : ` (${(r && r.reason) || 'not held'})`}`);
@@ -276,13 +302,72 @@ function createLaneManager(deps = {}) {
         }
     }
 
+    // Kyle's session: hold the card while the chat is on local and in use; '' = ended normally, else why it ended badly
+    async function stickyWait(lane) {
+        let lastActive = now();
+        while (!stopped) {
+            const ls = launchState() || {};
+            if (ls.state === 'stopped' || ls.state === 'error' || !ls.ownServer) return `engine ${ls.state || 'gone'}`;
+            if (await isBusy()) lastActive = now();
+            else {
+                let b = null;
+                try { b = await chatBackend(); } catch { /* unknown: keep */ }
+                if (b && b !== 'opencode') { log(`[lab-lane] ${lane}: the chat moved to ${b}; giving the card back`); return ''; }
+                if (now() - Math.max(lastActive, ownerAt) >= settings().idleMinutes * 60 * 1000) { log(`[lab-lane] ${lane}: idle ${settings().idleMinutes} min; giving the card back`); return ''; }
+            }
+            await sleep(pollMs);
+        }
+        return 'dashboard shutting down';
+    }
+
+    // Kyle wrote to the local agent or switched to it: a running session stays with him
+    function touch() { ownerAt = now(); if (phase === 'launching' || phase === 'running' || phase === 'waiting') sticky = true; }
+
+    // what Kyle's borrow waits for, in words (the lane's running item by its label, since when)
+    function waitNote() {
+        if (phase === 'launching') return `the local model is loading on ${activeDevices.join(', ')}; your message goes when it is ready`;
+        if (phase === 'running') return 'the local model is up';
+        if (phase !== 'waiting' || !activeLane) return '';
+        const q = readQueue() || {};
+        const it = (q.running || {})[activeLane];
+        const label = it && (it.label || it.name) ? String(it.label || it.name) : null;
+        const since = it && (it.started_at || it.startedAt) ? new Date(String(it.started_at || it.startedAt).replace(' ', 'T').replace(/(\d)$/, '$1Z')) : null;
+        const t = since && !Number.isNaN(since.getTime()) ? since.toLocaleTimeString('en-US', { timeZone: 'America/Denver', hour: 'numeric', minute: '2-digit' }) : null;
+        const what = label ? `${activeLane} is running ${label}${it.id != null ? ` (item ${it.id})` : ''}${t ? `, started ${t} Denver` : ''}` : `${activeLane}'s card is still busy`;
+        return `waiting for the card: ${what}. The local model starts when it finishes (the lane takes no new item meanwhile) and your message goes then. Meanwhile: switch to Claude Code or Gemini, or take the lane over now (its item pauses for continuance).`;
+    }
+
+    /** Kyle's switch to local / message to it with no model up: borrow the lane now (sticky), whatever the wake rules. */
+    async function forOwner() {
+        if (stopped) return { ok: false, reason: 'the dashboard is shutting down' };
+        touch();
+        if (phase === 'waiting') { sticky = true; await advance(); return { ok: true, phase, note: waitNote() }; }
+        if (phase !== 'idle') { sticky = true; return { ok: true, phase, note: waitNote() }; }
+        const s = settings();
+        if (!s.lane) return { ok: false, reason: 'no lane is set for the local model ("Between-runs GPU borrow" in the chat settings): pick one, or launch a model / take a lane over yourself' };
+        if (!s.profile) return { ok: false, reason: 'no launch profile is set for the local model (labManager.launchProfile)' };
+        const ls = launchState() || {};
+        if (ls.ownServer || ls.attached || ls.pending) return { ok: false, reason: 'another model is starting or running in Chat' };
+        const l = laneRow(s.lane);
+        if (!l) return { ok: false, reason: `unknown lane ${s.lane}` };
+        if (l.paused) return { ok: false, reason: `${s.lane} is paused (${l.paused_by || 'manual'}): its pause is not the Lab manager's to take over; resume it, or launch a model yourself` };
+        const devs = devicesFor(s.lane);
+        if (!devs.length) return { ok: false, reason: `no devices known for ${s.lane}` };
+        queue.holdLane(s.lane, devs, { actor: ACTOR, note: 'Lab manager: Kyle switched the chat to the local model; waiting for the current item to finish' });
+        phase = 'waiting'; sticky = true;
+        activeLane = s.lane; activeDevices = devs; activeProfile = s.profile; lastError = null;
+        log(`[lab-lane] armed ${s.lane} (${devs.join(', ')}) for Kyle's local session`);
+        await advance();
+        return { ok: true, phase, note: waitNote() };
+    }
+
     async function advance() {
         if (stopped || phase !== 'waiting' || !activeLane) return { phase };
         const l = laneRow(activeLane);
         if (!l || !l.paused || l.paused_by !== ACTOR) {
             log(`[lab-lane] ${activeLane} hold is no longer ours; standing down`);
             clearWaitTimer();
-            phase = 'idle'; activeLane = null; activeDevices = []; activeProfile = null;
+            phase = 'idle'; activeLane = null; activeDevices = []; activeProfile = null; sticky = false;
             return { phase };
         }
         const ls = launchState() || {};
@@ -290,7 +375,7 @@ function createLaneManager(deps = {}) {
             log(`[lab-lane] Chat engine became active while waiting; releasing ${activeLane}`);
             clearWaitTimer();
             try { queue.releaseLane(activeLane, { actor: ACTOR, note: 'Chat engine active; cancelled lab-manager wait' }); } catch { /* ignore */ }
-            phase = 'idle'; activeLane = null; activeDevices = []; activeProfile = null;
+            phase = 'idle'; activeLane = null; activeDevices = []; activeProfile = null; sticky = false;
             return { phase };
         }
         if (devicesBusy(activeDevices)) {
@@ -344,7 +429,7 @@ function createLaneManager(deps = {}) {
         clearWaitTimer();
         try { queue.releaseLane(activeLane, { actor: ACTOR, note: 'Lab manager lane-borrow disabled' }); } catch { /* ignore */ }
         log(`[lab-lane] cancelled wait on ${activeLane}`);
-        phase = 'idle'; activeLane = null; activeDevices = []; activeProfile = null;
+        phase = 'idle'; activeLane = null; activeDevices = []; activeProfile = null; sticky = false;
         return true;
     }
 
@@ -355,10 +440,10 @@ function createLaneManager(deps = {}) {
     }
 
     function state() {
-        return { phase, lane: activeLane, devices: activeDevices.slice(), profile: activeProfile, startedAt, lastError, lastDoneAt, settings: settings() };
+        return { phase, lane: activeLane, devices: activeDevices.slice(), profile: activeProfile, startedAt, lastError, lastDoneAt, sticky, settings: settings() };
     }
 
-    return { maybeBorrow, advance, recover, cancelWait, stop, state, settings, phase: () => phase };
+    return { maybeBorrow, forOwner, touch, waitNote, advance, recover, cancelWait, stop, state, settings, phase: () => phase };
 }
 
 module.exports = { createLaneManager, createLoopbackStarter, adaptProfileConfig, ACTOR, LANE_OPTIONS };

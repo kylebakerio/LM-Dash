@@ -140,7 +140,7 @@ test('one thread across agents: a switch keeps the chat and its history, the new
     const cl = FakeServe.all[FakeServe.all.length - 1];
     await m.prompt(a.id, 'carry on');
     assert.strictEqual(cl.calls[0][3], 'SEED(claude)', 'the new agent is seeded from the thread');
-    assert.ok(thread.some((r) => r.role === 'note' && /switched to claude/.test(r.text)));
+    assert.ok(thread.some((r) => r.role === 'note' && /switched to Claude Code/.test(r.text)));
     assert.deepStrictEqual(seen.starts.map((x) => x.backend), ['opencode', 'claude'], 'the plugin hears each backend start (its catch-up)');
     await assert.rejects(() => m.switchBackend(a.id, 'agy'), /not in this version/);
     const plain = await m.open({ dir: path.join(setup().code), settings: {} }).catch(() => null);
@@ -327,4 +327,51 @@ test('a turn that fails before the server ever says busy still ends (after the s
     const failed = thread.filter((r) => r.role === 'assistant');
     assert.strictEqual(failed.length, 2, 'one record per failed request, never two for one');
     assert.ok(failed.every((r) => /Model not found/.test(String(r.error))));
+});
+
+// 12-08 (Kyle: switch to the local model in one action): on local with no model up the switch does not fail -- the plugin is
+// asked for one (needModel: the lab manager borrows its lane), its note goes in the chat, Kyle's messages wait in the queue,
+// and when the model is up (readyPinned) they go as one turn in a NEW session, seeded; the record names the model.
+test('switch to local with no model up: the plugin gets one, messages wait, then go seeded; the record names the model', async () => {
+    let up = false;
+    const { mk, labDir } = setup();
+    const m = mk({ target: async () => { if (!up) throw new Error('no model is running (stopped): launch one first'); return { baseURL: 'http://127.0.0.1:1/v1', port: 1, ctx: 65536, model: '/m/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf', engine: 'llama' }; } });
+    const asked = [];
+    const switched = [];
+    const { def, thread } = pinDef(labDir, { needModel: async (o) => { asked.push(o.reason); return { ok: true, note: 'waiting for the card: local-rocm1 is running x' }; }, onSwitch: (o) => switched.push(o) });
+    m.pin('lab', def);
+    const a = await m.openPinned({ key: 'lab', owner: 'o', backend: 'claude' });
+    await m.prompt(a.id, 'hello');
+    await until(() => !m.get(a.id).state.busy);
+    const s = await m.switchBackend(a.id, 'opencode');
+    assert.strictEqual(s.backend, 'opencode');
+    assert.deepStrictEqual(asked, ['switch']);
+    assert.deepStrictEqual(switched, [{ from: 'claude', to: 'opencode' }]);
+    assert.ok(thread.some((r) => r.role === 'note' && /switched to the local model \(opencode\): waiting for the card: local-rocm1 is running x/.test(r.text)), 'one note says what it waits for');
+    const r = await m.prompt(a.id, 'are you there?');
+    assert.strictEqual(r.queued, true, 'the message waits for the model');
+    assert.strictEqual(thread.filter((x) => x.role === 'note').length, 1, 'the same wait is not noted twice');
+    assert.deepStrictEqual((await m.readyPinned('lab')).delivered, false, 'not before the model is up');
+    up = true;
+    const before = FakeServe.all.length;
+    assert.deepStrictEqual(await m.readyPinned('lab'), { delivered: true });
+    await until(() => FakeServe.all.length > before && FakeServe.all[FakeServe.all.length - 1].calls.length);
+    const oc = FakeServe.all[FakeServe.all.length - 1];
+    assert.strictEqual(oc.calls[0][2], 'are you there?');
+    assert.strictEqual(oc.calls[0][3], 'SEED(opencode)', 'the new session is seeded');
+    await until(() => !m.get(a.id).state.busy);
+    assert.strictEqual(await m.backendPinned('lab'), 'opencode');
+    // a plugin without the hook: the switch fails as before (no silent wait)
+    const { mk: mk2, labDir: l2 } = setup();
+    const m2 = mk2({ target: async () => { throw new Error('no model is running (stopped): launch one first'); } });
+    m2.pin('lab', pinDef(l2).def);
+    const b = await m2.openPinned({ key: 'lab', owner: 'o', backend: 'claude' });
+    await assert.rejects(() => m2.switchBackend(b.id, 'opencode'), /no model is running/);
+    // the plugin cannot get one: the switch fails with its reason
+    const { mk: mk3, labDir: l3 } = setup();
+    const m3 = mk3({ target: async () => { throw new Error('no model is running (stopped): launch one first'); } });
+    m3.pin('lab', pinDef(l3, { needModel: async () => ({ ok: false, reason: 'no lane is set for the local model' }) }).def);
+    const c3 = await m3.openPinned({ key: 'lab', owner: 'o', backend: 'claude' });
+    await assert.rejects(() => m3.switchBackend(c3.id, 'opencode'), /no model is running.*: no lane is set/);
+    assert.strictEqual(m3.get(c3.id).backend, 'claude', 'it stays on its agent');
 });

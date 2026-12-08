@@ -7,8 +7,15 @@
 //   text and one line per tool call, and agent switches. The chat shows it whatever backend runs now (the core's pinned
 //   chat: history()); a backend's own session is only its working copy.
 // - SEED: a fresh backend session (a switch from Claude Code to opencode on a local model, a restart) gets, ahead of its
-//   first message: STATE.md (the manager's running summary), one line per older turn, the last N turns in full, and the
-//   unread lane events. Every later message of Kyle's carries the events that arrived since (prelude).
+//   first message: STATE.md (the manager's running summary), one line per older message, the last turns in full -- at
+//   least Kyle's last few messages and the replies to them, lane events shortened (12-08: 13 event batches had pushed his
+//   message out of the window and cut his decision at "Thu") -- what of his went unanswered, and the unread lane events.
+//   Every record carries its #N (its line in the thread file); `bin/lablog` (sweeps/lab-manager) searches the whole thread
+//   by text, date, agent and item and prints any #N in full: THE LAB LOG is this one file, no second copy (Kyle 12-08).
+//   Every later message of Kyle's carries the events that arrived since (prelude).
+// - LOCAL IN ONE ACTION (12-08): the chat switched to local, or Kyle's message to it, with no model up -> needModel(): the
+//   lane manager borrows its lane for him (forOwner: at the running item's end, then sticky while he uses it) and says
+//   what the card waits for; his messages wait in the chat's queue and go when the model is up.
 // - INBOX + CATCH-UP (lib/labinbox.js): the lane feed's events wait in the inbox; while an agent is live they go in by
 //   the WAKE mode (Kyle 12-04): "between tests" (default: after a lane finishes an item, or an alert, at most once per
 //   wakeMinutes, default 30), "scheduled" (every wakeMinutes), or off; when a backend starts (a Claude chat opened, a
@@ -69,7 +76,10 @@ function promptRules(cfg) {
     // NO top-level '*' here (12-04, live check): opencode merges this over the global ~/.config/opencode/opencode.json, whose
     // own keys (read, edit, webfetch, bash) keep their places and a new '*' lands LAST -- and the last matching rule wins,
     // so '*': 'allow' overrode every ask (gh ran unasked). The permissions that ask by default are allowed by name instead.
-    return { claude, opencode: { external_directory: 'allow', doom_loop: 'allow', bash: bashRules, edit: editRules } };
+    // Gemini (agy): deny rules (it cannot ask in print mode): command(<prefix>), write_file(<folder>) (12-08 probes: both
+    // refused under --dangerously-skip-permissions; write_file(<folder>/**) was NOT honoured)
+    const agy = [...bash.map((c) => `command(${c})`), ...paths.flatMap((p) => [`write_file(${p})`, `write_file(${p}/*)`])];
+    return { claude, opencode: { external_directory: 'allow', doom_loop: 'allow', bash: bashRules, edit: editRules }, agy };
 }
 
 // the yolo box says what each tier does (from the prompt list in force)
@@ -81,11 +91,12 @@ function yoloLabel(cfg) {
 }
 
 function createThread(file) {
+    // each record with _n: its line in the file (1-based, blank lines counted) = bin/lablog's #N
     const read = (max = 400) => {
         let text;
         try { text = fs.readFileSync(file, 'utf8'); } catch { return []; }
         const out = [];
-        for (const l of text.split('\n')) { if (!l.trim()) continue; try { out.push(JSON.parse(l)); } catch { /* a torn line */ } }
+        text.split('\n').forEach((l, i) => { if (!l.trim()) return; try { out.push({ ...JSON.parse(l), _n: i + 1 }); } catch { /* a torn line */ } });
         return out.slice(-max);
     };
     const append = (rec) => {
@@ -96,8 +107,15 @@ function createThread(file) {
 }
 
 const when = (at) => { const d = new Date(at); return Number.isNaN(d.getTime()) ? '' : `${d.toISOString().slice(5, 10)} ${d.toISOString().slice(11, 16)}Z`; };
-const who = (r) => (r.role === 'owner' ? 'Kyle' : r.role === 'event' ? (r.source === 'claude' ? `Claude (agent ${r.agent || '?'})` : 'lane feed') : r.role === 'note' ? 'note' : `manager (${r.backend || '?'})`);
-const clip = (s, n) => { const t = String(s || ''); return t.length > n ? `${t.slice(0, n)} [...]` : t; };
+// which agent: Claude Code, Gemini, or the local model by name (12-08: "a clear label of which backend answered each turn")
+const AGENT_LABELS = { claude: 'Claude Code', agy: 'Gemini', opencode: 'local' };
+function agentLabel(backend, model) {
+    const b = AGENT_LABELS[backend] || backend || '?';
+    if (backend === 'opencode') return model ? `local: ${model}` : 'local model';
+    return model ? `${b} (${model})` : b;
+}
+const who = (r) => (r.role === 'owner' ? 'Kyle' : r.role === 'event' ? (r.source === 'claude' ? `Claude (agent ${r.agent || '?'})` : 'lane feed') : r.role === 'note' ? 'note' : `manager (${agentLabel(r.backend, r.model)})`);
+const clip = (s, n, n0 = null) => { const t = String(s || ''); return t.length > n ? `${t.slice(0, n)} [... cut${n0 != null ? `: bin/lablog show ${n0}` : ''}]` : t; };
 
 // The thread as chat messages (the core's view of them)
 function toMessages(recs) {
@@ -117,38 +135,67 @@ function toMessages(recs) {
             parts.push({ id: `${id}:t${k}`, type: 'tool', tool: m[1] || String(t), state: { status: /^error/.test(m[3] || '') ? 'error' : 'completed', title: m[2] || '', input: {}, error: /^error/.test(m[3] || '') ? m[3] : undefined } });
         });
         if (r.text) parts.push({ id: `${id}:x`, type: 'text', text: String(r.text) });
-        out.push({ info: { id, role: 'assistant', ...time, ...(r.backend ? { agent: r.backend } : {}), ...(r.error ? { error: r.error } : {}) }, parts });
+        out.push({ info: { id, role: 'assistant', ...time, ...(r.backend ? { agent: r.backend === 'claude' && !r.model ? 'claude' : agentLabel(r.backend, r.model) } : {}), ...(r.error ? { error: r.error } : {}) }, parts });
     });
     return out;
 }
 
-// What a fresh backend session reads before its first message
-function seedText({ recs, stateText, threadFile, turns = 12, maxDigest = 4000, backend }) {
+// What a fresh backend session reads before its first message. The window: the last `turns` records, reaching back far
+// enough to hold Kyle's last `ownerTurns` messages (lane events no longer push him out); his messages and the replies in
+// full up to a cap, events and requests shortened; every record with its #N for `bin/lablog show N`.
+const CLIPS = { owner: 6000, assistant: 3000, request: 1500, event: 500 };
+const kindOf = (r) => (r.role === 'event' && r.source === 'claude' ? 'request' : r.role);
+function seedText({ recs, stateText, threadFile, turns = 12, ownerTurns = 4, maxDigest = 4000, maxWindow = 36000, backend, lablog = 'bin/lablog' }) {
     const conv = recs.filter((r) => r.role !== 'note');
-    const last = conv.slice(-turns);
-    const older = conv.slice(0, -turns);
+    let start = Math.max(0, conv.length - turns);
+    let owners = conv.slice(start).filter((r) => r.role === 'owner').length;
+    while (start > 0 && owners < ownerTurns && conv.length - start < 60) { start -= 1; if (conv[start].role === 'owner') owners += 1; }
+    const tag = (r) => (r._n ? `#${r._n} ` : '');
+    const block = (r) => {
+        const k = kindOf(r);
+        const lines = [`### ${tag(r)}${who(r)}, ${when(r.at)}${r.injected ? ' (sent into the running turn)' : ''}`, clip(r.text, CLIPS[k] || 1500, r._n || null)];
+        if (r.tools && r.tools.length) lines.push(`tools: ${clip(r.tools.join('; '), 600)}`);
+        if (r.error) lines.push(`(this turn ended with an error: ${clip(r.error, 300)})`);
+        return lines.join('\n');
+    };
+    // over the cap: the oldest records of the window move to the one-line digest (Kyle's last message always stays)
+    let blocks = conv.slice(start).map((r) => ({ r, text: block(r) }));
+    const lastOwner = conv.map((r) => r.role).lastIndexOf('owner');
+    let size = blocks.reduce((n, b) => n + b.text.length + 2, 0);
+    while (blocks.length > 1 && size > maxWindow && start < lastOwner) { size -= blocks[0].text.length + 2; blocks = blocks.slice(1); start += 1; }
+    const older = conv.slice(0, start);
     const lines = [
-        `[Lab manager thread, automated context] You (${backend}) are taking over the ONE long-running lab manager thread. Earlier turns were run by the agents named in it; the dashboard keeps the whole thread in ${threadFile} (JSONL: grep it for anything older). Follow AGENTS.md as usual. This block is context, not a message from Kyle.`,
+        `[Lab manager thread, automated context] You (${agentLabel(backend)}) are taking over the ONE long-running lab manager thread. Earlier turns were run by the agents named in them. This block is context, not a message from Kyle. Follow AGENTS.md as usual.`,
+        `THE LAB LOG: the whole thread (every message of Kyle's, every reply, the lane events) is ${threadFile}; only its tail is below. For anything older or cut, run \`${lablog} <words>\` in your folder (filters: --since 12-07, --who kyle, --backend claude|gemini|local, --item <id or name>); \`${lablog} show N\` prints record #N in full. Never read the file whole.`,
     ];
     if (stateText) lines.push('', '## STATE.md (your running summary: keep it current)', clip(stateText, 6000));
     if (older.length) {
         const dig = [];
-        let size = 0;
+        let used = 0;
+        let events = 0, evFrom = null, evTo = null;
+        const flushEvents = () => { if (events) { dig.unshift(`- (${events} lane-event batch${events > 1 ? 'es' : ''}${evFrom ? ` #${evFrom}${evTo && evTo !== evFrom ? `-#${evTo}` : ''}` : ''})`); used += 40; } events = 0; evFrom = evTo = null; };
         for (let i = older.length - 1; i >= 0; i -= 1) {
             const r = older[i];
-            const l = `- ${when(r.at)} ${who(r)}: ${clip(String(r.text || (r.tools || []).join('; ')).replace(/\s+/g, ' '), 160)}`;
-            if (size + l.length > maxDigest) { dig.unshift(`- (${i + 1} older turns: see the thread file)`); break; }
-            dig.unshift(l); size += l.length + 1;
+            if (kindOf(r) === 'event') { events += 1; evFrom = r._n || evFrom; if (!evTo) evTo = r._n || null; continue; }
+            flushEvents();
+            const l = `- ${tag(r)}${when(r.at)} ${who(r)}: ${clip(String(r.text || (r.tools || []).join('; ')).replace(/\s+/g, ' '), 200)}`;
+            if (used + l.length > maxDigest) { dig.unshift(`- (${i + 1} older records: \`${lablog}\` finds them)`); events = 0; break; }
+            dig.unshift(l); used += l.length + 1;
         }
-        lines.push('', `## Earlier turns (one line each, ${older.length})`, ...dig);
+        flushEvents();
+        lines.push('', `## Earlier records (one line each, ${older.length}; lane events counted)`, ...dig);
     }
-    if (last.length) {
-        lines.push('', `## The last ${last.length} turns`);
-        for (const r of last) {
-            lines.push('', `### ${who(r)}, ${when(r.at)}`, clip(r.text, 1500));
-            if (r.tools && r.tools.length) lines.push(`tools: ${clip(r.tools.join('; '), 600)}`);
+    // Kyle's last message without a full answer (an agent hit its limit or failed mid-turn): the next agent answers it first
+    if (lastOwner >= 0) {
+        const after = conv.slice(lastOwner + 1).filter((r) => r.role === 'assistant');
+        const done = after.some((r) => !r.error && String(r.text || '').trim());
+        if (!done) {
+            const o = conv[lastOwner];
+            const failed = after.filter((r) => r.error).pop();
+            lines.push('', `## UNANSWERED: Kyle's last message (${tag(o).trim() || 'below'}, ${when(o.at)}) has no full answer${failed ? ` -- the ${agentLabel(failed.backend, failed.model)} turn ended with: ${clip(failed.error, 200)}` : ''}. Answer it first (with the message below, if he sent a new one), without asking him to repeat it.`);
         }
     }
+    if (blocks.length) lines.push('', `## The last ${blocks.length} records in full`, ...blocks.flatMap((b) => ['', b.text]));
     return lines.join('\n');
 }
 
@@ -236,7 +283,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         // edgeCheck off (2026-12-08): the driver's closing edge-case turn is for coding work, never the Lab manager's own turns
         settings: { docs: false, permissions: 'allow', edgeCheck: false },
         history: () => toMessages(thread().read()),
-        record: (turn) => recordTurn(turn),
+        record: (turn) => { recordTurn(turn); if (turn.role === 'owner' && turn.backend === 'opencode' && laneManager && laneManager.touch) laneManager.touch(); },
         prelude: ({ automated, fresh, backend }) => {
             const parts = [];
             if (fresh) {
@@ -267,11 +314,26 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
             pending = null;
         },
         onStart: () => { catchUp = true; },
+        // the chat moved to another agent: a local session keeps its card only while the chat is on local
+        // (away from local while the lane still waits for its item: the wait is dropped, the lane takes its next item)
+        onSwitch: ({ from, to }) => {
+            if (!laneManager) return;
+            if (to === 'opencode') laneManager.touch();
+            else if (from === 'opencode' && laneManager.phase() === 'waiting') laneManager.cancelWait();
+        },
+        // the chat is on local and no model is up (a switch, or Kyle's message): the lane manager borrows its lane for him
+        needModel: async () => {
+            if (!laneManager || typeof laneManager.forOwner !== 'function') return { ok: false, reason: 'no lane manager here: launch a model or take a lane over' };
+            const r = await laneManager.forOwner();
+            return r && r.ok ? { ok: true, note: r.note || 'the local model is starting' } : { ok: false, reason: (r && r.reason) || 'the lane could not be borrowed' };
+        },
         backendOptions: (backend) => {
             const rules = promptRules(cfg());
             if (backend === 'opencode') return { permission: yolo() ? { '*': 'allow' } : rules.opencode };
             const addDirs = (Array.isArray(cfg().addDirs) ? cfg().addDirs : ADD_DIRS).map((d) => home(String(d)));
-            if (backend === 'agy') return { model: cfg().agyModel || null, permissions: yolo() ? 'bypass' : 'allow', addDirs };
+            // Gemini: print mode cannot ask, so with yolo off the prompt list is REFUSED there (agy deny rules hold even with
+            // --dangerously-skip-permissions; checked 12-08) and the agent asks Kyle in its reply instead
+            if (backend === 'agy') return { model: cfg().agyModel || null, permissions: yolo() ? 'bypass' : 'allow', addDirs, ...(yolo() ? {} : { deny: rules.agy }) };
             return { ask: rules.claude, deny: Array.isArray(cfg().deny) ? cfg().deny : [], model: cfg().claudeModel || null, permissions: yolo() ? 'bypass' : 'allow', addDirs };
         },
         controls: () => {
@@ -425,4 +487,4 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
     return { KEY, def, tick, deliverNow, ask, answer, notify, laneState: () => (laneManager ? laneManager.state() : null), enabled: () => !!dir(), yolo };
 }
 
-module.exports = { createLabManager, promptRules, seedText, toMessages, wakeOf, yoloLabel, PROMPT_LIST, WAKES, WAKE_MINUTES, ADD_DIRS };
+module.exports = { createLabManager, createThread, promptRules, seedText, toMessages, agentLabel, wakeOf, yoloLabel, PROMPT_LIST, WAKES, WAKE_MINUTES, ADD_DIRS };

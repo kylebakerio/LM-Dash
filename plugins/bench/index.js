@@ -239,6 +239,11 @@ exports.register = (ctx) => {
             deliver: () => (lm ? lm.deliverNow() : Promise.resolve({ delivered: false, reason: 'not ready' })),
             isBusy: async () => { const st = await chats.live('lab'); return !!(st && st.busy); },
             abortTurn: () => (chats.abort ? chats.abort('lab') : Promise.resolve()),
+            // Kyle's own switch to local (12-08): his queued messages go once the model is up (else the unread events), the
+            // chat's agent (the card stays only while it is on local), a line in the chat when the card waits or goes back
+            onReady: async () => { const r = chats.ready ? await chats.ready('lab') : { delivered: false }; return r && r.delivered ? r : (lm ? lm.deliverNow() : r); },
+            chatBackend: () => (chats.backend ? chats.backend('lab') : Promise.resolve(null)),
+            note: (text) => { if (chats.note) chats.note('lab', text).catch(() => {}); },
             log: (m) => console.log(m),
         });
         lm = require('./lib/labmanager').createLabManager({

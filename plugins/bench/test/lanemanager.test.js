@@ -278,3 +278,110 @@ test('no wall cap: an engine that dies mid-turn ends the wait (turn aborted, car
     assert.strictEqual(h.q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'card returned');
     h.mgr.stop();
 });
+
+// 12-08 (Kyle: switch to the local model "effortlessly" when Claude's limits hit): his switch borrows the lane at the running
+// item's end (the note names that item), sends his queued messages when the model is up, and KEEPS the card while the chat is
+// on local -- it goes back when he switches away or after idleMinutes with nothing to do, engine stopped before the lane.
+test('Kyle\'s local session: waits for the item (named), sends his messages, keeps the card while on local, gives it back on switch-away', async () => {
+    const { q } = makeQueue();
+    let t = 1_000_000;
+    let running = { 'local-rocm1': { id: 7621, label: 'avalon-fn-closing-lines-paste-profile', started_at: '2026-12-08 21:00:00', env: { CODEBENCH_DEVICES: 'ROCm1' } } };
+    const ls = { state: 'stopped', ownServer: false, attached: null, pending: false };
+    let backend = 'opencode';
+    const events = [];
+    const notes = [];
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'qwen4-profile', laneManager: { lane: 'local-rocm1', maxMinutes: 0, idleMinutes: 15 } }),
+        queue: q,
+        readQueue: () => ({ running, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: () => ls,
+        startProfile: async () => { events.push('start'); ls.ownServer = true; ls.state = 'ready'; return { ok: true }; },
+        stopEngine: async () => { assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 1, 'engine stops before the lane goes back'); events.push('stop'); ls.ownServer = false; ls.state = 'stopped'; },
+        deliver: async () => { events.push('deliver'); return { delivered: true }; },
+        onReady: async () => { events.push('ready'); return { delivered: true }; },
+        chatBackend: async () => backend,
+        note: (x) => notes.push(x),
+        isBusy: async () => false,
+        now: () => t,
+        pollMs: 5,
+        waitPollMs: 100000,
+    });
+    const r = await mgr.forOwner();
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(r.phase, 'waiting');
+    assert.match(r.note, /waiting for the card: local-rocm1 is running avalon-fn-closing-lines-paste-profile \(item 7621\), started 2:00 PM Denver/);
+    assert.match(r.note, /switch to Claude Code or Gemini, or take the lane over now/);
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused_by, 'lab-manager');
+    assert.deepStrictEqual(events, [], 'nothing launched while the item runs');
+    running = {};
+    await mgr.advance();
+    for (let i = 0; i < 100 && !events.includes('ready'); i++) await new Promise((res) => setTimeout(res, 5));
+    assert.deepStrictEqual(events, ['start', 'ready'], 'his queued messages go, not a wake');
+    t += 10 * 60 * 1000;   // 10 idle minutes: still his
+    await new Promise((res) => setTimeout(res, 40));
+    assert.strictEqual(mgr.phase(), 'running', 'the card stays while the chat is on local');
+    backend = 'claude';    // he switches away
+    for (let i = 0; i < 100 && mgr.phase() !== 'idle'; i++) await new Promise((res) => setTimeout(res, 5));
+    assert.strictEqual(mgr.phase(), 'idle');
+    assert.deepStrictEqual(events, ['start', 'ready', 'stop']);
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'lane back to the tests');
+    assert.ok(notes.some((x) => /local model is up/.test(x)) && notes.some((x) => /went back to the tests/.test(x)), notes.join(' | '));
+    mgr.stop();
+});
+
+test('a wake borrow that Kyle writes into stays his (touch); idle past idleMinutes gives the card back; a lane paused by someone else is not taken', async () => {
+    const { q } = makeQueue();
+    let t = 1_000_000;
+    const ls = { state: 'stopped', ownServer: false, attached: null, pending: false };
+    let busy = false;
+    const events = [];
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'p', laneManager: { lane: 'local-rocm1', maxMinutes: 0, idleMinutes: 15 } }),
+        queue: q,
+        readQueue: () => ({ running: {}, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: () => ls,
+        startProfile: async () => { ls.ownServer = true; ls.state = 'ready'; return { ok: true }; },
+        stopEngine: async () => { events.push('stop'); ls.ownServer = false; ls.state = 'stopped'; },
+        deliver: async () => { events.push('wake'); busy = true; setTimeout(() => { mgr.touch(); busy = false; }, 20); return { delivered: true }; },
+        chatBackend: async () => 'opencode',
+        isBusy: async () => busy,
+        now: () => t,
+        pollMs: 5,
+        waitPollMs: 100000,
+    });
+    await mgr.maybeBorrow();
+    for (let i = 0; i < 100 && !events.includes('wake'); i++) await new Promise((res) => setTimeout(res, 5));
+    await new Promise((res) => setTimeout(res, 80));
+    assert.strictEqual(mgr.phase(), 'running', 'the wake ended but Kyle wrote during it: the engine stays');
+    assert.ok(!events.includes('stop'));
+    t += 16 * 60 * 1000;
+    for (let i = 0; i < 100 && mgr.phase() !== 'idle'; i++) await new Promise((res) => setTimeout(res, 5));
+    assert.deepStrictEqual(events, ['wake', 'stop'], 'idle 16 min > 15: the card goes back');
+    q.holdLane('local-rocm1', ['ROCm1'], { actor: 'takeover', note: 'Kyle took it' });
+    const r = await mgr.forOwner();
+    assert.strictEqual(r.ok, false);
+    assert.match(r.reason, /paused \(takeover\)/);
+    mgr.stop();
+});
+
+test('switching away from local while the lane still waits for its item drops the wait (the lane takes its next item)', async () => {
+    const { q } = makeQueue();
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'p', laneManager: { lane: 'local-rocm1', maxMinutes: 0 } }),
+        queue: q,
+        readQueue: () => ({ running: { 'local-rocm1': { id: 1, label: 'x', env: { CODEBENCH_DEVICES: 'ROCm1' } } }, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: () => ({ state: 'stopped' }),
+        startProfile: async () => { throw new Error('must not launch'); },
+        waitPollMs: 100000,
+    });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'labmgr-sw-'));
+    fs.mkdirSync(path.join(root, 'm'));
+    const lab = Lab.createLabManager({ config: () => ({ labManager: { dir: path.join(root, 'm'), thread: path.join(root, 't.jsonl') } }), saveConfig: async () => {}, chats: {}, logsDir: root, laneManager: mgr });
+    const r = await lab.def.needModel({ reason: 'switch' });
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 1);
+    lab.def.onSwitch({ from: 'opencode', to: 'claude' });
+    assert.strictEqual(mgr.phase(), 'idle');
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'the lane is free again');
+    mgr.stop();
+});

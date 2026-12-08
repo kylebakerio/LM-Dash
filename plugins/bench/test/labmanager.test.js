@@ -95,20 +95,72 @@ test('Kyle\'s message carries the unread events (cursor moves only once it reach
     lm.def.record({ role: 'owner', text: 'what failed overnight?' });
     lm.def.record({ role: 'assistant', text: 'Two Qwen4 fails: clubapp pull-1000-row-cap.', tools: ['Bash: sqlite3 x -> done'], backend: 'claude' });
     const seed = lm.def.prelude({ automated: true, fresh: true, backend: 'opencode' });
-    assert.match(seed, /You \(opencode\) are taking over the ONE long-running lab manager thread/);
+    assert.match(seed, /You \(local model\) are taking over the ONE long-running lab manager thread/);
+    assert.match(seed, /THE LAB LOG[\s\S]*bin\/lablog <words>[\s\S]*bin\/lablog show N/, 'the seed says how to find the rest');
     assert.match(seed, /Focus: official-v1 Qwen4 rows/, 'STATE.md, the running summary');
-    assert.match(seed, /### Kyle[\s\S]*what failed overnight\?[\s\S]*### manager \(claude\)[\s\S]*clubapp[\s\S]*tools: Bash: sqlite3/);
+    assert.match(seed, /### #\d+ Kyle[\s\S]*what failed overnight\?[\s\S]*### #\d+ manager \(Claude Code\)[\s\S]*clubapp[\s\S]*tools: Bash: sqlite3/);
     assert.match(seed, new RegExp(path.join(path.dirname(dir), 'thread.jsonl').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'where the whole thread is');
     assert.strictEqual(seed.split('7351 fail 1/1').length, 2, 'the events Kyle\'s message carried are in the thread once; an automated message carries its own');
 });
 
-test('the seed is compact: older turns one line each, the last N in full, capped', () => {
-    const recs = Array.from({ length: 40 }, (_, i) => ({ at: '2026-12-04T10:00:00Z', role: i % 2 ? 'assistant' : 'owner', backend: 'claude', text: `turn ${i} ${'y'.repeat(3000)}` }));
+test('the seed is compact: older records one line each, the last ones in full (reaching back to Kyle\'s last 4 messages), capped', () => {
+    const recs = Array.from({ length: 40 }, (_, i) => ({ at: '2026-12-04T10:00:00Z', role: i % 2 ? 'assistant' : 'owner', backend: 'claude', text: `turn ${i} ${'y'.repeat(3000)}`, _n: i + 1 }));
     const seed = L.seedText({ recs, stateText: 'S', threadFile: '/t.jsonl', turns: 6, backend: 'claude' });
-    assert.match(seed, /Earlier turns \(one line each, 34\)/);
-    assert.match(seed, /The last 6 turns/);
-    assert.match(seed, /turn 39/);
-    assert.ok(seed.length < 6 * 1600 + 6000, `bounded (${seed.length})`);
+    assert.match(seed, /Earlier records \(one line each, 32;/);
+    assert.match(seed, /The last 8 records in full/, 'the last 6, and back to Kyle\'s 4th-last message');
+    assert.match(seed, /### #40 manager \(Claude Code\)[\s\S]*turn 39/);
+    assert.ok(seed.length < 36000 + 4000 + 2000, `bounded (${seed.length})`);
+    const big = Array.from({ length: 40 }, (_, i) => ({ at: '2026-12-04T10:00:00Z', role: i % 2 ? 'assistant' : 'owner', backend: 'claude', text: `turn ${i} ${'y'.repeat(9000)}`, _n: i + 1 }));
+    const s2 = L.seedText({ recs: big, stateText: 'S', threadFile: '/t.jsonl', turns: 12, backend: 'claude' });
+    assert.ok(s2.length < 36000 + 4000 + 6000 + 2000, `the window is capped too (${s2.length})`);
+    assert.match(s2, /\[\.\.\. cut: bin\/lablog show 40\]/, 'a cut reply says where the rest is');
+});
+
+// 12-08 switch test: Kyle's message, then 13 lane-event batches, then a switch: the new agent got him only as a 160-char
+// digest line and his decision was cut at "Thu". Now his last messages stay in full whatever the events in between.
+test('lane events never push Kyle\'s message out of the seed; an unanswered message is flagged; #N is lablog\'s line number', () => {
+    const { lm, root } = setup();
+    const decision = `${'Some background on why this matters. '.repeat(8)}My decision: hold its pass 3 until Thursday.`;
+    lm.def.record({ role: 'owner', text: decision, backend: 'claude' });
+    lm.def.record({ role: 'assistant', text: 'Confirmed: pass 3 held until Thursday.', backend: 'claude' });
+    for (let i = 0; i < 13; i += 1) lm.def.record({ role: 'event', text: `[lab event, automated] batch ${i}: ${'x'.repeat(900)}` });
+    lm.def.record({ role: 'owner', text: 'and the Avalon run?', backend: 'claude' });
+    lm.def.record({ role: 'assistant', text: 'partial', error: 'You have hit your usage limit', backend: 'claude' });
+    const seed = lm.def.prelude({ automated: false, fresh: true, backend: 'agy' });
+    assert.match(seed, /You \(Gemini\)/);
+    assert.ok(seed.includes('hold its pass 3 until Thursday.'), 'his message whole');
+    assert.match(seed, /UNANSWERED: Kyle's last message \(#16,[\s\S]*Claude Code turn ended with: You have hit your usage limit/);
+    assert.ok(seed.length < 20000, `events shortened (${seed.length})`);
+    // the seed's #N for Kyle's decision = the line lablog numbers it by (blank lines count)
+    const file = path.join(root, 'thread.jsonl');
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    const n = Number(/### #(\d+) Kyle, [^\n]*\nSome background/.exec(seed)[1]);
+    assert.match(lines[n - 1], /until Thursday/);
+    const { execFileSync } = require('child_process');
+    const lablog = path.join(os.homedir(), 'AI/experiment-1/sweeps/lab-manager/bin/lablog');
+    if (fs.existsSync(lablog)) {
+        const out = execFileSync(lablog, ['show', String(n)], { env: { ...process.env, LABLOG_THREAD: file }, encoding: 'utf8' });
+        assert.match(out, new RegExp(`=== #${n} .* Kyle\\n[\\s\\S]*until Thursday`));
+    }
+    const done = L.seedText({ recs: [{ role: 'owner', text: 'q', _n: 1 }, { role: 'assistant', text: 'a', backend: 'agy' }], stateText: '', threadFile: '/t', backend: 'claude' });
+    assert.ok(!/UNANSWERED/.test(done), 'an answered message is not flagged');
+});
+
+test('Gemini (agy) with yolo off: the prompt list as deny rules (print mode cannot ask); yolo on: none', async () => {
+    const { lm } = setup({ yolo: false });
+    const o = lm.def.backendOptions('agy');
+    for (const r of ['command(git push)', 'command(pkill)', 'command(killall)', 'command(gh)', 'command(hf upload)', `write_file(${os.homedir()}/code/codebench/tasks)`]) assert.ok(o.deny.includes(r), r);
+    assert.strictEqual(o.permissions, 'allow');
+    const { lm: on } = setup({ yolo: true });
+    assert.strictEqual(on.def.backendOptions('agy').deny, undefined);
+});
+
+test('labels: each reply names its agent (Claude Code, Gemini, the local model by name)', () => {
+    assert.strictEqual(L.agentLabel('claude'), 'Claude Code');
+    assert.strictEqual(L.agentLabel('agy'), 'Gemini');
+    assert.strictEqual(L.agentLabel('opencode', 'Qwen4-35B-A3B-UD-IQ4_XS'), 'local: Qwen4-35B-A3B-UD-IQ4_XS');
+    const msgs = L.toMessages([{ role: 'assistant', backend: 'opencode', model: 'Qwen4-35B-A3B-UD-IQ4_XS', text: 'x' }, { role: 'assistant', backend: 'agy', text: 'y' }, { role: 'assistant', backend: 'claude', text: 'z' }]);
+    assert.deepStrictEqual(msgs.map((m) => m.info.agent), ['local: Qwen4-35B-A3B-UD-IQ4_XS', 'Gemini', 'claude']);
 });
 
 test('the thread shows as the chat: Kyle\'s messages as his, events as follow-ups, the agent\'s text and tool lines', () => {
@@ -224,14 +276,14 @@ test('with the core: switching the lab manager\'s agent keeps its thread and see
     await m.switchBackend(c.id, 'opencode');
     await m.prompt(c.id, 'and you?');
     await until(() => !m.get(c.id).state.busy);
-    assert.match(calls[1].preamble, /You \(opencode\) are taking over[\s\S]*### Kyle[\s\S]*status please[\s\S]*### manager \(claude\)[\s\S]*answer 1/);
+    assert.match(calls[1].preamble, /You \(local model\) are taking over[\s\S]*### #\d+ Kyle[\s\S]*status please[\s\S]*### #\d+ manager \(Claude Code\)[\s\S]*answer 1/);
     const thread = fs.readFileSync(path.join(root, 'thread.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     assert.deepStrictEqual(thread.map((r) => r.role), ['owner', 'assistant', 'note', 'owner', 'assistant']);
     assert.strictEqual(fs.statSync(path.join(root, 'thread.jsonl')).mode & 0o777, 0o600);
     const reopened = S.createManager({ home: root, paths: C.agentPaths(root, {}), allowRoots: [], ServeImpl: Fake, pins, sweepMs: 0, env: { PATH: '/bin', HOME: root },
         target: async () => { throw new Error('no model is running'); }, altBackends: { claude: (o) => new Fake(o) } });
     const back = await reopened.load(c.id);
-    assert.deepStrictEqual(back.state.messages.filter((x) => x.info.role !== 'assistant').map((x) => x.parts[0].text), ['status please', '[agent switched to opencode]', 'and you?'],
+    assert.deepStrictEqual(back.state.messages.filter((x) => x.info.role !== 'assistant').map((x) => x.parts[0].text), ['status please', '[agent switched to the local model (opencode)]', 'and you?'],
         'after a restart the whole thread shows, even with no model to run opencode');
 });
 

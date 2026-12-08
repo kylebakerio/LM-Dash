@@ -689,7 +689,7 @@ function reconcileList(parent, specs) {
 // The whole chat view into `root` (a container element). opts: {chat, model, tasks, onStop, onReply, onSettings,
 // onClose}. Existing DOM nodes are patched in place so <details> stay interactive while streaming.
 // WHO is answering, in plain words (12-04, Kyle: "I am genuinely not sure if it's claude that responded or qwen")
-const AGENT_NAMES = { claude: 'Claude Code', opencode: 'opencode' };
+const AGENT_NAMES = { claude: 'Claude Code', agy: 'Gemini', opencode: 'opencode' };
 const INTERNAL_MODES = new Set(['build', 'plan', 'compaction']);
 export function whoOf(chat, model) {
     const b = (chat && chat.backend) || 'opencode';
@@ -875,7 +875,9 @@ export function renderView(root, state, opts = {}) {
             if (bks.length) {
                 const lab = el(doc, 'label', 'oc-chip', 'agent ');
                 const sel = el(doc, 'select', null);
-                for (const b of bks) { const o = el(doc, 'option', null, b.name); o.value = b.id; if (b.id === (chat.backend || 'opencode')) o.selected = true; sel.appendChild(o); }
+                // 12-08: the pinned chat's agents by what they are (opencode = the local model; it starts one if none is up)
+                const nm = (b) => (b.id === 'opencode' ? 'Local model (opencode)' : b.id === 'agy' ? 'Gemini (agy)' : b.name);
+                for (const b of bks) { const o = el(doc, 'option', null, nm(b)); o.value = b.id; if (b.id === (chat.backend || 'opencode')) o.selected = true; sel.appendChild(o); }
                 sel.setAttribute('data-oc-backend', '');
                 sel.onchange = () => opts.onBackend && opts.onBackend(sel.value);
                 lab.appendChild(sel); target.appendChild(lab);
@@ -1238,9 +1240,10 @@ export function composerAgent({ mode = false, settings = {}, setup = {}, active 
     const pins = (setup && setup.pinned) || [];
     if (active && active.chat) {
         const bk = active.chat.backend || 'opencode';
-        if (bk === 'opencode' && !model) return null;
+        // a pinned chat on local takes the message with no model up (12-08): it waits there while the lab borrows a card
+        if (bk === 'opencode' && !model && !active.chat.pinned) return null;
         const pin = active.chat.pinned && pins.find((p) => p.key === active.chat.pinned);
-        return { backend: bk, placeholder: `Message the ${pin ? pin.title : 'agent'}` };
+        return { backend: bk, placeholder: `Message the ${pin ? pin.title : 'agent'}${bk === 'opencode' && !model ? ' (it waits for the local model to start)' : ''}` };
     }
     if (!setup || setup.enabled === false || !mode || !newChat) return null;
     const st = settings || {};

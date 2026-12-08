@@ -2979,7 +2979,7 @@ function agentBackends(o) {
         claude: ({ dir, settings, env, options = {} }) => new CcServe({ bin: claudeBin, cwd: dir, env, tokenFile, store: path.join(ocSessions.privateDir(home), 'claude-sessions'),
             ask: strs(options.ask), deny: strs(options.deny), addDirs: strs(options.addDirs), model: options.model || null, permissions: options.permissions || settings.permissions }),
         agy: ({ dir, settings, env, options = {} }) => new AgyServe({ bin: agyBin, cwd: dir, env, store: path.join(ocSessions.privateDir(home), 'agy-sessions'),
-            addDirs: strs(options.addDirs), model: options.model || o.agyModel || null, permissions: options.permissions || settings.permissions }),
+            addDirs: strs(options.addDirs), model: options.model || o.agyModel || null, permissions: options.permissions || settings.permissions, deny: strs(options.deny) }),
     };
     return { altBackends, detector };
 }
@@ -2994,6 +2994,10 @@ function agentChatsService() {
         live: (key) => m().livePinned(key),
         ask: (key, q) => m().askPinned(key, q),
         abort: (key) => m().abortPinned(key),
+        // 12-08: the model a pinned chat on local waited for is up (its queued messages go), its agent now, a line into it
+        ready: (key) => m().readyPinned(key),
+        backend: (key) => m().backendPinned(key),
+        note: (key, text) => m().notePinned(key, text),
     };
 }
 // A plugin's own dashboard.config.json key, written back (2026-12-04: the lab manager's GUI controls): the file is read
