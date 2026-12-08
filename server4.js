@@ -39,6 +39,9 @@ const ROOT_DIR = path.join(__dirname, '..');
 const { listenSettings, isModelLoadedLine } = require('./lib/listen');
 const { tokenizeCommand } = require('./lib/cmdline');
 const LISTEN = listenSettings(process.env, (() => { try { return JSON.parse(require('fs').readFileSync(path.join(__dirname, 'dashboard.config.json'), 'utf8')); } catch { return {}; } })());
+// 2026-12-08 (Kyle): the launcher's Images switch starts on wherever the launch can read pictures, unless dashboard.config.json
+// says "imagesDefault": false (the 8 GB kit writes that); read at each preview (the preview's images.defaultOn)
+const imagesDefaultOn = () => { try { return JSON.parse(require('fs').readFileSync(path.join(__dirname, 'dashboard.config.json'), 'utf8')).imagesDefault !== false; } catch { return true; } };
 const PORT = LISTEN.port;
 const MAX_BODY_SIZE = 10 * 1024 * 1024; // 10MB payload limit to prevent OOM
 // /api/chat alone gets a much higher ceiling: llama.cpp's native input_video/
@@ -4384,6 +4387,7 @@ const server = http.createServer(async (req, res) => {
                 const { command, args, plan } = resolveLaunchCommand(cfg || pathsModel.expandProfile(body, pathCtx));
                 // `images.onCard` (2026-11-13, lib/projfit.js): whether the projector fits on the card for THIS command. Additive.
                 images = withOnCard(images, command, args);
+                if (images) images.defaultOn = imagesDefaultOn();
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 // placement / splitMode / status (2026-10-12): the launch in words for this machine ("2x RX 7900 XTX, 1:1"),
                 // how it is split, and whether its devices were re-pointed (lib/topology.js). Additive.
@@ -4446,6 +4450,7 @@ const server = http.createServer(async (req, res) => {
                 if (baseWhy) throw new Error(baseWhy);
                 const r = strataModel.resolveLaunch(body && body.base, (body && body.overrides) || {}, { images: !!body && body.images === true });
                 res.writeHead(200, { 'Content-Type': 'application/json' });
+                if (images) images.defaultOn = imagesDefaultOn();
                 return res.end(JSON.stringify(Object.assign({ command: r.command, configPath: r.path, base: body.base, changed: r.path !== body.base, maxContext: r.maxContext, images, projection }, maya ? { maya } : {})));
             } catch (err) {
                 res.writeHead(200, { 'Content-Type': 'application/json' });

@@ -313,3 +313,20 @@ test('index.html / script.js: the switch is in the Model section, off by default
     assert.match(sliceFn(script, 'setEngine'), /setImagesOff\(\)/);
     assert.match(script, /async function saveCurrentConfig\(\)[\s\S]*?LaunchImages\.forSave\(asked\)/);
 });
+
+// 2026-12-08 (Kyle: "launch all engines capable of multi-modal ... input with that feature enabled by default ... though
+// on [her laptop] it should be disabled by default"): the launcher's switch turns on at the first preview that says the
+// launch can read pictures, unless dashboard.config.json says imagesDefault false or the switch was touched; profiles and
+// queue items are unchanged (a profile is never saved with it on).
+test('images: on by default where the launch can read them, off where the config says imagesDefault false', () => {
+    const fs = require('fs'); const path = require('path');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'script.js'), 'utf8');
+    assert.match(src, /if \(!imagesTouched && info && info\.supported && info\.available && info\.defaultOn !== false && !toggle\.checked\) toggle\.checked = true;/);
+    assert.match(src, /if \(id === 'mmproj-toggle'\) imagesTouched = true;/);
+    assert.match(src, /function setImagesOff\(\) \{\n    imagesTouched = false;/);
+    const srv = fs.readFileSync(path.join(__dirname, '..', 'server4.js'), 'utf8');
+    assert.equal((srv.match(/if \(images\) images\.defaultOn = imagesDefaultOn\(\);/g) || []).length, 2, 'llama-server and Strata previews');
+    assert.match(srv, /\.imagesDefault !== false; \} catch \{ return true; \}/);
+    const LI = require('../ui/shared/launchimages.js');
+    assert.equal(LI.forSave({ mmprojEnabled: true, images: true }).mmprojEnabled, false, 'a profile is still saved with it off');
+});

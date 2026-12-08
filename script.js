@@ -1744,8 +1744,13 @@ document.getElementById('btn-flag-reference-close').addEventListener('click', ()
 document.getElementById('flag-reference-search').addEventListener('input', (e) => renderFlagReference(e.target.value));
 
 // --- Images (2026-11-13, Kyle: "the dash launcher should allow enabling image features") ---
-// The Model section's Images switch (#mmproj-toggle) works per launch. It is off at page load, at every profile load and
-// at every engine switch (setImagesOff), and a profile is never saved with it on (saveCurrentConfig, LaunchImages.forSave).
+// The Model section's Images switch (#mmproj-toggle) works per launch, and a profile is never saved with it on
+// (saveCurrentConfig, LaunchImages.forSave). 2026-12-08 (Kyle: "launch all engines capable of multi-modal ... input with
+// that feature enabled by default ... though on [her laptop] it should be disabled by default"): at page load, every
+// profile load and every engine switch it is reset (setImagesOff) and NOT yet chosen; the first preview that says this
+// launch can read pictures turns it on, unless dashboard.config.json says "imagesDefault": false (the preview's
+// images.defaultOn; her kit writes false) or the switch was touched since. The projector stays in system RAM by default
+// (no VRAM; "projector on the card" only where it fits). Queue items never use this form: their configs are unchanged.
 // llama-server: it writes mmprojEnabled, so buildLlamaArgs adds --mmproj <Template & vision's projector> and, while
 // "projector in system RAM" is ticked, --no-mmproj-offload. Strata: it sends `images: true` beside the overrides, so the
 // server writes a copy of the base config with --vision and the CPU picture reader (lib/images.js). Every preview answer
@@ -1755,7 +1760,9 @@ function imagesOn() {
     const t = document.getElementById('mmproj-toggle');
     return !!(t && t.checked && !t.disabled);
 }
+let imagesTouched = false;   // the switch was clicked since the last reset: the default no longer applies
 function setImagesOff() {
+    imagesTouched = false;
     const t = document.getElementById('mmproj-toggle');
     if (t) t.checked = false;
     const ram = document.getElementById('mmproj-offload-toggle');
@@ -1768,6 +1775,7 @@ function renderImagesRow(info) {
     const toggle = document.getElementById('mmproj-toggle');
     if (!row || !toggle || !window.LaunchImages) return;
     const ram = document.getElementById('mmproj-offload-toggle');
+    if (!imagesTouched && info && info.supported && info.available && info.defaultOn !== false && !toggle.checked) toggle.checked = true;   // 12-08: on by default
     const st = window.LaunchImages.rowState(info, { wanted: toggle.checked, ram: ram ? ram.checked : true });
     row.classList.toggle('hidden', !st.visible);
     toggle.disabled = !st.enabled;
@@ -2051,7 +2059,7 @@ document.getElementById('btn-start-server').addEventListener('click', () => { st
 });
 
 // The Images row redraws at once on a click; the preview that follows (wired above) brings the flags and a fresh answer.
-['mmproj-toggle', 'mmproj-offload-toggle'].forEach(id => document.getElementById(id)?.addEventListener('change', () => renderImagesRow(lastImagesInfo)));
+['mmproj-toggle', 'mmproj-offload-toggle'].forEach(id => document.getElementById(id)?.addEventListener('change', () => { if (id === 'mmproj-toggle') imagesTouched = true; renderImagesRow(lastImagesInfo); }));
 
 // Strata engine: switching engines, or touching a base/override field, regenerates the
 // queue-serve.sh preview. (The shared sampling fields are already wired above.)
