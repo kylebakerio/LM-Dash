@@ -37,6 +37,10 @@ node cli.js profile delete <name>
 node cli.js tunnel status          # is the remote tunnel up? what's the URL?
 node cli.js tunnel stop            # tear it down (with remoteAccess.passwordFile the password stays required)
 node cli.js launch [dir]           # Simple launch: a tested setup (or any saved config), start it, opencode on it, stop after
+node cli.js start <profile>        # start a saved profile and wait for ready; prints the card it runs on
+                                   # (--force: a busy card; --anyway: not runnable here; --allow-build-mismatch:
+                                   # a build the dashboard says cannot load the model -- each asked for by its refusal)
+node cli.js stop                   # stop the dashboard's model server
 node cli.js setup                  # set up this machine's dashboard: password, remote access, agent chats
 node cli.js setup --check          # after a restart: does the dashboard answer on the tailnet and ask for its password?
 node cli.js agent-passphrase       # the passphrase that opens an agent chat (typed twice, not shown)
@@ -184,6 +188,22 @@ assigned; each named by its topology label, so two identical cards read
 `#1` and `#2`), **the split mode** when it uses more than one, the note, the
 full command, and the server's warnings.
 
+**The dry run** (2026-12-07). Alongside the preview the review asks the
+dashboard what a start would do — `POST /api/start` with `dryRun: true`
+(always; `launchplan.js dryRunBody`), nothing started — and shows **the card
+it runs on** under the cards (`→ runs on RX 7900 XTX #1 (ROCm0)`, or in
+yellow the idle identical card a busy one moves to) and, when the build
+cannot load the model file (`lib/buildcompat.js`: an Avalon IQ3_KS file on a
+mainline build, a two-card wrapper given one card, a pair that failed on the
+file's format before), **why, in the dashboard's words, with the build and
+the saved profile that work**. The dry run goes only to a dashboard that
+answers `GET /api/launch/compat` with a verdict (that route came with
+`dryRun`; an older server would answer `Running`, or start the model); any
+failure just leaves the review as it was. A dry run that answers 200 means a
+non-forced start goes through, so the preview's busy-card warning is then
+stale (the server moves to the idle card) and is not asked about: a yes to it
+would send `force`, which skips that move.
+
 ```
  Launch profile “both cards · tensor”
 
@@ -259,6 +279,12 @@ What sends `Enter` to the second question:
   back to the review, where `Enter` is now blocked like any profile this
   machine can't run. Like `force`, the flag is never written into the
   profile or the draft.
+- **A build that cannot load the model** (the dry run's verdict, or a
+  **409 `MODEL_BUILD_MISMATCH`** with no prior warning: an older review, a
+  restart). The panel says why and which build / saved profile works; `y`
+  ("it will most likely fail to load") resends with `allowBuildMismatch:
+  true` — on that one request, never into the profile. Answers add up: a yes
+  to the build and then to a busy card sends both flags.
 - **A stand-in card** (`substitute`), or a deprecated split mode (`-sm row`).
 - **A server is running.** The CLI stops it (`POST /api/stop`), waits for
   the old process to exit (`/api/start` answers `Running` for a few
@@ -518,15 +544,26 @@ script she has been using, and an 'advanced' mode that switches to the full laun
   thinking level (for the kit's Inkling 2 Mini the kit's five, balanced 0.4 by default, sent with the start; else only
   for a model whose template takes `reasoning_effort`, then sent by opencode), how the agent works (the kit: `a`
   autonomous, the tested default; `p` plan first / `i` interactive, untested). Then it starts the profile as
-  `llama-cli start` does (`/api/start`; a card held by the queue or a profile this machine cannot run is asked about),
+  `llama-cli start` does (`/api/start`; a card held by the queue, a profile this machine cannot run or a build the
+  dashboard says cannot load the model is asked about; the card it runs on is printed as soon as the start is accepted),
   opens opencode on it as `llama-cli opencode` does (`[dir]`, else asked), and when opencode closes asks "Stop the model
   server? [Y/n]". `--no-opencode` stops after ready; `--mode`, `--think`, `--no-sidebar` answer ahead.
-- **The TUI's Launch tab** is Simple or Advanced. Simple is one screen: Model / Context / Thinking / Agent / Sidebar
-  (↑/↓ to move, ←/→ to change), Start (Enter), the launch's progress and then `ready` with its URL or `did not start`
-  with the reason, `o` to open it in opencode (the TUI closes, opencode runs in this terminal, "Stop the model server?"
-  after), `x` to stop, and every saved config one Enter from starting as saved. Advanced is the Launch screens as they
-  were. `a` switches (in Advanced: on the profile list); the choice is kept in `~/.llama-cli/config.json`
-  `"launchMode"`. With none kept: the dashboard's `launcher.default`, else Simple. The browser keeps its own choice (its localStorage `launch.mode`): the two are separate.
+- **The TUI's Launch tab** is Simple or Advanced. Simple is one screen, **saved configs first** (2026-12-07, as the web
+  launcher; `SimpleLaunchModel.panelLayout` decides for both): idle, the status when it has something to say, then
+  "Saved configs" (Enter starts one as saved), then a folded `[+] Pick a model` row (Enter or → opens it, ← or Enter on
+  its header folds it): Model / Context (each setup naming its build, `build b12973`) / Thinking / Agent / Sidebar
+  (↑/↓ to move, ←/→ to change), Start. While a model starts, loads, runs or stops, only its status shows — the model,
+  the config when started here, `loading… N s` or `ready` with its URL, the card it runs on (the start's note), `o` to
+  open it in opencode (the TUI closes, opencode runs in this terminal, "Stop the model server?" after) and `x` to stop
+  it (not while it is already stopping) — and everything else is in one folded `[+] Other configs` row; when it stops,
+  the saved configs come back. A start that fails says why, and what to do: a build that cannot load the model keeps
+  the dashboard's reason on screen and asks "Start anyway? It will most likely fail to load." (`y` resends with
+  `allowBuildMismatch`; `n` leaves the reason and "start the model's own saved profile, or pick its build in
+  Advanced"); a busy card: pause a lane; an unreachable dashboard: `r` reads the list again. Every row fits the
+  terminal (60 columns too): long names are cut, never wrapped. Advanced is the Launch screens. `a` switches (in
+  Advanced: on the profile list); the choice is kept in `~/.llama-cli/config.json` `"launchMode"`. With none kept: the
+  dashboard's `launcher.default`, else Simple. The browser keeps its own choice (its localStorage `launch.mode`): the
+  two are separate.
 - **The kit's PolyStrata / EXL3 models** (Inkling 2 Mini, ...): their profiles (engine `kit`, from the kit's
   `make-profiles.py`) start through the kit's `lldash-serve`, as `llm-launch` starts them.
 - **The agent**: what `~/.llama-cli/config.json` `"opencode"` names; where it names nothing, the kit's tested setup

@@ -12,10 +12,12 @@ import { createAppStore } from '../src/state.js';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ENTER = '\r';
 const DOWN = '\x1b[B';
+const UP = '\x1b[A';
 const RIGHT = '\x1b[C';
+const LEFT = '\x1b[D';
 const NOW = Date.now();
 
-const P = (modelPath, ctx, extra = {}) => ({ modelPath, build: 'prism', ctx, ngl: 999, port: 8080, devices: [], fa: true, cacheK: 'q4_0', cacheV: 'q4_0', jinja: true, note: 'llm-launch preset', ...extra });
+const P = (modelPath, ctx, extra = {}) => ({ modelPath, build: 'prism', ctx, ngl: 999, port: 8097, devices: [], fa: true, cacheK: 'q4_0', cacheV: 'q4_0', jinja: true, note: 'llm-launch preset', ...extra });
 const PROFILES = {
   'bonsai2.5-27b-97k': { config: P('/m/Ternary-Bonsai-2.5-27B-PTQ1_0.gguf', 97280), savedAt: NOW - 5e8, lastLoadedAt: null },
   'bonsai2.5-27b-mtp-50k': { config: P('/m/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf', 50176, { specType: 'draft-mtp', specDraftNMax: 3 }), savedAt: NOW - 5e8, lastLoadedAt: null },
@@ -25,7 +27,7 @@ const CATALOG = {
   defaultMode: null,
   models: [{ key: 'bonsai2.5-27b', label: 'Ternary-Bonsai-2.5-27B-PTQ1_0', source: 'kit', defaultProfile: 'bonsai2.5-27b-97k', thinking: null, lastUsed: null,
     variants: [
-      { profile: 'bonsai2.5-27b-97k', ctx: 97280, label: '97,280 tokens · MTP off · KV q4_0', short: '97,280 tokens · MTP off', kv: 'q4_0', isDefault: true, runnable: true, tested: true },
+      { profile: 'bonsai2.5-27b-97k', ctx: 97280, label: '97,280 tokens · MTP off · KV q4_0', short: '97,280 tokens · MTP off', kv: 'q4_0', build: 'prism', isDefault: true, runnable: true, tested: true },
       { profile: 'bonsai2.5-27b-mtp-50k', ctx: 50176, label: '50,176 tokens · MTP on · KV q4_0', short: '50,176 tokens · MTP on', kv: 'q4_0', isDefault: false, runnable: true, tested: true },
     ] }],
   saved: [
@@ -38,8 +40,9 @@ const CATALOG = {
     { id: 'interactive', label: 'interactive', untested: true, note: 'it asks its questions up front and as they come up' }] },
 };
 
-function fakeDashboard({ catalog = CATALOG, profiles = PROFILES } = {}) {
+function fakeDashboard({ catalog = CATALOG, profiles = PROFILES, start = [] } = {}) {
   const posts = [];
+  const startQueue = [...start];
   return {
     baseUrl: 'http://fake', posts,
     of: (p) => posts.filter(([x]) => x === p).map(([, b]) => b),
@@ -52,7 +55,15 @@ function fakeDashboard({ catalog = CATALOG, profiles = PROFILES } = {}) {
       if (p.startsWith('/api/devices')) return { devices: [], cards: [], workers: [] };
       return {};
     },
-    postJson: async (p, body) => { posts.push([p, body]); return p === '/api/start' ? { status: 'launching' } : p === '/api/preview-command' ? { command: '/x/llama-server', devices: [], warnings: [] } : {}; },
+    postJson: async (p, body) => {
+      posts.push([p, body]);
+      if (p === '/api/start') {
+        const next = startQueue.shift();
+        if (next instanceof Error) throw next;
+        return next || { status: 'launching' };
+      }
+      return p === '/api/preview-command' ? { command: '/x/llama-server', devices: [], warnings: [] } : {};
+    },
     deleteJson: async () => ({ ok: true }),
     connect() {}, close() {},
   };
@@ -63,6 +74,14 @@ function stopped() {
   s.onConnState('live');
   s.onSSEEvent({ state: 'stopped', model: '', log: '', launchConfig: null });
   return s;
+}
+
+// The picker fold: ↓ past the saved configs to its header, → opens it (never Enter on a saved config: that starts it).
+async function openPicker(view) {
+  for (let i = 0; i < 12 && !/▸ \[\+\] Pick a model/.test(view.lastFrame()); i++) { view.stdin.write(DOWN); await sleep(25); }
+  assert.match(view.lastFrame(), /▸ \[\+\] Pick a model/);
+  view.stdin.write(RIGHT); await sleep(40);
+  assert.match(view.lastFrame(), /\[-\] Pick a model/);
 }
 
 async function mount(t, props) {
@@ -80,10 +99,8 @@ test('App with launchMode simple: the Launch tab is the Simple screen; a goes to
   await sleep(150);
   let out = view.lastFrame();
   assert.match(out, /Simple launch/);
-  assert.match(out, /Model +‹ Ternary-Bonsai-2\.5-27B-PTQ1_0 ›/);
-  assert.match(out, /Context +‹ 97,280 tokens · MTP off ›/);
-  assert.match(out, /Agent +‹ as autonomously as possible ›/);
   assert.match(out, /Saved configs \(2\)/);
+  assert.match(out, /\[\+\] Pick a model \(context, thinking, agent\)/, 'the picker: folded');
   assert.match(out, /Advanced: the full launch screens \(a\)/);
   view.stdin.write('a');
   await sleep(400);
@@ -109,6 +126,8 @@ test('Simple: → on Context picks the MTP setup, → on Agent picks plan first;
   const view = await mount(t, { client, appStore: stopped(), launchMode: 'simple' });
   view.stdin.write('2');
   await sleep(150);
+  await openPicker(view);
+  view.stdin.write(DOWN); await sleep(30);
   view.stdin.write(DOWN); await sleep(30);
   view.stdin.write(RIGHT); await sleep(30);
   assert.match(view.lastFrame(), /Context +‹ 50,176 tokens · MTP on ›/);
@@ -128,8 +147,7 @@ test('Simple: a saved config starts as saved with one Enter', async (t) => {
   const view = await mount(t, { client, appStore: stopped(), launchMode: 'simple' });
   view.stdin.write('2');
   await sleep(150);
-  // model, context, agent, sidebar, Start, then the first saved config
-  for (let i = 0; i < 5; i++) { view.stdin.write(DOWN); await sleep(25); }
+  // the saved configs come first: the first one has the focus
   assert.match(view.lastFrame(), /▸ my qwen/);
   view.stdin.write(ENTER);
   await sleep(300);
@@ -162,7 +180,7 @@ test('Simple: a launch that fails says why', async (t) => {
   const view = await mount(t, { client, appStore, launchMode: 'simple' });
   view.stdin.write('2');
   await sleep(150);
-  view.stdin.write(ENTER);
+  view.stdin.write(ENTER);   // the first saved config
   await sleep(200);
   appStore.onSSEEvent({ state: 'loading', model: 'x.gguf', log: '' });
   appStore.onSSEEvent({ state: 'loading', model: 'x.gguf', error: 'cudaMalloc failed: out of memory', log: '' });
@@ -183,10 +201,11 @@ test('Simple: Inkling on PolyStrata -- the kit\'s thinking levels with their num
   const view = await mount(t, { client, appStore: stopped(), launchMode: 'simple' });
   view.stdin.write('2');
   await sleep(150);
+  await openPicker(view);
   let out = view.lastFrame();
   assert.match(out, /Model +‹ Inkling-2-Mini-UD-Q3_K_XL ›   tested on 8 GB \(the kit\), PolyStrata/);
   assert.match(out, /Thinking +‹ balanced 0\.4 \(default, as tested\) ›/);
-  view.stdin.write(DOWN); await sleep(25); view.stdin.write(DOWN); await sleep(25);
+  for (let i = 0; i < 3; i++) { view.stdin.write(DOWN); await sleep(25); }
   view.stdin.write(RIGHT); await sleep(40);
   assert.match(view.lastFrame(), /Thinking +‹ medium 0\.7 ›/);
   view.stdin.write(ENTER);
@@ -194,4 +213,196 @@ test('Simple: Inkling on PolyStrata -- the kit\'s thinking levels with their num
   const starts = client.of('/api/start');
   assert.equal(starts.length, 1);
   assert.deepEqual(starts[0], { ...ink, thinking: 'medium' });
+});
+
+
+// ---- preset-first (2026-12-07, Kyle: "Simple launcher = preset configs first; model/context/thinking collapsed by
+// default; while a model runs only Kill + the running config show, the rest collapsed"; the GUI's
+// SimpleLaunchModel.panelLayout decides for both) ----
+
+const lineOf = (out, re) => out.split('\n').findIndex((l) => re.test(l));
+
+test('Simple idle: the saved configs first, then the folded picker; → / Enter on its header opens it, ← or Enter folds it', async (t) => {
+  const view = await mount(t, { client: fakeDashboard(), appStore: stopped(), launchMode: 'simple' });
+  view.stdin.write('2');
+  await sleep(150);
+  let out = view.lastFrame();
+  assert.ok(lineOf(out, /Saved configs \(2\)/) < lineOf(out, /Pick a model/), 'saved configs above the picker');
+  assert.ok(lineOf(out, /my qwen/) < lineOf(out, /Pick a model/));
+  assert.doesNotMatch(out, /Model +‹/, 'model / context / thinking: folded');
+  assert.doesNotMatch(out, /\[ Start \]/);
+  assert.doesNotMatch(out, /no model running/, 'idle with nothing to say: no status line');
+  await openPicker(view);
+  out = view.lastFrame();
+  assert.match(out, /Model +‹ Ternary-Bonsai-2\.5-27B-PTQ1_0 ›/);
+  assert.match(out, /Context +‹ 97,280 tokens · MTP off ›/);
+  assert.match(out, /Agent +‹ as autonomously as possible ›/);
+  assert.match(out, /\[ Start \]/);
+  view.stdin.write(LEFT); await sleep(40);
+  assert.doesNotMatch(view.lastFrame(), /Model +‹/, '← on the header folds it');
+  view.stdin.write(ENTER); await sleep(40);
+  assert.match(view.lastFrame(), /Model +‹/, 'Enter on the header opens it');
+  view.stdin.write(ENTER); await sleep(40);
+  assert.doesNotMatch(view.lastFrame(), /Model +‹/, 'and folds it');
+});
+
+test('Simple: each variant names its build ("build prism")', async (t) => {
+  const view = await mount(t, { client: fakeDashboard(), appStore: stopped(), launchMode: 'simple' });
+  view.stdin.write('2');
+  await sleep(150);
+  await openPicker(view);
+  assert.match(view.lastFrame(), /Context +‹ 97,280 tokens · MTP off ›\s+KV q4_0 · build prism · suggested/);
+});
+
+test('Simple running: only the status (model, config, ready + URL, o, x) and a folded "Other configs"; x not while stopping; stopped -> the saved configs come back', async (t) => {
+  const client = fakeDashboard({ start: [{ status: 'launching', note: 'runs on RX 7900 XTX #1 (ROCm0)', cards: 'RX 7900 XTX #1 (ROCm0)' }] });
+  const appStore = stopped();
+  const view = await mount(t, { client, appStore, launchMode: 'simple' });
+  view.stdin.write('2');
+  await sleep(150);
+  view.stdin.write(ENTER);   // my qwen, as saved
+  await sleep(200);
+  appStore.onSSEEvent({ state: 'loading', model: 'Qwen3.8-27B-UD-IQ1_S.gguf', log: '', launchConfig: { port: 8097 } });
+  await sleep(60);
+  let out = view.lastFrame();
+  assert.match(out, /loading the model… \d+ s {2}Qwen3\.8-27B-UD-IQ1_S\.gguf/);
+  assert.match(out, /config: my qwen/, 'the config, started here');
+  assert.match(out, /runs on RX 7900 XTX #1 \(ROCm0\)/, 'the start\'s note: the card it runs on');
+  assert.match(out, /x: stop it/);
+  assert.match(out, /\[\+\] Other configs \(2 saved, model picker\)/);
+  assert.doesNotMatch(out, /Saved configs \(2\)|my qwen +Qwen|Pick a model/, 'everything else folded');
+  appStore.onSSEEvent({ state: 'ready', model: 'Qwen3.8-27B-UD-IQ1_S.gguf', log: '', launchCommand: '/x/llama-server --port 8097', launchConfig: { port: 8097 } });
+  await sleep(80);
+  out = view.lastFrame();
+  assert.match(out, /ready +Qwen3\.8-27B-UD-IQ1_S\.gguf +http:\/\/127\.0\.0\.1:8097\/v1/);
+  assert.match(out, /config: my qwen/);
+  assert.match(out, /o: open it in opencode/);
+  // the fold opens with →: the saved configs (which cannot start while this runs) and the picker's header
+  assert.match(out, /▸ \[\+\] Other configs/, 'the fold has the focus');
+  view.stdin.write(RIGHT); await sleep(40);
+  out = view.lastFrame();
+  assert.match(out, /\[-\] Other configs/);
+  assert.match(out, /A model is running: x stops it first/);
+  assert.match(out, /Saved configs \(2\)/);
+  assert.match(out, /\[\+\] Pick a model/);
+  view.stdin.write(DOWN); await sleep(25);
+  view.stdin.write(ENTER); await sleep(60);
+  assert.equal(client.of('/api/start').length, 1, 'no second start while one runs');
+  // stopping: no x
+  appStore.onSSEEvent({ state: 'stopping', model: 'Qwen3.8-27B-UD-IQ1_S.gguf', log: '', launchConfig: { port: 8097 } });
+  await sleep(60);
+  out = view.lastFrame();
+  assert.match(out, /stopping Qwen3\.8-27B-UD-IQ1_S\.gguf…/);
+  assert.doesNotMatch(out, /x: stop it/);
+  view.stdin.write('x'); await sleep(40);
+  assert.doesNotMatch(view.lastFrame(), /Stop the model server\?/, 'x does nothing while it stops');
+  appStore.onSSEEvent({ state: 'stopped', model: '', log: '', launchConfig: null });
+  await sleep(80);
+  out = view.lastFrame();
+  assert.match(out, /Saved configs \(2\)/, 'stopped: the saved configs are back, open');
+  assert.doesNotMatch(out, /Other configs/);
+});
+
+test('Simple: x asks before stopping a running model (Kill)', async (t) => {
+  const client = fakeDashboard();
+  const appStore = stopped();
+  appStore.onSSEEvent({ state: 'ready', model: 'm.gguf', log: '', launchCommand: '/x/llama-server --port 8097', launchConfig: { port: 8097 } });
+  const view = await mount(t, { client, appStore, launchMode: 'simple' });
+  view.stdin.write('2');
+  await sleep(150);
+  assert.match(view.lastFrame(), /ready +m\.gguf/);
+  view.stdin.write('x'); await sleep(40);
+  assert.match(view.lastFrame(), /Stop the model server\? \(y\/n\)/);
+  view.stdin.write('y'); await sleep(60);
+  assert.equal(client.of('/api/stop').length, 1);
+});
+
+const MISMATCH = () => Object.assign(new Error('Not started: Qwen3.8-27B-UD-IQ1_S does not load in prism: its experts are packed the Avalon way (GGUF keys avalon.*), so only an Avalon build loads it. Use the build avalon-1xtx (it loaded there last), or start its saved profile "opt · Avalon".'),
+  { status: 409, data: { code: 'MODEL_BUILD_MISMATCH', compat: { verdict: 'bad', suggest: { build: 'avalon-1xtx' }, profile: 'opt · Avalon' } } });
+
+test('Simple: a build that cannot load the model keeps its reason on screen with what to do; "Start anyway?" n leaves it there', async (t) => {
+  const client = fakeDashboard({ start: [MISMATCH()] });
+  const view = await mount(t, { client, appStore: stopped(), launchMode: 'simple' });
+  view.stdin.write('2');
+  await sleep(150);
+  view.stdin.write(ENTER);   // my qwen
+  await sleep(250);
+  let flat = view.lastFrame().replace(/\s+/g, ' ');
+  assert.match(flat, /did not start: Qwen3\.8-27B-UD-IQ1_S does not load in prism/);
+  assert.match(flat, /Start anyway\? It will most likely fail to load\. \(y\/n\)/);
+  view.stdin.write('n'); await sleep(60);
+  flat = view.lastFrame().replace(/\s+/g, ' ');
+  assert.match(flat, /did not start: Qwen3\.8-27B-UD-IQ1_S does not load in prism/, 'the reason stays');
+  assert.match(flat, /Start the model's own saved profile \(named above\), or pick its build in Advanced \(a\)\./);
+  assert.doesNotMatch(flat, /smaller context/);
+  assert.equal(client.of('/api/start').length, 1);
+});
+
+test('Simple: "Start anyway?" y resends the same profile with allowBuildMismatch only', async (t) => {
+  const client = fakeDashboard({ start: [MISMATCH()] });
+  const view = await mount(t, { client, appStore: stopped(), launchMode: 'simple' });
+  view.stdin.write('2');
+  await sleep(150);
+  view.stdin.write(ENTER);
+  await sleep(250);
+  view.stdin.write('y'); await sleep(250);
+  const starts = client.of('/api/start');
+  assert.equal(starts.length, 2);
+  assert.equal('allowBuildMismatch' in starts[0], false);
+  assert.equal(starts[1].allowBuildMismatch, true);
+  assert.equal('force' in starts[1], false);
+  assert.deepEqual({ ...starts[1], allowBuildMismatch: undefined }, { ...starts[0], allowBuildMismatch: undefined });
+});
+
+test('Simple: a start the dashboard did not answer says to read the list again (failHint)', async (t) => {
+  const { failHint } = await import('../src/simplelaunch.js');
+  const client = fakeDashboard({ start: [Object.assign(new Error('fetch failed'), {})] });
+  const view = await mount(t, { client, appStore: stopped(), launchMode: 'simple' });
+  view.stdin.write('2');
+  await sleep(150);
+  view.stdin.write(ENTER);
+  await sleep(250);
+  const flat = view.lastFrame().replace(/\s+/g, ' ');
+  assert.match(flat, /did not start: fetch failed/);
+  assert.ok(flat.includes(failHint('fetch failed', { tui: true })), flat);
+});
+
+// 60 columns (a narrow terminal, a split pane): no row wider than the terminal, no wrapped row.
+import { EventEmitter } from 'node:events';
+import { render as inkRender } from 'ink';
+function sized(el, { columns, rows }) {
+  const stdout = Object.assign(new EventEmitter(), { columns, rows, isTTY: true });
+  let last = '';
+  stdout.write = (f) => { last = f; return true; };
+  const stdin = Object.assign(new EventEmitter(), { isTTY: true, q: [], setRawMode() {}, setEncoding() {}, resume() {}, pause() {}, ref() {}, unref() {} });
+  stdin.read = () => (stdin.q.length ? stdin.q.shift() : null);
+  const inst = inkRender(el, { stdout, stdin, stderr: new EventEmitter(), debug: true, exitOnCtrlC: false, patchConsole: false });
+  return { inst, frame: () => last, write: (k) => { stdin.q.push(k); stdin.emit('readable'); stdin.emit('data', k); } };
+}
+
+test('Simple at 60x24: every row fits (no wrap), idle with the picker open and while a model runs', async (t) => {
+  const long = { ...CATALOG, saved: [...CATALOG.saved,
+    { name: 'opt · Avalon 3f0b124e1 Flash-Next IQ3_KS · 262k · KV q8_0 · MTP · 1 XTX (ROCm 10.2)', engine: 'llama', model: 'Qwen3.8-Flash-Next-Avalon-IQ3KS', ctx: 262144, lastLoadedAt: null, runnable: true, tag: 'tested' }] };
+  const appStore = stopped();
+  const v = sized(React.createElement(App, { client: fakeDashboard({ catalog: long }), appStore, serverUrl: 'http://localhost:3000', launchMode: 'simple' }), { columns: 60, rows: 24 });
+  t.after(() => v.inst.unmount());
+  await sleep(80);
+  v.write('2');
+  await sleep(150);
+  const check = (what) => {
+    const lines = v.frame().split('\n');
+    for (const l of lines) assert.ok(l.length <= 60, `${what}: a ${l.length}-column row: "${l}"`);
+    assert.ok(lines.length <= 23, `${what}: ${lines.length} rows on a 24-row terminal`);
+    return lines;
+  };
+  const idle = check('idle');
+  assert.ok(idle.some((l) => /^ Simple launch {2}the tested/.test(l)), 'the title is one row');
+  for (let i = 0; i < 12 && !/▸ \[\+\] Pick a model/.test(v.frame()); i++) { v.write(DOWN); await sleep(25); }
+  v.write(RIGHT); await sleep(60);
+  assert.match(v.frame(), /Model +‹/);
+  check('picker open');
+  appStore.onSSEEvent({ state: 'ready', model: 'Qwen3.8-Flash-Next-Avalon-IQ3KS-00001-of-00033.gguf', log: '', launchCommand: '/x/llama-server --port 8097', launchConfig: { port: 8097 } });
+  await sleep(80);
+  const lines = check('running');
+  assert.ok(lines.some((l) => /Other configs/.test(l)));
 });
