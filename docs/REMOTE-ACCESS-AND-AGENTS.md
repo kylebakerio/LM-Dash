@@ -192,6 +192,14 @@ off until you do the steps below.
    - If it does not match, nothing says so: the chat simply carries on as a normal chat.
    - Every new agent chat starts with the passphrase.
 
+**How the agent works with you** (a machine set up from the 8 GB kit, whose interaction-mode plugin is on): the agent
+settings have **How the agent works**: *as autonomously as possible* (the tested mode: it never stops to ask, and lists its
+assumptions and open questions at the end), *plan first* (it asks its questions in one round, then works on its own) or
+*interactive* (it asks as questions come up). In the last two its questions show in the chat with their options: click
+one or type an answer (no answer in 30 minutes: it goes on with its best judgment). A new chat starts in the mode last
+picked in the terminal (`llm-launch`), else autonomous; a change applies from the chat's next message. The tab above the
+chat says the mode in a word. In `lldash-cli`'s Chat: `/mode`.
+
 **What the agent may do.** By default it may do everything without asking ("allow everything"). If you set
 **ask before edits and commands** (the agent button's settings, or `"opencode": { "permissions": "ask" }` in the
 config), it asks first, and you answer with buttons in the chat. Keep your work in git: opencode also keeps snapshots,

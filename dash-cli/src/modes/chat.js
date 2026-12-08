@@ -9,7 +9,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createRunner } from '../ocrunner.js';
 import { loadConfig } from '../config.js';
-import { AgentChats } from '../agentchat.js';
+import { AgentChats, parseMode, modeWord, MODE_WORDS } from '../agentchat.js';
 import { TakeoverClock, clockHelpers, LIST_MS, LIST_MIN_GAP_MS } from '../takeover.js';
 import * as V from '../chatview.js';
 
@@ -761,6 +761,32 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
       note_(`new agent chats: ${c.key} ${value === true ? 'on' : value === false ? 'off' : value}`, 'cyan');
     }
   }
+  // /mode (2026-12-08): how the agent works -- the interaction mode of the agent chat on screen (from its next message) and
+  // of new agent chats; the modes are the dashboard's (GET /api/oc/status modes: the 8 GB kit's plugin), none elsewhere
+  async function modeCommand(arg) {
+    const st = ocStatus || await loadOcStatus();
+    const modes = (st && Array.isArray(st.modes) && st.modes) || [];
+    if (!modes.length) { note_('no interaction modes on this dashboard (the 8 GB kit\u2019s interaction-mode plugin is not set up)'); return; }
+    const d = (st && st.defaults) || {};
+    if (!String(arg || '').trim()) {
+      const cur = conv && !conv.chat.pinned ? modeWord(conv.chat.settings && conv.chat.settings.mode) : null;
+      setPanel({ lines: [
+        ...(cur ? [`  this agent chat: ${cur}`] : []),
+        `  new agent chats: ${modeWord(agentSet.mode || d.mode) || 'autonomous'}`,
+        ...modes.map((m) => chalk.dim(`  ${(MODE_WORDS[m.id] || m.id).padEnd(12)} ${m.label}${m.untested ? ' (untested)' : ''}: ${m.note}${m.id === 'autonomous' ? '' : '; it asks in the chat'}`)),
+        chalk.dim('  /mode autonomous | plan | interactive'),
+      ].map((l) => V.fitRow(l, Math.max(20, termCols - 1))) });
+      return;
+    }
+    const m = parseMode(arg);
+    if (!m || !modes.some((x) => x.id === m)) { note_('usage: /mode autonomous | plan | interactive'); return; }
+    setAgentSet((x) => ({ ...x, mode: m }));
+    if (conv && !conv.chat.pinned) {
+      try { await conv.settings({ mode: m }); note_(`this agent chat: ${modeWord(m)} (from its next message); new agent chats too`, 'cyan'); } catch (err) { note_(err.message, 'red'); }
+      return;
+    }
+    note_(`new agent chats: ${modeWord(m)}`, 'cyan');
+  }
   // the next message starts a new conversation in this mode (the raw chat, empty)
   function startNew(mode, set = agentSet) {
     setActive('raw');
@@ -872,6 +898,7 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
         return true;
       case '/oc': await ocCommand(arg); return true;
       case '/agent': await agentCommand(arg); return true;
+      case '/mode': await modeCommand(arg); return true;
       case '/chat': setNewMode('chat'); setActive('raw'); note_('new conversations: plain chat', 'cyan'); return true;
       case '/lab': {
         const st = lab ? (ocStatus || await loadOcStatus()) : null;

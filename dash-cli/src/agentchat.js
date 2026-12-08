@@ -38,6 +38,16 @@ function httpError(r, what) {
   return e;
 }
 
+// The interaction modes of the dashboard's agent chats (2026-12-08; the 8 GB kit's plugin), in a word, and /mode's names.
+export const MODE_WORDS = { autonomous: 'autonomous', 'plan-first': 'plan first', interactive: 'interactive' };
+export function modeWord(mode) { return MODE_WORDS[mode] || null; }
+// /mode's argument: a mode's id, a word of it ("plan"), or its first letter (a / p / i), as llm-launch asks; else null
+export function parseMode(arg) {
+  const v = String(arg || '').trim().toLowerCase().replace(/\s+/g, '-');
+  if (!v) return null;
+  return Object.keys(MODE_WORDS).find((m) => m === v || m.startsWith(v) || m.split('-')[0] === v) || null;
+}
+
 export class AgentChats {
   constructor({ client, onChange = () => {}, now = () => Date.now(), timers = { setTimeout, clearTimeout, setInterval, clearInterval } } = {}) {
     Object.assign(this, { client, onChange, now, timers });
@@ -133,11 +143,13 @@ export class AgentConv {
   get id() { return this.chat.id; }
   get busy() { return !!(this.state && this.state.busy); }
   get backend() { return this.chat.backend || 'opencode'; }
-  /** The title the switcher shows: the pinned chat's own, else "agent · <folder>". */
+  /** The title the switcher shows: the pinned chat's own, else "agent · <folder>" and its interaction mode in a word
+   *  (2026-12-08: only where the dashboard's agent chats have modes -- the 8 GB kit's plugin). */
   get title() {
     if (this.chat.pinned) return this.chat.title || 'Lab manager';
     const base = this.chat.dir ? String(this.chat.dir).split('/').filter(Boolean).pop() : '';
-    return `agent${base ? ` · ${base}` : ''}`;
+    const mode = modeWord(this.chat.settings && this.chat.settings.mode);
+    return `agent${base ? ` · ${base}` : ''}${mode ? ` · ${mode}` : ''}`;
   }
 
   _changed(info = {}) { this.parent.onChange(this, info); }

@@ -25,7 +25,7 @@ node cli.js tunnel stop     # stop it (drops the password gate)
 |---|---|---|
 | Monitor | `1` | One panel per GPU, t/s, context, recent requests and the log tail |
 | Launch | `2` | Pick a profile, review the command the server resolves, and launch. Also has config editors for llama.cpp and Strata, and worker start/stop. |
-| Chat | `3` | Streaming chat with attachments, thinking control and the web tools; opencode here (`/oc`) and the dashboard's agent chats (`/agent`) as conversations of their own, with a switcher (`Tab`), queued messages, the agent's questions and the plan pinned on top |
+| Chat | `3` | Streaming chat with attachments, thinking control and the web tools; opencode here (`/oc`) and the dashboard's agent chats (`/agent`; how the agent works with you: `/mode`, where the dashboard has the 8 GB kit's modes) as conversations of their own, with a switcher (`Tab`), queued messages, the agent's questions and the plan pinned on top |
 
 Chat follows the web chat's 12-07 pieces: a time on every message, the
 prompt-reading bar, tool calls as chips, thinking folded to one line, new-reply

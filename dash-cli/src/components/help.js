@@ -108,6 +108,7 @@ const HELP = {
     ['/oc perms allow|ask', 'permissions (default allow); with ask, y / a / n answer each question'],
     ['/agent on [dir]', 'new conversations go to the dashboard\u2019s agent chats (the folder it works in); /agent off'],
     ['/agent', 'what is set; /agent dir|backend|perms|driver|prompt|docs ... changes it'],
+    ['/mode [a|p|i]', 'how the agent works: autonomous, plan first or interactive (they ask in the chat), where the dashboard has the modes'],
     ['y / a / n', 'an agent asks to run something: allow once / always / deny (empty input)'],
     ['a number, text', 'an agent asks a question: pick an option by its number, or type an answer; /dismiss rejects it'],
     ['/edit [n] · /del [n]', 'change / take out a queued message before it is delivered; /now stops the turn so it goes in'],

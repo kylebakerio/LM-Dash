@@ -724,3 +724,32 @@ test('the view: the model coming back after a dashboard restart, and a one-click
     renderView(r, M.initial('ses_r'), { chat: CHAT, resume: { state: 'done' } });
     assert.strictEqual(r.querySelector('[data-oc-resume]'), null);
 });
+
+// 2026-12-08 (Kyle: "Mode picker in dash yes"): where the server offers the interaction modes (the 8 GB kit's plugin), the
+// settings have "How the agent works", starting at the server's default for a new chat (the terminal's last pick), and a
+// Save keeps the choice; the lab (no modes offered) has no such row.
+test('the agent settings offer the interaction modes the server lists, start at its default, and Save keeps the pick', async () => {
+    const modes = [{ id: 'autonomous', label: 'as autonomously as possible', untested: false, note: 'works on its own' },
+        { id: 'plan-first', label: 'plan first', untested: true, note: 'asks up front' }, { id: 'interactive', label: 'interactive', untested: true, note: 'asks as it goes' }];
+    const p = await bootPage(async (u) => (String(u) === '/api/oc/status' ? jsonRes({ enabled: true, hint: null, backends: [{ id: 'opencode', name: 'opencode', available: true }], defaults: { mode: 'interactive', driver: true, prompt: true }, modes })
+        : String(u) === '/api/launch/simple' ? jsonRes({ saved: [] }) : jsonRes({ plain: true })));
+    await p.document.getElementById('oc-chip').onclick();
+    await new Promise((r) => setTimeout(r, 10));
+    const pop = p.document.getElementById('oc-pop');
+    const sel = pop.querySelector('[data-oc-imode]');
+    assert.ok(sel, 'How the agent works');
+    assert.strictEqual(sel.value, 'interactive', 'the server\'s default: the terminal\'s last pick');
+    assert.deepStrictEqual([...sel.options].map((o) => o.textContent), ['as autonomously as possible', 'plan first (untested)', 'interactive (untested)']);
+    assert.match(pop.textContent, /asks as it goes; its questions come up in the chat/);
+    for (const o of sel.options) { if (o.value === 'plan-first') o.setAttribute('selected', ''); else o.removeAttribute('selected'); }   // (linkedom: select.value is read-only)
+    const saves = pop.querySelectorAll('[data-oc-save]');
+    await saves[saves.length - 1].onclick();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(JSON.parse(globalThis.localStorage.getItem('occhat.settings')).mode, 'plan-first');
+    p.window.OcChat.leave();
+    const lab = await bootPage(async (u) => (String(u) === '/api/oc/status' ? jsonRes({ enabled: true, hint: null, backends: [{ id: 'opencode', name: 'opencode', available: true }] }) : jsonRes({ plain: true })));
+    await lab.document.getElementById('oc-chip').onclick();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(lab.document.getElementById('oc-pop').querySelector('[data-oc-imode]'), null, 'no modes offered: no row');
+    lab.window.OcChat.leave();
+});

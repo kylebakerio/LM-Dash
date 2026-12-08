@@ -242,6 +242,7 @@ const CSS = `
 .oc-tab.is-on{border-color:var(--text-1);color:var(--text-1);font-weight:600;box-shadow:inset 0 -2px 0 var(--text-1)}
 .oc-tab-title{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .oc-tab-words{flex:none;font-size:11px;font-weight:600;color:var(--text-3)}
+.oc-tab-mode{flex:none;font-size:10.5px;padding:0 5px;border:1px solid var(--border-strong);border-radius:6px;color:var(--text-2)}
 .oc-tab.is-busy .oc-tab-words{color:var(--accent)}
 .oc-tab.is-asking{border-color:var(--warn)}.oc-tab.is-asking .oc-tab-words{color:var(--warn)}
 .oc-tab-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);animation:oc-dot 1.1s ease-in-out infinite}
@@ -1436,7 +1437,7 @@ function boot() {
         }
         else if (e.type === 'lldash.error') conv.error = e.error;
         else if (e.type === 'lldash.question') { if (conv.state) conv.state = { ...conv.state, questions: (conv.state.questions || []).map((q) => (q.id === e.id ? { ...q, expiresAt: e.expiresAt } : q)) }; }
-        else if (e.type === 'lldash.settings') conv.chat = { ...conv.chat, settings: e.settings };
+        else if (e.type === 'lldash.settings') { conv.chat = { ...conv.chat, settings: e.settings }; drawSwitcher(); }   // its mode word
         else if (e.type === 'lldash.controls') conv.chat = { ...conv.chat, controls: e.controls };
         else if (conv.state) conv.state = M.reduce(conv.state, e);
         const nowBusy = !!(conv.state && conv.state.busy);
@@ -1529,6 +1530,9 @@ function boot() {
         return '';
     }
     let switcherSig = null;
+    // a chat's interaction mode in a word (2026-12-08): only where the kit's mode plugin gave it one
+    const MODE_WORDS = { autonomous: 'autonomous', 'plan-first': 'plan first', interactive: 'interactive' };
+    const modeWord = (chat) => (chat && chat.settings && MODE_WORDS[chat.settings.mode]) || null;
     function drawSwitcher() {
         const sw = ensureSwitcher();
         if (!sw) return;
@@ -1537,7 +1541,7 @@ function boot() {
         for (const conv of convs.values()) {
             const base = conv.chat.dir ? String(conv.chat.dir).split('/').pop() : '';
             const t = conv.chat.pinned ? (conv.chat.title || 'Lab manager') : `${conv.chat.title || 'agent'}${base && base !== conv.chat.title ? ` · ${base}` : ''}`;
-            tabs.push({ key: conv.chat.id, title: t, words: convWords(conv), on: conv === active, busy: convWords(conv) === 'working', asks: convWords(conv) === 'waiting for you' });
+            tabs.push({ key: conv.chat.id, title: t, words: convWords(conv), mode: conv.chat.pinned ? null : modeWord(conv.chat), on: conv === active, busy: convWords(conv) === 'working', asks: convWords(conv) === 'waiting for you' });
         }
         const show = convs.size > 0 && chatTabShown();
         const sig = JSON.stringify([show, tabs]);
@@ -1555,6 +1559,7 @@ function boot() {
             b.title = `${t.title}${t.words ? ` (${t.words})` : ''}`;
             if (t.busy || t.asks) { const d = el(doc, 'span', 'oc-tab-dot'); d.setAttribute('aria-hidden', 'true'); b.appendChild(d); }
             b.appendChild(el(doc, 'span', 'oc-tab-title', t.title));
+            if (t.mode) { const mw = el(doc, 'span', 'oc-tab-mode', t.mode); mw.setAttribute('data-oc-tab-mode', ''); mw.title = `how the agent works in this chat: ${t.mode}`; b.appendChild(mw); }
             if (t.words) b.appendChild(el(doc, 'span', 'oc-tab-words', t.words));
             b.onclick = () => {
                 if (t.key === 'web') { if (active && window.ChatHost && typeof window.ChatHost.showWeb === 'function') window.ChatHost.showWeb(); return; }
@@ -1767,9 +1772,22 @@ function boot() {
         if (!info.prompt) prompt.disabled = true;
         const docs = row('Offline docs (webfetch says offline)', chk(!!d.docs), dirWrap);
         const agent = row('opencode agent', sel([['build', 'build'], ['plan', 'plan (read-only)']], d.agent || 'build'), dirWrap);
+        // the interaction modes (2026-12-08, the 8 GB kit's plugin; the server lists them only where it is named): how the
+        // agent works with you -- interactive and plan first ask their questions in the chat, autonomous never does
+        const modes = Array.isArray(info.modes) && info.modes.length ? info.modes : null;
+        let modeSel = null;
+        if (modes) {
+            modeSel = row('How the agent works', sel(modes.map((x) => [x.id, `${x.label}${x.untested ? ' (untested)' : ''}`]), d.mode || (info.defaults && info.defaults.mode) || 'autonomous'), dirWrap);
+            modeSel.setAttribute('data-oc-imode', '');
+            const modeNote = el(doc, 'div', 'oc-note', '');
+            const sayMode = () => { const x = modes.find((y) => y.id === modeSel.value); modeNote.textContent = x ? `${x.note}${x.id === 'autonomous' ? '' : '; its questions come up in the chat'}` : ''; };
+            modeSel.addEventListener('change', sayMode);
+            sayMode();
+            dirWrap.appendChild(modeNote);
+        }
         const reserved = el(doc, 'input', null); reserved.type = 'number'; reserved.min = '0'; reserved.value = d.reserved || 22528; row('Compaction reserve', reserved, dirWrap);
         const win = el(doc, 'input', null); win.type = 'number'; win.min = '1024'; win.placeholder = cfg && cfg.model ? `server: ${cfg.model.ctx}` : 'server context'; win.value = d.window || ''; row('Window (blank = server)', win, dirWrap);
-        const own = [dir, perms, driver, prompt, docs, agent, reserved, win];
+        const own = [dir, perms, driver, prompt, docs, agent, reserved, win, ...(modeSel ? [modeSel] : [])];
         const was = own.map((x) => x.disabled);
         const syncModeUI = (changedByUser) => {
             const m = selectedMode();
@@ -1855,7 +1873,7 @@ function boot() {
         save.type = 'button'; save.setAttribute('data-oc-save', '');
         save.onclick = async () => {
             const m = selectedMode();
-            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: backend.value, pinned: m === 'lab' ? pinKey : null };
+            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: backend.value, pinned: m === 'lab' ? pinKey : null, ...(modeSel ? { mode: modeSel.value } : {}) };
             lsSet(LS_SETTINGS, s);
             lsSet(LS_MODE, m !== 'chat');
             if (s.dir) lsSet(LS_DIRS, [s.dir, ...lsGet(LS_DIRS, []).filter((x) => x !== s.dir)].slice(0, 10));

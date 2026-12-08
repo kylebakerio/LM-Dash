@@ -2985,6 +2985,8 @@ function ocRoutes() {
     const loopLog = (ev) => { console.log(`[opencode] loop guard ${ev.action} chat ${String(ev.chat).slice(0, 8)}: ${ev.period}-byte block x${ev.repeats}`); fsSync.appendFile(path.join(LOGS_DIR, 'agent-loop-guard.jsonl'), `${JSON.stringify({ ...ev, unit: String(ev.unit || '').slice(0, 200) })}\n`, () => {}); };
     ocManager = ocSessions.createManager({ paths: simpleLaunch.agentPaths(ocConfig.agentPaths(os.homedir(), o), simpleKit()), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`), pins: agentPins, altBackends: ag.altBackends,
         loopGuard: o.loopGuard && typeof o.loopGuard === 'object' ? o.loopGuard : {}, onLoop: loopLog,
+        // the 8 GB kit (2026-12-08): a new agent chat's interaction mode is the one its owner last picked in the terminal
+        modeDefault: () => simpleLaunch.chatModeDefault(simpleKit(), os.homedir()),
         onActivity: (c) => { if (!c || (c.backend || 'opencode') === 'opencode') lastChatAt = Date.now(); } });
     // the agent chats' default model (dashboard.config.json opencode.launchProfile, a saved profile; launchRamGiB: {profile: GiB}
     // the RAM it holds) and the free memory now: the page offers it, or a lane to take over, when no model runs (2026-12-04)

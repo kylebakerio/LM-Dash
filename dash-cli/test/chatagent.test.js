@@ -21,7 +21,7 @@ async function type(view, text) { view.stdin.write(text); await sleep(25); view.
 
 // A fake dashboard client: the agent chat routes (first, events, prompt, queue, question...), /api/chat (the raw chat),
 // /api/launch/lanes + the take-over's posts, /api/launch/resume. Every call is recorded.
-function fakeClient({ first = 'plain', pinned = [], lanes = [], resume = null } = {}) {
+function fakeClient({ first = 'plain', pinned = [], lanes = [], resume = null, status = {} } = {}) {
   const calls = [];
   const streams = [];
   const enc = new TextEncoder();
@@ -32,11 +32,11 @@ function fakeClient({ first = 'plain', pinned = [], lanes = [], resume = null } 
     async request(method, p, body, o = {}) {
       calls.push([method, p, body, (o.headers || {}).Cookie || null]);
       const ok = (data, extra = {}) => ({ ok: true, status: 200, data, setCookies: [], retryAfter: null, ...extra });
-      if (p === '/api/oc/status') return ok({ enabled: true, hint: null, pinned, backends: [{ id: 'opencode', name: 'opencode', available: true }], defaults: { driver: true, prompt: false, permissions: 'allow' }, driver: 'task driver 0.4.4', prompt: null });
+      if (p === '/api/oc/status') return ok({ enabled: true, hint: null, pinned, backends: [{ id: 'opencode', name: 'opencode', available: true }], defaults: { driver: true, prompt: false, permissions: 'allow' }, driver: 'task driver 0.4.4', prompt: null, ...status });
       if (p === '/api/oc/first') {
         if (first === 'none') { const e = new Error('no answer'); e.network = true; throw e; }
         if (first === 'plain') return ok({ plain: true });
-        return ok({ opencode: true, greeting: 'hi admin.', chat: { id: ID, dir: '/w/proj', title: body.settings.pinned ? 'Lab manager' : 'proj', backend: 'opencode', pinned: body.settings.pinned || null } }, { setCookies: [`oc_owner=${TOKEN}; Path=/api/oc/`] });
+        return ok({ opencode: true, greeting: 'hi admin.', chat: { id: ID, dir: '/w/proj', title: body.settings.pinned ? 'Lab manager' : 'proj', backend: 'opencode', pinned: body.settings.pinned || null, settings: body.settings.pinned ? {} : { mode: body.settings.mode || (status.defaults && status.defaults.mode) || null } } }, { setCookies: [`oc_owner=${TOKEN}; Path=/api/oc/`] });
       }
       if (p.endsWith('/queue')) {
         if (!queued.some((q) => q.id === body.id)) return { ok: false, status: 409, data: { error: 'that message was already sent (or removed): it is no longer queued' }, setCookies: [] };
@@ -314,4 +314,42 @@ test('/agent says what a new agent chat gets: the dashboard\'s own defaults (its
   await type(view, '/agent');
   out = view.lastFrame();
   assert.match(out, /task driver 0\.4\.4 off/);
+});
+
+// 2026-12-08 (Kyle: "Mode picker in dash yes"): /mode -- the dashboard's interaction modes (the 8 GB kit's plugin) for the
+// agent chat on screen (from its next message) and for new ones; its mode in a word on its tab; none elsewhere
+const MODES = [{ id: 'autonomous', label: 'as autonomously as possible', untested: false, note: 'works on its own' },
+  { id: 'plan-first', label: 'plan first', untested: true, note: 'asks up front' }, { id: 'interactive', label: 'interactive', untested: true, note: 'asks as it goes' }];
+test('/mode: the modes the dashboard offers; a new agent chat starts in the pick, the one on screen changes from its next message', async (t) => {
+  const client = fakeClient({ first: 'chat', status: { modes: MODES, defaults: { driver: true, prompt: false, permissions: 'allow', mode: 'autonomous' } } });
+  const { view } = mount(client);
+  t.after(view.unmount);
+  await sleep(50);
+  await type(view, '/mode');
+  let out = view.lastFrame();
+  assert.match(out, /new agent chats: autonomous/);
+  assert.match(out, /interactive .*asks as it goes; it asks in the chat/);
+  await type(view, '/mode i');
+  assert.match(view.lastFrame(), /new agent chats: interactive/);
+  await type(view, '/agent on /w/proj');
+  view.stdin.write('the throwaway words'); await sleep(25); view.stdin.write('\r'); await sleep(200);
+  const first = client.calls.find((c) => c[1] === '/api/oc/first');
+  assert.equal(first[2].settings.mode, 'interactive', 'the new chat starts in the pick');
+  assert.match(view.lastFrame(), /agent · proj · interactive/, 'its tab says its mode');
+  await type(view, '/mode plan');
+  const post = client.calls.find((c) => c[0] === 'POST' && String(c[1]).endsWith('/settings'));
+  assert.deepEqual(post && post[2], { settings: { mode: 'plan-first' } });
+  assert.match(view.lastFrame(), /this agent chat: plan first \(from its next message\)/);
+  await type(view, '/mode loud');
+  assert.match(view.lastFrame(), /usage: \/mode autonomous \| plan \| interactive/);
+});
+
+test('/mode where the dashboard has no modes (the lab): said, nothing sent', async (t) => {
+  const client = fakeClient();
+  const { view } = mount(client);
+  t.after(view.unmount);
+  await sleep(50);
+  await type(view, '/mode interactive');
+  assert.match(view.lastFrame(), /no interaction modes on this dashboard/);
+  assert.ok(!client.calls.some((c) => String(c[1]).endsWith('/settings')));
 });

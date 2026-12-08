@@ -200,3 +200,17 @@ test('forget: the dashboard drops the chat (DELETE) and so does the list', async
   assert.equal(chats.list().length, 0);
   assert.ok(f.calls.some((c) => c.method === 'DELETE' && c.url === `/api/oc/chats/${ID}` && c.cookie === `oc_owner=${TOKEN}`));
 });
+
+// 2026-12-08: the interaction modes in a word and /mode's names (a / p / i, as llm-launch asks)
+test('parseMode / modeWord: the mode ids, a word of them, their first letters; the tab title carries the word', async () => {
+  const { parseMode, modeWord } = await import('../src/agentchat.js');
+  assert.equal(parseMode('i'), 'interactive');
+  assert.equal(parseMode('a'), 'autonomous');
+  assert.equal(parseMode('plan'), 'plan-first');
+  assert.equal(parseMode('Plan first'), 'plan-first');
+  assert.equal(parseMode('plan-first'), 'plan-first');
+  assert.equal(parseMode('loud'), null);
+  assert.equal(parseMode(''), null);
+  assert.equal(modeWord('plan-first'), 'plan first');
+  assert.equal(modeWord(null), null);
+});
