@@ -753,3 +753,25 @@ test('the agent settings offer the interaction modes the server lists, start at 
     assert.strictEqual(lab.document.getElementById('oc-pop').querySelector('[data-oc-imode]'), null, 'no modes offered: no row');
     lab.window.OcChat.leave();
 });
+
+// 2026-12-08: an open chat's settings say how the agent works in it, and change it (from its next message); a pinned chat
+// (the Lab manager) and a chat without a mode (the lab) have no such choice
+test('an open chat offers its interaction mode; a change goes to onMode; none for a pinned chat or without modes', async () => {
+    const { renderView } = await load();
+    const modes = [{ id: 'autonomous', label: 'as autonomously as possible', untested: false, note: '' }, { id: 'interactive', label: 'interactive', untested: true, note: '' }];
+    const seen = [];
+    const r = root();
+    renderView(r, stateUpTo(null), { chat: { ...CHAT, settings: { ...(CHAT.settings || {}), mode: 'autonomous' } }, modes, onMode: (m) => seen.push(m) });
+    const sel = r.querySelector('[data-oc-chat-mode]');
+    assert.ok(sel, 'how it works');
+    assert.strictEqual([...sel.options].find((o) => o.selected).value, 'autonomous');
+    for (const o of sel.options) { if (o.value === 'interactive') o.setAttribute('selected', ''); else o.removeAttribute('selected'); }
+    sel.onchange();
+    assert.deepStrictEqual(seen, ['interactive']);
+    const p = root();
+    renderView(p, stateUpTo(null), { chat: { ...CHAT, pinned: 'lab', settings: { mode: 'autonomous' } }, modes });
+    assert.strictEqual(p.querySelector('[data-oc-chat-mode]'), null, 'the Lab manager: unchanged');
+    const n = root();
+    renderView(n, stateUpTo(null), { chat: { ...CHAT, settings: { mode: null } }, modes });
+    assert.strictEqual(n.querySelector('[data-oc-chat-mode]'), null, 'no mode: no choice');
+});

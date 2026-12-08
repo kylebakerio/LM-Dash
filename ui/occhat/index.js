@@ -861,7 +861,8 @@ export function renderView(root, state, opts = {}) {
     more.style.display = hostRow ? 'none' : '';
     const ctx = ctxLine(state, opts.window);
     const bks = (opts.backends || []).filter((b) => b.available || b.id === chat.backend);
-    const settingsSig = JSON.stringify([chat.id, chat.dir, chat.pinned, chat.backend, opts.model, ctx, chat.settings, chat.controls, bks.map((b) => [b.id, b.name]), !!hostRow]);
+    const modes = !chat.pinned && Array.isArray(opts.modes) && opts.modes.length && chat.settings && chat.settings.mode ? opts.modes : null;
+    const settingsSig = JSON.stringify([chat.id, chat.dir, chat.pinned, chat.backend, opts.model, ctx, chat.settings, chat.controls, bks.map((b) => [b.id, b.name]), !!hostRow, modes && modes.map((m) => m.id)]);
     if (moreRow._ocSig !== settingsSig) {
         moreRow._ocSig = settingsSig;
         moreRow.textContent = '';
@@ -889,6 +890,16 @@ export function renderView(root, state, opts = {}) {
                 target.appendChild(lab);
             }
         } else target.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'task driver' : 'no task driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
+        // how the agent works in this chat (2026-12-08, the kit's interaction modes): a change applies from its next message
+        if (modes) {
+            const lab = el(doc, 'label', 'oc-chip', 'how it works ');
+            const sel = el(doc, 'select', null);
+            for (const m of modes) { const o = el(doc, 'option', null, `${m.label}${m.untested ? ' (untested)' : ''}`); o.value = m.id; if (m.id === s.mode) o.selected = true; sel.appendChild(o); }
+            sel.setAttribute('data-oc-chat-mode', '');
+            sel.title = 'from this chat\'s next message; plan first and interactive ask their questions in the chat';
+            sel.onchange = () => opts.onMode && opts.onMode(sel.value);
+            lab.appendChild(sel); target.appendChild(lab);
+        }
         if (ctx) target.appendChild(el(doc, 'span', 'oc-chip', ctx));
     }
 
@@ -1363,6 +1374,8 @@ function boot() {
                 onDismiss: (rq) => api('POST', `/api/oc/chats/${active.chat.id}/question`, { requestId: rq, reject: true }).catch((e) => { active.error = e.message; draw(); }),
                 backends: (cfg && cfg.backends) || setup.backends || [],
                 onControl: (key, value) => api('POST', `/api/oc/chats/${active.chat.id}/control`, { key, value }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
+                modes: (cfg && cfg.modes) || setup.modes || null,
+                onMode: (mode) => api('POST', `/api/oc/chats/${active.chat.id}/settings`, { settings: { mode } }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); drawSwitcher(); }).catch((e) => { active.error = e.message; draw(); }),
                 onBackend: (backend) => api('POST', `/api/oc/chats/${active.chat.id}/backend`, { backend }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
                 onClose: () => { const id = active.chat.id; api('DELETE', `/api/oc/chats/${id}`).catch(() => {}); if (window.ChatHost) window.ChatHost.forgetOc(id); drop(id); OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); },
             });
