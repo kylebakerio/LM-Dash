@@ -449,18 +449,83 @@ export function availabilityFromError(err) {
 }
 
 // The /api/start body for a launch: the config as it stands plus the one-off
-// answers the confirm step collected. Both flags belong to the request only
-// (the server strips them; neither is ever written into a draft or a
-// profile), and each lifts exactly one refusal:
-//   force            -- 409 CARD_BUSY: a benchmark holds a card this needs
-//   allowUnavailable -- 409 UNAVAILABLE_HERE: this machine can't run it as saved
-export function startBody(config, { force = false, allowUnavailable = false } = {}) {
+// answers the confirm step collected. The flags belong to the request only
+// (the server strips them; none is ever written into a draft or a profile),
+// and each lifts exactly one refusal:
+//   force              -- 409 CARD_BUSY: a benchmark holds a card this needs
+//   allowUnavailable   -- 409 UNAVAILABLE_HERE: this machine can't run it as saved
+//   allowBuildMismatch -- 409 MODEL_BUILD_MISMATCH (2026-12-07): this build
+//                         cannot load this model file ("launch anyway")
+// A `dryRun` that leaked into a config is dropped too: a start is a start.
+const ONE_OFF_KEYS = ['force', 'allowUnavailable', 'allowBuildMismatch', 'dryRun'];
+export function startBody(config, { force = false, allowUnavailable = false, allowBuildMismatch = false } = {}) {
   const body = { ...(config || {}) };
-  delete body.force;
-  delete body.allowUnavailable;
+  for (const k of ONE_OFF_KEYS) delete body[k];
   if (force) body.force = true;
   if (allowUnavailable) body.allowUnavailable = true;
+  if (allowBuildMismatch) body.allowBuildMismatch = true;
   return body;
+}
+
+// The dry run of a launch (2026-12-07, /api/start { dryRun: true }): the
+// command, the card it would run on (the server's idle-card pick included)
+// and the build verdict, with nothing started -- also while an engine runs.
+// ALWAYS dryRun: true: without it the same body starts a model. None of the
+// one-off answers: `force` skips the server's idle-card pick (the card line
+// would be wrong) and `allowBuildMismatch` would hide the verdict it asks for.
+// Only for a server that knows dryRun (compatSupported): an older one answers
+// 400 "Running" while a model runs -- or starts one.
+export function dryRunBody(config) {
+  return { ...startBody(config), dryRun: true };
+}
+
+// /api/start refusing a model file this build cannot load (HTTP 409
+// { code: 'MODEL_BUILD_MISMATCH', error, compat, command }; servers from
+// 2026-12-07). Lifted by `allowBuildMismatch: true` on the request.
+export function isBuildMismatchError(err) {
+  return !!err && err.status === 409 && !!err.data && err.data.code === 'MODEL_BUILD_MISMATCH';
+}
+
+// Does this dashboard know the build check and the dry run? GET
+// /api/launch/compat came with both, and answers every query (no model even)
+// with an object that has a `verdict`. An older server answers 404 or its page.
+export function compatSupported(j) {
+  return !!j && typeof j === 'object' && typeof j.verdict === 'string';
+}
+
+// A bad build verdict (lib/buildcompat.js check()) in words: why it cannot
+// load, then the build and the saved profile that can -- the server's own
+// refusal wording. null for 'ok' / 'unknown'.
+export function buildVerdictText(compat) {
+  if (!compat || compat.verdict !== 'bad') return null;
+  const reason = String(compat.reason || 'this build cannot load this model').replace(/\.$/, '');
+  const fix = compat.suggest && compat.suggest.build
+    ? ` Use the build ${compat.suggest.build}${compat.suggest.why ? ` (${compat.suggest.why})` : ''}${compat.profile ? `, or start its saved profile "${compat.profile}"` : ''}.`
+    : compat.profile ? ` Start its saved profile "${compat.profile}".` : '';
+  return `${reason}.${fix}`;
+}
+
+// What a dry run said, from its answer or its error: { status, note, cards,
+// compat }. status 'ok' (200: `note` = the card it runs on, or the idle card
+// it moves to), 'build' (409 MODEL_BUILD_MISMATCH: its compat), 'busy' (409
+// CARD_BUSY: the compat a dry run adds), 'none' (anything else -- not allowed,
+// unavailable, an older server: the review says nothing more).
+export function dryRunOutcome({ res = null, err = null } = {}) {
+  const none = { status: 'none', note: null, cards: null, compat: null };
+  if (err) {
+    const d = (err && err.data) || {};
+    const compat = d.compat && typeof d.compat === 'object' ? d.compat : null;
+    if (isBuildMismatchError(err)) return { ...none, status: 'build', compat };
+    if (isCardBusyError(err)) return { ...none, status: 'busy', compat };
+    return none;
+  }
+  if (!res || res.dryRun !== true) return none;
+  return {
+    status: 'ok',
+    note: typeof res.note === 'string' && res.note ? res.note : null,
+    cards: typeof res.cards === 'string' && res.cards ? res.cards : null,
+    compat: res.compat && typeof res.compat === 'object' ? res.compat : null,
+  };
 }
 
 // /api/start's "a server is already running / still exiting" answer.
@@ -496,7 +561,10 @@ export function runningSummary(server, modelUpSince, now = Date.now(), topology 
 
 // What a launch would do beyond starting a server -- each needs the explicit
 // second confirmation. Returns [{ kind, text }], kind one of
-// 'unavailable' | 'substitute' | 'split' | 'stop' | 'busy' | 'missing' | 'port'.
+// 'unavailable' | 'substitute' | 'build' | 'split' | 'stop' | 'busy' | 'missing'.
+// (No 'port' since 2026-12-06: the dashboard's own server always runs on 8097
+// / 8180-8199 -- lib/ownport.js moves any --port -- so an external
+// llama-server on :8080 is no collision; the header still names it.)
 //   running     -- runningSummary() of the current server (stopped first)
 //   busy        -- normalizeBusy() list
 //   missingWhy  -- the profile row's missingWhy ('' when the file is known)
@@ -506,12 +574,17 @@ export function runningSummary(server, modelUpSince, now = Date.now(), topology 
 //                  either way the yes sends `allowUnavailable`), 'substitute'
 //                  always asks
 //   split       -- planSplit() of the launch (a deprecated mode asks)
-export function launchRisks({ running, busy = [], missingWhy = '', filePath = '', port = 8080, avail = null, split = null } = {}) {
+//   build       -- the dashboard's build verdict (a dry run's or a 409's
+//                  compat): 'bad' = this build cannot load this model file
+export function launchRisks({ running, busy = [], missingWhy = '', filePath = '', avail = null, split = null, build = null } = {}) {
   const risks = [];
   if (avail && avail.status === 'unavailable') {
     risks.push({ kind: 'unavailable', text: `launch a profile this machine can't run as saved${avail.reason ? ` — ${avail.reason}` : ''}` });
   } else if (avail && avail.status === 'substitute') {
     risks.push({ kind: 'substitute', text: `use a stand-in card${avail.reason ? ` — ${avail.reason}` : ' — not validated on this machine'}` });
+  }
+  if (build && build.verdict === 'bad') {
+    risks.push({ kind: 'build', text: `most likely fail to load — ${String(build.reason || 'this build cannot load this model').replace(/\.$/, '')}` });
   }
   if (split && split.level === 'bad') risks.push({ kind: 'split', text: `probably fail to load — split mode ${split.text}` });
   if (running && running.active) {
@@ -522,9 +595,5 @@ export function launchRisks({ running, busy = [], missingWhy = '', filePath = ''
   }
   for (const b of busy) risks.push({ kind: 'busy', text: `take ${busyText(b)}` });
   if (missingWhy) risks.push({ kind: 'missing', text: `probably fail to start — ${missingWhy}${filePath ? `: ${filePath}` : ''}` });
-  const ext = running && running.external;
-  if (ext && Number(ext.port || 8080) === Number(port || 8080)) {
-    risks.push({ kind: 'port', text: `collide with the external llama-server already on :${ext.port || 8080}` });
-  }
   return risks;
 }

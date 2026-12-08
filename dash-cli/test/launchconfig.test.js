@@ -168,6 +168,13 @@ test('clampVerbosity floors at 3 (unset too, like the web restore)', () => {
   assert.equal(DEFAULT_DRAFT.verbosity, 3);
 });
 
+// 2026-12-06 (lib/ownport.js): the dashboard's own model server always serves on 8097 (else 8180-8199), never :8080 --
+// that port is the local-gpu lane's record-proxy, and the server moves any --port there anyway. The editor's default
+// says what will run.
+test('a new config\'s port is the dashboard\'s own one, 8097 (never 8080)', () => {
+  assert.equal(DEFAULT_DRAFT.port, 8097);
+});
+
 test('sharePercents: 100 for one device, normalized when every share is set, auto otherwise', () => {
   assert.deepEqual(sharePercents([{ id: 'Vulkan1', share: 7 }]), [100]);
   assert.deepEqual(sharePercents([{ id: 'Vulkan1', share: 50 }, { worker: 'laptop', share: 30 }, { id: 'CUDA0', share: 20, enabled: false }]), [63, 38, null]);

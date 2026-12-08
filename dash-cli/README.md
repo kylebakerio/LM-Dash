@@ -263,8 +263,10 @@ What sends `Enter` to the second question:
 - **A server is running.** The CLI stops it (`POST /api/stop`), waits for
   the old process to exit (`/api/start` answers `Running` for a few
   seconds; retried for up to 20 s), then starts the new one.
-- **The model file is missing**, or an external llama-server already holds
-  the launch port.
+- **The model file is missing.** (An external llama-server on :8080 is no
+  longer asked about: since 2026-12-06 the dashboard's own model server always
+  runs on 8097, else 8180-8199, and moves any `--port` there -- the header
+  still names the external one. The editor's default port is 8097.)
 
 Restart (`R`) is the same stop-then-start with the launch config the
 dashboard reported for the running server, resent unchanged (there is no

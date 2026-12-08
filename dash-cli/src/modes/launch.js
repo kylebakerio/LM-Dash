@@ -791,7 +791,6 @@ export function Launch({ appStore, client, serverUrl, modeGateRef, onLaunched, v
       busy: p.preview.busy,
       missingWhy: p.row.missing ? p.row.missingWhy : '',
       filePath: p.row.filePath,
-      port: p.config && p.config.port,
       avail: blockedHere(p) && !p.override ? null : avail,
       split: planSplit(planCards(p.preview.devices, cfg, topology).length, p.preview, cfg),
     });

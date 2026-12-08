@@ -25,8 +25,11 @@ import { gpuKey, shortGpuName } from './format.js';
 
 // Every launch-config key, in form order. null = unset (the server's
 // toFiniteNumber/toNonEmptyString skip both null and ''), false for toggles.
+// port 8097 (2026-12-06, lib/ownport.js): the dashboard's own model server
+// always serves there (else 8180-8199), never on :8080 -- the local-gpu lane's
+// record-proxy -- and moves any other --port there; 8080 here was misleading.
 export const DEFAULT_CONFIG = {
-  modelPath: '', build: '', ctx: 8192, ngl: 99, port: 8080,
+  modelPath: '', build: '', ctx: 8192, ngl: 99, port: 8097,
   devices: [], transport: null,
   fa: false, cacheK: '', cacheV: '',
   specType: '', specDraftNMax: null, specDraftNMin: null, specDraftModel: '',
