@@ -248,7 +248,7 @@ export function scaffoldBit(runner, scaffold) {
 const RUN_INFO_SOURCE = {
     proc: "the serving process's own argv, recorded in the newest result JSON",
     'proc-scan': 'the only llama-server process running (no result JSON has landed yet)',
-    lldash: "LL-Dash's record of the server it launched",
+    lldash: "LM-Dash's record of the server it launched",
     launch_command: 'the recorded launch command',
     model_path: "the server's /props (no launch command: MTP, KV and devices are not recorded)",
     'runner model id': 'the runner model id only (no local server recorded)',
