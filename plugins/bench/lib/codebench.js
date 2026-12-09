@@ -1374,8 +1374,9 @@ function filterPgrepLines(out, skipPids) {
     return found;
 }
 function pgrepBattery() {
+    // not `pgrep -af`: it reads every command line and waits, in this thread, on a model server that will not answer (12-09)
     let out = '';
-    try { const r = spawnSync('pgrep', ['-af', 'harness/run\\.py'], { encoding: 'utf-8', timeout: 5000 }); out = r.stdout || ''; } catch { return []; }
+    try { out = require('../../../lib/procsafe').pgrepLines('harness/run\\.py').join('\n'); } catch { return []; }
     return filterPgrepLines(out, [process.pid, child ? child.pid : -1]);
 }
 function hasFlock() {
@@ -2627,7 +2628,8 @@ function defaultIsAlive(pid) {
     try { process.kill(pid, 0); return true; } catch (e) { return e && e.code === 'EPERM'; }   // EPERM: alive, another user
 }
 function defaultCmdline(pid) {
-    try { return fs.readFileSync(`/proc/${pid}/cmdline`, 'utf-8').replace(/\0/g, ' ').trim(); } catch { return ''; }
+    const raw = require('../../../lib/procsafe').readCmdline(Number(pid));   // bounded (12-09)
+    return raw == null ? '' : raw.replace(/\0/g, ' ').trim();
 }
 // A pid is OUR battery only if it is alive AND its argv still carries harness/run.py: pids are
 // recycled, and a recycled pid running something else must never be paused or killed.

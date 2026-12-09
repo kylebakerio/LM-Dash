@@ -443,7 +443,8 @@ function availability(settings) {
 
 // ------------------------------------------------------------------ queue chaining
 function processArgs() {
-    try { return execFileSync('ps', ['-eo', 'args'], { encoding: 'utf-8', timeout: 5000 }).split('\n'); } catch { return []; }
+    // not `ps -eo args`: ps reads every command line and waits, in this thread, on a model server that will not answer (12-09)
+    try { return require('../../../lib/procsafe').processArgs(); } catch { return []; }
 }
 /**
  * The newest queueN.sh in `dir`: done (its log has "QUEUEn DONE"), alive (a bash process runs it).

@@ -148,9 +148,13 @@ function engineOf(binary) {
 function readProc(pid, procRoot = '/proc') {
     if (!Number.isInteger(Number(pid)) || Number(pid) <= 0) return null;
     try {
-        const argv = fs.readFileSync(path.join(procRoot, String(pid), 'cmdline'), 'utf8').split('\0').filter((x, i, a) => x !== '' || i < a.length - 1);
+        // bounded: a model server (or a driver tearing it down) can hold the lock these two reads wait on (lib/procsafe.js, 12-09)
+        const PS = require('../../../lib/procsafe');
+        const cmdRaw = PS.readProcFile(Number(pid), 'cmdline', { procRoot }), envRaw = PS.readProcFile(Number(pid), 'environ', { procRoot });
+        if (cmdRaw == null || envRaw == null) return null;
+        const argv = cmdRaw.split('\0').filter((x, i, a) => x !== '' || i < a.length - 1);
         const env = {};
-        for (const kv of fs.readFileSync(path.join(procRoot, String(pid), 'environ'), 'utf8').split('\0')) {
+        for (const kv of envRaw.split('\0')) {
             const i = kv.indexOf('='); if (i <= 0) continue;
             const k = kv.slice(0, i);
             if (k in VIS || VIS_EXTRA.has(k) || PASS_ENV.test(k)) env[k] = kv.slice(i + 1);
