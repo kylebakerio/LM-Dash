@@ -268,8 +268,9 @@ function createLaneManager(deps = {}) {
             tellStatus();
             // Kyle's borrow: his queued messages go first (their prelude carries the unread events); a wake: the events
             const dr = sticky && onReady ? await onReady() : await deliver();
+            // the borrow, said at once in the chat (the settings' card line says it live; the end note sums it up)
+            note(`card: ${lane} held from ${clock(startedAt)} ${sticky ? 'for your chat' : `for ${doing || 'a wake-up'}`}${how === 'takeover' && pausedItem ? ` (took it over: ${pausedItem.label} paused for continuance)` : ''}; the local model is up on ${devices.join(', ')}${sticky ? ` and stays until you switch agent or ${settings().idleMinutes} min pass with nothing to do` : ''}`);
             if (sticky) {
-                if (onReady) note(`the local model is up on ${devices.join(', ')} (lane ${lane} is held for this chat until you switch agent or ${settings().idleMinutes} min pass with nothing to do)`);
                 log(`[lab-lane] ${lane}: Kyle's session is up (${(dr && (dr.delivered ? 'sent' : dr.reason)) || 'ready'})`);
                 errMsg = await stickyWait(lane);
             } else if (!dr || !dr.delivered) {
@@ -388,7 +389,7 @@ function createLaneManager(deps = {}) {
     }
 
     /** Kyle's switch to local / message to it with no model up: borrow the lane now (sticky), whatever the wake rules. */
-    async function forOwner() {
+    async function forOwner({ takeover: mayTake = true } = {}) {
         if (stopped) return { ok: false, reason: 'the dashboard is shutting down' };
         touch();
         if (phase === 'waiting') { sticky = true; await advance(); tellStatus(); return { ok: true, phase, note: waitNote() }; }
@@ -407,6 +408,8 @@ function createLaneManager(deps = {}) {
         let fallback = '';
         if (s.onBusy === 'takeover' && takeover && devicesBusy(devs)) {
             const it = ((readQueue() || {}).running || {})[s.lane] || null;
+            // a switch only: nothing is paused yet -- the first message takes the card over
+            if (!mayTake) return { ok: true, phase, note: `${s.lane} is running ${it && it.label ? it.label : 'an item'}${it && it.id != null ? ` (item ${it.id})` : ''}: your first message takes the card over (the item pauses for continuance, its rest runs next) and the local model loads then` };
             let r;
             try { r = await takeover.start(s.lane); } catch (err) { r = { ok: false, refused: err.message }; }
             if (r && r.ok) {
@@ -440,6 +443,14 @@ function createLaneManager(deps = {}) {
                 note(`the take-over of ${lane} failed: ${String(t.error || '').slice(0, 200)}; the lane is given back`);
                 try { takeover.giveBack(lane); } catch { /* ignore */ }
                 phase = 'idle'; activeLane = null; sticky = false; how = 'between'; pausedItem = null; tellStatus(); return;
+            }
+            // Kyle switched away meanwhile: the item's continuation is queued; give the lane back without loading anything
+            let b = null;
+            try { b = await chatBackend(); } catch { /* unknown: go on */ }
+            if (b && b !== 'opencode') {
+                note(`you switched to ${b} before the local model loaded: ${lane} goes back to the tests (its paused item's continuation runs next)`);
+                try { takeover.giveBack(lane); } catch { /* ignore */ }
+                phase = 'idle'; activeLane = null; sticky = false; how = 'between'; pausedItem = null; startedAt = 0; tellStatus(); return;
             }
             try { const f = await takeover.free(lane); if (f && f.ok === false) log(`[lab-lane] free ${lane}: ${f.reason}`); } catch (err) { log(`[lab-lane] free ${lane}: ${err.message}`); }
             const s = settings();

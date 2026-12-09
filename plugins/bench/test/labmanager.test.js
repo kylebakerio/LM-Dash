@@ -388,3 +388,21 @@ test('crons: a due one is delivered in its own labelled block (even with wake of
     const tomorrow = CR.createCrons({ file: path.join(root, 'crons.json'), stateFile: path.join(root, 'crons-state.json'), logFile: path.join(root, 'crons-log.jsonl'), now: () => t + 24 * 3600 * 1000 });
     assert.deepStrictEqual(tomorrow.due().map((c) => c.id), ['upstream-digest', 'later', 'new-daily'], 'next day: the daily ones again, and the one-time one whose time came');
 });
+
+test('a cron and a Claude request in one wake: the request leads (its reply is still recorded), the record names both', async () => {
+    const { lm, chats, root, at } = setup();
+    const t = Date.parse('2026-12-09T15:30:00Z');
+    at(t);
+    fs.writeFileSync(path.join(root, 'crons.json'), JSON.stringify({ crons: [{ id: 'digest', name: 'digest', kind: 'once', at: '2026-12-09T15:00:00Z', prompt: 'read it', enabled: true, created_at: '2026-12-09T00:00:00Z' }] }));
+    fs.writeFileSync(path.join(root, 'requests.jsonl'), `${JSON.stringify({ id: 'req-1', at: '2026-12-09T15:20:00Z', from: 'claude', agent: 'helper', text: 'queue x' })}\n`);
+    const r = await lm.tick();
+    assert.strictEqual(r.delivered, true, JSON.stringify(r));
+    const text = chats.delivered.pop();
+    assert.match(text, /^\[from Claude, automated\] \(agent: helper, request req-1\)[\s\S]*\[lab cron, automated\] \(cron digest: digest/);
+    lm.def.record({ role: 'event', text });
+    lm.def.record({ role: 'assistant', text: 'queued x; digest read', backend: 'claude' });
+    const recs = fs.readFileSync(path.join(root, 'thread.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepStrictEqual([recs[0].requests, recs[0].crons], [['req-1'], ['digest']]);
+    const replies = fs.readFileSync(path.join(root, 'replies.jsonl'), 'utf8');
+    assert.match(replies, /"kind":"reply".*"id":"req-1"|"id":"req-1".*"kind":"reply"/);
+});

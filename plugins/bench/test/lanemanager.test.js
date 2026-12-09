@@ -486,3 +486,34 @@ test('Kyle\'s borrow on a busy lane takes it over now (default), loads, logs the
     assert.match(r2.note, /could not take local-rocm1 over \(within 10 min of its cap\): waiting for the card/);
     mgr.stop();
 });
+
+test('a bare switch to local never preempts (the first message does); a switch away while taking over gives the lane back unloaded', async () => {
+    const { q } = makeQueue();
+    let running = { 'local-rocm1': { id: 7920, label: 'avalon-x', env: { CODEBENCH_DEVICES: 'ROCm1' } } };
+    const tk = { lanes: {} }; const calls = [];
+    const takeover = {
+        start: async (lane) => { calls.push('start'); q.holdLane(lane, ['ROCm1'], { actor: 'takeover', note: 't' }); tk.lanes[lane] = { phase: 'stopping' }; setTimeout(() => { running = {}; tk.lanes[lane].phase = 'free'; }, 30); return { ok: true }; },
+        state: () => JSON.parse(JSON.stringify(tk)),
+        free: async () => { calls.push('free'); return { ok: true }; },
+        giveBack: (lane) => { calls.push('giveBack'); delete tk.lanes[lane]; return q.releaseLane(lane, { actor: 'takeover' }); },
+    };
+    let backend = 'opencode';
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'p', laneManager: { lane: 'local-rocm1' } }), queue: q, takeover,
+        readQueue: () => ({ running, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: () => ({ state: 'stopped' }),
+        startProfile: async () => { calls.push('load'); return { ok: true }; },
+        chatBackend: async () => backend, pollMs: 5, waitPollMs: 100000,
+    });
+    const sw = await mgr.forOwner({ takeover: false });
+    assert.match(sw.note, /local-rocm1 is running avalon-x \(item 7920\): your first message takes the card over/);
+    assert.deepStrictEqual(calls, []);
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'nothing held by a bare switch');
+    await mgr.forOwner();
+    assert.deepStrictEqual(calls, ['start']);
+    backend = 'claude';
+    for (let i = 0; i < 200 && mgr.phase() !== 'idle'; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.deepStrictEqual(calls, ['start', 'giveBack'], 'no load after he switched away');
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0);
+    mgr.stop();
+});

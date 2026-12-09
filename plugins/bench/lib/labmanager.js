@@ -224,14 +224,15 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         return CR.createCrons({ file: home(cfg().crons || path.join(d, 'crons.json')), stateFile: path.join(d, 'crons-state.json'), logFile: path.join(d, 'crons-log.jsonl'), now });
     };
     // one wake message: the crons due, the requests (headed by theirs), then the lane events block
-    const wakeText = (ib, lines, reqs, rq, catchUpNow, due = [], cr = null) => [due.length && cr ? cr.compose(due) : null, reqs.length ? rq.compose(reqs) : null, lines.length ? ib.compose(lines, { catchUp: catchUpNow }) : null].filter(Boolean).join('\n\n');
+    // (requests first: their reply is matched by the header the message STARTS with -- lib/labrequests.js parseHeaders)
+    const wakeText = (ib, lines, reqs, rq, catchUpNow, due = [], cr = null) => [reqs.length ? rq.compose(reqs) : null, due.length && cr ? cr.compose(due) : null, lines.length ? ib.compose(lines, { catchUp: catchUpNow }) : null].filter(Boolean).join('\n\n');
     // a thread record: a request event is labelled (source claude, its agents and ids); an answer to one goes to the outbox
     function recordTurn(turn) {
         let rec = { at: new Date(now()).toISOString(), ...turn };
         if (turn.role === 'event') {
             const hs = R.parseHeaders(turn.text);
             const cs = CR.parseHeaders(turn.text);
-            if (hs.length) rec = { ...rec, source: 'claude', agent: [...new Set(hs.map((h) => h.agent))].join(', '), agents: hs.map((h) => h.agent), requests: hs.map((h) => h.id) };
+            if (hs.length) rec = { ...rec, source: 'claude', agent: [...new Set(hs.map((h) => h.agent))].join(', '), agents: hs.map((h) => h.agent), requests: hs.map((h) => h.id), ...(cs.length ? { crons: cs } : {}) };
             else if (cs.length) rec = { ...rec, source: 'cron', crons: cs };
         } else if (turn.role === 'assistant') {
             try {
@@ -332,10 +333,11 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
             else if (from === 'opencode' && laneManager.phase() === 'waiting') laneManager.cancelWait();
         },
         // the chat is on local and no model is up (a switch, or Kyle's message): the lane manager borrows its lane for him
-        needModel: async () => {
+        needModel: async ({ reason } = {}) => {
             if (!laneManager || typeof laneManager.forOwner !== 'function') return { ok: false, reason: 'no lane manager here: launch a model or take a lane over' };
-            const r = await laneManager.forOwner();
-            if (r && r.ok && laneManager.setDoing) laneManager.setDoing('your message');
+            // a bare switch never preempts a running item (Kyle: take over "when Kyle chats"): his first message does
+            const r = await laneManager.forOwner({ takeover: reason !== 'switch' });
+            if (r && r.ok && reason !== 'switch' && laneManager.setDoing) laneManager.setDoing('your message');
             return r && r.ok ? { ok: true, note: r.note || 'the local model is starting' } : { ok: false, reason: (r && r.reason) || 'the lane could not be borrowed' };
         },
         backendOptions: (backend) => {
