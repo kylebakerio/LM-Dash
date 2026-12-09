@@ -63,6 +63,10 @@ test('conditionalOf: the battery name picks the dir, continued_from names the so
     assert.strictEqual(C.conditionalOf('INVALID-cont', { task: 'tk', continued_from: cf }), null, 'another INVALID- battery');
     assert.strictEqual(C.conditionalOf('cont-20261019', { task: 'tk', continued_from: cf }), null, 'an ordinary continuation');
     assert.strictEqual(C.conditionalOf('INVALID-conditional-src-b-followup-no', { task: 'tk', continued_from: cf }), null);
+    // task driver v4.4b/c (Kyle 12-09 "Yes follow up of same attempt obviously"): the follow-up's twin follows the source's twin
+    assert.deepStrictEqual(C.conditionalOf('INVALID-conditional-src-b-followup-yes-preedge', { task: 'tk', continued_from: cf }),
+        { src_dir: 'src-b-preedge', src_file: 'tk.json', named_src: 'src-b', reply: REPLY });
+    assert.strictEqual(C.conditionalOf('INVALID-conditional-src-b-followup-yes-preimprove', { task: 'tk', continued_from: cf }).src_dir, 'src-b-preimprove');
     assert.ok(C.CONDITIONAL_DIR_RE.test('INVALID-conditional-maya-m-glm53flash-maya1170-hip-262k-2xtx-l3-seed5-tuned-r1024-20261121-followup-yes'), 'queue item 2172');
     assert.ok(C.CONDITIONAL_DIR_RE.test('INVALID-conditional-fn-precision-avalon762a-iq3ks-262k-kvq8-rocm1-rocm10-l3-20261121-followup-yes'), 'queue item 2175');
 });

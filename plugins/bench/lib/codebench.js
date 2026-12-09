@@ -367,7 +367,7 @@ function continuationOf(d) {
 // The battery name picks the dirs; the result's own `continued_from` names the source (its `result` path, else its `battery`
 // + the task's file). A result there with no `continued_from` (it ran fresh: no saved session, or a harness error under the
 // resend guard) is no conditional and marks nothing.
-const CONDITIONAL_DIR_RE = /^INVALID-conditional-(.+)-followup-yes$/i;
+const CONDITIONAL_DIR_RE = /^INVALID-conditional-(.+)-followup-yes(-pre(?:edge|improve))?$/i;   // + v4.4b/c twins (2026-12-09)
 /** <dir>, result data -> { src_dir, src_file, named_src, reply } or null. `reply`: the continuation turn's prompt (lab only). */
 function conditionalOf(dir, d) {
     const m = CONDITIONAL_DIR_RE.exec(String(dir || ''));
@@ -378,6 +378,7 @@ function conditionalOf(dir, d) {
     if (typeof cf.result === 'string' && cf.result.endsWith('.json')) { srcDir = path.basename(path.dirname(cf.result)); srcFile = path.basename(cf.result); }
     else if (typeof cf.battery === 'string' && cf.battery) { srcDir = path.basename(cf.battery); srcFile = `${d.task || ''}.json`; }
     if (!srcDir || !srcFile || srcFile === '.json') return null;
+    if (m[2]) srcDir += m[2];   // a v4.4b/c twin follows the source's twin of that name (the same attempt in its row; Kyle 12-09)
     return { src_dir: srcDir, src_file: srcFile, named_src: m[1], reply: typeof cf.prompt === 'string' ? cf.prompt.replace(/\s+/g, ' ').trim().slice(0, 200) : null };
 }
 
