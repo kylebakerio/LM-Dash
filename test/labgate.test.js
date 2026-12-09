@@ -106,6 +106,6 @@ test('a page whose plugin API predates hasPlugin (a cached lmdash.js across an u
 test('a lane card shows the task, minutes into it of its cap, task i of n and the item', async () => {
     const { card } = await import(`../ui/laneengines/index.js?card=${Math.random()}`);
     const html = card({ lane: 'local-gpu', state: 'running', card: 'RX 7900 XTX', model: 'Qwen4', item: { id: 8062, label: 'x' },
-        task: { name: 'clubapp-dropin-savedcard', index: 2, total: 4, startedAt: new Date(Date.now() - 37 * 60000).toISOString(), capS: 7200 }, actions: [] });
+        task: { name: 'clubapp-dropin-savedcard', index: 2, total: 4, startedAt: Date.now() - 37 * 60000, capS: 7200 }, actions: [] });   // the live record's epoch ms
     assert.match(html, /clubapp-dropin-savedcard<\/span> · 37 of 120 min in · task 2 of 4 \(item 8062\)/);
 });
