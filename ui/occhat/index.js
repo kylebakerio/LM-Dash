@@ -3,7 +3,7 @@
 // opencode settings"). LAB DASHBOARD ONLY: the public site never serves this folder (test/ocpublic.test.js).
 //
 // - The composer gets an "agent" chip: opencode mode on/off and its settings (directory, permissions, task driver,
-//   its prompt, offline docs, agent mode, compaction reserve, window). The thinking level is the composer's own select,
+//   its prompt, offline docs, agent mode, compaction reserve, window). The thinking level is the cog menu's own select,
 //   sent with each message.
 // - In opencode mode a NEW chat's first message goes to POST /api/oc/first; the server decides (lib/ocgate.js). An
 //   opencode chat comes back -> it is shown here and kept in the chat history (id, directory, title); anything else ->
@@ -137,11 +137,36 @@ export function agentBackend({ mode = false, settings = {}, setup = {}, active =
     return st.backend && st.backend !== 'auto' ? st.backend : pin ? (pin.backend || 'claude') : 'opencode';
 }
 
-export function ctxLine(state, window) {
-    const t = state && state.tokens;
-    if (!t || !window) return '';
-    const used = (t.input || 0) + (t.output || 0) + ((t.cache && t.cache.read) || 0);
-    return `context ${(used / 1000).toFixed(1)}k / ${Math.round(window / 1000)}k`;
+// THE CONTEXT METER (2026-12-08, Kyle: "why is it compacting context while I see 50k out of 131k?"): opencode compacts when
+// ONE step's tokens (its prompt + cached + completion) reach the compaction point, window - compaction.reserved (131,072 -
+// 22,528 = 108,544; lib/occonfig.js compactsAt), not the window. So the meter shows that step's count against that point, the
+// window only as a second figure. The step is the last real one: a compaction's own summary call is not the context.
+export const RESERVED_DEFAULT = 22528;
+export function compactionPoint(chat, window) {
+    const w = Number(window);
+    if (!(w > 0)) return null;
+    const r = Number(chat && chat.settings && chat.settings.reserved);
+    return Math.max(0, w - (Number.isFinite(r) && r >= 0 ? r : RESERVED_DEFAULT));
+}
+const kTok = (n) => `${(n / 1000).toFixed(1)}K`;
+export function ctxInfo(state, window, chat = null) {
+    const u = state && M.contextUse(state);
+    const point = compactionPoint(chat, window);
+    if (!u || !point) return { text: '', title: '' };
+    const win = `window ${Math.round(Number(window) / 1000)}K`;
+    const title = `opencode compacts when one step's prompt + cached + completion tokens reach the window minus the reserve (${Number(window).toLocaleString('en-US')} - ${(Number(window) - point).toLocaleString('en-US')} = ${point.toLocaleString('en-US')}). This is the last step's count (${u.used.toLocaleString('en-US')}), not the model server's slot fill.`;
+    if (u.compacted) return { text: `context: compacted (the last step was ${kTok(u.used)}), the next step shows the new size · compaction point ${kTok(point)} · ${win}`, title };
+    if (u.used >= point) return { text: `context ${kTok(u.used)}, past the ${kTok(point)} compaction point · ${win}`, title };
+    return { text: `context ${kTok(u.used)} / ${kTok(point)} compaction point · ${win}`, title };
+}
+export function ctxLine(state, window, chat = null) { return ctxInfo(state, window, chat).text; }
+
+// The note on a compaction entry: what the step it followed had reached, against the compaction point.
+export function compactNote(e, point) {
+    if (!e || e.stepUsed == null || !point) return '';
+    return e.stepUsed >= point
+        ? `compacted: the last step reached ${kTok(e.stepUsed)} of the ${kTok(point)} compaction point`
+        : `compacted${e.auto ? '' : ' on request'}: the last step was at ${kTok(e.stepUsed)} (compaction point ${kTok(point)})`;
 }
 
 const CSS = `
@@ -157,6 +182,7 @@ const CSS = `
 .oc-more .oc-chip select,.oc-more .oc-chip input{max-width:100%;min-width:0}
 .oc-btn{font-size:11.5px;padding:2px 10px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface-2);color:var(--text-1);cursor:pointer}
 .oc-btn:hover{border-color:var(--accent-line)}
+@media (pointer:coarse){.composer-drawer-foot .oc-btn{min-height:36px;padding:4px 20px;font-size:13px}}
 .oc-btn.oc-danger{color:var(--bad)}
 .oc-msgs{display:flex;flex-direction:column;gap:8px;min-width:0;max-width:100%}
 .oc-user{align-self:flex-end;max-width:85%;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:8px 12px;white-space:pre-wrap;word-break:break-word;box-sizing:border-box}
@@ -181,6 +207,7 @@ const CSS = `
 .oc-think-tail>span{flex:0 0 auto;margin-right:auto;white-space:pre}
 .oc-fold-think[open]>summary .oc-think-tail{display:none}
 .oc-fold-compact{border-left:3px solid var(--accent-line)}
+.oc-compact-note{font-size:11.5px;color:var(--text-3);padding:2px 0 6px}
 .oc-fold-compact[data-status=running]{border-color:var(--accent-line)}
 .oc-compact-body{padding:4px 10px 10px;font-size:12.5px;color:var(--text-2);line-height:1.5;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .oc-fold[data-status=error]>summary{color:var(--bad)}
@@ -373,7 +400,7 @@ function patchReasoningNode(doc, d, e, mode = 'frozen', rate = 0) {
     fillThinkBody(d);
 }
 
-function patchCompactionNode(doc, d, e, now) {
+function patchCompactionNode(doc, d, e, now, opts) {
     const running = e.status === 'running';
     d.dataset.status = running ? 'running' : 'completed';
     if (!d._ocCompactStart) d._ocCompactStart = e.startedAt || now;
@@ -391,12 +418,14 @@ function patchCompactionNode(doc, d, e, now) {
             : totalChars ? `compacted context · ${totalChars.toLocaleString()} chars` : 'compacted context';
     }
     const streamSource = e.text || e.reasoning || '';
-    setTail(doc, sm, running && streamSource ? liveTail(streamSource) : '');
-    const sig = `${running ? 1 : 0}|${e.reasoning || ''}|${e.text || ''}`;
+    const note = compactNote(e, opts && opts.compactAt);
+    setTail(doc, sm, running && streamSource ? liveTail(streamSource) : note);
+    const sig = `${running ? 1 : 0}|${note}|${e.reasoning || ''}|${e.text || ''}`;
     if (d._ocSig !== sig) {
         d._ocSig = sig;
         const body = d.querySelector('.oc-compact-wrap');
         body.textContent = '';
+        if (note) { const nn = el(doc, 'div', 'oc-compact-note', note); nn.setAttribute('data-oc-compact-note', ''); body.appendChild(nn); }
         if (e.reasoning) body.appendChild(el(doc, 'div', 'oc-think', e.reasoning));
         if (e.text) {
             const md = el(doc, 'div', 'oc-compact-body prose');
@@ -540,7 +569,7 @@ function createEntryNode(doc, e, waitId, opts, live, now) {
         sm.appendChild(el(doc, 'span', 'oc-think-meta', ''));
         d.appendChild(sm);
         d.appendChild(el(doc, 'div', 'oc-compact-wrap'));
-        patchCompactionNode(doc, d, e, now);
+        patchCompactionNode(doc, d, e, now, opts);
         return d;
     }
     if (e.kind === 'tool') return createToolChip(doc, e, waitId, now);
@@ -554,7 +583,7 @@ function createEntryNode(doc, e, waitId, opts, live, now) {
 
 function patchEntryNode(doc, node, e, waitId, opts, live, now) {
     if (e.kind === 'reasoning') { patchReasoningNode(doc, node, e, live, opts && opts.rate); return; }
-    if (e.kind === 'compaction') { patchCompactionNode(doc, node, e, now); return; }
+    if (e.kind === 'compaction') { patchCompactionNode(doc, node, e, now, opts); return; }
     if (e.kind === 'tool') { patchToolNode(doc, node, e, waitId, now); return; }
     if (e.kind === 'text') {
         if (node._ocRaw !== e.text) { node.innerHTML = renderMarkdown(e.text); node._ocRaw = e.text; }
@@ -915,9 +944,13 @@ export function renderView(root, state, opts = {}) {
 
     const more = bar.querySelector('details.oc-more');
     const hostRow = opts.settingsHost || null;
+    if (hostRow) { const foot = doc.getElementById('composer-drawer-foot'); if (foot && foot.firstChild) foot.textContent = ''; }   // a new chat's Save has no place beside an open chat
     const moreRow = hostRow || more.querySelector('[data-oc-settings-row]');
     more.style.display = hostRow ? 'none' : '';
-    const ctx = ctxLine(state, opts.window);
+    const ocBackend = (chat.backend || 'opencode') === 'opencode';
+    const ctxI = ocBackend ? ctxInfo(state, opts.window, chat) : { text: '', title: '' };
+    const ctx = ctxI.text;
+    opts = { ...opts, compactAt: ocBackend ? compactionPoint(chat, opts.window) : null };
     const bks = (opts.backends || []).filter((b) => b.available || b.id === chat.backend);
     const bksAll = (opts.backends || []).filter((b) => b.available || b.id === chat.backend || b.limitText);
     const modes = !chat.pinned && Array.isArray(opts.modes) && opts.modes.length && chat.settings && chat.settings.mode ? opts.modes : null;
@@ -964,7 +997,8 @@ export function renderView(root, state, opts = {}) {
             sel.onchange = () => opts.onMode && opts.onMode(sel.value);
             lab.appendChild(sel); target.appendChild(lab);
         }
-        if (ctx) target.appendChild(el(doc, 'span', 'oc-chip', ctx));
+        if (hostRow && (chat.pinned || modes)) target.appendChild(el(doc, 'div', 'oc-note', 'Changes here apply at once, from the chat\'s next message: there is nothing to save.'));
+        if (ctx) { const cc = el(doc, 'span', 'oc-chip', ctx); cc.title = ctxI.title; cc.setAttribute('data-oc-ctx', ''); target.appendChild(cc); }
     }
 
     // ---- the plan (2026-12-07, Kyle: "Todo list + task list in a fixed element that never scrolls out of view"): ONE
@@ -1670,13 +1704,16 @@ function boot() {
         const slot = doc.getElementById('composer-agent-slot');
         const drawer = doc.getElementById('composer-drawer');
         if (!slot) return;
+        const foot = doc.getElementById('composer-drawer-foot');
         if (active && active.chat) {
+            if (foot) foot.textContent = '';
             if (drawer && !drawer.hidden) draw();
             return;
         }
         slot._ocSig = null;
         if (!drawer || drawer.hidden) return;
         slot.textContent = '';
+        if (foot) foot.textContent = '';
         if (!setup.enabled) {
             for (const line of setup.hint || ['Agent chats are not set up on this dashboard.']) slot.appendChild(el(doc, 'div', /^Steps|docs\//.test(line) ? 'oc-note' : null, line));
             return;
@@ -1828,6 +1865,9 @@ function boot() {
         const selectedMode = () => (labBox && labBox.checked ? 'lab' : radios.agent.input.checked ? 'agent' : 'chat');
         const agentFields = el(doc, 'div', 'oc-drawer-form');
         pop.appendChild(agentFields);
+        // in the cog menu the Save sits in the menu's own footer (sticky, always in view: 12-08, Kyle: "the save button isn't
+        // visible" on a tablet); the popover fallback keeps it at the end of the form
+        const footEl = inline ? doc.getElementById('composer-drawer-foot') : null;
 
         const bks = (cfg && cfg.backends) || setup.backends || [{ id: 'opencode', name: 'opencode', available: true }];
         const bkLabel = (b) => `${b.name}${b.available ? (b.id === 'opencode' ? ' (local model)' : '') : b.note ? ' (needs set-up)' : b.installed ? ` ${b.version || ''} (not in this version)` : ' (not installed)'}`;
@@ -1878,6 +1918,7 @@ function boot() {
             if (inline) {
                 agentFields.style.display = m === 'chat' ? 'none' : '';
                 dirWrap.style.display = isLab ? 'none' : '';
+                if (footEl) footEl.hidden = m === 'chat';   // nothing to save in a plain web chat
             }
             if (isLab && changedByUser) {
                 const a = [...backend.options].find((o) => o.value === 'auto');
@@ -1889,7 +1930,7 @@ function boot() {
             if (typeof drawOffer === 'function') drawOffer();
         };
         for (const obj of Object.values(radios)) obj.input.onchange = () => syncModeUI(true);
-        agentFields.appendChild(el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the composer's select, per message.` : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`));
+        agentFields.appendChild(el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the Thinking select in this menu, per message.` : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`));
         if (cfg && cfg.roots) agentFields.appendChild(el(doc, 'div', 'oc-note', `Directories under: ${cfg.roots.join(', ')}`));
         // The model a local-model agent runs on (Kyle 12-04: "offer to let me steal a lane for this, OR to launch a model of
         // choice, with a default offered"): take over a lane (the Chat tab's lane cards: plan, confirm, Use in Chat), or
@@ -1967,7 +2008,8 @@ function boot() {
             pop.classList.remove('oc-open');
             if (inline && window.ChatHost && window.ChatHost.setDrawerOpen) window.ChatHost.setDrawerOpen(false);
         };
-        agentFields.appendChild(save);
+        if (footEl) { footEl.textContent = ''; footEl.appendChild(save); footEl.hidden = selectedMode() === 'chat'; }
+        else agentFields.appendChild(save);
     }
 
     // Pinned chats (the lab manager) must NOT appear in chat history before passing the gate in this page session

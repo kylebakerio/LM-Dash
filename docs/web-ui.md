@@ -61,11 +61,19 @@ The chat composer offers:
 
 - **Attachments:** image, audio or video, when the model has an mmproj.
 - **Thinking level per request:** template default, xhigh, medium, low or off.
-  It is sent through `chat_template_kwargs`.
+  It is sent through `chat_template_kwargs`. It is in the settings (cog) menu,
+  with the system prompt and extra template kwargs.
 - **A show/hide-thinking toggle.**
-- **A system prompt** and extra template kwargs.
-- **A "web calls" count** for the web tools: 0 = off, N = up to N per answer,
-  -1 = unlimited.
+- **A "web calls" toggle** for the web tools: on = no limit per answer,
+  off = no web tools.
+- **The settings (cog) menu:** it scrolls inside its own height limit, and
+  the Save of a new agent chat's settings stays at its bottom. A tap or click
+  on the cog opens and closes it; a tap outside the composer or Esc closes it.
+  An open agent chat's controls apply at once and have no Save.
+- **The agent chat's context meter** shows the last step's tokens (prompt +
+  cached + completion) against the compaction point (window minus the
+  compaction reserve), which is what opencode compares. A compaction entry
+  says what the step before it had reached.
 
 The web tools run on the server:
 

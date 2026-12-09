@@ -1032,6 +1032,16 @@
                         <div id="composer-agent-slot" class="composer-drawer-sec"></div>
                         <div class="composer-drawer-sec composer-drawer-extras">
                             <div class="composer-drawer-row">
+                                <label class="composer-drawer-field composer-drawer-thinking" title="Sent per-request as chat_template_kwargs (needs --jinja; template must support it). Levels map to reasoning_effort for templates that read it (e.g. Qwen3.8).">
+                                    <span>Thinking</span>
+                                    <select id="chat-thinking">
+                                        <option value="">template default</option>
+                                        <option value="xhigh" selected>on · xhigh</option>
+                                        <option value="medium">on · medium</option>
+                                        <option value="low">on · low</option>
+                                        <option value="off">off</option>
+                                    </select>
+                                </label>
                                 <label class="composer-drawer-field">
                                     <span>System prompt</span>
                                     <input type="text" id="system-prompt" placeholder="system prompt (optional)">
@@ -1046,6 +1056,7 @@
                                 <button id="btn-clear-history" type="button" class="btn btn-ghost btn-sm !text-red-400/80 hover:!text-red-300">Clear history</button>
                             </div>
                         </div>
+                        <div id="composer-drawer-foot" class="composer-drawer-foot"></div>
                     </div>
                     <div id="composer-status-slot" class="composer-status-slot" hidden></div>
                     <textarea id="user-prompt" rows="1" disabled class="composer-input w-full bg-transparent border-0 px-3.5 md:px-4 pt-2 pb-1 text-[14px] leading-relaxed text-gray-100 disabled:opacity-50 resize-none" placeholder="Waiting for server..."></textarea>
@@ -1059,23 +1070,13 @@
                                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 01-6.364-6.364l10.94-10.94A3 3 0 1119.5 7.372L8.552 18.32m.009-.01l-.01.01m5.699-9.941l-7.81 7.81a1.5 1.5 0 002.112 2.13"/></svg>
                             </button>
                             <input type="file" id="image-file-input" accept="image/*,video/*,audio/*" multiple class="hidden">
-                            <label class="composer-chip" title="Sent per-request as chat_template_kwargs (needs --jinja; template must support it). Levels map to reasoning_effort for templates that read it (e.g. Qwen3.8).">
-                                <span>Thinking</span>
-                                <select id="chat-thinking" class="composer-select">
-                                    <option value="">template default</option>
-                                    <option value="xhigh" selected>on · xhigh</option>
-                                    <option value="medium">on · medium</option>
-                                    <option value="low">on · low</option>
-                                    <option value="off">off</option>
-                                </select>
-                            </label>
                             <label class="composer-chip cursor-pointer" title="Show or hide the thinking/reasoning blocks in the transcript (the model still thinks either way)">
                                 <input type="checkbox" id="chat-show-thinking" checked class="accent-indigo-500 rounded">
                                 show thinking
                             </label>
-                            <label class="composer-chip" title="Web calls per answer (searches and page fetches together): 0 = off, N = up to N, -1 = unlimited. When on, the model gets two tools: web_search (keyless DuckDuckGo, top 5 results with title, url and a short snippet) and web_fetch (reads one page: its readable text as markdown, capped at 12,000 characters; public sites only, never your LAN). Past the limit the model gets a 'limit reached' result and its next turn runs without the tools, so it answers from what it has.">
+                            <label class="composer-chip cursor-pointer" title="Web calls on or off. When on, the model gets two tools: web_search (keyless DuckDuckGo, top 5 results with title, url and a short snippet) and web_fetch (reads one page: its readable text as markdown, capped at 12,000 characters; public sites only, never your LAN), with no limit on how many it may use per answer. When off, it gets no web tools.">
+                                <input type="checkbox" id="chat-web-calls" checked class="accent-indigo-500 rounded">
                                 web calls
-                                <input type="number" id="chat-max-searches" min="-1" step="1" value="-1" class="w-9 bg-transparent border-0 p-0 text-[11.5px] font-mono text-gray-200 text-center">
                             </label>
                             <span id="input-token-count" class="text-[11px] text-gray-500 font-mono">~0 tokens</span>
                         </div>
@@ -1374,6 +1375,7 @@
     <script src="./ui/shared/pagediet.js"></script> <!-- the page's memory diet: telemetry thinned, the status stream closed while hidden, transcript windows (2026-12-07); before script.js -->
     <script src="./ui/shared/chatlive.js"></script> <!-- the chat's live pieces: message times, the prompt-reading bar, thinking sentences (2026-12-07); before script.js, which reads globalThis.ChatLive -->
     <script src="./ui/shared/composerkeys.js"></script> <!-- the chat composer's keys: Enter sends, Shift+Enter a newline (2026-12-04, Kyle); before script.js, which reads globalThis.ComposerKeys -->
+    <script src="./ui/shared/composerdrawer.js"></script> <!-- the composer's settings menu (cog: toggles, closes outside / on Esc) and the web calls toggle (2026-12-08, Kyle); before script.js, which reads globalThis.ComposerDrawer -->
     <script src="./ui/shared/push.js"></script> <!-- PWA Web Push alerts for Lab manager (2026-12-06) -->
     <script src="./script.js"></script>
     <script src="./ui/shared/sidegroups.js"></script> <!-- launch-sidebar group state + header summaries -->

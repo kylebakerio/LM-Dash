@@ -57,7 +57,7 @@
                 const i = msgIndex(st, info.id);
                 if (i < 0) st.messages.push({ info: { ...info }, parts: [] });
                 else st.messages[i] = { ...st.messages[i], info: { ...st.messages[i].info, ...info } };
-                if (info.role === 'assistant' && info.tokens && info.tokens.input) st.tokens = info.tokens;
+                if (info.role === 'assistant' && info.tokens && info.tokens.input && !isCompactionAssistant(st.messages[msgIndex(st, info.id)].info)) st.tokens = info.tokens;
                 if (info.error) st.error = errText(info.error);
                 return st;
             }
@@ -69,7 +69,7 @@
                 const j = parts.findIndex((x) => x.id === part.id);
                 if (j < 0) parts.push({ ...part }); else parts[j] = { ...part };
                 st.messages[mi] = { ...m0, parts };
-                if (part.type === 'step-finish' && part.tokens && part.tokens.input) st.tokens = part.tokens;
+                if (part.type === 'step-finish' && part.tokens && part.tokens.input && !isCompactionAssistant(m0.info)) st.tokens = part.tokens;
                 return st;
             }
             case 'message.part.delta': {
@@ -139,7 +139,7 @@
         for (const m of list || []) {
             st.messages.push({ info: { ...(m.info || {}) }, parts: (m.parts || []).map((x) => ({ ...x })) });
             const t = m.info && m.info.tokens;
-            if (m.info && m.info.role === 'assistant' && t && t.input) st.tokens = t;
+            if (m.info && m.info.role === 'assistant' && t && t.input && !isCompactionAssistant(m.info)) st.tokens = t;
         }
         return st;
     }
@@ -148,6 +148,48 @@
 
     function isCompactionAssistant(info) {
         return !!(info && (info.mode === 'compaction' || info.summary === true || info.agent === 'compaction'));
+    }
+
+    // THE CONTEXT OPENCODE COUNTS (2026-12-08, Kyle: "why is it compacting context while I see 50k out of 131k?"): opencode
+    // compares ONE step's tokens -- its prompt + cached + completion (the step's `total`) -- with the compaction point
+    // (limit.input - compaction.reserved), never the model server's window. The meter had shown the newest assistant
+    // message's tokens, which after a compaction is the summary call's own (42.7k in + 8.1k out = 50.8k) while the real
+    // context was 120.7k going in and 59-78k coming out.
+    function stepTokens(m) {
+        const t = m && m.info && m.info.tokens;
+        if (t && (Number(t.total) || Number(t.input))) return t;
+        const sf = [...((m && m.parts) || [])].reverse().find((x) => x.type === 'step-finish' && x.tokens && (Number(x.tokens.total) || Number(x.tokens.input)));
+        return sf ? sf.tokens : null;
+    }
+    function stepUsed(t) {
+        const c = (t && t.cache) || {};
+        return Number(t && t.total) || ((t.input || 0) + (t.output || 0) + (c.read || 0) + (c.write || 0));
+    }
+    // the last real (non-compaction) step before message index `before` -> its token count, or null
+    function lastStepUsed(msgs, before) {
+        for (let i = Math.min(before, msgs.length) - 1; i >= 0; i -= 1) {
+            const m = msgs[i];
+            if (!m || !m.info || m.info.role !== 'assistant' || isCompactionAssistant(m.info)) continue;
+            const t = stepTokens(m);
+            if (t) return stepUsed(t);
+        }
+        return null;
+    }
+    // { used, compacted } for the chat's meter: the last real step's count, and whether a compaction came after it (the next
+    // step then shows the new size); null when no step has finished
+    function contextUse(st) {
+        const msgs = (st && st.messages) || [];
+        let compacted = false;
+        for (let i = msgs.length - 1; i >= 0; i -= 1) {
+            const m = msgs[i];
+            if (!m || !m.info) continue;
+            if (m.info.role === 'user') { if ((m.parts || []).some((x) => x.type === 'compaction')) compacted = true; continue; }
+            if (m.info.role !== 'assistant') continue;
+            if (isCompactionAssistant(m.info)) { compacted = true; continue; }
+            const t = stepTokens(m);
+            if (t) return { used: stepUsed(t), compacted };
+        }
+        return null;
     }
 
     function msgCreatedMs(m) {
@@ -162,18 +204,20 @@
         const out = [];
         const sent = new Set(st.sent || []);
         const msgs = st.messages || [];
-        const pushCompaction = (id, compPart, asstMsg, lastIdx) => {
+        const pushCompaction = (id, compPart, asstMsg, lastIdx, firstIdx) => {
             const parts = (asstMsg && asstMsg.parts) || [];
             const info = (asstMsg && asstMsg.info) || {};
             const reasoning = parts.filter((x) => x.type === 'reasoning' && x.text).map((x) => x.text).join('\n');
             const text = parts.filter((x) => x.type === 'text' && x.text && !x.synthetic).map((x) => x.text).join('\n');
             const finished = Boolean(info.finish || info.error || parts.some((x) => x.type === 'step-finish') || lastIdx < msgs.length - 1 || !st.busy);
             const startedAt = (compPart && compPart.time && Number(compPart.time.start)) || msgCreatedMs(asstMsg) || null;
+            const before = lastStepUsed(msgs, firstIdx);   // the step the compaction followed: what opencode compared
             out.push({
                 kind: 'compaction',
                 id,
                 status: finished ? 'completed' : 'running',
                 auto: !!(compPart && compPart.auto),
+                ...(before != null ? { stepUsed: before } : {}),
                 reasoning,
                 text,
                 ...(startedAt ? { startedAt } : {}),
@@ -190,12 +234,12 @@
                     if (next && next.info && next.info.role === 'assistant' && isCompactionAssistant(next.info)) {
                         const created = msgCreatedMs(m);
                         const cp = created && !(compPart.time && compPart.time.start) ? { ...compPart, time: { start: created } } : compPart;
-                        pushCompaction(compPart.id || m.info.id, cp, next, mi + 1);
+                        pushCompaction(compPart.id || m.info.id, cp, next, mi + 1, mi);
                         mi += 1;
                     } else {
                         const created = msgCreatedMs(m);
                         const cp = created && !(compPart.time && compPart.time.start) ? { ...compPart, time: { start: created } } : compPart;
-                        pushCompaction(compPart.id || m.info.id, cp, null, mi);
+                        pushCompaction(compPart.id || m.info.id, cp, null, mi, mi);
                     }
                     continue;
                 }
@@ -206,7 +250,7 @@
                 continue;
             }
             if (isCompactionAssistant(m.info)) {
-                pushCompaction(m.info.id, null, m, mi);
+                pushCompaction(m.info.id, null, m, mi, mi);
                 continue;
             }
             const agent = m.info.agent || null;   // a pinned thread's record names its agent (12-04)
@@ -297,7 +341,7 @@
         return { events, rest };
     }
 
-    const api = { initial, reduce, fromMessages, noteSent, view, toolLine, toolState, busyLine, elapsed, permissionLine, parseSSE, sidOf };
+    const api = { initial, reduce, fromMessages, noteSent, view, contextUse, stepUsed, toolLine, toolState, busyLine, elapsed, permissionLine, parseSSE, sidOf };
     root.OcChatModel = api;
     if (typeof module === 'object' && module && module.exports) module.exports = api;
 })(globalThis);

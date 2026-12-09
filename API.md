@@ -950,6 +950,8 @@ and IPv6 local ranges are refused, and the connection is pinned to the
 address that was checked. Downloads stop at 5 MB and 15 s. Only HTML, XML,
 text and JSON are read.
 
-The chat clients' "web calls" setting (web chat bar number, CLI `/searches`)
-counts searches and fetches together: `0` = tools off, `N` = up to N per
-answer, `-1` = unlimited.
+The chat clients' "web calls" setting counts searches and fetches together:
+`0` = tools off, `N` = up to N per answer, `-1` = unlimited. The web chat bar
+has it as an on/off toggle (on = `-1`, off = `0`; a number saved by the old
+number box still reads: 0 is off, any other number is on); the CLI's
+`/searches` takes the number.

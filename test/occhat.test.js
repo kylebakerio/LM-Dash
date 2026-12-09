@@ -28,7 +28,7 @@ test('the finished turn: request, thinking and the bash call folded (status on t
     const text = r.textContent;
     assert.match(text, /📁 \/home\/u\/code\/proj/, 'where it runs');
     assert.match(text, /task driver · allow all/);
-    assert.match(text, /context 0\.1k \/ 131k/);
+    assert.match(text, /context 0\.1K \/ 108\.5K compaction point · window 131K/, 'the step\'s count against the compaction point (131,072 - 22,528), the window second');
     assert.match(text, /please run ls/);
     // 12-07: thinking folded with its last sentences on its line; the call a chip in a row of chips, its output built when opened
     const think = r.querySelector('details.oc-fold-reason');
