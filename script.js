@@ -9230,3 +9230,29 @@ const startNav = () => Nav.start({
 });
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startNav, { once: true });
 else startNav();
+
+// TAP TO READ (2026-12-08, Kyle on the tablet: experiment titles cut off with an ellipsis, and hover does not exist on touch).
+// On a touch screen the first tap on a cut-off text (Tailwind `truncate`, or a line clamp) shows it whole, wrapped; a second
+// tap does what a tap does there. Texts opened stay open when their page re-renders (matched by their text).
+(function tapToRead() {
+    if (!window.matchMedia || !window.matchMedia('(hover: none)').matches) return;
+    const st = document.createElement('style');
+    st.textContent = '.tap-open{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;-webkit-line-clamp:unset!important;display:block!important;overflow-wrap:anywhere}';
+    document.head.appendChild(st);
+    const SEL = '.truncate, [style*="line-clamp"]';
+    const opened = new Set();
+    const cut = (el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+    document.addEventListener('click', (e) => {
+        const t = e.target && e.target.closest ? e.target.closest(SEL) : null;
+        if (!t || t.classList.contains('tap-open') || !cut(t)) return;
+        t.classList.add('tap-open');
+        opened.add(t.textContent);
+        e.preventDefault(); e.stopPropagation();
+    }, true);
+    let pending = false;
+    new MutationObserver(() => {
+        if (pending || !opened.size) return;
+        pending = true;
+        requestAnimationFrame(() => { pending = false; for (const el of document.querySelectorAll(SEL)) if (!el.classList.contains('tap-open') && opened.has(el.textContent)) el.classList.add('tap-open'); });
+    }).observe(document.body, { childList: true, subtree: true });
+})();

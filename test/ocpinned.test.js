@@ -424,3 +424,36 @@ test('usage limits: the reset time is read from the error, the backend cannot be
     assert.strictEqual(m.limitOf('agy'), null, 'the limit passed');
     assert.ok(thread);
 });
+
+// 12-08 9:24 PM: Kyle switched to Gemini while the local check-in ran ("it is working": refused), and his message went to
+// the old agent's in-memory queue. Now: the switch waits for the turn's end and says so, his messages go to the new agent,
+// and the queue is saved with the chat (a restart never loses it).
+test('a switch during a turn waits for its end, then the waiting messages go to the new agent; the queue survives a restart', async () => {
+    const { mk, labDir, claude } = setup();
+    const m = mk();
+    const { def, thread } = pinDef(labDir);
+    m.pin('lab', def);
+    const a = await m.openPinned({ key: 'lab', owner: 'o', backend: 'opencode' });
+    FakeServe.hold = true;                       // the check-in turn runs on
+    await m.prompt(a.id, '[lab event, automated] 103 events', null, { automated: true });
+    const r = await m.switchBackend(a.id, 'claude');
+    assert.strictEqual(r.pendingBackend, 'claude');
+    assert.match(r.note, /switching to Claude Code when the current turn ends .*your messages wait and go to Claude Code then\. Stop ends the current turn now/);
+    assert.ok(thread.some((x) => x.role === 'note' && /switching to Claude Code when the current turn ends/.test(x.text)));
+    const q = await m.prompt(a.id, 'Kyle: are you there?');
+    assert.strictEqual(q.queued, true);
+    // a restart now: the waiting message and the switch are on disk
+    const m2 = mk();
+    m2.pin('lab', def);
+    const back = await m2.load(a.id);
+    assert.deepStrictEqual(back.queue.map((x) => x.text), ['Kyle: are you there?']);
+    assert.strictEqual(back.pendingBackend, 'claude');
+    // the turn ends (on the first manager): the switch happens, then the message goes to Claude Code
+    FakeServe.hold = false;
+    const oc = FakeServe.all.find((f) => f.calls.some((c) => /103 events/.test(c[2])));
+    for (const l of oc.listeners) l({ type: 'session.idle', properties: { sessionID: m.get(a.id).sessionID } });
+    await until(() => m.get(a.id).backend === 'claude' && claude.length && FakeServe.all[FakeServe.all.length - 1].calls.length);
+    const cl = FakeServe.all[FakeServe.all.length - 1];
+    assert.strictEqual(cl.calls[0][2], 'Kyle: are you there?');
+    await until(() => !m.get(a.id).state.busy);
+});

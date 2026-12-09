@@ -702,8 +702,8 @@ export function whoOf(chat, model) {
 export function tickTimes(root, now = Date.now()) {
     for (const sm of root.querySelectorAll('summary[data-oc-start]')) sm.textContent = `${sm.dataset.ocIcon || '⚙'} [running · ${M.elapsed(now - Number(sm.dataset.ocStart))}] ${sm.dataset.ocBase || ''}`;
     for (const m of root.querySelectorAll('summary [data-oc-compact-start]')) m.textContent = `compacting context · ${M.elapsed(now - Number(m.dataset.ocCompactStart))}`;
-    for (const c of root.querySelectorAll('[data-oc-busy][data-oc-start]')) c.textContent = `working · running ${c.dataset.ocTool || ''} ${M.elapsed(now - Number(c.dataset.ocStart))}`;
-    for (const c of root.querySelectorAll('[data-oc-busy][data-oc-compact-start]')) c.textContent = `working · compacting ${M.elapsed(now - Number(c.dataset.ocCompactStart))}`;
+    for (const c of root.querySelectorAll('[data-oc-busy][data-oc-start]')) c.textContent = `working · running ${c.dataset.ocTool || ''} ${M.elapsed(now - Number(c.dataset.ocStart))}${c.dataset.ocSuffix || ''}`;
+    for (const c of root.querySelectorAll('[data-oc-busy][data-oc-compact-start]')) c.textContent = `working · compacting ${M.elapsed(now - Number(c.dataset.ocCompactStart))}${c.dataset.ocSuffix || ''}`;
 }
 
 function wireScroll(root) {
@@ -815,7 +815,13 @@ export function renderView(root, state, opts = {}) {
     const busyChip = statusTarget.querySelector('[data-oc-busy]');
     const busyClass = `oc-chip${busy ? ' oc-busy' : ''}`;
     if (busyChip.className !== busyClass) busyChip.className = busyClass;
-    const busyText = M.busyLine(state, now);
+    // a turn in progress says when it started and which agent runs it (12-08: a page reopened mid-turn shows it), and a
+    // switch asked for meanwhile says it waits for the turn's end
+    const agentNm = (b) => ({ claude: 'Claude Code', agy: 'Gemini', opencode: 'local model' })[b] || b;
+    const startedAt = busy && state && state.turnStartedAt ? new Date(state.turnStartedAt) : null;
+    const busySuffix = `${startedAt ? ` (started ${startedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, ${agentNm(state.turnBackend || chat.backend || 'opencode')})` : ''}${busy && chat.pendingBackend ? ` · then switching to ${agentNm(chat.pendingBackend)}` : ''}`;
+    const busyText = `${M.busyLine(state, now)}${busySuffix}`;
+    if (busyChip.dataset.ocSuffix !== busySuffix) busyChip.dataset.ocSuffix = busySuffix;
     if (busyChip.textContent !== busyText) busyChip.textContent = busyText;
     const runTool = busy && !((state && state.permissions) || []).length ? [...entries].reverse().find((x) => x.kind === 'tool' && x.status !== 'completed' && x.status !== 'error' && x.time && x.time.start) : null;
     const runCompact = busy && entries.length && entries[entries.length - 1].kind === 'compaction' && entries[entries.length - 1].status === 'running' ? entries[entries.length - 1] : null;
