@@ -39,6 +39,7 @@ const path = require('path');
 const os = require('os');
 const { createInbox } = require('./labinbox');
 const R = require('./labrequests');
+const CR = require('./labcron');
 const { LANE_OPTIONS } = require('./lanemanager');
 
 const KEY = 'lab';
@@ -116,7 +117,7 @@ function agentLabel(backend, model) {
     if (backend === 'opencode') return model ? `local: ${model}` : 'local model';
     return model ? `${b} (${model})` : b;
 }
-const who = (r) => (r.role === 'owner' ? 'Kyle' : r.role === 'event' ? (r.source === 'claude' ? `Claude (agent ${r.agent || '?'})` : 'lane feed') : r.role === 'note' ? 'note' : `manager (${agentLabel(r.backend, r.model)})`);
+const who = (r) => (r.role === 'owner' ? 'Kyle' : r.role === 'event' ? (r.source === 'claude' ? `Claude (agent ${r.agent || '?'})` : r.source === 'cron' ? `cron (${(r.crons || []).join(', ')})` : 'lane feed') : r.role === 'note' ? 'note' : `manager (${agentLabel(r.backend, r.model)})`);
 const clip = (s, n, n0 = null) => { const t = String(s || ''); return t.length > n ? `${t.slice(0, n)} [... cut${n0 != null ? `: bin/lablog show ${n0}` : ''}]` : t; };
 
 // The thread as chat messages (the core's view of them)
@@ -146,7 +147,7 @@ function toMessages(recs) {
 // enough to hold Kyle's last `ownerTurns` messages (lane events no longer push him out); his messages and the replies in
 // full up to a cap, events and requests shortened; every record with its #N for `bin/lablog show N`.
 const CLIPS = { owner: 6000, assistant: 3000, request: 1500, event: 500 };
-const kindOf = (r) => (r.role === 'event' && r.source === 'claude' ? 'request' : r.role);
+const kindOf = (r) => (r.role === 'event' && (r.source === 'claude' || r.source === 'cron') ? 'request' : r.role);
 function seedText({ recs, stateText, threadFile, turns = 12, ownerTurns = 4, maxDigest = 4000, maxWindow = 36000, backend, lablog = 'bin/lablog' }) {
     const conv = recs.filter((r) => r.role !== 'note');
     let start = Math.max(0, conv.length - turns);
@@ -217,14 +218,21 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         return R.createRequests({ file: home(cfg().requests || path.join(path.dirname(t), 'requests.jsonl')),
             cursorFile: `${t.replace(/\.jsonl$/, '')}.requests-cursor.json`, repliesFile: home(cfg().replies || path.join(path.dirname(t), 'replies.jsonl')), now });
     };
-    // one wake message: the requests first (headed by theirs), then the lane events block
-    const wakeText = (ib, lines, reqs, rq, catchUpNow) => [reqs.length ? rq.compose(reqs) : null, lines.length ? ib.compose(lines, { catchUp: catchUpNow }) : null].filter(Boolean).join('\n\n');
+    // its crons (bin/labcron; files beside the thread unless labManager.crons says otherwise)
+    const crons = () => {
+        const d = path.dirname(thread().file);
+        return CR.createCrons({ file: home(cfg().crons || path.join(d, 'crons.json')), stateFile: path.join(d, 'crons-state.json'), logFile: path.join(d, 'crons-log.jsonl'), now });
+    };
+    // one wake message: the crons due, the requests (headed by theirs), then the lane events block
+    const wakeText = (ib, lines, reqs, rq, catchUpNow, due = [], cr = null) => [due.length && cr ? cr.compose(due) : null, reqs.length ? rq.compose(reqs) : null, lines.length ? ib.compose(lines, { catchUp: catchUpNow }) : null].filter(Boolean).join('\n\n');
     // a thread record: a request event is labelled (source claude, its agents and ids); an answer to one goes to the outbox
     function recordTurn(turn) {
         let rec = { at: new Date(now()).toISOString(), ...turn };
         if (turn.role === 'event') {
             const hs = R.parseHeaders(turn.text);
+            const cs = CR.parseHeaders(turn.text);
             if (hs.length) rec = { ...rec, source: 'claude', agent: [...new Set(hs.map((h) => h.agent))].join(', '), agents: hs.map((h) => h.agent), requests: hs.map((h) => h.id) };
+            else if (cs.length) rec = { ...rec, source: 'cron', crons: cs };
         } else if (turn.role === 'assistant') {
             try {
                 const q = R.answeredRequest(R.tailRecords(thread().file));
@@ -412,26 +420,30 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         const ev = ib ? ib.unseen() : { lines: [], end: 0 };
         const rq = requests();
         const rs = rq.unseen();
-        return { ib, lines: ev.lines, end: ev.end, rq, reqs: rs.requests, reqEnd: rs.end, reqAny: rs.any };
+        const cr = crons();
+        let due = [];
+        try { due = cr.due(); } catch (err) { log(`crons: ${err.message}`); }
+        return { ib, lines: ev.lines, end: ev.end, rq, reqs: rs.requests, reqEnd: rs.end, reqAny: rs.any, cr, due };
     }
     // the cursors move (and the outbox says delivered) only once the message reached the agent
     function delivered(u, how) {
         if (u.ib && u.lines.length) u.ib.commit(u.end);
         if (u.reqAny) { u.rq.commit(u.reqEnd); u.rq.delivered(u.reqs); }
+        if (u.due && u.due.length) u.cr.fired(u.due);
         lastWake = now(); catchUp = false;
-        log(`${u.lines.length} event(s)${u.reqs.length ? ` + ${u.reqs.length} Claude request(s)` : ''} delivered${how}`);
+        log(`${u.lines.length} event(s)${u.reqs.length ? ` + ${u.reqs.length} Claude request(s)` : ''}${u.due && u.due.length ? ` + ${u.due.length} cron(s)` : ''} delivered${how}`);
     }
 
     /** Deliver all unread inbox events and requests right now (used by laneManager once it has loaded a local model). */
     async function deliverNow() {
         const u = unread();
-        if (laneManager && laneManager.setDoing && (u.lines.length || u.reqs.length)) laneManager.setDoing(`a wake-up: ${[u.lines.length ? `${u.lines.length} lane event${u.lines.length > 1 ? 's' : ''}` : '', u.reqs.length ? `${u.reqs.length} Claude request${u.reqs.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' + ')}`);
-        if (!u.ib && !u.reqAny) return { delivered: false, reason: 'no inbox' };
-        if (!u.lines.length && !u.reqs.length) {
+        if (laneManager && laneManager.setDoing && (u.lines.length || u.reqs.length || u.due.length)) laneManager.setDoing(`a wake-up: ${[u.due.length ? `cron ${u.due.map((c) => c.name).join(', ')}` : '', u.lines.length ? `${u.lines.length} lane event${u.lines.length > 1 ? 's' : ''}` : '', u.reqs.length ? `${u.reqs.length} Claude request${u.reqs.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' + ')}`);
+        if (!u.ib && !u.reqAny && !u.due.length) return { delivered: false, reason: 'no inbox' };
+        if (!u.lines.length && !u.reqs.length && !u.due.length) {
             if (u.reqAny) u.rq.commit(u.reqEnd);   // malformed request lines only: passed over
             return { delivered: false, reason: 'no events' };
         }
-        const r = await chats.deliver(KEY, wakeText(u.ib, u.lines, u.reqs, u.rq, true), { details: u.ib && u.ib.details && u.lines.length ? u.ib.details(u.lines) : null });
+        const r = await chats.deliver(KEY, wakeText(u.ib, u.lines, u.reqs, u.rq, true, u.due, u.cr), { details: u.ib && u.ib.details && u.lines.length ? u.ib.details(u.lines) : null });
         if (r && r.delivered) delivered(u, ' (between-runs borrow)');
         return r || { delivered: false };
     }
@@ -444,14 +456,15 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         try {
             const u = unread();
             const { ib, lines } = u;
-            if (!ib && !u.reqAny) return { delivered: false, reason: 'no inbox' };
-            if (!lines.length && !u.reqs.length) {
+            if (!ib && !u.reqAny && !u.due.length) return { delivered: false, reason: 'no inbox' };
+            if (!lines.length && !u.reqs.length && !u.due.length) {
                 if (u.reqAny) u.rq.commit(u.reqEnd);   // malformed request lines only: passed over
                 if (laneManager && laneManager.phase() === 'waiting') await laneManager.advance();
                 return { delivered: false, reason: 'no events' };
             }
             // what wakes "between tests": an item ended, an alert, or a Claude agent's request (the rest ride along)
-            const trigger = u.reqs.length > 0 || lines.some((e) => e.kind === 'ended' || e.kind === 'alert');
+            const trigger = u.reqs.length > 0 || u.due.length > 0 || lines.some((e) => e.kind === 'ended' || e.kind === 'alert');
+            const cronDue = u.due.length > 0;   // a cron is an explicit schedule: it wakes whatever the wake mode says
             const w = wakeOf(cfg());
             const live = await chats.live(KEY);
             if (!live.live) {
@@ -462,10 +475,10 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
                         const b = await laneManager.maybeBorrow();
                         return { delivered: false, reason: `lane-borrow:${b.phase || b.reason || 'active'}` };
                     }
-                    if (w.mode !== 'off') {
+                    if (w.mode !== 'off' || cronDue) {
                         const wantBetween = w.mode !== 'between' || trigger;
                         const prev = lastEventAt();
-                        const intervalOk = !prev || now() - prev >= w.minutes * 60 * 1000;
+                        const intervalOk = cronDue || !prev || now() - prev >= w.minutes * 60 * 1000;
                         if (wantBetween && intervalOk) {
                             const b = await laneManager.maybeBorrow();
                             return { delivered: false, reason: b.borrowed ? `lane-borrow:${b.phase}` : (b.reason || live.reason || 'not live') };
@@ -475,14 +488,14 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
                 return { delivered: false, reason: live.reason || 'not live' };
             }
             if (live.busy) return { delivered: false, reason: 'busy' };
-            const due = catchUp || live.fresh;
+            const due = catchUp || live.fresh || cronDue;
             if (!due) {
                 if (w.mode === 'off') return { delivered: false, reason: 'wake off' };
                 // between tests: an item finished (or an alert); starts and idle ticks ride along with the next one
                 if (w.mode === 'between' && !trigger) return { delivered: false, reason: 'no item finished' };
                 if (lastWake && now() - lastWake < w.minutes * 60 * 1000) return { delivered: false, reason: 'too soon' };
             }
-            const r = await chats.deliver(KEY, wakeText(ib, lines, u.reqs, u.rq, due), { details: ib && ib.details && lines.length ? ib.details(lines) : null });
+            const r = await chats.deliver(KEY, wakeText(ib, lines, u.reqs, u.rq, catchUp || live.fresh, u.due, u.cr), { details: ib && ib.details && lines.length ? ib.details(lines) : null });
             if (r && r.delivered) delivered(u, due ? ' (catch-up)' : '');
             return r || { delivered: false };
         } catch (err) {

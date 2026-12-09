@@ -26,7 +26,7 @@ function setup(cfgOver = {}) {
         ask(key, q) { this.asks.push(q); return new Promise((r) => { this.answer = r; }); } };
     const lm = L.createLabManager({ config: () => ({ labManager: cfg }), saveConfig: async (c) => { saved.push(c); cfg = c; }, chats, logsDir: root, now: () => t });
     const ev = (kind, text, at = '2026-12-04T14:00:00Z') => fs.appendFileSync(inbox, `${JSON.stringify({ at, kind, text })}\n`);
-    return { root, dir, inbox, lm, chats, saved, ev, cfg: () => cfg, advance: (ms) => { t += ms; } };
+    return { root, dir, inbox, lm, chats, saved, ev, cfg: () => cfg, advance: (ms) => { t += ms; }, at: (ms) => { t = ms; } };
 }
 
 test('catch-up: the first live tick after a start delivers everything unread at once, whatever the wake mode; then the mode holds', async () => {
@@ -359,4 +359,32 @@ test('toMessages: each record\'s time (at) is its message\'s created time; a rec
 test('the Lab manager\'s own opencode session never gets the driver\'s edge-check turn (0.4.4b: settings.edgeCheck false)', () => {
     const o = setup();
     assert.equal(o.lm.def.settings.edgeCheck, false);
+});
+
+// 12-08 (Kyle: a cron tool for the manager): a due cron (bin/labcron's file) wakes the manager through the same path as the
+// lane events, labelled, whatever the wake mode; it is marked fired only once delivered, and fires once per occurrence.
+test('crons: a due one is delivered in its own labelled block (even with wake off), fired once; daily = once a day, never before it was set', async () => {
+    const CR = require('../lib/labcron.js');
+    const { lm, chats, root, at } = setup({ wake: 'off' });
+    const t = Date.parse('2026-12-09T15:30:00Z');   // 8:30 AM Denver
+    const doc = { crons: [
+        { id: 'upstream-digest', name: 'Upstream digest', kind: 'daily', at: '08:00', prompt: 'Run the digest and tell Kyle what matters.', enabled: true, created_at: '2026-12-08T03:00:00Z', updated_at: '2026-12-08T03:00:00Z' },
+        { id: 'later', name: 'later', kind: 'once', at: '2026-12-09T23:00:00Z', prompt: 'not yet', enabled: true, created_at: '2026-12-09T00:00:00Z' },
+        { id: 'new-daily', name: 'set after 8', kind: 'daily', at: '08:00', prompt: 'p', enabled: true, created_at: '2026-12-09T15:10:00Z', updated_at: '2026-12-09T15:10:00Z' },
+    ] };
+    fs.writeFileSync(path.join(root, 'crons.json'), JSON.stringify(doc));
+    const cr = CR.createCrons({ file: path.join(root, 'crons.json'), stateFile: path.join(root, 'crons-state.json'), logFile: path.join(root, 'crons-log.jsonl'), now: () => t });
+    assert.deepStrictEqual(cr.due().map((c) => [c.id, c.at]), [['upstream-digest', '2026-12-09T15:00:00.000Z']], '8:00 AM Denver = 15:00Z; the one set at 8:10 waits for tomorrow');
+    at(t);
+    const r = await lm.tick();
+    assert.strictEqual(r.delivered, true, JSON.stringify(r));
+    const text = chats.delivered.pop();
+    assert.match(text, /^\[lab cron, automated\] \(cron upstream-digest: Upstream digest, daily, due 2026-12-09T15:00:00.000Z\)\nRun the digest/);
+    assert.match(text, /A scheduled wake-up from the crons file \(bin\/labcron\)/);
+    lm.def.record({ role: 'event', text });
+    const rec = fs.readFileSync(path.join(root, 'thread.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).pop();
+    assert.deepStrictEqual([rec.source, rec.crons], ['cron', ['upstream-digest']]);
+    assert.deepStrictEqual(cr.due(), [], 'fired: not again today');
+    const tomorrow = CR.createCrons({ file: path.join(root, 'crons.json'), stateFile: path.join(root, 'crons-state.json'), logFile: path.join(root, 'crons-log.jsonl'), now: () => t + 24 * 3600 * 1000 });
+    assert.deepStrictEqual(tomorrow.due().map((c) => c.id), ['upstream-digest', 'later', 'new-daily'], 'next day: the daily ones again, and the one-time one whose time came');
 });
