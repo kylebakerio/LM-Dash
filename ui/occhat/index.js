@@ -762,6 +762,31 @@ function ensureSkeleton(root, doc) {
     return view;
 }
 
+// THE PINNED CHAT'S STATUS, always on top (2026-12-08, Kyle: "the state -- whether a local model is currently connected as
+// lab manager or not -- should be a lot clearer ... nothing visible, no thinking, no transcript"): which agent is in charge
+// (the local model by name), the card it holds, whether a turn runs (who started it, since when, what it is doing now),
+// a switch waiting for the turn's end (with Cancel) and the messages waiting. -> {lines: [text], pending: backend | null}
+export function pinnedStatus(chat = {}, state = null, { model = null, now = Date.now() } = {}) {
+    const nm = (b) => ({ claude: 'Claude Code', agy: 'Gemini', opencode: 'the local model' })[b] || b || '?';
+    const bk = chat.backend || 'opencode';
+    const short = (m) => (m ? String(m).split('/').pop().replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '') : '');
+    const card = ((chat.controls || []).find((c) => c.key === 'card') || {}).value || '';
+    const lines = [];
+    if (bk === 'opencode') {
+        const m = short(model) || chat.agentModel || (state && state.agentModel) || '';
+        lines.push(model ? `In charge: local model ${m}, loaded${card ? ` · ${card}` : ''}` : `In charge: the local model, NOT loaded now${card ? ` · ${card}` : ''} -- your message gets it a card ("Chat now") or waits for the next check-in`);
+    } else lines.push(`In charge: ${nm(bk)}${card && !/^no card held/.test(card) ? ` · ${card}` : ''}`);
+    if (state && state.busy) {
+        const t = state.turnStartedAt ? new Date(state.turnStartedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
+        const by = state.turnBy === 'you' ? 'your message' : state.turnBy || 'a turn';
+        lines.push(`Now: working on ${by}${t ? ` since ${t}` : ''} (${nm(state.turnBackend || bk)}) · ${M.busyLine(state, now).replace(/^working · ?/, '') || 'working'}`);
+    } else lines.push('Now: idle, nothing running');
+    if (chat.pendingBackend) lines.push(`Switching to ${nm(chat.pendingBackend)} when this turn ends`);
+    const q = (chat.queued || []).length;
+    if (q) lines.push(`${q} message${q > 1 ? 's' : ''} of yours waiting (below: edit or delete before they go)`);
+    return { lines, pending: chat.pendingBackend || null };
+}
+
 export function renderView(root, state, opts = {}) {
     const doc = root.ownerDocument;
     const now = Date.now();
@@ -778,6 +803,33 @@ export function renderView(root, state, opts = {}) {
     const permsBox = [...view.children].find((c) => c.dataset.ocPart === 'perms');
     const errsBox = [...view.children].find((c) => c.dataset.ocPart === 'errs');
     const planBox = [...view.children].find((c) => c.dataset.ocPart === 'plan');
+    // the pinned chat's status panel, on top of the transcript (always visible)
+    let pinBox = [...view.children].find((c) => c.dataset.ocPart === 'pinstat');
+    if (chat.pinned) {
+        if (!pinBox) {
+            pinBox = el(doc, 'div', 'oc-pinstat');
+            pinBox.dataset.ocPart = 'pinstat';
+            pinBox.setAttribute('style', 'position:sticky;top:0;z-index:3;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--surface-1);font-size:12px;line-height:1.45');
+            view.insertBefore(pinBox, msgs || view.firstChild);
+        }
+        const ps = pinnedStatus(chat, state, { model: opts.model, now });
+        const sig = JSON.stringify(ps);
+        if (pinBox._sig !== sig) {
+            pinBox._sig = sig;
+            pinBox.textContent = '';
+            ps.lines.forEach((t, i) => {
+                const d = el(doc, 'div', i === 0 ? 'oc-pinstat-head' : null, t);
+                if (i === 0) d.style.fontWeight = '600';
+                if (ps.pending && /^Switching to /.test(t)) {
+                    const b = el(doc, 'button', 'oc-btn', 'Cancel'); b.type = 'button'; b.dataset.ocCancelSwitch = '1';
+                    b.style.marginLeft = '8px';
+                    b.onclick = () => opts.onBackend && opts.onBackend(chat.backend || 'opencode');
+                    d.appendChild(b);
+                }
+                pinBox.appendChild(d);
+            });
+        }
+    } else if (pinBox) pinBox.remove();
 
     // When statusHost (#composer-status-slot) is provided, the answering/status/Stop/error strip lives integrated at the
     // bottom inside the composer card instead of sticky at the top of the transcript.
@@ -869,7 +921,7 @@ export function renderView(root, state, opts = {}) {
     const bks = (opts.backends || []).filter((b) => b.available || b.id === chat.backend);
     const bksAll = (opts.backends || []).filter((b) => b.available || b.id === chat.backend || b.limitText);
     const modes = !chat.pinned && Array.isArray(opts.modes) && opts.modes.length && chat.settings && chat.settings.mode ? opts.modes : null;
-    const settingsSig = JSON.stringify([chat.id, chat.dir, chat.pinned, chat.backend, opts.model, ctx, chat.settings, chat.controls, bksAll.map((b) => [b.id, b.name, b.limitText || '']), !!hostRow, modes && modes.map((m) => m.id)]);
+    const settingsSig = JSON.stringify([chat.id, chat.dir, chat.pinned, chat.backend, chat.pendingBackend || null, opts.model, ctx, chat.settings, chat.controls, bksAll.map((b) => [b.id, b.name, b.limitText || '']), !!hostRow, modes && modes.map((m) => m.id)]);
     if (moreRow._ocSig !== settingsSig) {
         moreRow._ocSig = settingsSig;
         moreRow.textContent = '';
@@ -885,7 +937,9 @@ export function renderView(root, state, opts = {}) {
                 // 12-08: the pinned chat's agents by what they are (opencode = the local model; it starts one if none is up)
                 // a backend at its usage limit shows greyed with the time it resets (12-08); it cannot be picked
                 const nm = (b) => `${b.id === 'opencode' ? 'Local model (opencode)' : b.id === 'agy' ? 'Gemini (agy)' : b.id === 'claude' ? 'Claude Code' : b.name}${b.limitText ? ` (\u23F1 limit until ${b.limitText})` : ''}`;
-                for (const b of bksAll) { const o = el(doc, 'option', null, nm(b)); o.value = b.id; if (b.limitText && b.id !== (chat.backend || 'opencode')) o.disabled = true; if (b.id === (chat.backend || 'opencode')) o.selected = true; sel.appendChild(o); }
+                // a switch waiting for the turn's end shows as the pick, marked (picking the current agent cancels it)
+                const shown = chat.pendingBackend || chat.backend || 'opencode';
+                for (const b of bksAll) { const o = el(doc, 'option', null, `${nm(b)}${chat.pendingBackend && b.id === chat.pendingBackend ? ' (after this turn)' : ''}`); o.value = b.id; if (b.limitText && b.id !== (chat.backend || 'opencode')) o.disabled = true; if (b.id === shown) o.selected = true; sel.appendChild(o); }
                 sel.setAttribute('data-oc-backend', '');
                 sel.onchange = () => opts.onBackend && opts.onBackend(sel.value);
                 lab.appendChild(sel); target.appendChild(lab);

@@ -325,6 +325,8 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
             pending = null;
         },
         onStart: () => { catchUp = true; },
+        // what started an automated turn, in words (the chat's status line)
+        turnLabel: ({ text }) => (/^\[from Claude, automated\]/.test(text) ? 'a Claude agent\'s request' : /^\[lab cron, automated\]/.test(text) ? 'a cron' : /^\[lab event/.test(text) ? 'a check-in (lane events)' : 'an automated message'),
         // the chat moved to another agent: a local session keeps its card only while the chat is on local
         // (away from local while the lane still waits for its item: the wait is dropped, the lane takes its next item)
         onSwitch: ({ from, to }) => {

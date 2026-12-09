@@ -775,3 +775,35 @@ test('an open chat offers its interaction mode; a change goes to onMode; none fo
     renderView(n, stateUpTo(null), { chat: { ...CHAT, settings: { mode: null } }, modes });
     assert.strictEqual(n.querySelector('[data-oc-chat-mode]'), null, 'no mode: no choice');
 });
+
+// 12-08 (Kyle, 9:50 PM: "whether a local model is currently connected as lab manager or not should be a lot clearer"): the
+// pinned chat shows its status on top -- who is in charge (the local model by name, loaded or not), the card, the running
+// turn (who started it, since when), a switch waiting for the turn's end with Cancel, the messages waiting.
+test('pinned chat: an always-visible status panel on top; Cancel undoes a scheduled switch; the picker shows it as "(after this turn)"', async () => {
+    const { renderView, pinnedStatus } = await load();
+    const r = root();
+    const picked = [];
+    const chat = { ...CHAT, pinned: 'lab', backend: 'opencode', pendingBackend: 'agy', queued: [{ id: 'q1', text: 'are you there?' }],
+        controls: [{ key: 'card', type: 'info', label: 'card', value: 'local model up on local-rocm1 since 9:09 PM: working on a wake-up: 103 lane events' }] };
+    const st = { ...stateUpTo((e) => e.type === 'message.part.updated'), busy: true, turnStartedAt: Date.parse('2026-12-09T04:09:20Z'), turnBy: 'a check-in (lane events)', turnBackend: 'opencode' };
+    renderView(r, st, { chat, model: '/data/m/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf', backends: [{ id: 'opencode', name: 'opencode', available: true }, { id: 'agy', name: 'agy', available: true }], onBackend: (b) => picked.push(b), onStop: () => {} });
+    const panel = r.querySelector('[data-oc-part="pinstat"]');
+    assert.ok(panel, 'the status panel is there');
+    const text = panel.textContent;
+    assert.match(text, /In charge: local model Qwen4-35B-A3B-UD-IQ4_XS, loaded · local model up on local-rocm1/);
+    assert.match(text, /Now: working on a check-in \(lane events\) since/);
+    assert.match(text, /Switching to Gemini when this turn ends/);
+    assert.match(text, /1 message of yours waiting/);
+    panel.querySelector('[data-oc-cancel-switch]').onclick();
+    assert.deepStrictEqual(picked, ['opencode'], 'Cancel picks the current agent = the switch is cancelled');
+    const opt = [...r.querySelectorAll('[data-oc-backend] option')].find((o) => o.value === 'agy');
+    assert.ok(opt && /\(after this turn\)/.test(opt.textContent) && opt.selected, 'the picker shows the scheduled switch');
+    // not loaded, idle, on local: said plainly
+    const idle = pinnedStatus({ pinned: 'lab', backend: 'opencode', controls: [{ key: 'card', value: 'no card held; local-rocm1 returned at 9:50 PM after 41 min' }] }, { busy: false }, { model: null });
+    assert.match(idle.lines[0], /In charge: the local model, NOT loaded now · no card held/);
+    assert.strictEqual(idle.lines[1], 'Now: idle, nothing running');
+    // a plain chat: no panel
+    const r2 = root();
+    renderView(r2, st, { chat: CHAT, model: '/m/x.gguf', onStop: () => {} });
+    assert.strictEqual(r2.querySelector('[data-oc-part="pinstat"]'), null);
+});

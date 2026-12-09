@@ -470,3 +470,26 @@ test('a gate pass that asks for an agent it cannot switch to still opens the cha
     assert.match(c.note, /could not switch to Claude Code: Claude Code is at its usage limit/);
     assert.ok(thread.some((x) => x.role === 'note' && /could not switch to Claude Code/.test(x.text)));
 });
+
+test('a scheduled switch can be cancelled (picking the current agent); a turn says who started it', async () => {
+    const { mk, labDir } = setup();
+    const m = mk();
+    const { def, thread } = pinDef(labDir, { turnLabel: ({ text }) => (/^\[lab event/.test(text) ? 'a check-in (lane events)' : null) });
+    m.pin('lab', def);
+    const a = await m.openPinned({ key: 'lab', owner: 'o', backend: 'opencode' });
+    FakeServe.hold = true;
+    await m.prompt(a.id, '[lab event, automated] cancel-test events', null, { automated: true });
+    assert.strictEqual(m.get(a.id).state.turnBy, 'a check-in (lane events)');
+    assert.ok(m.get(a.id).state.turnStartedAt > 0);
+    await m.switchBackend(a.id, 'claude');
+    assert.strictEqual(m.get(a.id).pendingBackend, 'claude');
+    const r = await m.switchBackend(a.id, 'opencode');
+    assert.match(r.note, /the switch to Claude Code is cancelled: the local model \(opencode\) stays in charge/);
+    assert.strictEqual(m.get(a.id).pendingBackend, null);
+    assert.ok(thread.some((x) => x.role === 'note' && /is cancelled/.test(x.text)));
+    FakeServe.hold = false;
+    const oc = FakeServe.all.find((f) => f.calls.some((c) => /cancel-test events/.test(c[2])));
+    for (const l of oc.listeners) l({ type: 'session.idle', properties: { sessionID: m.get(a.id).sessionID } });
+    await until(() => !m.get(a.id).state.busy);
+    assert.strictEqual(m.get(a.id).backend, 'opencode', 'no switch happened');
+});
