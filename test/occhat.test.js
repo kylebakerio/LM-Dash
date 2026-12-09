@@ -114,7 +114,7 @@ async function bootPage(fetchImpl) {
     window.ChatHost = { isNewChat: () => true, adoptOc: (o) => adopted.push(o), updateOc() {}, forgetOc() {}, newChat() {} };
     await import(`../ui/occhat/index.js?page=${Math.random()}`);
     await new Promise((r) => setTimeout(r, 20));   // its /api/oc/config answer
-    return { window, document, adopted, opened };
+    return { window, document, adopted, opened, store };
 }
 const jsonRes = (o) => ({ ok: true, status: 200, json: async () => o });
 // the config answers (agent mode offered) unless a test says otherwise; `first` answers /api/oc/first
@@ -192,7 +192,7 @@ test('a pinned chat (2026-12-04, the bench plugin\'s lab manager): offered when 
     assert.ok(!calls[0].settings.dir, 'the lab folder is the machine\'s, never the page\'s');
 });
 
-test('Lab manager ticked fills everything in (Kyle 12-04): its own fields off, agent mode on, the agent "auto" (not sent)', async () => {
+test('Lab manager ticked fills everything in (Kyle 12-04): its own fields off, agent mode on, the agent in charge now preselected (not sent; no "auto" row, 12-09)', async () => {
     const calls = [];
     const backends = [{ id: 'opencode', name: 'opencode', available: true }, { id: 'claude', name: 'Claude Code', installed: true, available: true }];
     const p = await bootPage(routes(async (u, o) => { calls.push(JSON.parse(o.body)); return jsonRes({ plain: true }); }, undefined, async () => jsonRes({ enabled: true, hint: null, pinned: [{ key: 'lab', title: 'Lab manager' }], backends })));
@@ -201,16 +201,18 @@ test('Lab manager ticked fills everything in (Kyle 12-04): its own fields off, a
     const pop = p.document.getElementById('oc-pop');
     const labBox = pop.querySelector('[data-oc-lab]');
     labBox.checked = true; labBox.onchange();
-    const inputs = [...pop.querySelectorAll('input, select')].filter((x) => !x.hasAttribute('data-oc-mode') && !x.hasAttribute('data-oc-backend'));
+    const inputs = [...pop.querySelectorAll('input, select')].filter((x) => !x.hasAttribute('data-oc-mode') && !x.hasAttribute('data-oc-backend') && !x.hasAttribute('data-oc-launch'));
     assert.ok(labBox.checked, 'Lab manager mode selected in ternary toggle');
     assert.ok(inputs.every((x) => x.disabled), 'directory, permissions, driver, prompt, docs, agent, reserve, window: filled in by the dashboard');
     const sel = pop.querySelector('[data-oc-backend]');
-    assert.strictEqual([...sel.options].find((o) => o.selected).value, 'auto');
+    assert.strictEqual([...sel.options].find((o) => o.value === 'auto'), undefined, 'no "auto" option: the picker lists the real agents');
+    assert.strictEqual([...sel.options].find((o) => o.selected).value, 'opencode', 'it starts on the agent now in charge');
     pop.querySelector('[data-oc-save]').onclick();
     await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(JSON.parse(p.store.get('occhat.settings')).backend, 'auto', 'not picking another keeps the old stored "auto"');
     await p.window.OcChat.beforeSend('the phrase');
     assert.strictEqual(calls[0].settings.pinned, 'lab');
-    assert.ok(!('backend' in calls[0].settings), 'auto: the server keeps the chat\'s own agent');
+    assert.ok(!('backend' in calls[0].settings), 'the server keeps the chat\'s own agent');
 });
 
 test('pinned chat does not appear in chat history before passing the gate; unlocks only after /api/oc/first adopts it', async () => {

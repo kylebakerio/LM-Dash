@@ -182,7 +182,7 @@ const CSS = `
 .oc-more .oc-chip select,.oc-more .oc-chip input{max-width:100%;min-width:0}
 .oc-btn{font-size:11.5px;padding:2px 10px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface-2);color:var(--text-1);cursor:pointer}
 .oc-btn:hover{border-color:var(--accent-line)}
-@media (pointer:coarse){.composer-drawer-foot .oc-btn{min-height:36px;padding:4px 20px;font-size:13px}}
+@media (pointer:coarse){.composer-drawer-foot .oc-btn{min-height:44px;padding:4px 20px;font-size:14px}}
 .oc-btn.oc-danger{color:var(--bad)}
 .oc-msgs{display:flex;flex-direction:column;gap:8px;min-width:0;max-width:100%}
 .oc-user{align-self:flex-end;max-width:85%;background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:8px 12px;white-space:pre-wrap;word-break:break-word;box-sizing:border-box}
@@ -247,6 +247,7 @@ const CSS = `
 .oc-drawer-active .oc-chip{white-space:normal;overflow-wrap:anywhere;border-radius:8px;padding:4px 8px;flex-wrap:wrap;max-width:100%;min-width:0;overflow:visible}
 .oc-drawer-active .oc-chip select,.oc-drawer-active .oc-chip input{max-width:100%;min-width:0}
 @media (max-width:767px){.oc-seg-btn{padding:2px 6px;font-size:11px}}
+@media (max-width:480px){.oc-btn{min-height:44px;padding:0 16px;font-size:14px}.oc-seg-btn{min-height:44px;padding:0 14px;font-size:14px}.oc-seg{padding:3px}.oc-tab{min-height:44px;padding:0 14px;font-size:14px}.oc-chip{font-size:13px}.oc-drawer-form{font-size:14px}.oc-drawer-form input[type=text],.oc-drawer-form input[type=number],.oc-drawer-form select,.oc-drawer-active select{min-height:44px;font-size:16px;padding:6px 10px}.oc-drawer-form label>span{flex-basis:100%}.oc-drawer-form input[type=checkbox]{width:24px;height:24px}.oc-note{font-size:13px}.composer-drawer-foot .oc-btn{width:100%}}
 .oc-user[data-oc-time]::after,.oc-text[data-oc-time]::after{content:attr(data-oc-time);display:block;margin-top:3px;font-family:var(--font-mono);font-size:10.5px;line-height:1.2;font-style:normal;color:var(--text-muted)}
 .oc-user[data-oc-time]::after{text-align:right}
 .oc-tools{display:flex;flex-wrap:wrap;gap:4px;align-items:flex-start;min-width:0;max-width:100%}
@@ -725,6 +726,21 @@ export function whoOf(chat, model) {
     if (b !== 'opencode') return AGENT_NAMES[b] || b;
     const m = model ? String(model).split('/').pop().replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '') : '';
     return `opencode${m ? ` · ${m}` : ''}`;
+}
+
+// The agent in plain words (2026-12-09, Kyle: "what does auto mean? ... how can I tell whether a local model is active"): Claude
+// Code, Gemini, or the local model by its name (the lab manager's launch profile, "opt · Qwen4-35B-A3B UD-IQ4_XS · 128k · ..."
+// -> "Qwen4-35B-A3B UD-IQ4_XS")
+export function profileModel(profile) {
+    const parts = String(profile || '').split(' · ').map((x) => x.trim()).filter(Boolean);
+    if (!parts.length) return '';
+    return parts.length > 1 && parts[0].length <= 4 ? parts[1] : parts[0];
+}
+export function agentWords(id, profile = null) {
+    if (id === 'claude') return 'Claude Code';
+    if (id === 'agy') return 'Gemini';
+    const m = profileModel(profile);
+    return m ? `Local model (${m})` : 'Local model';
 }
 
 // the running times tick without a redraw (every second): a running tool's line, compaction prefill, and the busy chip
@@ -1425,8 +1441,12 @@ function boot() {
         try { syncThinking(); } catch { /* the select keeps what it shows */ }
     };
 
-    async function api(method, url, body) {
-        const r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+    async function api(method, url, body, { timeoutMs = 0 } = {}) {
+        const ctl = timeoutMs && typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = ctl ? setTimeout(() => ctl.abort(), timeoutMs) : null;
+        let r;
+        try { r = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin', ...(ctl ? { signal: ctl.signal } : {}) }); }
+        finally { if (timer) clearTimeout(timer); }
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
         return j;
@@ -1870,13 +1890,22 @@ function boot() {
         const footEl = inline ? doc.getElementById('composer-drawer-foot') : null;
 
         const bks = (cfg && cfg.backends) || setup.backends || [{ id: 'opencode', name: 'opencode', available: true }];
-        const bkLabel = (b) => `${b.name}${b.available ? (b.id === 'opencode' ? ' (local model)' : '') : b.note ? ' (needs set-up)' : b.installed ? ` ${b.version || ''} (not in this version)` : ' (not installed)'}`;
-        // a pinned chat's agent is its own ("auto": the one it runs, else the plugin's default) unless one is picked here
-        const bkOpts = [...(labBox ? [['auto', 'auto (the lab manager keeps its own agent)']] : []), ...bks.map((b) => [b.id, bkLabel(b)])];
-        const bkNow = d.backend === 'auto' || (labBox && labBox.checked && !d.backend) ? 'auto' : d.backend && (bks.find((b) => b.id === d.backend) || {}).available ? d.backend : 'opencode';
+        // The lab manager's own agent is the one it is on NOW (the dashboard's status names it): the picker lists the real agents and
+        // starts on that one -- no "auto" row (12-09, Kyle: "what does auto mean?"). Not picking another leaves the manager where it
+        // is (kept as the old stored "auto", not sent); a pick that differs is sent and switches it. Saved values from before still work.
+        const labNow = !!(labBox && labBox.checked);
+        const pinInfo = pinKey ? pins.find((x) => x.key === pinKey) || null : null;
+        const liveAgent = (pinInfo && pinInfo.backend) || 'opencode';
+        const bkLabel = (b) => {
+            const what = labNow ? agentWords(b.id, pinInfo && pinInfo.launchProfile) : `${b.name}${b.id === 'opencode' ? ' (local model)' : ''}`;
+            return `${what}${b.available ? '' : b.note ? ' (needs set-up)' : b.installed ? ` ${b.version || ''} (not in this version)` : ' (not installed)'}`;
+        };
+        const bkOpts = bks.map((b) => [b.id, bkLabel(b)]);
+        const okAgent = (id) => !!id && id !== 'auto' && !!(bks.find((b) => b.id === id) || {}).available;
+        const bkNow = labNow ? (okAgent(d.backend) ? d.backend : okAgent(liveAgent) ? liveAgent : 'opencode') : okAgent(d.backend) ? d.backend : 'opencode';
         const backend = row('Agent', sel(bkOpts, bkNow), agentFields);
         backend.setAttribute('data-oc-backend', '');
-        for (const o of backend.options) o.disabled = o.value !== 'auto' && !(bks.find((b) => b.id === o.value) || {}).available;
+        for (const o of backend.options) o.disabled = !(bks.find((b) => b.id === o.value) || {}).available;
         for (const b of bks) if (b.note) agentFields.appendChild(el(doc, 'div', 'oc-note', `${b.name}: ${b.note}`));
         const dir = el(doc, 'input', null); dir.type = 'text'; dir.value = d.dir || ''; dir.placeholder = (cfg && cfg.roots && cfg.roots[0]) ? `${cfg.roots[0]}/…` : '/path/to/project';
         const dl = el(doc, 'datalist', null); dl.id = 'oc-dirs';
@@ -1921,16 +1950,19 @@ function boot() {
                 if (footEl) footEl.hidden = m === 'chat';   // nothing to save in a plain web chat
             }
             if (isLab && changedByUser) {
-                const a = [...backend.options].find((o) => o.value === 'auto');
+                const a = [...backend.options].find((o) => o.value === liveAgent && !o.disabled);   // the agent in charge now
                 if (a) a.selected = true;
-            } else if (m === 'agent' && changedByUser && backend.value === 'auto') {
-                const oc = [...backend.options].find((o) => o.value === 'opencode');
-                if (oc) oc.selected = true;
             }
             if (typeof drawOffer === 'function') drawOffer();
         };
         for (const obj of Object.values(radios)) obj.input.onchange = () => syncModeUI(true);
-        agentFields.appendChild(el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the Thinking select in this menu, per message.` : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`));
+        const modelUp = !!(cfg && cfg.model) || !!(window.ChatHost && typeof window.ChatHost.isModelLoaded === 'function' && window.ChatHost.isModelLoaded());
+        const lmName = agentWords('opencode', pinInfo && pinInfo.launchProfile);
+        const labNote = () => (liveAgent === 'opencode'
+            ? (modelUp ? `${lmName} is loaded and in charge.` : `${lmName} not loaded: it loads at the next check-in, or when you press Chat now.`)
+            : `${agentWords(liveAgent)} is in charge: no local model is needed.`);
+        if (labNow) agentFields.appendChild(el(doc, 'div', 'oc-note', labNote()));
+        agentFields.appendChild(el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the Thinking select in this menu, per message.` : labNow ? 'Thinking: the Thinking select in this menu, per message.' : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`));
         if (cfg && cfg.roots) agentFields.appendChild(el(doc, 'div', 'oc-note', `Directories under: ${cfg.roots.join(', ')}`));
         // The model a local-model agent runs on (Kyle 12-04: "offer to let me steal a lane for this, OR to launch a model of
         // choice, with a default offered"): take over a lane (the Chat tab's lane cards: plan, confirm, Use in Chat), or
@@ -1945,7 +1977,7 @@ function boot() {
             if (backend.value !== 'opencode') return;
             offer.setAttribute('data-oc-offer', lab ? 'lab' : 'agent');
             const running = cfg && cfg.model ? String(cfg.model.model).split('/').pop() : null;
-            offer.appendChild(el(doc, 'div', 'oc-note', running ? `Model running: ${running}. Or:` : `No model is running: ${lab ? 'the lab manager' : 'the agent'} needs one.`));
+            offer.appendChild(el(doc, 'div', 'oc-note', lab ? 'Or, now:' : running ? `Model running: ${running}. Or:` : 'No model is running: the agent needs one.'));   // the lab manager's own state is said above, once
             // the lanes are the bench plugin's: without it there is nothing to take over (2026-12-07)
             const lanesHere = !(window.LMDash && typeof window.LMDash.hasPlugin === 'function') || window.LMDash.hasPlugin('bench');
             const take = el(doc, 'button', 'oc-btn', 'Take over a lane…');
@@ -1995,7 +2027,7 @@ function boot() {
         save.type = 'button'; save.setAttribute('data-oc-save', '');
         save.onclick = async () => {
             const m = selectedMode();
-            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: backend.value, pinned: m === 'lab' ? pinKey : null, ...(modeSel ? { mode: modeSel.value } : {}) };
+            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: m === 'lab' && backend.value === liveAgent ? 'auto' : backend.value, pinned: m === 'lab' ? pinKey : null, ...(modeSel ? { mode: modeSel.value } : {}) };
             lsSet(LS_SETTINGS, s);
             lsSet(LS_MODE, m !== 'chat');
             if (s.dir) lsSet(LS_DIRS, [s.dir, ...lsGet(LS_DIRS, []).filter((x) => x !== s.dir)].slice(0, 10));
@@ -2084,10 +2116,13 @@ function boot() {
             if (lab) rest.pinned = pinKey;
             if (bk && bk !== 'opencode' && bk !== 'auto') rest.backend = bk;
             else if (lab && bk === 'opencode') rest.backend = 'opencode';
-            let r;
-            try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }); } catch { r = null; }
+            let r, noAnswer = false;
+            // a dashboard that does not answer at all (12-09: it was frozen for 20 minutes and the message simply vanished) says
+            // so after 25 s -- the same words for any first message, so they tell nothing about what the message was
+            try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }, { timeoutMs: 25000 }); } catch (e) { r = null; noAnswer = !!(e && e.name === 'AbortError'); }
             if (r && r.plain === true) return false;
             if (!r || !r.opencode) {
+                if (noAnswer) { const c = container(); if (c) renderView(c, null, { chat: { dir, settings: rest }, error: 'The dashboard is not answering. Your message is back in the box: send it again when the page loads.' }); }
                 // the route did not answer: keep the message here, unsent -- it may be the gate phrase, which must never
                 // go on to the model as a plain first message
                 const i = doc.getElementById('user-prompt');

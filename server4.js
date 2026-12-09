@@ -3408,7 +3408,7 @@ const server = http.createServer(async (req, res) => {
             content = content.replace(assetRe, (full, attr, url) => `${attr}="${url}?v=${versions[i++]}"`);
             // the plugins' tabs, views, styles and scripts in place of index.html's plugin markers (lib/pluginpage.js)
             content = pluginPage.compose(content, plugins.pageParts(), { readView: (f) => fsSync.readFileSync(f, 'utf-8'), warn: (m) => console.warn(m) });
-            return sendCompressed(req, res, Buffer.from(content), { 'Content-Type': 'text/html', 'Cache-Control': 'no-store' });
+            return sendCompressed(req, res, Buffer.from(content), { 'Content-Type': 'text/html', 'Cache-Control': 'no-store', 'CDN-Cache-Control': 'no-store' });   // CDN-Cache-Control: an edge (Cloudflare) is told too, whatever its cache rules say (12-09)
         }
 
         // --- SSE STATUS ---

@@ -94,6 +94,13 @@ test('the pinned folder opens only as the pinned chat (not under agentDirs); one
     m.pin('lab', def);
     assert.deepStrictEqual(m.pinnedList(), [{ key: 'lab', title: 'Lab manager' }]);
     await assert.rejects(() => m.open({ dir: labDir, settings: {} }), /not under/);
+    // 12-09: the list names the agent the chat is on NOW once it exists (the page's Effort chip and picker followed the
+    // configured default, Claude, while the manager ran on the local model)
+    m.pin('lab', { ...def, defaultBackend: () => 'claude' });
+    assert.strictEqual(m.pinnedList()[0].backend, 'claude', 'no chat yet: the configured default');
+    await m.openPinned({ key: 'lab', owner: 'phone', backend: 'opencode' });
+    assert.strictEqual(m.pinnedList()[0].backend, 'opencode', 'the live chat\'s agent wins over the default');
+    m.pin('lab', def);
     const a = await m.openPinned({ key: 'lab', owner: 'phone' });
     assert.strictEqual(a.dir, fs.realpathSync(labDir));
     assert.strictEqual(a.pinned, 'lab');
