@@ -414,7 +414,8 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         defaultBackend: () => cfg().backend || 'claude',
         // its local model's saved launch profile (Kyle 12-04: offered with "take over a lane" when it runs on opencode)
         launchProfile: () => cfg().launchProfile || null,
-        // Any local model Kyle launches or attaches for Chat may run as the lab manager (2026-12-06: no allowlist).
+        // Any local model Kyle launches or attaches for Chat runs the Lab manager (12-06; 12-09 confirmed: he chose the
+        // Flash-Next server on purpose -- the dashboard never swaps a model he chose)
         refuse: () => null,
     };
 
@@ -454,7 +455,10 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
 
     // Every 30 s: unread events into the chat when an agent is live (at the check-in interval; all at once on a start)
     let ticking = false;
+    let lastCard = null;
     async function tick() {
+        // the chat's card line follows holds made elsewhere too (a take-over from the Lanes list): refreshed when it changes
+        try { const st = laneManager && laneManager.status ? laneManager.status() : null; if (st !== lastCard) { lastCard = st; if (chats.refresh) chats.refresh(KEY).catch(() => {}); } } catch { /* ignore */ }
         if (ticking || !dir() || cfg().wake === false) return { delivered: false, reason: 'off' };
         ticking = true;
         try {
@@ -547,7 +551,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         return laneManager.returnNow();
     }
 
-    return { KEY, def, tick, deliverNow, ask, answer, notify, logBorrow, summarize, startLocal, returnLane, laneState: () => (laneManager ? laneManager.state() : null), enabled: () => !!dir(), yolo };
+    return { KEY, def, tick, deliverNow, ask, answer, notify, logBorrow, summarize, startLocal, returnLane, wantModel: () => profileModel(cfg().launchProfile), laneState: () => (laneManager ? laneManager.state() : null), enabled: () => !!dir(), yolo };
 }
 
 module.exports = { createLabManager, createThread, promptRules, seedText, toMessages, agentLabel, wakeOf, yoloLabel, PROMPT_LIST, WAKES, WAKE_MINUTES, ADD_DIRS };

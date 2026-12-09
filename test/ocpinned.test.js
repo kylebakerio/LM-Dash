@@ -515,3 +515,33 @@ test('Kyle\'s message is never blocked when no model can be had now: it waits in
     assert.strictEqual(r.queued, true);
     assert.ok(thread.some((x) => x.role === 'note' && /your message waits for a model: local-rocm1 is paused/.test(x.text)));
 });
+
+// 12-09: a check-in sat silent for minutes while the engine read a 176K-token prompt. While an opencode turn runs, the
+// model server's /slots is read every 2 s and the chat gets lldash.progress: reading done / total, then writing tokens.
+test('progress from the model server: reading (cache + processed / total), then writing, on the chat state and as events', async () => {
+    let slot = { is_processing: true, n_prompt_tokens: 176000, n_prompt_tokens_cache: 95000, n_prompt_tokens_processed: 1000, next_token: [{ n_decoded: 0 }] };
+    const srv = http.createServer((req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify([slot])); });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const port = srv.address().port;
+    try {
+        const { mk, labDir } = setup();
+        const m = mk({ target: async () => ({ baseURL: `http://127.0.0.1:${port}/v1`, port, ctx: 262144, model: '/m/Qwen3.8-Flash-Next-Avalon-IQ3KS.gguf', engine: 'llama' }) });
+        m.pin('lab', pinDef(labDir).def);
+        const a = await m.openPinned({ key: 'lab', owner: 'o', backend: 'opencode' });
+        const seen = [];
+        m.subscribe(a.id, (e) => { if (e.type === 'lldash.progress') seen.push(e.progress); });
+        FakeServe.hold = true;
+        await m.prompt(a.id, 'update please');
+        await until(() => seen.length >= 1);
+        assert.deepStrictEqual([seen[0].state, seen[0].done, seen[0].total, seen[0].model], ['reading', 96000, 176000, 'Qwen3.8-Flash-Next-Avalon-IQ3KS']);
+        slot = { ...slot, n_prompt_tokens_processed: 81000, next_token: [{ n_decoded: 40 }] };
+        await until(() => seen.some((p) => p.state === 'writing'), 5000);
+        assert.strictEqual(seen.find((p) => p.state === 'writing').tokens, 40);
+        assert.ok(m.get(a.id).state.progress, 'on the chat state (a reopened page gets it in the snapshot)');
+        FakeServe.hold = false;
+        const oc = FakeServe.all.find((f) => f.calls.some((c) => c[2] === 'update please'));
+        for (const l of oc.listeners) l({ type: 'session.idle', properties: { sessionID: m.get(a.id).sessionID } });
+        await until(() => !m.get(a.id).state.busy);
+        assert.strictEqual(m.get(a.id).state.progress, null, 'cleared when the turn ends');
+    } finally { srv.close(); FakeServe.hold = false; }
+});

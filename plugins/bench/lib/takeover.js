@@ -367,7 +367,7 @@ function createTakeover(deps) {
             seen.add(lane);
             out.push({
                 id: lane, lane, ...d, devices: itemDevices(r, runtime), item: { id: r.id, label: r.label },
-                task: rec && rec.task ? { name: rec.task, index: rec.index ?? null, total: rec.total ?? null } : null,
+                task: rec && rec.task ? { name: rec.task, index: rec.index ?? null, total: rec.total ?? null, startedAt: rec.taskStartedAt || null, capS: rec.capS || null } : null,
                 phase: (rec && rec.phase) || null, state: 'running', since: r.started_at || null,
                 actions: actionsFor(lane, 'running', d),
             });

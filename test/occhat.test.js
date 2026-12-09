@@ -659,7 +659,7 @@ test('the view: a queued message gets Edit and Delete; Edit opens its text with 
     const q = r.querySelector('[data-oc-queued]');
     assert.match(q.textContent, /queued -- delivered when the current turn ends: please also run the tests/);
     const labels = [...q.querySelectorAll('button')].map((b) => b.textContent);
-    assert.deepStrictEqual(labels, ['Edit', 'Delete', 'Send now'], 'in words (e-ink)');
+    assert.deepStrictEqual(labels, ['Send now', 'Edit', 'Delete'], 'in words (e-ink); Send now first, apart from Edit (12-09: a tap meant for it opened Edit)');
     q.querySelector('[data-oc-queued-delete]').onclick();
     assert.deepStrictEqual(calls.pop(), ['delete', '0123456789ab']);
     q.querySelector('[data-oc-queued-edit]').onclick();
@@ -848,4 +848,23 @@ test('the Lab manager\'s own notes are never labelled "task driver:"', async () 
     const st = { ...M.initial('s8'), messages: [{ info: { id: 'u1', role: 'user' }, parts: [{ id: 'u1:0', type: 'text', text: '[card: local-rocm1 held from 2:27 AM for a wake-up; the local model is up on ROCm1]' }] }] };
     renderView(r, st, { chat: { ...CHAT, pinned: 'lab' } });
     assert.doesNotMatch(r.textContent, /task driver: \[card:/);
+});
+
+// 12-09 (Kyle: "I just need visibility into what is happening"): the model server's progress, in words, in the busy line and
+// the Lab manager's status -- reading the prompt n / total (t/s), writing n tokens -- with how long that state has lasted
+test('progress: reading the prompt n / total (t/s), then writing n tokens, in the busy line and the pinned status', async () => {
+    const { renderView, progressText, pinnedStatus } = await load();
+    const now = Date.now();
+    const st = { ...M.initial('sp'), busy: true, turnStartedAt: now - 60000, turnBy: 'you', turnBackend: 'opencode',
+        progress: { state: 'reading', done: 34000, total: 61000, rate: 1400, since: now - 25000, model: 'Qwen3.8-Flash-Next-Avalon-IQ3KS', server: '127.0.0.1:18082' } };
+    assert.strictEqual(progressText(st, now), 'reading the prompt 34,000 / 61,000 tokens (1,400 t/s) · 25s');
+    const ps = pinnedStatus({ pinned: 'lab', backend: 'opencode' }, st, { model: '/x/Qwen3.8-Flash-Next-Avalon-IQ3KS.gguf', now });
+    assert.match(ps.lines[0], /In charge: local model Qwen3.8-Flash-Next-Avalon-IQ3KS, loaded \(server 127\.0\.0\.1:18082\)/);
+    assert.match(ps.lines[1], /^Now: working on your message since .* \(the local model\) · reading the prompt 34,000 \/ 61,000 tokens \(1,400 t\/s\) · 25s$/);
+    const w = { ...st, progress: { state: 'writing', tokens: 120, rate: 40, since: now - 3000 } };
+    assert.strictEqual(progressText(w, now), 'writing 120 tokens (40 t/s) · 3s');
+    const r = root();
+    renderView(r, w, { chat: { ...CHAT, pinned: 'lab', backend: 'opencode' }, onStop: () => {} });
+    assert.match(r.querySelector('[data-oc-busy]').textContent, /^working · writing \d+ tokens \(40 t\/s\) · \d+s/);
+    assert.strictEqual(progressText({ ...st, busy: false }, now), null, 'nothing when no turn runs');
 });

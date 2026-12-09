@@ -15,7 +15,7 @@ test('every lane is listed with a plain name, its state and its action; lanes th
         { lane: 'chat', paused: 1, paused_by: 'chat', held: ['ROCm1'], paused_at: '2026-12-09T09:27:00Z' },
         { lane: 'local-xtx', paused: 0 },
     ];
-    const q = { running: { 'local-rocm1': { id: 8046, label: 'avalon-x', started_at: '2026-12-09T09:07:44Z' }, 'laptop-4090': { id: 7957, label: 'quantpair-x' } }, runtimes: {} };
+    const q = { running: { 'local-rocm1': { id: 8046, label: 'avalon-x', started_at: '2026-12-09T09:07:44Z' }, 'laptop-4090': { id: 7957, label: 'quantpair-x', started_at: new Date(Date.now() - 37 * 60000).toISOString() } }, runtimes: {} };
     const recs = laneRecords({ shown: [{ lane: 'local-gpu' }], lanes, q, lab: { phase: 'waiting', lane: 'local-rocm1', sticky: false }, launch: { ownServer: true }, pending: { 'local-xtx': 0, cloud: 3 } });
     const by = Object.fromEntries(recs.map((r) => [r.lane, r]));
     assert.ok(!by['local-gpu'], 'the take-over\'s record stands');
@@ -27,7 +27,7 @@ test('every lane is listed with a plain name, its state and its action; lanes th
     assert.match(withWork.status, /^retired lane \(the 3060 now runs as laptop-3060\) · paused by dashboard: no RTX 3060.* · 1 waiting$/);
     assert.deepStrictEqual(withWork.actions.map((a) => [a.label, a.body.paused]), [['Resume', false]]);
     assert.ok(withWork.actions[0].confirm, 'asked first, in the card');
-    assert.strictEqual(by['laptop-4090'].status, 'running quantpair-x');
+    assert.strictEqual(by['laptop-4090'].status, 'running quantpair-x · 37 min in (item 7957)', 'how far in, and which item (Kyle picks the lane to interrupt by it)');
     assert.strictEqual(by['laptop-4090'].actions[0].label, 'Pause after this item');
     assert.strictEqual(by.cloud.status, 'idle · 3 waiting');
     assert.match(by.chat.status, /the dashboard's own engine \(the Lab manager's local model\) holds ROCm1/);

@@ -162,6 +162,7 @@ function createLanes(ctx, state) {
             battery: l && l.running && l.battery ? l.battery.name : null,
             runner: cfg.runner || null, scaffold: cfg.scaffold || null, agentModel: cfg.model || null,
             task: c ? c.task : null, run: c ? c.run : null, of: c ? c.of : null, index: c ? c.index : null, total: c ? c.total : null,
+            taskStartedAt: c ? c.startedAt || null : null, capS: c ? c.cap_s || null : null,   // how far into its task (12-09)
             done: l ? l.done : null, planned: l ? l.total : null,
         };
     }
@@ -346,7 +347,7 @@ function createLanes(ctx, state) {
             return { lane, label: engine ? `${gpu} ${engine}` : gpu, gpu, engine, item: item.label || null, model: item.model || null,
                 enginePort: probed.port || null, ports: lanePortsMap.get(lane) || [],
                 tap: info.taps[lane], connected: relay.connected(), ...laneTps.laneRates(meter.rates(now), sampler.sample(lane), now),
-                runner: c.runner || null, task: c.task || null, index: c.index ?? null, total: c.total ?? null };
+                runner: c.runner || null, task: c.task || null, index: c.index ?? null, total: c.total ?? null, taskStartedAt: c.taskStartedAt || null, capS: c.capS || null };
         });
         sampler.setTargets(targets);
         release();   // a lane that finished its item since the last read

@@ -69,7 +69,9 @@ function laneRecords({ shown = [], lanes = [], q = {}, lab = null, launch = {}, 
             continue;
         }
         const both = l.lane === 'local-xtx';
-        const running = item ? `running ${item.label || `item ${item.id}`}${both ? ' on both cards' : ''}` : both ? `idle (uses both cards)${blockers.length ? ` · blocked by ${blockers.join(' and ')}` : ''}` : 'idle';
+        const t0 = item && item.started_at ? Date.parse(String(item.started_at).replace(' ', 'T').replace(/(\d)$/, '$1Z')) : NaN;
+        const mins = Number.isFinite(t0) ? ` · ${Math.max(0, Math.round((Date.now() - t0) / 60000))} min in` : '';
+        const running = item ? `running ${item.label || `item ${item.id}`}${both ? ' on both cards' : ''}${mins}${item.id != null ? ` (item ${item.id})` : ''}` : both ? `idle (uses both cards)${blockers.length ? ` · blocked by ${blockers.join(' and ')}` : ''}` : 'idle';
         out.push({ ...base, state: item ? 'running' : 'idle', status: `${running}${base.pending ? ` · ${base.pending} waiting` : ''}`, since: item ? (item.started_at || null) : null,
             ...(item ? { item: { id: item.id, label: item.label } } : {}),
             actions: [{ id: 'pause', label: item ? 'Pause after this item' : 'Pause', post: '/api/queue/lane', body: { lane: l.lane, paused: true, note: 'paused from the Chat tab' }, confirm: `Pause ${plainName(l, runtime)}?${item ? ' Its running item finishes first; nothing new starts.' : ' Nothing new starts on it.'}` }] });

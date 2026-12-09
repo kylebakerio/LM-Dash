@@ -100,3 +100,12 @@ test('a page whose plugin API predates hasPlugin (a cached lmdash.js across an u
     await new Promise((r) => setTimeout(r, 10));
     assert.ok(p.calls.includes('/api/launch/lanes'));
 });
+
+// 12-09 (Kyle: he picks the lane to interrupt by it): a running lane's card says its task, how many minutes into it (of its
+// cap), which task of how many (1-based) and the item
+test('a lane card shows the task, minutes into it of its cap, task i of n and the item', async () => {
+    const { card } = await import(`../ui/laneengines/index.js?card=${Math.random()}`);
+    const html = card({ lane: 'local-gpu', state: 'running', card: 'RX 7900 XTX', model: 'Qwen4', item: { id: 8062, label: 'x' },
+        task: { name: 'clubapp-dropin-savedcard', index: 2, total: 4, startedAt: new Date(Date.now() - 37 * 60000).toISOString(), capS: 7200 }, actions: [] });
+    assert.match(html, /clubapp-dropin-savedcard<\/span> · 37 of 120 min in · task 2 of 4 \(item 8062\)/);
+});

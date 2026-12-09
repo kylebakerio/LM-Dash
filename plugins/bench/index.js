@@ -268,6 +268,7 @@ exports.register = (ctx) => {
             onStatus: () => { if (chats.refresh) chats.refresh('lab').catch(() => {}); },
             borrowLog: (rec) => { if (lm) lm.logBorrow(rec); },
             summarize: (since) => (lm ? lm.summarize(since) : null),
+            wantModel: () => (lm ? lm.wantModel() : null),
             log: (m) => console.log(m),
         });
         lm = require('./lib/labmanager').createLabManager({

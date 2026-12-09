@@ -94,7 +94,7 @@ test('takeover: the Chat list says what the lane runs -- card, engine, build, mo
     assert.strictEqual(r.ctx, 262144);
     assert.strictEqual(r.kv, 'q8_0');
     assert.deepStrictEqual(r.devices, ['ROCm1']);
-    assert.deepStrictEqual(r.task, { name: 't2', index: 1, total: 3 });
+    assert.deepStrictEqual(r.task, { name: 't2', index: 1, total: 3, startedAt: null, capS: null });
     assert.strictEqual(r.item.id, item.id);
     assert.deepStrictEqual(r.actions.map((a) => a.id), ['takeover']);
 });

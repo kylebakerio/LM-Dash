@@ -58,8 +58,11 @@ function card(l) {
         l.lane,
         l.item && l.item.id ? `#${l.item.id}` : null,
     ].filter(Boolean).map((c) => `<span class="px-1.5 py-0.5 rounded bg-gray-800 border border-gray-700 text-gray-300 font-mono text-xs">${esc(c)}</span>`).join(' ');
+    // which task, how far into it, which item (12-09, Kyle: he picks the lane to interrupt by it); index is 1-based
+    const tn = l.task && l.task.index != null && l.task.total ? (Number(l.task.index) >= 1 ? Number(l.task.index) : Number(l.task.index) + 1) : null;
+    const tmin = l.task && l.task.startedAt ? Math.max(0, Math.round((Date.now() - Date.parse(l.task.startedAt)) / 60000)) : null;
     const task = l.task && l.task.name
-        ? `${l.task.index != null && l.task.total ? `task ${Number(l.task.index) + 1} of ${l.task.total} · ` : ''}<span class="font-mono">${esc(l.task.name)}</span>`
+        ? `<span class="font-mono">${esc(l.task.name)}</span>${tmin != null ? ` · ${tmin}${l.task.capS ? ` of ${Math.round(l.task.capS / 60)}` : ''} min in` : ''}${tn ? ` · task ${tn} of ${l.task.total}` : ''}${l.item && l.item.id ? ` (item ${esc(l.item.id)})` : ''}`
         : (l.state === 'yours' ? `${l.kept ? (l.inChat ? `Chat is using its engine (:${esc(l.kept.port)}) · ` : `its engine is still loaded (:${esc(l.kept.port)}): use it in Chat, no reload · `) : ''}reserved for you since ${esc(since(l.since))}${l.giveBackAt ? ` · goes back to ${esc(l.lane)} at ${esc(since(l.giveBackAt))} unless Chat uses it (${esc(l.idleMinutes)} min idle)` : ''}${(l.queued || []).length ? ` · its work is queued: ${l.queued.map((q) => '#' + esc(q.id)).join(', ')}` : ''}`
         : (l.state === 'stopping' ? `stopping #${esc(l.item && l.item.id)} and queueing the rest of its work…` : (l.since ? `since ${esc(since(l.since))}` : '')));
     let body = '';

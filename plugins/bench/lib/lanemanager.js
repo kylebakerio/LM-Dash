@@ -120,6 +120,7 @@ function createLaneManager(deps = {}) {
         takeover = null,                             // lib/takeover.js: Kyle's borrow takes a busy lane over (onBusy takeover)
         onStatus = () => {},                         // status() changed (the chat's live line)
         borrowLog = () => {},                        // one record per borrow, at its end
+        wantModel = () => null,                      // the Lab manager's profile's model file stem (its own model, 12-09)
         summarize = () => null,                      // (startIso) -> what the manager did meanwhile, in a line
         pidAlive = (pid) => { try { process.kill(Number(pid), 0); return true; } catch (e) { return e && e.code !== 'ESRCH'; } },
         now = () => Date.now(),
@@ -355,6 +356,12 @@ function createLaneManager(deps = {}) {
             tellStatus();
         }
     }
+    // the model file stem the dashboard's engine runs now (its own launch's -m, or an attached engine's model)
+    function loadedModel(ls) {
+        const stem = (m) => (m ? String(m).split('/').pop().replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '') : null);
+        const m = /(?:^|\s)(?:-m|--model)\s+(\S+)/.exec(String(ls.command || ''));
+        return stem(m ? m[1] : (ls.attached && (ls.attached.model || ls.attached.modelPath)) || null);
+    }
     const clock = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: settings().timeZone, hour: 'numeric', minute: '2-digit' });
 
     // the borrow in words, for the chat's live status line
@@ -369,6 +376,11 @@ function createLaneManager(deps = {}) {
         if (phase === 'launching') return `loading the local model on ${activeDevices.join(', ')} (${lane})`;
         if (phase === 'running') return `local model up on ${lane} since ${clock(startedAt)}${doing ? `: working on ${doing}` : ''}${sticky ? ` (gives the card back after ${settings().idleMinutes} min idle or a switch)` : ''}`;
         if (phase === 'releasing') return `giving ${lane} back to the tests`;
+        // the dashboard's holds for Kyle (take-overs, from any page) are what is held when the Lab manager borrows nothing
+        // (12-09: the panel said "no card held" while Flash-Next ran on his hold of ROCm1)
+        let holds = [];
+        try { holds = Object.values(((takeover && takeover.state && takeover.state()) || {}).lanes || {}).filter((t) => t && (t.phase === 'free' || t.phase === 'stopping')); } catch { holds = []; }
+        if (holds.length) return holds.map((t) => `${t.lane} held for you (dashboard) since ${clock(Date.parse(t.at))}`).join('; ');
         return lastBorrow ? `no card held; ${lastBorrow.lane} returned at ${clock(lastBorrow.endedAt)} after ${lastBorrow.minutes} min` : 'no card held';
     }
     function setDoing(text) { doing = String(text || '').slice(0, 160); tellStatus(); }
@@ -500,16 +512,19 @@ function createLaneManager(deps = {}) {
             if (t.phase === 'error') { note(`the take-over of ${lane} failed: ${String(t.error || '').slice(0, 200)}`); return end(); }
             const s = settings();
             const model = modelOfProfile(activeProfile || s.profile);
+            // a model Kyle chose for Chat (his own launch, or the paused item's engine he took with "Use in Chat") runs the Lab
+            // manager as it is (12-09: never swapped for him); only an engine nobody chose is replaced by the manager's own
             const ls = launchState() || {};
-            if (ls.ownServer || ls.attached) {   // a model already serves Chat on the hold: the Lab manager uses it
-                note(`a model already runs for Chat on your hold of ${lane}: the Lab manager uses it`);
+            const have = loadedModel(ls);
+            if (ls.ownServer || ls.attached) {
+                note(`${have || 'the model'} is loaded for Chat on your hold of ${lane} (your choice): the Lab manager uses it`);
                 try { if (onReady) await onReady(); } catch { /* the messages stay queued */ }
                 return end();
             }
             phase = 'loading'; tellStatus();
             try {
-                const f = await takeover.free(lane);   // the paused item's engine, if it left one loaded (its RAM first)
-                if (f && f.ok && !f.note) note(`swapping the model on your hold of ${lane}: the paused item's engine out, ${model} in`);
+                const f = await takeover.free(lane);   // an engine the paused item left loaded, unused (its RAM back first)
+                if (f && f.ok && !f.note) note(`the engine the paused item left on ${lane} (unused) is stopped; loading the Lab manager's ${model}`);
                 const sr = await startProfile(activeProfile || s.profile, activeDevices);
                 if (!sr || !sr.ok) throw new Error((sr && sr.error) || 'profile launch failed');
                 const readyBy = now() + s.readyMinutes * 60 * 1000;

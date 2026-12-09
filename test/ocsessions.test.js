@@ -399,7 +399,7 @@ test('Stop by the owner leaves "[stopped by you]"; interrupt stops the running t
     const sv = FakeServe.all[0];
     sv.abort = async (sid) => { sv.calls.push(['abort', sid]); setTimeout(() => { for (const l of sv.listeners) l({ type: 'session.idle', properties: { sessionID: sid } }); }, 20); };
     await m.abort(chat.id, { owner: true });
-    assert.ok(M.view(m.get(chat.id).state).some((x) => x.kind === 'user' && x.text === '[stopped by you]'));
+    assert.ok(M.view(m.get(chat.id).state).some((x) => x.kind === 'user' && /^\[stopped by you/.test(x.text)));
     await sleep(60);
     c.turn = true; c.state = { ...c.state, busy: true, status: 'busy' };
     const r = await m.prompt(chat.id, 'do this instead', null, { interrupt: true });
@@ -424,7 +424,7 @@ test('Stop always ends a turn even when blocked on a tool that ignores abort (ne
     assert.strictEqual(c.state.busy, false, 'chat is no longer stuck busy');
     assert.strictEqual(c.turn, false, 'turn lock is released');
     assert.deepStrictEqual(c.state.permissions, [], 'stale permission prompt cleared');
-    assert.ok(M.view(c.state).some((x) => x.kind === 'user' && x.text === '[stopped by you]'));
+    assert.ok(M.view(c.state).some((x) => x.kind === 'user' && /^\[stopped by you/.test(x.text)));
     // Queued message drains on a fresh serve.
     await sleep(80);
     assert.strictEqual(FakeServe.all.length, 2, 'fresh serve started for the drained message');

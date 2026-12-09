@@ -827,6 +827,19 @@ function ensureSkeleton(root, doc) {
 // lab manager or not -- should be a lot clearer ... nothing visible, no thinking, no transcript"): which agent is in charge
 // (the local model by name), the card it holds, whether a turn runs (who started it, since when, what it is doing now),
 // a switch waiting for the turn's end (with Cancel) and the messages waiting. -> {lines: [text], pending: backend | null}
+// what the model server is doing (lib/ocsessions.js startProgress: /slots), in words: "reading the prompt 34,000 / 61,000
+// tokens (1,400 t/s) · 25s", "writing 120 tokens (40 t/s) · 3s"; null when it has no request (a tool, between steps)
+export function progressText(state, now = Date.now()) {
+    const p = state && state.busy && state.progress;
+    if (!p) return null;
+    const f = (n) => Number(n || 0).toLocaleString('en-US');
+    const el = M.elapsed(Math.max(0, now - (p.since || now)));
+    if (p.state === 'reading') return `reading the prompt ${f(p.done)}${p.total ? ` / ${f(p.total)}` : ''} tokens${p.rate ? ` (${f(p.rate)} t/s)` : ''} · ${el}`;
+    if (p.state === 'writing') return `writing ${f(p.tokens)} tokens${p.rate ? ` (${f(p.rate)} t/s)` : ''} · ${el}`;
+    return null;
+}
+const nowLine = (state, now) => { const b = M.busyLine(state, now); const pt = progressText(state, now); return pt && !/^working · (running|compacting|waiting)/.test(b) ? `working · ${pt}` : b; };
+
 export function pinnedStatus(chat = {}, state = null, { model = null, now = Date.now() } = {}) {
     const nm = (b) => ({ claude: 'Claude Code', agy: 'Gemini', opencode: 'the local model' })[b] || b || '?';
     const bk = chat.backend || 'opencode';
@@ -835,12 +848,13 @@ export function pinnedStatus(chat = {}, state = null, { model = null, now = Date
     const lines = [];
     if (bk === 'opencode') {
         const m = short(model) || chat.agentModel || (state && state.agentModel) || '';
-        lines.push(model ? `In charge: local model ${m}, loaded${card ? ` · ${card}` : ''}` : `In charge: the local model, NOT loaded now${card ? ` · ${card}` : ''} -- your message gets it a card ("Chat now") or waits for the next check-in`);
+        const srv = state && state.progress && state.progress.server ? ` (server ${state.progress.server})` : '';
+        lines.push(model ? `In charge: local model ${m}, loaded${srv}${card ? ` · ${card}` : ''}` : `In charge: the local model, NOT loaded now${card ? ` · ${card}` : ''} -- your message gets it a card ("Chat now") or waits for the next check-in`);
     } else lines.push(`In charge: ${nm(bk)}${card && !/^no card held/.test(card) ? ` · ${card}` : ''}`);
     if (state && state.busy) {
         const t = state.turnStartedAt ? new Date(state.turnStartedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
         const by = state.turnBy === 'you' ? 'your message' : state.turnBy || 'a turn';
-        lines.push(`Now: working on ${by}${t ? ` since ${t}` : ''} (${nm(state.turnBackend || bk)}) · ${M.busyLine(state, now).replace(/^working · ?/, '') || 'working'}`);
+        lines.push(`Now: working on ${by}${t ? ` since ${t}` : ''} (${nm(state.turnBackend || bk)}) · ${nowLine(state, now).replace(/^working · ?/, '') || 'working'}`);
     } else lines.push('Now: idle, nothing running');
     if (chat.pendingBackend) lines.push(`Switching to ${nm(chat.pendingBackend)} when this turn ends`);
     const q = (chat.queued || []).length;
@@ -933,7 +947,7 @@ export function renderView(root, state, opts = {}) {
     const agentNm = (b) => ({ claude: 'Claude Code', agy: 'Gemini', opencode: 'local model' })[b] || b;
     const startedAt = busy && state && state.turnStartedAt ? new Date(state.turnStartedAt) : null;
     const busySuffix = `${startedAt ? ` (started ${startedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, ${agentNm(state.turnBackend || chat.backend || 'opencode')})` : ''}${busy && chat.pendingBackend ? ` · then switching to ${agentNm(chat.pendingBackend)}` : ''}`;
-    const busyText = `${M.busyLine(state, now)}${busySuffix}`;
+    const busyText = `${nowLine(state, now)}${busySuffix}`;
     if (busyChip.dataset.ocSuffix !== busySuffix) busyChip.dataset.ocSuffix = busySuffix;
     if (busyChip.textContent !== busyText) busyChip.textContent = busyText;
     const runTool = busy && !((state && state.permissions) || []).length ? [...entries].reverse().find((x) => x.kind === 'tool' && x.status !== 'completed' && x.status !== 'error' && x.time && x.time.start) : null;
@@ -1288,7 +1302,7 @@ export function renderView(root, state, opts = {}) {
                     n.appendChild(button('Edit', 'data-oc-queued-edit', 'Change this message before it is delivered', () => { edits.set(q.id, q.text); if (opts.redraw) opts.redraw(); }));
                     n.appendChild(button('Delete', 'data-oc-queued-delete', 'Take this message out of the queue: it is never sent', () => opts.onQueueDelete(q.id), 'oc-btn oc-danger'));
                 }
-                if (canSendNow) n.appendChild(button('Send now', 'data-oc-send-now', 'Stop the current turn and send queued message(s) now', opts.onStop, 'oc-btn oc-danger'));
+                if (canSendNow) n.insertBefore(button('Send now', 'data-oc-send-now', 'Stop the current turn and send queued message(s) now', opts.onSendNow || opts.onStop, 'oc-btn oc-danger'), n.querySelector('button'));   // first, apart from Edit (12-09: a tap meant for it opened Edit)
             }
             n._ocSig = sig;
         };
@@ -1513,6 +1527,8 @@ function boot() {
                 settingsHost: agentSlot || null,
                 statusHost: statusSlot || null,
                 onStop: () => api('POST', `/api/oc/chats/${active.chat.id}/abort`).catch((e) => { active.error = e.message; draw(); }),
+                // a queued message's Send now (12-09): stop the running turn, saying why; the queued message(s) go next
+                onSendNow: () => api('POST', `/api/oc/chats/${active.chat.id}/abort`, { sendNow: true }).catch((e) => { active.error = e.message; draw(); }),
                 onReply: (id, reply) => api('POST', `/api/oc/chats/${active.chat.id}/permission`, { requestId: id, reply }).catch((e) => { active.error = e.message; draw(); }),
                 onAnswer: (rq, answers) => api('POST', `/api/oc/chats/${active.chat.id}/question`, { requestId: rq, answers }).then(() => true, (e) => { active.error = e.message; draw(); return false; }),
                 onDismiss: (rq) => api('POST', `/api/oc/chats/${active.chat.id}/question`, { requestId: rq, reject: true }).catch((e) => { active.error = e.message; draw(); }),
@@ -1598,6 +1614,7 @@ function boot() {
         else if (e.type === 'lldash.question') { if (conv.state) conv.state = { ...conv.state, questions: (conv.state.questions || []).map((q) => (q.id === e.id ? { ...q, expiresAt: e.expiresAt } : q)) }; }
         else if (e.type === 'lldash.settings') { conv.chat = { ...conv.chat, settings: e.settings }; drawSwitcher(); }   // its mode word
         else if (e.type === 'lldash.controls') conv.chat = { ...conv.chat, controls: e.controls };
+        else if (e.type === 'lldash.progress') { if (conv.state) conv.state = { ...conv.state, progress: e.progress }; }
         else if (conv.state) conv.state = M.reduce(conv.state, e);
         const nowBusy = !!(conv.state && conv.state.busy);
         const asks = !!(conv.state && (((conv.state.permissions || []).length) || ((conv.state.questions || []).length)));
