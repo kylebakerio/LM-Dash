@@ -3047,6 +3047,7 @@ function ocRoutes() {
     // the RAM it holds) and the free memory now: the page offers it, or a lane to take over, when no model runs (2026-12-04)
     const launchInfo = () => { const f = (dashboardFile && dashboardFile.opencode) || {}; const free = memAvailableMib(); return { profile: f.launchProfile || null, ramGiB: f.launchRamGiB && typeof f.launchRamGiB === 'object' ? f.launchRamGiB : {}, ramFreeGiB: free == null ? null : Math.round(free / 102.4) / 10 }; };
     ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget,
+        devices: require('./lib/ocdevices').createDevices({ file: o.devicesFile || null }),   // remembered devices (12-09)
         // a backend at its usage limit: not available, with the time it resets (the picker greys it with a clock, 12-08)
         backends: () => ag.detector.list().map((b) => { const l = ocManager.limitOf(b.id); return l ? { ...b, available: false, limitedUntil: l.until, limitText: ocManager.limitClock(l), note: `usage limit until ${ocManager.limitClock(l)}` } : b; }), launchInfo });
     return ocRoutesInst;

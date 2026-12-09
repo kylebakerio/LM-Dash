@@ -1019,6 +1019,12 @@ export function renderView(root, state, opts = {}) {
                 target.appendChild(lab);
             }
         } else target.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'task driver' : 'no task driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
+        // this browser is remembered for agent chats (12-09): forgetting it is one tap
+        if (opts.onForgetDevice) {
+            const fb = el(doc, 'button', 'oc-btn', 'Forget this device'); fb.type = 'button'; fb.setAttribute('data-oc-forget-device', '');
+            fb.onclick = () => opts.onForgetDevice(fb);
+            target.appendChild(fb);
+        }
         // how the agent works in this chat (2026-12-08, the kit's interaction modes): a change applies from its next message
         if (modes) {
             const lab = el(doc, 'label', 'oc-chip', 'how it works ');
@@ -1514,6 +1520,7 @@ function boot() {
                 onControl: (key, value) => api('POST', `/api/oc/chats/${active.chat.id}/control`, { key, value }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
                 modes: (cfg && cfg.modes) || setup.modes || null,
                 onMode: (mode) => api('POST', `/api/oc/chats/${active.chat.id}/settings`, { settings: { mode } }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); drawSwitcher(); }).catch((e) => { active.error = e.message; draw(); }),
+                onForgetDevice: (b) => api('POST', '/api/oc/device/forget', {}).then(() => { b.textContent = 'This device is forgotten'; b.disabled = true; }).catch((e) => { active.error = e.message; draw(); }),
                 onBackend: (backend) => api('POST', `/api/oc/chats/${active.chat.id}/backend`, { backend }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
                 onClose: () => { const id = active.chat.id; api('DELETE', `/api/oc/chats/${id}`).catch(() => {}); if (window.ChatHost) window.ChatHost.forgetOc(id); drop(id); OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); },
             });
