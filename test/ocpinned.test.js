@@ -457,3 +457,16 @@ test('a switch during a turn waits for its end, then the waiting messages go to 
     assert.strictEqual(cl.calls[0][2], 'Kyle: are you there?');
     await until(() => !m.get(a.id).state.busy);
 });
+
+test('a gate pass that asks for an agent it cannot switch to still opens the chat (the reason in it), never the plain web chat', async () => {
+    const { mk, labDir } = setup();
+    const m = mk();
+    const { def, thread } = pinDef(labDir);
+    m.pin('lab', def);
+    await m.openPinned({ key: 'lab', owner: 'o', backend: 'opencode' });
+    await m.noteLimit('claude', 'Claude AI usage limit reached|1999999999');
+    const c = await m.openPinned({ key: 'lab', owner: 'o2', backend: 'claude' });
+    assert.strictEqual(c.backend, 'opencode');
+    assert.match(c.note, /could not switch to Claude Code: Claude Code is at its usage limit/);
+    assert.ok(thread.some((x) => x.role === 'note' && /could not switch to Claude Code/.test(x.text)));
+});
