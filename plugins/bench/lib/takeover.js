@@ -470,6 +470,20 @@ function createTakeover(deps) {
         return { ok: true, phase: 'stopping', lane };
     }
 
+    /** Hold a lane whose card runs nothing right now, for Kyle (12-09: one kind of hold, for any chat -- the Lab manager's
+     *  "Chat now" on an idle lane): paused and its cards held at once, nothing to stop, nothing queued; a take-over like
+     *  any other from then on (its idle give-back, Keep 30 more min, Give card back). */
+    function holdIdle(lane, devices) {
+        if (st.lanes[lane]) return { ok: true, already: true };
+        if (runningRow(lane)) return { ok: false, refused: `${lane} is running an item: take it over instead` };
+        const devs = (Array.isArray(devices) ? devices : []).map(String).filter(Boolean);
+        if (!devs.length) return { ok: false, refused: `no cards known for ${lane}` };
+        queue.holdLane(lane, devs, { actor: ACTOR, note: `held for Kyle at ${iso(now())} (nothing was running)` });
+        st.lanes[lane] = { lane, itemId: null, label: null, at: iso(now()), phase: 'free', devices: devs, describe: { devices: devs }, snapshot: null, queued: [], freedAt: iso(now()) };
+        save();
+        return { ok: true };
+    }
+
     const following = new Set();
     /** Wait for the stopped item to end, then queue what codebench says it left. */
     function follow(lane) {
@@ -732,7 +746,7 @@ function createTakeover(deps) {
     // a take-over left stopping by a restart is followed again
     for (const t of Object.values(st.lanes)) if (t.phase === 'stopping') follow(t.lane);
 
-    return { records, plan, start, launch, attach, reattach, free, giveBack, handBack, ownModelBlocks, checkIdle, presence, keep, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
+    return { records, plan, start, holdIdle, launch, attach, reattach, free, giveBack, handBack, ownModelBlocks, checkIdle, presence, keep, stop: () => clearInterval(idleTimer), state: () => JSON.parse(JSON.stringify(st)) };
 }
 
 // ------------------------------------------------------------------ the dashboard's own engine holds its cards too

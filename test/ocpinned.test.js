@@ -500,3 +500,18 @@ test('a scheduled switch can be cancelled (picking the current agent); a turn sa
     await until(() => !m.get(a.id).state.busy);
     assert.strictEqual(m.get(a.id).backend, 'opencode', 'no switch happened');
 });
+
+
+test('Kyle\'s message is never blocked when no model can be had now: it waits in the queue with the reason in the chat', async () => {
+    const { mk, labDir } = setup();
+    const m = mk({ target: async () => { throw new Error('no model is running (stopped): launch one first'); } });
+    let ok = true;
+    const { def, thread } = pinDef(labDir, { needModel: async () => (ok ? { ok: true, note: 'waiting' } : { ok: false, reason: 'local-rocm1 is paused (dashboard)' }) });
+    m.pin('lab', def);
+    const a = await m.openPinned({ key: 'lab', owner: 'o', backend: 'claude' });
+    await m.switchBackend(a.id, 'opencode');
+    ok = false;
+    const r = await m.prompt(a.id, 'are you there?');
+    assert.strictEqual(r.queued, true);
+    assert.ok(thread.some((x) => x.role === 'note' && /your message waits for a model: local-rocm1 is paused/.test(x.text)));
+});

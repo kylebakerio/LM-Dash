@@ -333,7 +333,7 @@ function patchNode(doc, patch) {
 // System/automated bracketed lines ([stopped by you], [loop guard: ...], [agent switched to ...], [lab event...]) are
 // never labeled "task driver:".
 // 12-09: and the Lab manager's own notes (the card, a switch, a wait, a limit), which a phone showed as "task driver: [card: ...]"
-const NON_DRIVER_RE = /^\[(?:stopped by you|loop guard:|question:|agent switched to |lab events?|card: |switching to |the switch to |could not switch|left for the next check-in|waiting for the card|pausing |taking |you switched|the local model|the take-over|the wait for|[^\]]{0,40} is at its usage limit|could not take )/i;
+const NON_DRIVER_RE = /^\[(?:stopped by you|loop guard:|question:|agent switched to |lab events?|card: |switching to |the switch to |could not switch|left for the next check-in|waiting for the card|pausing |taking |you switched|the local model|the take-over|the wait for|[^\]]{0,40} is at its usage limit|could not take |your message waits|using your take-over)/i;
 
 function followupText(e, chat) {
     if (e.from !== 'followup') return e.text;

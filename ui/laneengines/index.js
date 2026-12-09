@@ -43,7 +43,7 @@ const post = (url, body) => getJson(url, { method: 'POST', headers: { 'Content-T
 const STATE = {
     running: ['bg-emerald-400', 'running'],
     stopping: ['bg-amber-400 animate-pulse', 'stopping…'],
-    yours: ['bg-indigo-400', 'yours'],
+    yours: ['bg-indigo-400', 'held for you (dashboard)'],
     error: ['bg-red-400', 'needs a look'],
 };
 

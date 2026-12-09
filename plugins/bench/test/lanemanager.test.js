@@ -436,49 +436,47 @@ test('switch-away gives the card back even while the chat stays busy on its new 
 // Kyle 12-08 evening: "I don't see any reason to wait by default" -- his borrow takes a busy lane over (the item paused for
 // continuance by lib/takeover.js), frees its kept engine, loads the local model, and gives the lane back through the
 // take-over; the status line says each step and the borrow is logged (start, end, minutes, how, what it did).
-test('Kyle\'s borrow on a busy lane takes it over now (default), loads, logs the borrow, gives back via the take-over; refused -> waits', async () => {
+test('Kyle\'s busy lane: taken over for him (one dashboard hold), the manager\'s model loads on it, the hold stays his; refused -> waits', async () => {
     const { q } = makeQueue();
     let running = { 'local-rocm1': { id: 7917, label: 'closeline-edge-avalon-home-reload-storm', env: { CODEBENCH_DEVICES: 'ROCm1' } } };
     const ls = { state: 'stopped', ownServer: false };
     const tk = { lanes: {} }; const calls = [];
     const takeover = {
-        start: async (lane) => { calls.push('start'); q.holdLane(lane, ['ROCm1'], { actor: 'takeover', note: 't' }); tk.lanes[lane] = { phase: 'stopping' }; setTimeout(() => { running = {}; tk.lanes[lane].phase = 'free'; }, 20); return { ok: true }; },
+        start: async (lane) => { calls.push('start'); q.holdLane(lane, ['ROCm1'], { actor: 'takeover', note: 't' }); tk.lanes[lane] = { phase: 'stopping', devices: ['ROCm1'] }; setTimeout(() => { running = {}; tk.lanes[lane].phase = 'free'; }, 20); return { ok: true }; },
         state: () => JSON.parse(JSON.stringify(tk)),
         free: async () => { calls.push('free'); return { ok: true }; },
         giveBack: (lane) => { calls.push('giveBack'); delete tk.lanes[lane]; return q.releaseLane(lane, { actor: 'takeover' }); },
     };
     let backend = 'opencode';
-    const statuses = []; const logs = []; const notes = [];
+    const statuses = []; const notes = [];
     const mgr = LM.createLaneManager({
-        config: () => ({ launchProfile: 'p', laneManager: { lane: 'local-rocm1', maxMinutes: 0 } }),
+        config: () => ({ launchProfile: 'manager · llama.cpp b12973 Qwen4-35B-A3B UD-IQ4_XS · 262k', laneManager: { lane: 'local-rocm1', maxMinutes: 0 } }),
         queue: q, takeover,
         readQueue: () => ({ running, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
         launchState: () => ls,
         startProfile: async () => { calls.push('load'); ls.ownServer = true; ls.state = 'ready'; return { ok: true }; },
         stopEngine: async () => { calls.push('stop'); ls.ownServer = false; ls.state = 'stopped'; },
-        onReady: async () => ({ delivered: true }),
+        onReady: async () => { calls.push('ready'); return { delivered: true }; },
         chatBackend: async () => backend,
         isBusy: async () => false,
-        onStatus: (t) => statuses.push(t), borrowLog: (r) => logs.push(r), note: (x) => notes.push(x),
-        summarize: () => '2 replies; last: "Lanes are healthy"',
+        onStatus: (t) => statuses.push(t), note: (x) => notes.push(x),
         pollMs: 5, waitPollMs: 100000,
     });
     const r = await mgr.forOwner();
     assert.strictEqual(r.ok, true);
-    assert.match(r.note, /^pausing closeline-edge-avalon-home-reload-storm \(item 7917\) for later \(it continues from where it stopped, its rest queued next\); loading the local model on ROCm1…/);
-    for (let i = 0; i < 200 && mgr.phase() !== 'running'; i++) await new Promise((res) => setTimeout(res, 5));
-    assert.strictEqual(mgr.phase(), 'running');
-    mgr.setDoing('your message');
-    assert.match(mgr.status(), /local model up on local-rocm1 since .*: working on your message/);
-    backend = 'agy';
-    for (let i = 0; i < 200 && mgr.phase() !== 'idle'; i++) await new Promise((res) => setTimeout(res, 5));
-    assert.deepStrictEqual(calls, ['start', 'free', 'load', 'stop', 'giveBack'], 'engine stopped before the take-over gives the lane back');
-    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0);
-    assert.ok(statuses.some((t) => /^taking local-rocm1 over: pausing closeline-edge/.test(t)) && statuses.some((t) => /^loading the local model/.test(t)) && /^no card held; local-rocm1 returned at/.test(statuses[statuses.length - 1]), statuses.join(' | '));
-    assert.strictEqual(logs.length, 1);
-    assert.deepStrictEqual([logs[0].for, logs[0].how, logs[0].pausedItem.id, logs[0].did], ['Kyle', 'takeover', 7917, '2 replies; last: "Lanes are healthy"']);
-    assert.ok(notes.some((x) => /took it over: closeline-edge-avalon-home-reload-storm paused for continuance\); 2 replies/.test(x)), notes.join(' | '));
+    assert.match(r.note, /^pausing closeline-edge-avalon-home-reload-storm \(item 7917\) for later \(it continues from where it stopped, its rest queued next\); loading Qwen4-35B-A3B UD-IQ4_XS on ROCm1…/);
+    for (let i = 0; i < 200 && !calls.includes('ready'); i++) await new Promise((res) => setTimeout(res, 5));
+    for (let i = 0; i < 50 && mgr.phase() !== 'idle'; i++) await new Promise((res) => setTimeout(res, 5));
+    assert.deepStrictEqual(calls, ['start', 'free', 'load', 'ready'], 'the item paused, its kept engine freed, ours loaded, Kyle\'s messages sent');
+    assert.strictEqual(mgr.phase(), 'idle', 'the Lab manager is done: the hold is Kyle\'s');
+    backend = 'claude';
+    await new Promise((res) => setTimeout(res, 40));
+    assert.ok(!calls.includes('giveBack') && !calls.includes('stop'), 'switching agents never gives the card back');
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused_by, 'takeover');
+    assert.ok(statuses.some((t) => /^holding local-rocm1 for you: pausing closeline-edge/.test(t)) && statuses.some((t) => /^loading the local model on ROCm1 \(your hold of local-rocm1\)/.test(t)), statuses.join(' | '));
+    assert.ok(notes.some((x) => /^card: local-rocm1 held for you \(dashboard\); Qwen4-35B-A3B UD-IQ4_XS is up on ROCm1 and serves whichever chat you use/.test(x)), notes.join(' | '));
     // refused (near its cap): falls back to waiting for the item's end, and says why
+    q.releaseLane('local-rocm1', { actor: 'takeover' }); delete tk.lanes['local-rocm1']; ls.ownServer = false; ls.state = 'stopped';
     running = { 'local-rocm1': { id: 7918, label: 'x', env: { CODEBENCH_DEVICES: 'ROCm1' } } };
     takeover.start = async () => ({ ok: false, refused: 'within 10 min of its cap' });
     backend = 'opencode';
@@ -488,7 +486,7 @@ test('Kyle\'s borrow on a busy lane takes it over now (default), loads, logs the
     mgr.stop();
 });
 
-test('a bare switch to local never preempts (the first message does); a switch away while taking over gives the lane back unloaded', async () => {
+test('a bare switch to local never preempts (the first message does); a switch away while taking over never gives the card back (the hold is Kyle\'s)', async () => {
     const { q } = makeQueue();
     let running = { 'local-rocm1': { id: 7920, label: 'avalon-x', env: { CODEBENCH_DEVICES: 'ROCm1' } } };
     const tk = { lanes: {} }; const calls = [];
@@ -507,15 +505,15 @@ test('a bare switch to local never preempts (the first message does); a switch a
         chatBackend: async () => backend, pollMs: 5, waitPollMs: 100000,
     });
     const sw = await mgr.forOwner({ takeover: false });
-    assert.match(sw.note, /local-rocm1 is running avalon-x \(item 7920\): your first message takes the card over/);
+    assert.match(sw.note, /local-rocm1 is running avalon-x \(item 7920\): your first message takes the card/);
     assert.deepStrictEqual(calls, []);
     assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0, 'nothing held by a bare switch');
     await mgr.forOwner();
     assert.deepStrictEqual(calls, ['start']);
     backend = 'claude';
     for (let i = 0; i < 200 && mgr.phase() !== 'idle'; i++) await new Promise((r) => setTimeout(r, 5));
-    assert.deepStrictEqual(calls, ['start', 'giveBack'], 'no load after he switched away');
-    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0);
+    assert.ok(!calls.includes('giveBack'), 'never given back by a switch');
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 1, 'still held for Kyle');
     mgr.stop();
 });
 
@@ -566,5 +564,60 @@ test('"Return to the tests" from the Lanes list: a wait is dropped; a running se
     for (let i = 0; i < 200 && mgr.phase() !== 'idle'; i++) await new Promise((res) => setTimeout(res, 5));
     assert.deepStrictEqual(calls, ['abort', 'stop']);
     assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0);
+    mgr.stop();
+});
+
+
+// 12-09, 3:22 PM: Kyle took local-rocm1 over from the Lanes list; the Lab manager refused "its pause is not the Lab manager's".
+test('Kyle\'s own take-over is adopted: the kept engine is freed, the manager\'s model loads there, the hold stays his', async () => {
+    const { q } = makeQueue();
+    q.holdLane('local-rocm1', ['ROCm1'], { actor: 'takeover', note: 'taken over for Chat' });
+    const ls = { state: 'stopped', ownServer: false };
+    const calls = []; let backend = 'opencode';
+    const takeover = { start: async () => { calls.push('start'); return { ok: true }; }, state: () => ({ lanes: { 'local-rocm1': { phase: 'free', itemId: 8108, label: 'floor-avalon-x', devices: ['ROCm1'] } } }),
+        free: async () => { calls.push('free'); return { ok: true }; }, giveBack: (lane) => { calls.push('giveBack'); return q.releaseLane(lane, { actor: 'takeover' }); } };
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'manager · llama.cpp b12973 Qwen4-35B-A3B UD-IQ4_XS · 262k', laneManager: { lane: 'local-rocm1' } }), queue: q, takeover,
+        readQueue: () => ({ running: {}, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: () => ls,
+        startProfile: async (p, d) => { calls.push(`load:${d.join(',')}`); ls.ownServer = true; ls.state = 'ready'; return { ok: true }; },
+        stopEngine: async () => { calls.push('stop'); ls.ownServer = false; ls.state = 'stopped'; },
+        onReady: async () => ({ delivered: true }), chatBackend: async () => backend, isBusy: async () => false,
+        pollMs: 5, waitPollMs: 100000,
+    });
+    const r = await mgr.forOwner();
+    assert.strictEqual(r.ok, true, JSON.stringify(r));
+    assert.match(r.note, /^using your hold of local-rocm1 \(floor-avalon-x is already paused for later\): loading Qwen4-35B-A3B UD-IQ4_XS on ROCm1…/);
+    for (let i = 0; i < 200 && mgr.phase() !== 'idle'; i++) await new Promise((res) => setTimeout(res, 5));
+    assert.deepStrictEqual(calls, ['free', 'load:ROCm1'], 'no new take-over; its kept engine freed first, then the load');
+    backend = 'claude';
+    await new Promise((res) => setTimeout(res, 40));
+    assert.deepStrictEqual(calls, ['free', 'load:ROCm1'], 'the hold stays Kyle\'s: no stop, no give-back on a switch');
+    // a lane paused by someone else is still not taken, and says how to give it to the manager
+    q.pauseLane('local-rocm1', true, { actor: 'dashboard', note: 'manual' });
+    const r2 = await mgr.forOwner();
+    assert.match(r2.reason, /paused \(dashboard\): resume it from the Lanes list, or take it over there and the Lab manager uses it/);
+    mgr.stop();
+});
+
+test('an idle lane for Kyle: the dashboard holds it at once (takeover.holdIdle) and the manager\'s model loads; nothing is stopped', async () => {
+    const { q } = makeQueue();
+    const ls = { state: 'stopped', ownServer: false };
+    const tk = { lanes: {} }; const calls = [];
+    const takeover = {
+        holdIdle: (lane, devs) => { calls.push(`hold:${devs.join(',')}`); q.holdLane(lane, devs, { actor: 'takeover' }); tk.lanes[lane] = { phase: 'free', devices: devs }; return { ok: true }; },
+        state: () => JSON.parse(JSON.stringify(tk)), free: async () => { calls.push('free'); return { ok: true, note: 'no engine was running' }; }, giveBack: () => ({ ok: true }), start: async () => { calls.push('start'); return { ok: true }; },
+    };
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'manager · llama.cpp b12973 Qwen4-35B-A3B UD-IQ4_XS · 262k', laneManager: { lane: 'local-rocm1' } }), queue: q, takeover,
+        readQueue: () => ({ running: {}, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: () => ls, startProfile: async () => { calls.push('load'); ls.ownServer = true; ls.state = 'ready'; return { ok: true }; },
+        onReady: async () => ({ delivered: true }), pollMs: 5, waitPollMs: 100000,
+    });
+    const r = await mgr.forOwner();
+    assert.match(r.note, /^holding local-rocm1 for you \(nothing was running there\); loading Qwen4-35B-A3B UD-IQ4_XS on ROCm1…/);
+    for (let i = 0; i < 200 && mgr.phase() !== 'idle'; i++) await new Promise((res) => setTimeout(res, 5));
+    assert.deepStrictEqual(calls, ['hold:ROCm1', 'free', 'load']);
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused_by, 'takeover');
     mgr.stop();
 });
