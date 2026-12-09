@@ -136,8 +136,8 @@ test('the page: index.html loads the Simple launcher; script.js hands it the Adv
     assert.match(ui, /const F = window\.LaunchForm;[\s\S]*await F\.start\(\)/, 'it starts through the Advanced form');
     assert.match(ui, /window\.LaunchForm\.lastState\(\)/, 'it starts from the state the page already has');
     // a kit-engine profile has no Advanced form: it goes through the same start request and confirms, with its config
-    assert.match(js, /startProfileAs: async \(name, overrides\) =>/);
-    assert.match(js, /function postLaunch\(config, risk\)/);
+    assert.match(js, /startProfileAs: async \(name, overrides(?:, \{ fromChat = false \} = \{\})?\) =>/);
+    assert.match(js, /function postLaunch\(config, risk(?:, \{ fromChat = false \} = \{\})?\)/);
     assert.match(ui, /F\.startProfileAs\(name, /);
 });
 

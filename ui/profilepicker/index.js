@@ -212,7 +212,7 @@ function createPicker(sel, onClose) {
         const el = list.querySelector(`.pp-row[data-pp-i="${active}"]`);
         if (el && scroll) el.scrollIntoView({ block: 'nearest' });
     };
-    const pick = (i) => {
+    const pick = async (i) => {
         const f = visible[i];
         if (!f) return;
         // A profile this machine cannot run as saved: ask HERE, while the picker is still open. "Cancel" then leaves
@@ -221,7 +221,7 @@ function createPicker(sel, onClose) {
         const TV = globalThis.TopoView;
         const fit = f.fit || (typeof window.__profileFitOf === 'function' ? window.__profileFitOf(f.name) : null);
         if (fit && fit.runnable === false && sel.value !== f.name) {
-            if (!window.confirm(TV && TV.unavailableConfirmText ? TV.unavailableConfirmText(f.name, fit) : `"${f.name}" cannot run on this machine as saved. Load it anyway?`)) { active = i; mark(); input.focus(); return; }
+            if (!await window.uiConfirm(TV && TV.unavailableConfirmText ? TV.unavailableConfirmText(f.name, fit) : `"${f.name}" cannot run on this machine as saved. Load it anyway?`)) { active = i; mark(); input.focus(); return; }
             sel.dataset.unavailableOk = f.name;
         }
         close();

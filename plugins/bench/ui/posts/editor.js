@@ -65,7 +65,7 @@ function setState(draft) {
     $('pe-save').textContent = draft ? 'Save draft' : 'Unpublish (back to draft)';
 }
 async function open(slug) {
-    if (dirty && !window.confirm('Discard unsaved changes?')) return;
+    if (dirty && !await window.uiConfirm('Discard unsaved changes?')) return;
     const p = await (await fetch(`/api/posts/get?slug=${encodeURIComponent(slug)}`, { cache: 'no-store' })).json();
     if (p.error) return status(p.error, true);
     setMode(false);
@@ -73,7 +73,7 @@ async function open(slug) {
     status(`editing ${slug}`);
 }
 async function openHome() {
-    if (dirty && !window.confirm('Discard unsaved changes?')) return;
+    if (dirty && !await window.uiConfirm('Discard unsaved changes?')) return;
     const p = await (await fetch('/api/posts/get?page=home', { cache: 'no-store' })).json();
     if (p.error || p.page !== 'home') return status(p.error || 'the home page is not available', true);
     setMode(true);
@@ -101,7 +101,7 @@ async function save(draft) {
     const f = form(draft);
     if (homeMode) return saveHome(f);
     if (!f.title.trim()) return status('A title is required.', true);
-    if (!draft && !window.confirm(`Publish "${f.title}" on the public site?`)) return;
+    if (!draft && !await window.uiConfirm(`Publish "${f.title}" on the public site?`)) return;
     status('saving to GitHub…');
     $('pe-save').disabled = $('pe-publish').disabled = true;
     try {
@@ -122,7 +122,7 @@ async function save(draft) {
 async function saveHome(f) {
     if (!f.title.trim()) return status('A headline is required.', true);
     if (!f.body.trim()) return status('The intro text is required.', true);
-    if (!window.confirm('Put this copy on the public home page?')) return;
+    if (!await window.uiConfirm('Put this copy on the public home page?')) return;
     status('saving to GitHub…');
     $('pe-publish').disabled = true;
     try {
@@ -136,8 +136,8 @@ async function saveHome(f) {
     finally { $('pe-publish').disabled = false; }
 }
 
-$('pe-new').addEventListener('click', () => {
-    if (dirty && !window.confirm('Discard unsaved changes?')) return;
+$('pe-new').addEventListener('click', async () => {
+    if (dirty && !await window.uiConfirm('Discard unsaved changes?')) return;
     setMode(false);
     current = null; fill({ draft: true }); $('pe-slug').disabled = false; loadList(); status('new post');
 });

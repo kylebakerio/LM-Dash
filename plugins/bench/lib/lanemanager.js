@@ -428,7 +428,8 @@ function createLaneManager(deps = {}) {
                 log(`[lab-lane] took ${s.lane} over for Kyle's local session (${pausedItem ? pausedItem.label : 'its item'} paused for continuance)`);
                 tellStatus();
                 followTakeover(s.lane);
-                return { ok: true, phase, note: `taking the card over now: ${s.lane}'s ${pausedItem ? `${pausedItem.label}${pausedItem.id != null ? ` (item ${pausedItem.id})` : ''}` : 'item'} is paused for continuance (its rest is queued to run next), then the local model loads (a few minutes) and your message goes. Waiting for the item's end instead: the chat's "When the card is busy" setting.` };
+                const model = String(s.profile || '').split(' · ').find((x) => /\d+B|qwen|inkling|flash/i.test(x)) || 'the local model';
+                return { ok: true, phase, note: `pausing ${pausedItem ? `${pausedItem.label}${pausedItem.id != null ? ` (item ${pausedItem.id})` : ''}` : `${s.lane}'s running test`} for later (it continues from where it stopped, its rest queued next); loading ${model} on ${devs.join(', ')}… (a few minutes; your message goes when it is up). Waiting for the test's end instead: the chat's "When the card is busy" setting.` };
             }
             fallback = `could not take ${s.lane} over (${(r && r.refused) || 'refused'}): `;
         }

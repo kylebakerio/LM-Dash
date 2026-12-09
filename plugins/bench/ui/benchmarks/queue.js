@@ -236,7 +236,7 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
     }
     async function loadPresets() { if (!st.presets) { const p = await api('/api/queue/presets'); if (!p.error) st.presets = p; } }
     async function act(url, body, confirmMsg) {
-        if (confirmMsg && !window.confirm(confirmMsg)) return null;
+        if (confirmMsg && !(await window.uiConfirm(confirmMsg))) return null;
         const r = await post(url, body);
         if (r.error) { st.err = r.error; render(); return null; }
         await refresh(true);
@@ -859,7 +859,7 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
         // a group of runs that failed together: a copy of each at the top of its lane, in the order they ran
         on('[data-requeue]', async (b) => {
             const ids = b.dataset.requeue.split(',').map(Number).filter(Boolean);
-            if (!window.confirm(`Queue a copy of these ${ids.length} runs at the top of their lanes?`)) return;
+            if (!(await window.uiConfirm(`Queue a copy of these ${ids.length} runs at the top of their lanes?`))) return;
             for (const id of ids.slice().reverse()) { const r = await post('/api/queue/item/duplicate', { id, position: 'top' }); if (r.error) { st.err = r.error; break; } }
             st.flash = { text: `${ids.length} runs queued at the top of their lanes`, until: Date.now() + 15000 };
             await refresh(true);

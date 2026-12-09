@@ -465,7 +465,7 @@ test('Kyle\'s borrow on a busy lane takes it over now (default), loads, logs the
     });
     const r = await mgr.forOwner();
     assert.strictEqual(r.ok, true);
-    assert.match(r.note, /taking the card over now: local-rocm1's closeline-edge-avalon-home-reload-storm \(item 7917\) is paused for continuance/);
+    assert.match(r.note, /^pausing closeline-edge-avalon-home-reload-storm \(item 7917\) for later \(it continues from where it stopped, its rest queued next\); loading the local model on ROCm1…/);
     for (let i = 0; i < 200 && mgr.phase() !== 'running'; i++) await new Promise((res) => setTimeout(res, 5));
     assert.strictEqual(mgr.phase(), 'running');
     mgr.setDoing('your message');
@@ -516,5 +516,26 @@ test('a bare switch to local never preempts (the first message does); a switch a
     for (let i = 0; i < 200 && mgr.phase() !== 'idle'; i++) await new Promise((r) => setTimeout(r, 5));
     assert.deepStrictEqual(calls, ['start', 'giveBack'], 'no load after he switched away');
     assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0);
+    mgr.stop();
+});
+
+test('the Lab manager\'s "Load it now" (POST /api/lab-manager/local) takes the card through the take-over, naming the item and the model', async () => {
+    const { q } = makeQueue();
+    const running = { 'local-rocm1': { id: 8046, label: 'INVALID-closeline-edge-avalon3f0b-b4-l2-x', env: { CODEBENCH_DEVICES: 'ROCm1' } } };
+    const calls = [];
+    const takeover = { start: async () => { calls.push('start'); return { ok: true }; }, state: () => ({ lanes: { 'local-rocm1': { phase: 'stopping' } } }), free: async () => ({ ok: true }), giveBack: () => ({ ok: true }) };
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'opt · Qwen4-35B-A3B UD-IQ4_XS · 128k · KV q8_0 · MTP · effort high · 1 XTX', laneManager: { lane: 'local-rocm1' } }), queue: q, takeover,
+        readQueue: () => ({ running, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: () => ({ state: 'stopped' }), startProfile: async () => { calls.push('force-launch'); return { ok: true }; },
+        pollMs: 5, waitPollMs: 100000,
+    });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'labmgr-local-'));
+    fs.mkdirSync(path.join(root, 'm'));
+    const lab = Lab.createLabManager({ config: () => ({ labManager: { dir: path.join(root, 'm'), thread: path.join(root, 't.jsonl') } }), saveConfig: async () => {}, chats: {}, logsDir: root, laneManager: mgr });
+    const r = await lab.startLocal();
+    assert.strictEqual(r.ok, true);
+    assert.match(r.note, /^pausing INVALID-closeline-edge-avalon3f0b-b4-l2-x \(item 8046\) for later .*loading Qwen4-35B-A3B UD-IQ4_XS on ROCm1…/);
+    assert.deepStrictEqual(calls, ['start'], 'the take-over, never a forced launch on the busy card');
     mgr.stop();
 });

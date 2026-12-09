@@ -1033,7 +1033,7 @@ export function createLiveView(root, opts) {
             det.scrollIntoView({ block: 'start', behavior: 'smooth' });
         });
     }
-    function note(j) { if (j && j.error) alert(j.error); }
+    function note(j) { if (j && j.error) window.uiAlert(j.error); }
     // Stopping is the one control that can lose work, so it asks -- and says exactly what each
     // choice costs. "after the current task" is the default because it loses nothing.
     function dialogHtml() {

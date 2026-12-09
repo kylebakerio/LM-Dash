@@ -501,14 +501,14 @@ export function createAutoQueueView(root) {
         elProposal.querySelector('[data-restore]')?.addEventListener('click', () => { resetEdits(); renderProposal(); });
         elProposal.querySelector('[data-refresh]')?.addEventListener('click', () => load());
         elProposal.querySelector('[data-dry]')?.addEventListener('click', () => submit(true));
-        elProposal.querySelector('[data-enqueue]')?.addEventListener('click', () => {
+        elProposal.querySelector('[data-enqueue]')?.addEventListener('click', async () => {
             const chain = st.server && st.server.chain;
             const n = legs.reduce((a, L) => a + L.runs.length, 0);
             const rows = queueRows();
             const lanes = [...new Set(rows.map((r) => r.queueLane))];
             const cloudN = rows.filter((r) => r.queueLane === 'cloud').length;
             const msg = `Enqueue ${n} run(s) as ${rows.length} queue row(s)?\n\nThis adds them to the benchmark Queue (${lanes.join(', ')}), after what is already pending. The queue runner starts them in order unless the lane is paused.${cloudN ? `\n\n${cloudN} cloud row(s) go in HELD: they need Kyle's OK (release them in the Queue view).` : ''}`;
-            if (!window.confirm(msg)) return;
+            if (!(await window.uiConfirm(msg))) return;
             submit(false);
         });
     }

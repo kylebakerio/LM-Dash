@@ -71,7 +71,7 @@
 
     async function enable() {
         if (!supported()) {
-            alert('Push notifications are not available in this browser context. On iOS, add LM-Dash to your Home Screen first.');
+            (window.uiAlert || console.warn)('Push notifications are not available in this browser context. On iOS, add LM-Dash to your Home Screen first.');
             return false;
         }
         const perm = await Notification.requestPermission();

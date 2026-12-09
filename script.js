@@ -2004,9 +2004,13 @@ function startLaunchFromForm() {
     const risk = currentEngine() === 'strata' && mayaBaseSelected() ? 'Maya pins its whole RAM tier whatever is free: the machine can swap or stall.' : 'llama-server will most likely refuse to load.';
     return postLaunch(config, risk);
 }
+// IN-PAGE CONFIRM (2026-12-09): ui/shared/uiconfirm.js (window.uiConfirm), never the browser's blocking confirm()
+const uiConfirm = (text, o) => window.uiConfirm(text, o);
 // POST /api/start with its two confirms -- Load model's, and the Simple launcher's for a kit-engine profile (2026-12-02),
 // which has no form here. `risk`: what "launch anyway" risks when this machine cannot run the launch as written.
-function postLaunch(config, risk) {
+// fromChat (12-09): a launch the agent chat asked for never forces a busy card ("launch anyway, the benchmark loses its
+// card" is impossible from the chat: the Lab manager's local model takes a card through the take-over path instead)
+function postLaunch(config, risk, { fromChat = false } = {}) {
     const post = (body) => fetch('/api/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     // Two refusals the server can answer with 409, each asked about once and each with its own flag:
     //   UNAVAILABLE_HERE  this machine cannot run the launch as written (a device id it lacks, a card it does not
@@ -2021,20 +2025,21 @@ function postLaunch(config, risk) {
         }
         const j = await res.json().catch(() => ({}));
         if (j.code === 'UNAVAILABLE_HERE' && !flags.allowUnavailable) {
-            if (window.confirm(`${j.error}\n\nLaunch anyway? ${risk}`)) return attempt({ ...flags, allowUnavailable: true });
+            if (await uiConfirm(`${j.error}\n\nLaunch anyway? ${risk}`, { ok: 'Launch anyway' })) return attempt({ ...flags, allowUnavailable: true });
             return { ok: false, status: 409, error: j.error, code: j.code, declined: true };
         }
         // MODEL_BUILD_MISMATCH (2026-12-07): this build cannot load this model file (lib/buildcompat.js); the answer names
         // the build that can. Launching anyway only makes sense for a build the check does not know yet.
         if (j.code === 'MODEL_BUILD_MISMATCH' && !flags.allowBuildMismatch) {
-            if (window.confirm(`${j.error}\n\nLaunch anyway? It will most likely fail to load.`)) return attempt({ ...flags, allowBuildMismatch: true });
+            if (await uiConfirm(`${j.error}\n\nLaunch anyway? It will most likely fail to load.`, { ok: 'Launch anyway' })) return attempt({ ...flags, allowBuildMismatch: true });
             return { ok: false, status: 409, error: j.error, code: j.code, declined: true, compat: j.compat || null };
         }
         if (j.code === 'CARD_BUSY' && !flags.force) {
             // a take-over's kept engine (2026-11-28) is a loaded model, not a benchmark: launching anyway loads a second one beside it
             const keptOnly = Array.isArray(j.busy) && j.busy.length && j.busy.every((b) => b && b.kept);
             const risk = keptOnly ? "Both models will share the card's memory: the new one may not fit." : 'The running benchmark will lose its card.';
-            if (window.confirm(`${j.error}\n\nLaunch anyway? ${risk}`)) return attempt({ ...flags, force: true });
+            if (fromChat && !keptOnly) return { ok: false, status: 409, error: `${j.error} From the chat a busy card is never forced: take the lane over (its item pauses for continuance)`, code: j.code, declined: true };
+            if (await uiConfirm(`${j.error}\n\nLaunch anyway? ${risk}`, { ok: 'Launch anyway' })) return attempt({ ...flags, force: true });
             return { ok: false, status: 409, error: j.error, code: j.code, declined: true };
         }
         if (j.error) displayErrorInUI(j.error);
@@ -2282,7 +2287,7 @@ async function saveCurrentConfig() {
     const config = window.LaunchImages ? window.LaunchImages.forSave(asked) : asked;
     if (window.LaunchImages && window.LaunchImages.wantsImages(asked)) {
         try { config.rawCommand = await previewCommandWithoutImages(config); }
-        catch (e) { alert(`Failed to save profile "${name}": ${e.message}. Turn Images off and save again.`); return; }
+        catch (e) { window.uiAlert(`Failed to save profile "${name}": ${e.message}. Turn Images off and save again.`); return; }
     } else {
         config.rawCommand = document.getElementById('raw-launch-command').value.trim();
     }
@@ -2296,7 +2301,7 @@ async function saveCurrentConfig() {
         renderSavedConfigs();
         document.getElementById('load-profile-select').value = name.trim();
     } catch (e) {
-        alert(`Failed to save profile "${name}": ${e.message}`);
+        window.uiAlert(`Failed to save profile "${name}": ${e.message}`);
     }
 }
 
@@ -2322,7 +2327,7 @@ async function loadLaunchProfile(name) {
     if (!entry) return;
     // a kit-engine profile (the 8 GB kit's PolyStrata / EXL3 models, 2026-12-02) has no form here: Simple starts it
     if (entry.config && entry.config.engine === 'kit') {
-        window.alert(`"${name}" runs on the 8 GB kit's ${entry.config.kitEngine === 'exl3' ? 'EXL3 engine' : 'PolyStrata'}, which this form does not set up: start it from Simple.`);
+        window.uiAlert(`"${name}" runs on the 8 GB kit's ${entry.config.kitEngine === 'exl3' ? 'EXL3 engine' : 'PolyStrata'}, which this form does not set up: start it from Simple.`);
         renderSavedConfigs();
         document.getElementById('load-profile-select').value = sessionActiveProfileName || '';
         return;
@@ -2336,7 +2341,7 @@ async function loadLaunchProfile(name) {
     const asked = sel.dataset.unavailableOk === name;
     delete sel.dataset.unavailableOk;
     if (!fit.runnable && !asked) {
-        const ok = window.confirm(TV.unavailableConfirmText(name, fit));
+        const ok = await uiConfirm(TV.unavailableConfirmText(name, fit), { ok: 'Load anyway' });
         if (!ok) { renderSavedConfigs(); document.getElementById('load-profile-select').value = sessionActiveProfileName || ''; return; }
     }
     const toLoad = TV.devicesToLoad(entry.config, fit);
@@ -2376,13 +2381,13 @@ window.LaunchForm = {
     loadedProfile: () => sessionActiveProfileName,
     start: async () => { await waitForCommandPreview(); return startLaunchFromForm(); },
     // a profile started as saved, without the form (a kit-engine one): its config plus `overrides` (its thinking level)
-    startProfileAs: async (name, overrides) => {
+    startProfileAs: async (name, overrides, { fromChat = false } = {}) => {
         await fetchProfiles();
         const e = serverProfiles[name];
         if (!e || !e.config) return { ok: false, status: 404, error: `no profile "${name}"` };
         pushProfile(name, null, Date.now()).catch(() => {});
         const { rawCommand: _r, ...config } = e.config;
-        return postLaunch({ ...config, ...(overrides || {}) }, 'it will most likely not start.');
+        return postLaunch({ ...config, ...(overrides || {}) }, 'it will most likely not start.', { fromChat });
     },
     stop: () => { const b = document.getElementById('btn-stop-server'); if (b) b.click(); },
     profilesChanged: () => fetchProfiles().then(renderSavedConfigs),
@@ -2483,13 +2488,13 @@ document.getElementById('btn-paste-profile').addEventListener('click', async () 
     const models = [...document.getElementById('model-select').options]
         .filter(o => o.value).map(o => ({ name: o.textContent, path: o.value }));
     const parsed = parseManualLine(line, models);
-    if (parsed.error) { alert(parsed.error); return; }
+    if (parsed.error) { window.uiAlert(parsed.error); return; }
     let binary = '';
     try {
         const { builds } = await (await fetch('/api/builds')).json();
         binary = (builds.find(b => /cuda/i.test(b.id) || /cuda/i.test(b.label)) || builds[0])?.path || '';
     } catch (e) {}
-    if (!binary) { alert('could not resolve a build binary'); return; }
+    if (!binary) { window.uiAlert('could not resolve a build binary'); return; }
     const name = line.includes('::') ? line.slice(0, line.indexOf('::')).trim() : parsed.label.slice(0, 40);
     const config = {
         ...parseServerArgsToConfig(parsed.rest),
@@ -2503,7 +2508,7 @@ document.getElementById('btn-paste-profile').addEventListener('click', async () 
         document.getElementById('load-profile-select').value = name;
         sessionActiveProfileName = name;
     } catch (e) {
-        alert(`Failed to save profile "${name}": ${e.message}`);
+        window.uiAlert(`Failed to save profile "${name}": ${e.message}`);
     }
 });
 
@@ -2513,7 +2518,7 @@ async function deleteLaunchProfile(name) {
         if (sessionActiveProfileName === name) sessionActiveProfileName = null;
         renderSavedConfigs();
     } catch (e) {
-        alert(`Failed to delete profile "${name}": ${e.message}`);
+        window.uiAlert(`Failed to delete profile "${name}": ${e.message}`);
     }
 }
 
@@ -4334,19 +4339,19 @@ if (attachBtn && imageInput) {
     imageInput.addEventListener('change', () => {
         Array.from(imageInput.files).forEach(file => {
             const kind = mediaKindOf(file);
-            if (!kind) { alert(`"${file.name}": not a recognized image/video/audio type`); return; }
+            if (!kind) { window.uiAlert(`"${file.name}": not a recognized image/video/audio type`); return; }
             const avCount = attachedMedia.filter(m => m.kind !== 'image').length;
             if (kind === 'image' && file.size > MAX_IMG_BYTES) {
-                alert(`"${file.name}" is ${(file.size / 1048576).toFixed(1)} MB -- over the ${MAX_IMG_BYTES / 1048576} MB image limit`);
+                window.uiAlert(`"${file.name}" is ${(file.size / 1048576).toFixed(1)} MB -- over the ${MAX_IMG_BYTES / 1048576} MB image limit`);
                 return;
             }
             if (kind !== 'image') {
                 if (file.size > MAX_AV_BYTES) {
-                    alert(`"${file.name}" is ${(file.size / 1048576).toFixed(1)} MB -- over the ${MAX_AV_BYTES / 1048576} MB ${kind} limit`);
+                    window.uiAlert(`"${file.name}" is ${(file.size / 1048576).toFixed(1)} MB -- over the ${MAX_AV_BYTES / 1048576} MB ${kind} limit`);
                     return;
                 }
                 if (avCount >= MAX_AV_FILES) {
-                    alert(`too many video/audio attachments (max ${MAX_AV_FILES} per message)`);
+                    window.uiAlert(`too many video/audio attachments (max ${MAX_AV_FILES} per message)`);
                     return;
                 }
             }
@@ -4364,7 +4369,7 @@ if (attachBtn && imageInput) {
                     // previewUrl: an object URL so the sent bubble gets a real player
                     attachedMedia.push({ kind, dataB64, name: file.name, previewUrl: URL.createObjectURL(file) });
                     renderAttachedImageThumbnails();
-                }).catch(err => alert(`"${file.name}": ${err.message}`));
+                }).catch(err => window.uiAlert(`"${file.name}": ${err.message}`));
             }
         });
         imageInput.value = ''; // reset so re-selecting the same file works
@@ -5165,9 +5170,9 @@ async function detectDevices(opts) {
         // a cached list is not re-probed behind the user's back: the link is the explicit refresh
         statusEl.innerHTML = `${escapeHtml(note.text)}${note.canRefresh ? ' <button type="button" data-redetect class="underline text-indigo-400 hover:text-indigo-300">probe now</button>' : ''}`;
         const btn = statusEl.querySelector('[data-redetect]');
-        if (btn) btn.addEventListener('click', () => {
+        if (btn) btn.addEventListener('click', async () => {
             const busy = data.cached && data.probed === false;
-            if (busy && !window.confirm(`${note.text}\n\nA probe initialises every backend on every card, and has stalled an engine that was running on two cards. Probe now anyway?`)) return;
+            if (busy && !await uiConfirm(`${note.text}\n\nA probe initialises every backend on every card, and has stalled an engine that was running on two cards. Probe now anyway?`)) return;
             detectDevices({ refresh: true });
         });
     } else {
@@ -6013,8 +6018,8 @@ try {
     }
 } catch(e) {}
 
-document.getElementById('btn-clear-history').addEventListener('click', () => {
-    if(confirm("Clear all chat history?")) {
+document.getElementById('btn-clear-history').addEventListener('click', async () => {
+    if (await uiConfirm('Clear all chat history?', { ok: 'Clear' })) {
         if (window.OcChat) window.OcChat.leave();
         allChatSessions = [];
         chatContext = [];

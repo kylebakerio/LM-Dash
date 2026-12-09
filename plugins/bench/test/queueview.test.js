@@ -316,7 +316,7 @@ test('queue view (10-26): a paused lane says who paused it, when and why; "Resum
     assert.equal(card.querySelector('[data-lane-pause]'), null);
     assert.equal(root.querySelectorAll('[data-lane-resume]').length, 1, 'only the paused lane offers it');
     // the confirm repeats who paused it and why; "cancel" sends nothing
-    const asked = []; let yes = false; window.confirm = (m) => { asked.push(m); return yes; };
+    const asked = []; let yes = false; window.uiConfirm = async (m) => { asked.push(m); return yes; };
     click(resume); await settle();
     assert.equal(server.posts.length, 0); assert.match(asked[0], /^Resume lane laptop-3060\?[\s\S]*Paused by card-handoff 10-0[78] \d\d:\d\d: PAUSED by card-handoff: the 3060 eGPU/);
     yes = true; click(root.querySelector('[data-lane-resume="laptop-3060"]')); await settle();
@@ -363,7 +363,7 @@ test('queue view: a paused lane blocked by the dashboard model offers "Give card
     const gb = col.querySelector('[data-lane-giveback="local-gpu"]');
     assert.ok(gb && /Give card back/.test(gb.textContent));
     assert.equal(col.querySelector('[data-lane-resume="local-gpu"]'), null, 'bare Resume replaced so model is stopped first');
-    const asked = []; window.confirm = (m) => { asked.push(m); return true; };
+    const asked = []; window.uiConfirm = async (m) => { asked.push(m); return true; };
     click(gb); await settle();
     assert.match(asked[0], /stops the dashboard's running model.*then resumes local-gpu/);
     assert.deepEqual(server.posts, [['/api/lanes/giveback', { lane: 'local-gpu', stopModel: true }]]);

@@ -1995,6 +1995,8 @@ function boot() {
             const go = el(doc, 'button', 'oc-btn', 'Launch'); go.type = 'button';
             const note = el(doc, 'div', 'oc-note', '');
             const lbl = el(doc, 'label', null); lbl.appendChild(el(doc, 'span', null, 'or launch')); lbl.appendChild(pick); offer.appendChild(lbl); offer.appendChild(go); offer.appendChild(note);
+            // the Lab manager loads its own profile, through the take-over (a running test pauses for continuance)
+            if (lab) { lbl.style.display = 'none'; go.textContent = 'Load it now (pauses a running test for later)'; }
             const ramNote = () => {
                 const need = setup.launch && setup.launch.ramGiB ? Number(setup.launch.ramGiB[pick.value]) : NaN;
                 const free = setup.launch ? setup.launch.ramFreeGiB : null;
@@ -2014,10 +2016,20 @@ function boot() {
             }).catch((e) => { note.textContent = `launch profiles: ${e.message}`; });
             go.onclick = async () => {
                 const name = pick.value;
+                // THE LAB MANAGER'S LOCAL MODEL (12-09, Kyle at 2:16 AM got "Card busy ... Launch anyway? The running benchmark
+                // will lose its card"): it takes a card ONLY through the take-over -- the running item pauses for continuance,
+                // the model loads (POST /api/lab-manager/local) -- never by forcing a busy card, and never a browser dialog
+                if (lab) {
+                    lsSet(pickKey, name);
+                    note.textContent = 'asking for a card…';
+                    try { const r = await api('POST', '/api/lab-manager/local', {}); note.textContent = r && r.ok ? (r.note || 'the local model is starting') : `not started: ${(r && r.reason) || 'no answer'}`; }
+                    catch (e) { note.textContent = `not started: ${e.message}`; }
+                    return;
+                }
                 if (!name || !window.LaunchForm) { note.textContent = 'the launcher is not on this page'; return; }
                 lsSet(pickKey, name);
                 note.textContent = `starting ${name}…`;
-                try { const r = await window.LaunchForm.startProfileAs(name); note.textContent = r && r.ok === false ? `not started: ${r.error || r.status}` : `started ${name}: it loads in the background`; }
+                try { const r = await window.LaunchForm.startProfileAs(name, null, { fromChat: true }); note.textContent = r && r.ok === false ? `not started: ${r.error || r.status}` : `started ${name}: it loads in the background`; }
                 catch (e) { note.textContent = `not started: ${e.message}`; }
             };
         };

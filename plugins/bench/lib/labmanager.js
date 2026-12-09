@@ -534,7 +534,14 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         return `${replies.length} repl${replies.length > 1 ? 'ies' : 'y'}${kyle ? ` to ${kyle} message${kyle > 1 ? 's' : ''} of yours` : ''}; last: "${clip(first, 140)}"`;
     }
 
-    return { KEY, def, tick, deliverNow, ask, answer, notify, logBorrow, summarize, laneState: () => (laneManager ? laneManager.state() : null), enabled: () => !!dir(), yolo };
+    // the local model now, for Kyle (the chat's "Load it now"): the take-over path, like his "Chat now" message
+    async function startLocal() {
+        if (!laneManager || typeof laneManager.forOwner !== 'function') return { ok: false, reason: 'no lane manager on this dashboard' };
+        const r = await laneManager.forOwner({ takeover: true });
+        return r && r.ok ? { ok: true, note: r.note || 'the local model is starting' } : { ok: false, reason: (r && r.reason) || 'no card could be taken' };
+    }
+
+    return { KEY, def, tick, deliverNow, ask, answer, notify, logBorrow, summarize, startLocal, laneState: () => (laneManager ? laneManager.state() : null), enabled: () => !!dir(), yolo };
 }
 
 module.exports = { createLabManager, createThread, promptRules, seedText, toMessages, agentLabel, wakeOf, yoloLabel, PROMPT_LIST, WAKES, WAKE_MINUTES, ADD_DIRS };
