@@ -375,7 +375,7 @@ test('the view: queued messages listed under the thread; a lab wake with details
     const fold = r.querySelector('details[data-key="ev:u1"]');
     assert.ok(fold, 'the raw lines folded'); assert.match(fold.querySelector('summary').textContent, /show events \(3\)/);
     assert.ok(!fold.open, 'closed by default');
-    assert.match(r.querySelector('[data-oc-queued]').textContent, /queued -- delivered when the current turn ends: hello/);
+    assert.match(r.querySelector('[data-oc-queued]').textContent, /queued -- delivered when (the current turn ends|the agent can take it): hello/);
     // While busy, a queued message exposes an inline "Send now" button (no browser confirm dialog)
     let sentNow = 0;
     const rb = root();
@@ -808,4 +808,44 @@ test('pinned chat: an always-visible status panel on top; Cancel undoes a schedu
     const r2 = root();
     renderView(r2, st, { chat: CHAT, model: '/m/x.gguf', onStop: () => {} });
     assert.strictEqual(r2.querySelector('[data-oc-part="pinstat"]'), null);
+});
+
+// Kyle 12-09, 2:45 AM: "The compacting context tool should also do the sentence flashes like the thinking chunks do."
+test('a running compaction shows its summary as it is written (tail, then whole-sentence flashes past reading speed); done, the line goes', async () => {
+    const { renderView } = await load();
+    const r = root();
+    const t0 = Date.now() - 5000;
+    let st = M.initial('s9');
+    st = M.reduce(st, { type: 'session.status', properties: { sessionID: 's9', status: { type: 'busy' } } });
+    st = M.reduce(st, { type: 'message.updated', properties: { info: { id: 'cu', sessionID: 's9', role: 'user', time: { created: t0 } } } });
+    st = M.reduce(st, { type: 'message.part.updated', properties: { part: { id: 'cp', sessionID: 's9', messageID: 'cu', type: 'compaction', auto: true } } });
+    st = M.reduce(st, { type: 'message.updated', properties: { info: { id: 'ca', sessionID: 's9', role: 'assistant', mode: 'compaction', summary: true, agent: 'compaction' } } });
+    let text = '';
+    const realNow = Date.now; let fake = realNow();
+    Date.now = () => fake;   // 100 ms between renders: ~4,000 chars/s, far past reading speed
+    try {
+        for (let i = 0; i < 12; i += 1) {
+            text += `Sentence number ${i} of the summary says what the lab did and what is next. `.repeat(6);
+            st = M.reduce(st, { type: 'message.part.updated', properties: { part: { id: 'ct', sessionID: 's9', messageID: 'ca', type: 'text', text } } });
+            renderView(r, st, { chat: CHAT, onStop: () => {} });
+            fake += 100;
+        }
+    } finally { Date.now = realNow; }
+    const fold = r.querySelector('details.oc-fold-compact');
+    const line = fold.querySelector('summary .oc-think-line');
+    assert.ok(line, 'a live line under "compacting context"');
+    assert.ok(line.querySelector('[data-oc-flash]') || line.querySelector('[data-oc-tail]'), 'tail or flash, as thinking does');
+    assert.ok(line.querySelector('[data-oc-flash]'), 'a summary written this fast flashes whole sentences');
+    st = M.reduce(st, { type: 'message.updated', properties: { info: { id: 'ca', sessionID: 's9', role: 'assistant', mode: 'compaction', summary: true, agent: 'compaction', finish: 'stop' } } });
+    st = M.reduce(st, { type: 'session.idle', properties: { sessionID: 's9' } });
+    renderView(r, st, { chat: CHAT });
+    assert.strictEqual(fold.querySelector('summary .oc-think-line'), null, 'finished: no live line');
+});
+
+test('the Lab manager\'s own notes are never labelled "task driver:"', async () => {
+    const { renderView } = await load();
+    const r = root();
+    const st = { ...M.initial('s8'), messages: [{ info: { id: 'u1', role: 'user' }, parts: [{ id: 'u1:0', type: 'text', text: '[card: local-rocm1 held from 2:27 AM for a wake-up; the local model is up on ROCm1]' }] }] };
+    renderView(r, st, { chat: { ...CHAT, pinned: 'lab' } });
+    assert.doesNotMatch(r.textContent, /task driver: \[card:/);
 });

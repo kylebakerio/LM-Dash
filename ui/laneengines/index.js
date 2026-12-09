@@ -92,6 +92,19 @@ function card(l) {
     if (l.state === 'yours' && !l.launchable && l.why) body += `<p class="mt-2 text-xs text-gray-500">Can't be relaunched from Chat: ${esc(l.why)}.</p>`;
     const buttons = u.mode ? '' : (l.actions || []).map((a, i) =>
         `<button type="button" class="btn ${a.style === 'primary' ? 'btn-primary' : a.style === 'danger' ? 'btn-danger' : ''}" data-do="action" data-i="${i}" data-lane="${esc(l.lane)}">${esc(a.label)}</button>`).join('');
+    // every other lane (12-09, lib/lanelist.js): its plain name, its state in words since when, its actions
+    if (l.kind === 'lane') {
+        const ldot = { running: 'bg-emerald-400', idle: 'bg-gray-500', paused: 'bg-amber-400', lent: 'bg-indigo-400 animate-pulse' }[l.state] || 'bg-gray-500';
+        return `<div class="bg-gray-900 border ${l.state === 'lent' ? 'border-indigo-500' : 'border-gray-800'} rounded-xl p-3 break-words min-w-0" data-lane-row="${esc(l.lane)}">
+        <div class="flex flex-wrap items-center gap-2">
+            <span class="h-2 w-2 rounded-full ${ldot}"></span>
+            <span class="text-sm font-semibold text-gray-100">${esc(l.title || l.lane)}</span>
+        </div>
+        <div class="mt-1 text-xs text-gray-300">${esc(l.status || l.state)}${l.since ? ` · since ${esc(since(l.since))}` : ''}</div>
+        ${buttons ? `<div class="mt-2.5 flex flex-wrap gap-2">${buttons}</div>` : ''}
+        ${body}
+    </div>`;
+    }
     return `<div class="bg-gray-900 border ${l.state === 'yours' ? 'border-indigo-500' : 'border-gray-800'} rounded-xl p-3 break-words min-w-0">
         <div class="flex flex-wrap items-center gap-2">
             <span class="h-2 w-2 rounded-full ${dot}"></span>
@@ -112,9 +125,11 @@ function render() {
     const lanes = last.lanes || [];
     if (!lanes.length) { root.innerHTML = ''; return; }
     const yours = lanes.filter((l) => l.state === 'yours').length;
+    const busyN = lanes.filter((l) => l.state === 'running' || l.state === 'stopping').length;
+    const lent = lanes.filter((l) => l.state === 'lent').length;
     root.innerHTML = `<div class="max-w-4xl mx-auto pt-3">
         <button type="button" class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-gray-400 hover:text-gray-200" data-do="collapse" aria-expanded="${!collapsed}">
-            <span>${collapsed ? '▸' : '▾'}</span> Running on your cards <span class="normal-case font-normal text-gray-500">${lanes.length} engine${lanes.length === 1 ? '' : 's'}${yours ? ` · ${yours} reserved for you` : ''}</span>
+            <span>${collapsed ? '▸' : '▾'}</span> Lanes <span class="normal-case font-normal text-gray-500">${lanes.length} · ${busyN} running${lent ? ` · ${lent} lent` : ''}${yours ? ` · ${yours} reserved for you` : ''}</span>
         </button>
         ${collapsed ? '' : `<div class="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-2">${lanes.map(card).join('')}</div>`}
     </div>`;

@@ -24,6 +24,8 @@ module.exports = function labManagerRoutes(ctx, lm) {
     // the Lab manager's local model now (12-09): through the take-over -- a running test pauses for continuance, never a
     // forced card. -> {ok, note} | {ok: false, reason}
     ctx.route({ method: 'POST', path: '/api/lab-manager/local', handle: async (req, res) => json(res, 200, await lm.startLocal(), noStore) });
+    // the Lanes list's "Return to the tests" (12-09): the Lab manager's hold on a lane ends now -> {ok, note} | {ok: false, reason}
+    ctx.route({ method: 'POST', path: '/api/lab-manager/return', handle: async (req, res) => json(res, 200, lm.returnLane(), noStore) });
     ctx.route({ method: 'POST', path: '/api/lab-manager/notify', handle: async (req, res) => {
         const b = await bodyJson(ctx, req, { fallback: {} }) || {};
         if (typeof b.title !== 'string' || !b.title.trim()) return json(res, 400, { error: 'title is required' }, noStore);

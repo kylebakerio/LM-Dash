@@ -176,7 +176,25 @@ exports.register = (ctx) => {
         chatHold.clearStale(!!ls0.ownServer, { relaunch: !!ls0.relaunch });
         try { takeover.reattach(); } catch (err) { console.warn(`[takeover] reattach: ${err.message}`); }
     });
-    ctx.hook('launch.lanes', () => { try { return takeover.records(); } catch (err) { console.warn(`[takeover] ${err.message}`); return []; } });
+    // EVERY LANE (12-09, Kyle: "all lanes should always be visible there"): the take-over's records, then every other lane of
+    // the queue with its state and the actions that give it back or hold it (lib/lanelist.js)
+    let labLaneManager = null;   // set below once the Lab manager's lane manager exists
+    ctx.hook('launch.lanes', () => {
+        let recs = [];
+        try { recs = takeover.records(); } catch (err) { console.warn(`[takeover] ${err.message}`); }
+        try {
+            const qs = state.queue();
+            const pending = {};
+            try { for (const r of qs.open().prepare("SELECT lane, count(*) n FROM queue_items WHERE status='pending' GROUP BY lane").all()) pending[r.lane] = r.n; } catch { /* none */ }
+            recs = recs.concat(require('./lib/lanelist').laneRecords({ shown: recs, lanes: qs.lanes(), q: queue.read(), lab: labLaneManager ? labLaneManager.state() : null, launch: (ctx.launchState && ctx.launchState()) || {}, pending }));
+        } catch (err) { console.warn(`[lanes] ${err.message}`); }
+        return recs;
+    });
+    // the Lanes list's "Stop Chat's engine" (the dashboard's own model; its card goes back to the tests)
+    ctx.route({ method: 'POST', path: '/api/lanes/chat/stop', handle: async (req, res) => {
+        try { if (ctx.stopEngine) await ctx.stopEngine(); res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: true })); }
+        catch (err) { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ok: false, reason: err.message })); }
+    } });
     ctx.hook('telemetry.tick', (args) => lanes.telemetryTick(args));
     ctx.hook('slots.finished', (args) => lanes.slotsFinished(args));
     // the core's Simple launcher (2026-12-02): scored runs on each profile's catalog row, by this plugin's config identity
@@ -257,6 +275,7 @@ exports.register = (ctx) => {
             logsDir: ctx.logsDir, pushNotify: ctx.pushNotify, laneManager, log: (m) => console.log(`[lab] ${m}`),
         });
         chats.pin(lm.KEY, lm.def);
+        labLaneManager = laneManager;
         ctx.onStart(() => laneManager.recover());
         ctx.onShutdown(() => laneManager.stop());
         ctx.timer('lab-manager-inbox', 30000, () => lm.tick());

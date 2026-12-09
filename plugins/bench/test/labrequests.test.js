@@ -224,8 +224,9 @@ test('with the core: a request goes through the pinned chat, the thread shows it
 test('no HTTP route was added: the lab manager\'s routes are the same four, and the request channel is files only', () => {
     const routes = [];
     require('../routes/labmanager')({ route: (r) => routes.push(`${r.method} ${r.path}`) }, {});
-    // (12-09: plus POST /api/lab-manager/local, the chat's "Load it now" through the take-over -- not a request channel)
-    assert.deepStrictEqual(routes.sort(), ['GET /api/lab-manager/ask', 'GET /api/lab-manager/mode', 'POST /api/lab-manager/ask', 'POST /api/lab-manager/local', 'POST /api/lab-manager/notify']);
+    // (12-09: plus POST /api/lab-manager/local, the chat's "Load it now" through the take-over, and /return, the Lanes
+    // list's "Return to the tests" -- neither is a request channel)
+    assert.deepStrictEqual(routes.sort(), ['GET /api/lab-manager/ask', 'GET /api/lab-manager/mode', 'POST /api/lab-manager/ask', 'POST /api/lab-manager/local', 'POST /api/lab-manager/notify', 'POST /api/lab-manager/return']);
     // nowhere else in the dashboard names a lab-manager route
     const files = [path.join(DASH, 'server4.js'), ...fs.readdirSync(path.join(DASH, 'lib')).filter((f) => f.endsWith('.js')).map((f) => path.join(DASH, 'lib', f))];
     for (const p of fs.readdirSync(path.join(DASH, 'plugins'))) {
@@ -236,7 +237,7 @@ test('no HTTP route was added: the lab manager\'s routes are the same four, and 
     }
     const seen = new Set();
     for (const f of files) for (const x of fs.readFileSync(f, 'utf8').matchAll(/\/api\/lab-manager\/[a-z-]+/g)) seen.add(x[0]);
-    assert.deepStrictEqual([...seen].sort(), ['/api/lab-manager/ask', '/api/lab-manager/local', '/api/lab-manager/mode', '/api/lab-manager/notify']);
+    assert.deepStrictEqual([...seen].sort(), ['/api/lab-manager/ask', '/api/lab-manager/local', '/api/lab-manager/mode', '/api/lab-manager/notify', '/api/lab-manager/return']);
     const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'labrequests.js'), 'utf8');
     assert.doesNotMatch(src, /\.route\s*\(|\bctx\b/, 'registers no route (it is never given the plugin context)');
     assert.doesNotMatch(src, /require\(['"](?:node:)?(?:https?|net|http2)['"]\)/, 'no network module');

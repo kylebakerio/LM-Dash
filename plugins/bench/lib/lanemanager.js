@@ -140,6 +140,7 @@ function createLaneManager(deps = {}) {
     let doing = '';          // what the manager is working on (setDoing: the wake's events, Kyle's message)
     let lastBorrow = null;   // {lane, endedAt, minutes} of the last one, for the status line
     let statusSig = '';
+    let forceEnd = false;    // "Return to the tests" from the Lanes list (12-09): the session ends now, a running turn stopped
     const tellStatus = () => { const t = status(); if (t !== statusSig) { statusSig = t; try { onStatus(t); } catch { /* ignore */ } } };
 
     function settings() {
@@ -256,6 +257,7 @@ function createLaneManager(deps = {}) {
             // the load has its own timeout: a load that never finishes still fails (and the card goes back)
             const readyBy = now() + readyMinutes * 60 * 1000;
             while (!stopped && now() < readyBy) {
+                if (forceEnd) throw new Error('given back from the Lanes list');
                 const ls = launchState() || {};
                 if (ls.state === 'ready') break;
                 if (ls.state === 'stopped' || ls.state === 'error' || (!ls.ownServer && !ls.pending)) {
@@ -283,6 +285,7 @@ function createLaneManager(deps = {}) {
                 const deadline = maxMinutes ? now() + maxMinutes * 60 * 1000 : Infinity;
                 let gone = null;
                 while (!stopped && now() < deadline) {
+                    if (forceEnd) break;
                     if (!(await isBusy())) break;
                     const ls = launchState() || {};
                     if (ls.state === 'stopped' || ls.state === 'error' || !ls.ownServer) { gone = ls.state || 'gone'; break; }
@@ -298,7 +301,7 @@ function createLaneManager(deps = {}) {
                 }
                 if (gone) throw new Error(`engine stopped during the turn (${gone})`);
                 // the rest of this check-in: Kyle's messages left for it, requests or crons that came meanwhile (2 turns more)
-                for (let round = 0; round < 2 && !stopped && !sticky && !capped && now() < deadline; round += 1) {
+                for (let round = 0; round < 2 && !stopped && !sticky && !capped && !forceEnd && now() < deadline; round += 1) {
                     const more = await deliver();
                     if (!more || !more.delivered) break;
                     while (!stopped && await isBusy()) { const l2 = launchState() || {}; if (l2.state === 'stopped' || l2.state === 'error' || !l2.ownServer) break; await sleep(pollMs); }
@@ -336,7 +339,7 @@ function createLaneManager(deps = {}) {
             try { borrowLog(rec); } catch { /* ignore */ }
             note(`card: ${lane} held ${clock(t0)}-${clock(now())} (${minutes} min) ${kyles ? 'for your chat' : 'for a wake-up'}${how === 'takeover' && pausedItem ? ` (took it over: ${pausedItem.label} paused for continuance)` : ''}${did ? `; ${did}` : ''}${errMsg ? `; ended: ${errMsg.slice(0, 120)}` : ''}; returned to the tests${kyles ? '. Your next message to the local agent borrows it again' : ''}`);
             lastBorrow = { lane, endedAt: now(), minutes };
-            how = 'between'; pausedItem = null; doing = '';
+            how = 'between'; pausedItem = null; doing = ''; forceEnd = false;
             phase = 'idle';
             activeLane = null;
             activeDevices = [];
@@ -367,6 +370,11 @@ function createLaneManager(deps = {}) {
     async function stickyWait(lane) {
         let lastActive = now();
         while (!stopped) {
+            if (forceEnd) {
+                if (await isBusy()) { try { await abortTurn(); } catch (err) { log(`[lab-lane] abort: ${err.message}`); } }
+                log(`[lab-lane] ${lane}: given back from the Lanes list`);
+                return '';
+            }
             const ls = launchState() || {};
             if (ls.state === 'stopped' || ls.state === 'error' || !ls.ownServer) return `engine ${ls.state || 'gone'}`;
             // the chat's agent first, busy or not: a Claude Code / Gemini turn after a switch keeps the chat busy, never the card
@@ -554,7 +562,21 @@ function createLaneManager(deps = {}) {
         return { phase, lane: activeLane, devices: activeDevices.slice(), profile: activeProfile, startedAt, lastError, lastDoneAt, sticky, settings: settings() };
     }
 
-    return { maybeBorrow, forOwner, touch, waitNote, status, setDoing, advance, recover, cancelWait, stop, state, settings, phase: () => phase };
+    /** "Return to the tests" (the Lanes list, 12-09): a wait is dropped, a session ends now (its turn stopped), the card goes back. */
+    function returnNow() {
+        if (phase === 'idle') return { ok: false, reason: 'the Lab manager holds no lane' };
+        if (phase === 'waiting') { cancelWait(); return { ok: true, note: 'the wait is dropped: the lane takes its next item' }; }
+        forceEnd = true;
+        if (phase === 'taking') {
+            try { takeover.giveBack(activeLane); } catch { /* it may still be stopping */ }
+            note(`the take-over of ${activeLane} is given back from the Lanes list`);
+            phase = 'idle'; activeLane = null; sticky = false; how = 'between'; pausedItem = null; startedAt = 0; forceEnd = false; tellStatus();
+            return { ok: true, note: 'given back' };
+        }
+        return { ok: true, note: 'the local model stops and the lane goes back to the tests' };
+    }
+
+    return { maybeBorrow, forOwner, touch, waitNote, status, setDoing, advance, recover, cancelWait, returnNow, stop, state, settings, phase: () => phase };
 }
 
 module.exports = { createLaneManager, createLoopbackStarter, adaptProfileConfig, ACTOR, LANE_OPTIONS };

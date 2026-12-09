@@ -541,7 +541,13 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         return r && r.ok ? { ok: true, note: r.note || 'the local model is starting' } : { ok: false, reason: (r && r.reason) || 'no card could be taken' };
     }
 
-    return { KEY, def, tick, deliverNow, ask, answer, notify, logBorrow, summarize, startLocal, laneState: () => (laneManager ? laneManager.state() : null), enabled: () => !!dir(), yolo };
+    // the Lanes list's "Return to the tests": the lane manager gives its lane back now
+    function returnLane() {
+        if (!laneManager || typeof laneManager.returnNow !== 'function') return { ok: false, reason: 'no lane manager on this dashboard' };
+        return laneManager.returnNow();
+    }
+
+    return { KEY, def, tick, deliverNow, ask, answer, notify, logBorrow, summarize, startLocal, returnLane, laneState: () => (laneManager ? laneManager.state() : null), enabled: () => !!dir(), yolo };
 }
 
 module.exports = { createLabManager, createThread, promptRules, seedText, toMessages, agentLabel, wakeOf, yoloLabel, PROMPT_LIST, WAKES, WAKE_MINUTES, ADD_DIRS };

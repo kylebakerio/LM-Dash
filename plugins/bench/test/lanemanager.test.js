@@ -539,3 +539,32 @@ test('the Lab manager\'s "Load it now" (POST /api/lab-manager/local) takes the c
     assert.deepStrictEqual(calls, ['start'], 'the take-over, never a forced launch on the busy card');
     mgr.stop();
 });
+
+test('"Return to the tests" from the Lanes list: a wait is dropped; a running session ends now (its turn stopped), engine before lane', async () => {
+    const { q } = makeQueue();
+    const ls = { state: 'stopped', ownServer: false };
+    const calls = [];
+    let busy = true;
+    const mgr = LM.createLaneManager({
+        config: () => ({ launchProfile: 'p', laneManager: { lane: 'local-rocm1', maxMinutes: 0 } }), queue: q,
+        readQueue: () => ({ running: {}, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
+        launchState: () => ls,
+        startProfile: async () => { ls.ownServer = true; ls.state = 'ready'; return { ok: true }; },
+        stopEngine: async () => { calls.push('stop'); ls.ownServer = false; ls.state = 'stopped'; },
+        onReady: async () => ({ delivered: true }),
+        chatBackend: async () => 'opencode',
+        isBusy: async () => busy,
+        abortTurn: async () => { calls.push('abort'); busy = false; },
+        pollMs: 5, waitPollMs: 100000,
+    });
+    assert.strictEqual(mgr.returnNow().ok, false, 'nothing held');
+    await mgr.forOwner();
+    for (let i = 0; i < 100 && mgr.phase() !== 'running'; i++) await new Promise((r) => setTimeout(r, 5));
+    assert.strictEqual(mgr.phase(), 'running');
+    const r = mgr.returnNow();
+    assert.strictEqual(r.ok, true);
+    for (let i = 0; i < 200 && mgr.phase() !== 'idle'; i++) await new Promise((res) => setTimeout(res, 5));
+    assert.deepStrictEqual(calls, ['abort', 'stop']);
+    assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused, 0);
+    mgr.stop();
+});

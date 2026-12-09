@@ -332,7 +332,8 @@ function patchNode(doc, patch) {
 
 // System/automated bracketed lines ([stopped by you], [loop guard: ...], [agent switched to ...], [lab event...]) are
 // never labeled "task driver:".
-const NON_DRIVER_RE = /^\[(?:stopped by you|loop guard:|question:|agent switched to |lab events?)/i;
+// 12-09: and the Lab manager's own notes (the card, a switch, a wait, a limit), which a phone showed as "task driver: [card: ...]"
+const NON_DRIVER_RE = /^\[(?:stopped by you|loop guard:|question:|agent switched to |lab events?|card: |switching to |the switch to |could not switch|left for the next check-in|waiting for the card|pausing |taking |you switched|the local model|the take-over|the wait for|[^\]]{0,40} is at its usage limit|could not take )/i;
 
 function followupText(e, chat) {
     if (e.from !== 'followup') return e.text;
@@ -420,7 +421,22 @@ function patchCompactionNode(doc, d, e, now, opts) {
     }
     const streamSource = e.text || e.reasoning || '';
     const note = compactNote(e, opts && opts.compactAt);
-    setTail(doc, sm, running && streamSource ? liveTail(streamSource) : note);
+    // THE SUMMARY BEING WRITTEN FLASHES LIKE THINKING (Kyle 12-09, 2:45 AM): while it runs, its newest words at a readable
+    // speed, whole sentences one at a time past it (the same rate meter and flash controller as a thinking block); done,
+    // the note says what was compacted
+    let line = sm.querySelector('.oc-think-line');
+    if (running && streamSource) {
+        if (!line) { line = el(doc, 'span', 'oc-think-line', ''); sm.appendChild(line); }
+        if (!d._ocMeter) d._ocMeter = L.rateMeter();
+        d._ocMeter.push(streamSource.length, now);
+        setTail(doc, sm, '');
+        thinkLine(doc, d, d._ocMeter.fast() ? 'flash' : 'tail', { text: streamSource });
+    } else {
+        if (d._ocFlash) { d._ocFlash.stop(); d._ocFlash = null; }
+        if (line) line.remove();
+        d._ocMeter = null;
+        setTail(doc, sm, note);
+    }
     const sig = `${running ? 1 : 0}|${note}|${e.reasoning || ''}|${e.text || ''}`;
     if (d._ocSig !== sig) {
         d._ocSig = sig;
@@ -1243,7 +1259,7 @@ export function renderView(root, state, opts = {}) {
     for (let qi = 0; qi < (chat.queued || []).length; qi += 1) {
         const raw = chat.queued[qi];
         const q = typeof raw === 'string' ? { id: null, text: raw } : (raw || { id: null, text: '' });
-        const qText = `queued -- delivered when the current turn ends: ${q.text}`;
+        const qText = raw && raw.later ? `left for the next check-in (no test is paused for it): ${q.text}` : `queued -- delivered when ${busy ? 'the current turn ends' : 'the agent can take it'}: ${q.text}`;
         const canSendNow = !!(busy && opts.onStop);
         const canEdit = !!(q.id && edits && opts.onQueueEdit && opts.onQueueDelete);
         const editing = canEdit && edits.has(q.id);
@@ -1560,12 +1576,13 @@ function boot() {
         if (e.type === 'lldash.snapshot') { conv.loading = null; conv.state = e.state; conv.chat = { ...conv.chat, ...e.chat }; conv.polledBusy = false; if (window.ChatHost) window.ChatHost.updateOc(conv.chat.id, { title: e.chat.title, dir: e.chat.dir }); }
         else if (e.type === 'lldash.tasks') conv.tasks = { tasks: Array.isArray(e.tasks) ? e.tasks : [] };
         else if (e.type === 'lldash.sent') {
-            conv.state = { ...M.noteSent(conv.state || M.initial(null), e.text), busy: true };
+            conv.state = { ...M.noteSent(conv.state || M.initial(null), e.text), busy: true, ...(e.turn || {}) };
             const q = [...(conv.chat.queued || [])], i = q.findIndex((x) => (x && typeof x === 'object' ? x.text : x) === e.text);   // a queued message went in
             if (i >= 0) { q.splice(i, 1); conv.chat = { ...conv.chat, queued: q }; }
         } else if (e.type === 'lldash.automated') {
             if (conv.state && Array.isArray(e.details)) conv.state = { ...conv.state, details: { ...(conv.state.details || {}), [e.text]: e.details } };
-        } else if (e.type === 'lldash.queued') conv.chat = { ...conv.chat, queued: [...(conv.chat.queued || []), e.id ? { id: e.id, text: e.text } : e.text] };
+            if (conv.state && e.turn) conv.state = { ...conv.state, ...e.turn };
+        } else if (e.type === 'lldash.queued') conv.chat = { ...conv.chat, queued: [...(conv.chat.queued || []), e.id ? { id: e.id, text: e.text, ...(e.later ? { later: true } : {}) } : e.text] };
         else if (e.type === 'lldash.queue') {
             conv.chat = { ...conv.chat, queued: Array.isArray(e.queued) ? e.queued : [] };
             if (conv === active) for (const id of [...queueEdits.keys()]) if (!conv.chat.queued.some((x) => x && x.id === id)) queueEdits.delete(id);   // sent or removed meanwhile
