@@ -18,7 +18,7 @@ const NAMES = {
 const jparse = (s) => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
 
 function plainName(l, runtime = {}) {
-    const card = runtime.gpu || NAMES[l.lane] || null;
+    const card = NAMES[l.lane] || runtime.gpu || null;
     return card ? `${card} (${l.lane})` : l.lane;
 }
 
