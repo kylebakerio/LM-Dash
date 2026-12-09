@@ -210,7 +210,7 @@ test('prepareLaunch: no sidebar when the driver is off, or when the user set OPE
 
 test('settings: normalizeSettings fills the lab defaults and rejects what opencode would not take', () => {
     const s = C.normalizeSettings({});
-    assert.deepStrictEqual(s, { thinking: 'default', driver: true, prompt: true, sidebar: true, docs: false, permissions: 'config', reserved: 22528, window: null, agent: 'build', mode: null, edgeCheck: true });
+    assert.deepStrictEqual(s, { thinking: 'default', driver: true, prompt: true, sidebar: true, docs: false, permissions: 'config', reserved: 22528, window: null, agent: 'build', mode: null, edgeCheck: true, improveCheck: true });
     assert.strictEqual(C.normalizeSettings({ permissions: 'allow' }, { permissions: 'ask' }).permissions, 'allow');
     assert.strictEqual(C.normalizeSettings({}, { permissions: 'allow' }).permissions, 'allow');
     assert.throws(() => C.normalizeSettings({ reserved: -1 }), /reserved/);
@@ -329,4 +329,13 @@ test('buildConfig: the driver\'s edge check (0.4.4b) is on unless the settings t
     }
     assert.strictEqual(C.normalizeSettings({ edgeCheck: 'off' }).edgeCheck, false);
     assert.strictEqual(C.normalizeSettings({}).edgeCheck, true);
+});
+test('buildConfig: the driver\'s improvements line (0.4.4c) is on unless the settings turn it off; off passes improveCheck: false', () => {
+    const { p } = labHome();
+    assert.strictEqual(C.DEFAULTS.improveCheck, true);
+    const off = C.buildConfig({ target: TARGET, settings: { driver: true, prompt: false, improveCheck: 'off' }, paths: p, mode: 'serve' });
+    assert.deepStrictEqual(off.plugin, [['file://' + p.driver, { mode: 'focus', improveCheck: false }]]);
+    const both = C.buildConfig({ target: TARGET, settings: { driver: true, prompt: false, edgeCheck: false, improveCheck: false }, paths: p, mode: 'serve' });
+    assert.deepStrictEqual(both.plugin, [['file://' + p.driver, { mode: 'focus', edgeCheck: false, improveCheck: false }]]);
+    assert.strictEqual(C.normalizeSettings({ improveCheck: 'false' }).improveCheck, false);
 });

@@ -856,7 +856,10 @@ function queueLaunchByBattery() {
  *  queue item names; it is that item's run (its launch, its declared row variant), so it is filed by the item's command. A battery that
  *  really carries such a name keeps its own. */
 function addPreedgeTwins(map) {
-    for (const [b, cmd] of [...map]) if (!/-preedge$/.test(b) && !map.has(b + '-preedge')) map.set(b + '-preedge', cmd);
+    for (const [b, cmd] of [...map]) {   // v4.4c (12-08 evening): <label>-preimprove too (the v4.4b row's attempt)
+        if (/-pre(edge|improve)$/.test(b)) continue;
+        for (const sfx of ['-preedge', '-preimprove']) if (!map.has(b + sfx)) map.set(b + sfx, cmd);
+    }
     return map;
 }
 const HELPER_LABEL = { 'qwen3.8-27b-gsq-rco-iq2-xs': 'Qwen3.8-27B GSQ-RCO IQ2_XS',

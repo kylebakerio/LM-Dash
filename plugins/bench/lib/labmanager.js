@@ -292,7 +292,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         dir,
         // Inherit configured task driver and custom master prompt (defaults); subagent `task` tool is always denied in serve mode.
         // edgeCheck off (2026-12-08): the driver's closing edge-case turn is for coding work, never the Lab manager's own turns
-        settings: { docs: false, permissions: 'allow', edgeCheck: false },
+        settings: { docs: false, permissions: 'allow', edgeCheck: false, improveCheck: false },   // 0.4.4c: nor the improvements line
         history: () => toMessages(thread().read()),
         record: (turn) => { recordTurn(turn); if (turn.role === 'owner' && turn.backend === 'opencode' && laneManager && laneManager.touch) laneManager.touch(); },
         prelude: ({ automated, fresh, backend }) => {

@@ -95,6 +95,9 @@ test('v4.4b: the -preedge twin battery is its item\'s (launch, row variant, env)
     const m2 = M.addPreedgeTwins(new Map([['floor-qwen4-l2-2', '/b/llama-server -m x #row-variant=v44-qwen4']]));
     assert.equal(m2.get('floor-qwen4-l2-2-preedge'), '/b/llama-server -m x #row-variant=v44-qwen4');
     assert.equal(m2.has('floor-qwen4-l2-2-preedge-preedge'), false);
+    // v4.4c: the -preimprove twin (the v4.4b row's attempt) is its item's too
+    assert.equal(m2.get('floor-qwen4-l2-2-preimprove'), '/b/llama-server -m x #row-variant=v44-qwen4');
+    assert.equal(m2.has('floor-qwen4-l2-2-preedge-preimprove') || m2.has('floor-qwen4-l2-2-preimprove-preedge'), false);
     // the final grade's level is v4.4b: its own row, never the B4 one
     assert.equal(M.promptWithoutLevel('L3+docs+sysprompt-v1-3b+taskdriver-v4.4b'), 'L2+docs+sysprompt-cand-1201b2+taskdriver-v4.4b');
 });

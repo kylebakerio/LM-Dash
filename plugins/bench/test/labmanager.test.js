@@ -359,6 +359,7 @@ test('toMessages: each record\'s time (at) is its message\'s created time; a rec
 test('the Lab manager\'s own opencode session never gets the driver\'s edge-check turn (0.4.4b: settings.edgeCheck false)', () => {
     const o = setup();
     assert.equal(o.lm.def.settings.edgeCheck, false);
+    assert.equal(o.lm.def.settings.improveCheck, false, '0.4.4c: nor the improvements line');
 });
 
 // 12-08 (Kyle: a cron tool for the manager): a due cron (bin/labcron's file) wakes the manager through the same path as the

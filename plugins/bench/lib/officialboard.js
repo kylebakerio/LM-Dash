@@ -162,7 +162,7 @@ function load(file = FILE) {
 // B4 released as v4.4 (2026-12-08): the run's prompt parts and the item's env, spelled the candidate's way (one row)
 // v4.4b's item set v4.4b: its pre-edge battery (level +taskdriver-v4.4) is the B4 row's run; its own battery's level (+taskdriver-v4.4b) is
 // another suffix, so the env alias never lets the final grade into a B4 entry
-const ENV_ALIAS = Object.freeze({ CODEBENCH_SYSPROMPT: { 'v1-3b': 'cand-1201b2' }, CODEBENCH_TASK_DRIVER: { 'v4.4': 'cand-1203b4', 'v4.4b': 'cand-1203b4' } });
+const ENV_ALIAS = Object.freeze({ CODEBENCH_SYSPROMPT: { 'v1-3b': 'cand-1201b2' }, CODEBENCH_TASK_DRIVER: { 'v4.4': 'cand-1203b4', 'v4.4b': 'cand-1203b4', 'v4.4c': 'cand-1203b4' } });   // v4.4c: its clean pre-edge twin is B4's too
 const canonLevel = (lvl) => String(lvl || '').split('+').map((b) => require('./models').PROMPT_BIT_ALIAS[b.trim()] || b).join('+');
 const canonEnv = (env) => Object.fromEntries(Object.entries(env || {}).map(([k, v]) => [k, (ENV_ALIAS[k] && ENV_ALIAS[k][v]) || v]));
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
