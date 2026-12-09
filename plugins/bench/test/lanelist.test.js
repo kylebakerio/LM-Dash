@@ -22,15 +22,19 @@ test('every lane is listed with a plain name, its state and its action; lanes th
     assert.strictEqual(by['local-rocm1'].title, 'RX 7900 XTX #2 (local-rocm1)');
     assert.match(by['local-rocm1'].status, /held for the Lab manager's check-in: waiting for avalon-x to end/);
     assert.deepStrictEqual(by['local-rocm1'].actions.map((a) => [a.label, a.post]), [['Return to the tests', '/api/lab-manager/return']]);
-    assert.match(by['local-3060'].status, /^paused by dashboard: no RTX 3060/);
-    assert.deepStrictEqual(by['local-3060'].actions.map((a) => [a.label, a.body.paused]), [['Resume', false]]);
-    assert.ok(by['local-3060'].actions[0].confirm, 'asked first, in the card');
+    assert.ok(!by['local-3060'], 'a retired lane with no work is not listed');
+    const withWork = laneRecords({ lanes, q, pending: { 'local-3060': 1 } }).find((r) => r.lane === 'local-3060');
+    assert.match(withWork.status, /^retired lane \(the 3060 now runs as laptop-3060\) · paused by dashboard: no RTX 3060.* · 1 waiting$/);
+    assert.deepStrictEqual(withWork.actions.map((a) => [a.label, a.body.paused]), [['Resume', false]]);
+    assert.ok(withWork.actions[0].confirm, 'asked first, in the card');
     assert.strictEqual(by['laptop-4090'].status, 'running quantpair-x');
     assert.strictEqual(by['laptop-4090'].actions[0].label, 'Pause after this item');
     assert.strictEqual(by.cloud.status, 'idle · 3 waiting');
     assert.match(by.chat.status, /the dashboard's own engine \(the Lab manager's local model\) holds ROCm1/);
     assert.strictEqual(by.chat.actions[0].post, '/api/lab-manager/return');
     assert.strictEqual(by['local-xtx'].state, 'idle');
+    assert.strictEqual(by['local-xtx'].title, 'Both XTXs (two-card runs: #1 + #2) (local-xtx)');
+    assert.strictEqual(by['local-xtx'].status, 'idle (uses both cards) · blocked by local-rocm1', 'local-rocm1 is held here; local-gpu runs nothing in q');
     assert.strictEqual(plainName({ lane: 'laptop-3060' }), 'RTX 3060 (laptop eGPU) (laptop-3060)');
     // no engine of the dashboard's own and no hold: the chat row is not shown
     assert.ok(!laneRecords({ lanes: [{ lane: 'chat', paused: 0 }], q: {}, launch: { ownServer: false } }).length);
