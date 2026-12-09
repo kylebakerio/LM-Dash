@@ -57,6 +57,7 @@ test('lane manager waits for running item to finish, launches model, delivers wa
             ls.state = 'stopped';
         },
         deliver: async () => {
+            if (events.includes('deliver')) return { delivered: false, reason: 'no events' };   // nothing more for this check-in
             events.push('deliver');
             busy = true;
             setTimeout(() => { busy = false; }, 30);
@@ -291,7 +292,7 @@ test('Kyle\'s local session: waits for the item (named), sends his messages, kee
     const events = [];
     const notes = [];
     const mgr = LM.createLaneManager({
-        config: () => ({ launchProfile: 'qwen4-profile', laneManager: { lane: 'local-rocm1', maxMinutes: 0, idleMinutes: 15 } }),
+        config: () => ({ launchProfile: 'qwen4-profile', timeZone: 'America/Denver', laneManager: { lane: 'local-rocm1', maxMinutes: 0, idleMinutes: 15 } }),
         queue: q,
         readQueue: () => ({ running, runtimes: { 'local-rocm1': { devices: ['ROCm1'] } } }),
         launchState: () => ls,
@@ -309,7 +310,7 @@ test('Kyle\'s local session: waits for the item (named), sends his messages, kee
     const r = await mgr.forOwner();
     assert.strictEqual(r.ok, true);
     assert.strictEqual(r.phase, 'waiting');
-    assert.match(r.note, /waiting for the card: local-rocm1 is running avalon-fn-closing-lines-paste-profile \(item 7621\), started 2:00 PM Denver/);
+    assert.match(r.note, /waiting for the card: local-rocm1 is running avalon-fn-closing-lines-paste-profile \(item 7621\), started 2:00 PM/);
     assert.match(r.note, /switch to Claude Code or Gemini, or take the lane over now/);
     assert.strictEqual(q.lanes().find((l) => l.lane === 'local-rocm1').paused_by, 'lab-manager');
     assert.deepStrictEqual(events, [], 'nothing launched while the item runs');

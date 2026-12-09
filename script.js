@@ -2617,14 +2617,20 @@ function applyStoppedServerUI() {
 function syncAgentComposer() {
     const input = document.getElementById('user-prompt'), btn = document.getElementById('submit-btn');
     const sendNow = document.getElementById('send-now-btn');
+    const later = document.getElementById('later-btn');
     if (!input || !btn) return;
     let a = null;
     try { a = window.OcChat && typeof window.OcChat.composerAgent === 'function' ? window.OcChat.composerAgent() : null; } catch (e) { a = null; }
+    // TWO WAYS TO SEND (12-08, Kyle): the Lab manager on its local model with no model up -- Send (Enter) is "Chat now" (a
+    // test's card is taken at once), "Leave for check-in" keeps the message for the next between-runs wake-up
+    const twoWay = !!(a && a.twoWay);
+    if (later) later.classList.toggle('hidden', !twoWay);
+    btn.title = twoWay ? 'Chat now (Enter): takes a test\'s card at once (the test pauses for continuance) and answers' : '';
     // the open agent chat works: empty = Stop; with text = Queue by default, plus a dedicated "Send now" interrupt button
     const busy = !!(window.OcChat && typeof window.OcChat.busy === 'function' && window.OcChat.busy());
     const hasText = String(input.value || '').trim().length > 0;
     const label = [...btn.childNodes].find((n) => n.nodeType === 3 && n.textContent.trim());
-    if (label) label.textContent = busy ? (hasText ? ' Queue ' : ' Stop ') : ' Send ';
+    if (label) label.textContent = busy ? (hasText ? ' Queue ' : ' Stop ') : twoWay ? ' Chat now ' : ' Send ';
     btn.dataset.ocStop = busy && !hasText ? '1' : '';
     if (sendNow) sendNow.classList.toggle('hidden', !(busy && hasText));
     if (a) { input.disabled = false; btn.disabled = false; input.placeholder = a.placeholder; return; }
@@ -3509,7 +3515,7 @@ function dropParkedWeb() {
 // A chat message's time, compact ("4:19 PM"; the day too before today) -- the agent chats' format (ui/shared/chatlive.js)
 const chatStamp = () => (window.ChatLive ? ChatLive.fmtTime(Date.now()) : new Date().toLocaleTimeString());
 
-async function submitPrompt(forceInterrupt = false) {
+async function submitPrompt(forceInterrupt = false, { later = false } = {}) {
     const inputEl = document.getElementById('user-prompt');
     const text = inputEl.value.trim();
     // an agent chat at work: empty Stop click stops the turn (ignoring bounce within 800 ms of sending);
@@ -3532,7 +3538,7 @@ async function submitPrompt(forceInterrupt = false) {
         let taken = false;
         const images = attachedMedia.filter((m) => m.kind === 'image' && typeof m.dataUrl === 'string').map((m) => ({ dataUrl: m.dataUrl, name: m.name }));
         lastOcSendAt = Date.now();
-        try { taken = await window.OcChat.beforeSend(text, { images, interrupt }); } catch (e) { inputEl.value = text; syncComposerSize(); return; }   // unsent, never on to the model
+        try { taken = await window.OcChat.beforeSend(text, { images, interrupt, later }); } catch (e) { inputEl.value = text; syncComposerSize(); return; }   // unsent, never on to the model
         if (taken) {
             // an agent chat took the message and its pictures (12-04): they do not stay for the next one
             if (images.length) { attachedMedia = []; const box = document.getElementById('attached-images'); if (box) box.remove(); }
@@ -4224,6 +4230,8 @@ document.getElementById('submit-btn').addEventListener('click', () => submitProm
 {
     const sn = document.getElementById('send-now-btn');
     if (sn) sn.addEventListener('click', () => submitPrompt(true));
+    const lb = document.getElementById('later-btn');   // "Leave for check-in" (12-08)
+    if (lb) lb.addEventListener('click', () => submitPrompt(false, { later: true }));
 }
 // Enter sends (through the Send button, so every chat mode goes its one way), Shift+Enter is a newline, and an Enter that
 // ends an IME composition only picks the candidate (ui/shared/composerkeys.js; Kyle 2026-12-04).

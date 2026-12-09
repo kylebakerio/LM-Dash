@@ -221,7 +221,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
     // its crons (bin/labcron; files beside the thread unless labManager.crons says otherwise)
     const crons = () => {
         const d = path.dirname(thread().file);
-        return CR.createCrons({ file: home(cfg().crons || path.join(d, 'crons.json')), stateFile: path.join(d, 'crons-state.json'), logFile: path.join(d, 'crons-log.jsonl'), now });
+        return CR.createCrons({ file: home(cfg().crons || path.join(d, 'crons.json')), stateFile: path.join(d, 'crons-state.json'), logFile: path.join(d, 'crons-log.jsonl'), now, tz: cfg().timeZone || null });
     };
     // one wake message: the crons due, the requests (headed by theirs), then the lane events block
     // (requests first: their reply is matched by the header the message STARTS with -- lib/labrequests.js parseHeaders)

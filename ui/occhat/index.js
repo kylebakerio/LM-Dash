@@ -861,8 +861,9 @@ export function renderView(root, state, opts = {}) {
     more.style.display = hostRow ? 'none' : '';
     const ctx = ctxLine(state, opts.window);
     const bks = (opts.backends || []).filter((b) => b.available || b.id === chat.backend);
+    const bksAll = (opts.backends || []).filter((b) => b.available || b.id === chat.backend || b.limitText);
     const modes = !chat.pinned && Array.isArray(opts.modes) && opts.modes.length && chat.settings && chat.settings.mode ? opts.modes : null;
-    const settingsSig = JSON.stringify([chat.id, chat.dir, chat.pinned, chat.backend, opts.model, ctx, chat.settings, chat.controls, bks.map((b) => [b.id, b.name]), !!hostRow, modes && modes.map((m) => m.id)]);
+    const settingsSig = JSON.stringify([chat.id, chat.dir, chat.pinned, chat.backend, opts.model, ctx, chat.settings, chat.controls, bksAll.map((b) => [b.id, b.name, b.limitText || '']), !!hostRow, modes && modes.map((m) => m.id)]);
     if (moreRow._ocSig !== settingsSig) {
         moreRow._ocSig = settingsSig;
         moreRow.textContent = '';
@@ -872,12 +873,13 @@ export function renderView(root, state, opts = {}) {
         if (opts.model) target.appendChild(el(doc, 'span', 'oc-chip', String(opts.model).split('/').pop()));
         const s = chat.settings || {};
         if (chat.pinned) {
-            if (bks.length) {
+            if (bksAll.length) {
                 const lab = el(doc, 'label', 'oc-chip', 'agent ');
                 const sel = el(doc, 'select', null);
                 // 12-08: the pinned chat's agents by what they are (opencode = the local model; it starts one if none is up)
-                const nm = (b) => (b.id === 'opencode' ? 'Local model (opencode)' : b.id === 'agy' ? 'Gemini (agy)' : b.name);
-                for (const b of bks) { const o = el(doc, 'option', null, nm(b)); o.value = b.id; if (b.id === (chat.backend || 'opencode')) o.selected = true; sel.appendChild(o); }
+                // a backend at its usage limit shows greyed with the time it resets (12-08); it cannot be picked
+                const nm = (b) => `${b.id === 'opencode' ? 'Local model (opencode)' : b.id === 'agy' ? 'Gemini (agy)' : b.id === 'claude' ? 'Claude Code' : b.name}${b.limitText ? ` (\u23F1 limit until ${b.limitText})` : ''}`;
+                for (const b of bksAll) { const o = el(doc, 'option', null, nm(b)); o.value = b.id; if (b.limitText && b.id !== (chat.backend || 'opencode')) o.disabled = true; if (b.id === (chat.backend || 'opencode')) o.selected = true; sel.appendChild(o); }
                 sel.setAttribute('data-oc-backend', '');
                 sel.onchange = () => opts.onBackend && opts.onBackend(sel.value);
                 lab.appendChild(sel); target.appendChild(lab);
@@ -1243,7 +1245,10 @@ export function composerAgent({ mode = false, settings = {}, setup = {}, active 
         // a pinned chat on local takes the message with no model up (12-08): it waits there while the lab borrows a card
         if (bk === 'opencode' && !model && !active.chat.pinned) return null;
         const pin = active.chat.pinned && pins.find((p) => p.key === active.chat.pinned);
-        return { backend: bk, placeholder: `Message the ${pin ? pin.title : 'agent'}${bk === 'opencode' && !model ? ' (it waits for the local model to start)' : ''}` };
+        // TWO WAYS TO SEND (12-08, Kyle): on local with no model up, "Chat now" (Enter) takes a test's card at once; "Leave
+        // for check-in" keeps the message for the next between-runs wake-up, pausing nothing
+        if (bk === 'opencode' && !model) return { backend: bk, twoWay: true, placeholder: `Message the ${pin ? pin.title : 'agent'}: Enter = Chat now (takes a test's card at once); or Leave for check-in` };
+        return { backend: bk, placeholder: `Message the ${pin ? pin.title : 'agent'}` };
     }
     if (!setup || setup.enabled === false || !mode || !newChat) return null;
     const st = settings || {};
@@ -1954,11 +1959,11 @@ function boot() {
         // open agent chat works, Esc stops too; interrupt = "Send now": the running turn is stopped first
         busy: () => !!(active && active.state && active.state.busy),
         stop() { if (active) api('POST', `/api/oc/chats/${active.chat.id}/abort`).catch((e) => { active.error = e.message; draw(); }); },
-        async beforeSend(text, { images = null, interrupt = false } = {}) {
+        async beforeSend(text, { images = null, interrupt = false, later = false } = {}) {
             if (active) {
                 active.error = null;
-                // the composer's attached pictures go along (12-04: a Claude chat reads them)
-                try { await api('POST', `/api/oc/chats/${active.chat.id}/prompt`, { text, variant: thinking(), ...(Array.isArray(images) && images.length ? { images } : {}), ...(interrupt ? { interrupt: true } : {}) }); }
+                // the composer's attached pictures go along (12-04: a Claude chat reads them); later: "Leave for check-in"
+                try { await api('POST', `/api/oc/chats/${active.chat.id}/prompt`, { text, variant: thinking(), ...(Array.isArray(images) && images.length ? { images } : {}), ...(interrupt ? { interrupt: true } : {}), ...(later ? { later: true } : {}) }); }
                 catch (e) {
                     active.error = e.message;
                     const inp = doc.getElementById('user-prompt');

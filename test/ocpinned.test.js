@@ -375,3 +375,52 @@ test('switch to local with no model up: the plugin gets one, messages wait, then
     await assert.rejects(() => m3.switchBackend(c3.id, 'opencode'), /no model is running.*: no lane is set/);
     assert.strictEqual(m3.get(c3.id).backend, 'claude', 'it stays on its agent');
 });
+
+// 12-08 (Kyle, 9 PM): two ways to send, and usage limits greyed out
+test('"Leave for check-in": on local with no model the message waits for the next check-in, nothing is borrowed', async () => {
+    const { mk, labDir } = setup();
+    const m = mk({ target: async () => { throw new Error('no model is running (stopped): launch one first'); } });
+    const asked = [];
+    const { def, thread } = pinDef(labDir, { needModel: async (o) => { asked.push(o.reason); return { ok: true, note: 'taking the card over now' }; } });
+    m.pin('lab', def);
+    const a = await m.openPinned({ key: 'lab', owner: 'o', backend: 'claude' });
+    await m.switchBackend(a.id, 'opencode');
+    assert.deepStrictEqual(asked, ['switch']);
+    const r = await m.prompt(a.id, 'look at this when you next wake', null, { later: true });
+    assert.strictEqual(r.queued, true);
+    assert.deepStrictEqual(asked, ['switch'], 'no card asked for');
+    assert.ok(thread.some((x) => x.role === 'note' && /left for the next check-in/.test(x.text)));
+    await m.prompt(a.id, 'now please');
+    assert.deepStrictEqual(asked, ['switch', 'message'], 'Chat now asks for the card');
+});
+
+test('usage limits: the reset time is read from the error, the backend cannot be switched to, a message waits, a wake is not delivered', async () => {
+    const { mk, labDir } = setup();
+    let t = Date.parse('2026-12-09T03:00:00Z');
+    const m = mk({ now: () => t, timeZone: () => 'America/Denver' });
+    const { def, thread } = pinDef(labDir);
+    m.pin('lab', def);
+    await m.noteLimit('claude', 'Claude AI usage limit reached|1796796000');
+    assert.strictEqual(m.limitOf('claude').until, 1796796000 * 1000);
+    await m.noteLimit('agy', "You've hit your limit · resets 11pm (America/Denver)");
+    assert.strictEqual(new Date(m.limitOf('agy').until).toISOString(), '2026-12-09T06:00:00.000Z', '11 PM Denver');
+    assert.strictEqual(m.limitClock(m.limitOf('agy')), '11:00 PM');
+    await m.noteLimit('claude', 'some other error');
+    const a = await m.openPinned({ key: 'lab', owner: 'o', backend: 'opencode' });
+    await assert.rejects(() => m.switchBackend(a.id, 'claude'), /Claude Code is at its usage limit until 11:00 PM: pick another agent/);
+    assert.strictEqual(m.get(a.id).backend, 'opencode', 'it stays on its agent');
+    t = Date.parse('2026-12-09T06:01:00Z');
+    await m.switchBackend(a.id, 'claude');
+    // on an agent that hits its limit: Kyle's message waits (with a note), a wake is not delivered, the chat is not live
+    await m.noteLimit('claude', 'Claude AI usage limit reached|1796800000');
+    const r = await m.prompt(a.id, 'are you there?');
+    assert.strictEqual(r.queued, true);
+    assert.ok(thread.some((x) => x.role === 'note' && /Claude Code is at its usage limit until .*: your message waits for it/.test(x.text)));
+    assert.strictEqual((await m.deliverPinned('lab', '[lab event, automated] x')).delivered, false, 'a wake is not delivered (it stays unread)');
+    assert.strictEqual((await m.livePinned('lab')).live, false);
+    await m.noteLimit('opencode', 'usage limit');
+    assert.strictEqual(m.limitOf('opencode'), null, 'a local model has no usage limit');
+    t = Date.parse('2026-12-09T06:30:00Z');
+    assert.strictEqual(m.limitOf('agy'), null, 'the limit passed');
+    assert.ok(thread);
+});

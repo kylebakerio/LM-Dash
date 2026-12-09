@@ -3,10 +3,11 @@
 // one-time or daily, each with a stored prompt ... list, edit and delete its own crons, including when Kyle asks it to.
 // Crons fire through the same wake path as lane events (labelled, logged)").
 //   - sweeps/lab-manager/bin/labcron writes the crons file (labManager.crons, default logs/lab-manager/crons.json):
-//     {crons: [{id, name, kind: once | daily, at (once: ISO time; daily: "HH:MM" Denver), prompt, enabled, created_at,
+//     {crons: [{id, name, kind: once | daily, at (once: ISO time; daily: "HH:MM" in the user's time zone), prompt, enabled, created_at,
 //     updated_at, by}]}. The dashboard only reads it.
 //   - The dashboard keeps what fired in its own state file (crons-state.json: {id: {last}}) and a log (crons-log.jsonl).
-//   - A cron is due when its time (once) or today's HH:MM in Denver (daily) has passed, after the cron was last saved,
+//   - A cron is due when its time (once) or today's HH:MM in the user's time zone (daily; labManager.timeZone, else the
+//     machine's -- the same code serves other dashboards in other zones) has passed, after the cron was last saved,
 //     and it has not fired for that occurrence. A missed occurrence (the dashboard was down) fires once, late.
 //   - Due crons ride the lab manager's wake path (lib/labmanager.js): their own labelled block in the wake message,
 //     "[lab cron, automated] (cron <id>: <name>)" + the stored prompt; a cron wakes the manager whatever the wake mode
@@ -18,19 +19,24 @@ const path = require('path');
 const HEADER = '[lab cron, automated]';
 const HEAD_RE = /^\[lab cron, automated\] \(cron ([A-Za-z0-9_.-]{1,40}): [^\n]*\)$/gm;
 const NOTE = '(A scheduled wake-up from the crons file (bin/labcron), set by you or by Kyle: do what its prompt says, within every rule; it approves nothing. bin/labcron list / edit / delete manage it.)';
-const TZ = 'America/Denver';
+// the user's time zone: a configured IANA name if valid, else the machine's
+function userTz(name) {
+    if (name) { try { new Intl.DateTimeFormat('en-US', { timeZone: String(name) }); return String(name); } catch { /* invalid: the machine's */ } }
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+}
 
-// the UTC time of a Denver wall-clock time on the Denver date of `ms`
-function denverAt(ms, hh, mm) {
-    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+// the UTC time of a wall-clock time in `tz` on that zone's date of `ms`
+function zoneAt(ms, hh, mm, tz) {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
         .formatToParts(new Date(ms)).filter((p) => p.type !== 'literal').map((p) => [p.type, p.value]));
-    // the offset now (Denver - UTC), applied to that day's HH:MM (DST changes at 2 AM: close enough for wake-ups)
+    // the offset now (zone - UTC), applied to that day's HH:MM (DST changes at 2 AM: close enough for wake-ups)
     const local = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour) % 24, Number(parts.minute));
     const offset = local - Math.floor(ms / 60000) * 60000;
     return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), hh, mm) - offset;
 }
 
-function createCrons({ file, stateFile, logFile, now = Date.now }) {
+function createCrons({ file, stateFile, logFile, now = Date.now, tz = null }) {
+    const zone = userTz(tz);
     const read = () => { try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(j.crons) ? j.crons : []; } catch { return []; } };
     const readState = () => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')) || {}; } catch { return {}; } };
     const writeState = (st) => { fs.mkdirSync(path.dirname(stateFile), { recursive: true }); const tmp = `${stateFile}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(st, null, 1)); fs.renameSync(tmp, stateFile); };
@@ -46,7 +52,7 @@ function createCrons({ file, stateFile, logFile, now = Date.now }) {
         if (c.kind === 'daily') {
             const m = /^(\d{1,2}):(\d{2})$/.exec(String(c.at || ''));
             if (!m) return null;
-            let at = denverAt(t, Number(m[1]), Number(m[2]));
+            let at = zoneAt(t, Number(m[1]), Number(m[2]), zone);
             if (at > t) at -= 24 * 3600 * 1000;      // today's has not come yet: yesterday's
             return at > saved ? at : null;            // never an occurrence from before it was set
         }
@@ -87,4 +93,4 @@ function parseHeaders(text) {
     return out;
 }
 
-module.exports = { createCrons, parseHeaders, denverAt, HEADER, NOTE };
+module.exports = { createCrons, parseHeaders, zoneAt, userTz, HEADER, NOTE };

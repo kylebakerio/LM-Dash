@@ -2981,7 +2981,7 @@ function agentBackends(o) {
         agy: ({ dir, settings, env, options = {} }) => new AgyServe({ bin: agyBin, cwd: dir, env, store: path.join(ocSessions.privateDir(home), 'agy-sessions'),
             addDirs: strs(options.addDirs), model: options.model || o.agyModel || null, permissions: options.permissions || settings.permissions, deny: strs(options.deny), pathPrepend: strs(options.pathPrepend) }),
     };
-    return { altBackends, detector };
+    return { altBackends, detector, agyBin };
 }
 // PINNED CHATS (2026-12-04): a plugin's one long chat (the bench plugin's lab manager), registered through
 // ctx.agentChats().pin before or after the chats' manager exists (docs/plugins.md)
@@ -3013,6 +3013,21 @@ async function updateConfigKey(key, value) {
     dashboardFile = { ...dashboardFile, [key]: value };
     return value;
 }
+// USAGE LIMITS (12-08): Gemini's reset time from `agy usage` (the latest reset among its rows at 0%); the times the agent
+// chats show are in the user's zone (dashboard.config.json labManager.timeZone, else the machine's)
+const userZone = () => ((dashboardFile && dashboardFile.labManager) || {}).timeZone || null;
+function agyUsageReset(bin) {
+    return (backend) => new Promise((resolve) => {
+        if (backend !== 'agy') return resolve(null);
+        try {
+            require('child_process').execFile(bin, ['usage'], { encoding: 'utf8', timeout: 20000 }, (err, out) => {
+                if (err) return resolve(null);
+                const at = String(out).split('\n').map((l) => l.split('\t')).filter((c) => c.length >= 4 && /^0%$/.test(c[2].trim())).map((c) => Date.parse(c[3].trim())).filter(Number.isFinite);
+                resolve(at.length ? Math.max(...at) : null);
+            });
+        } catch { resolve(null); }
+    });
+}
 function ocRoutes() {
     if (ocRoutesInst) return ocRoutesInst;
     const o = (dashboardFile && dashboardFile.opencode) || {};   // the file's own key: dashboardConfig keeps only the keys it knows
@@ -3023,7 +3038,7 @@ function ocRoutes() {
     // the loop guard (2026-12-04): opencode.loopGuard overrides lib/loopguard.js's defaults ({off: true} = none); every
     // trigger is logged to logs/agent-loop-guard.jsonl
     const loopLog = (ev) => { console.log(`[opencode] loop guard ${ev.action} chat ${String(ev.chat).slice(0, 8)}: ${ev.period}-byte block x${ev.repeats}`); fsSync.appendFile(path.join(LOGS_DIR, 'agent-loop-guard.jsonl'), `${JSON.stringify({ ...ev, unit: String(ev.unit || '').slice(0, 200) })}\n`, () => {}); };
-    ocManager = ocSessions.createManager({ paths: simpleLaunch.agentPaths(ocConfig.agentPaths(os.homedir(), o), simpleKit()), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`), pins: agentPins, altBackends: ag.altBackends,
+    ocManager = ocSessions.createManager({ limitReset: agyUsageReset(ag.agyBin), timeZone: userZone, paths: simpleLaunch.agentPaths(ocConfig.agentPaths(os.homedir(), o), simpleKit()), allowRoots: ocSessions.agentDirs(dashboardFile), permissions: o.permissions || null, target: ocTarget, log: (m) => console.log(`[opencode] ${m}`), pins: agentPins, altBackends: ag.altBackends,
         loopGuard: o.loopGuard && typeof o.loopGuard === 'object' ? o.loopGuard : {}, onLoop: loopLog,
         // the 8 GB kit (2026-12-08): a new agent chat's interaction mode is the one its owner last picked in the terminal
         modeDefault: () => simpleLaunch.chatModeDefault(simpleKit(), os.homedir()),
@@ -3031,7 +3046,9 @@ function ocRoutes() {
     // the agent chats' default model (dashboard.config.json opencode.launchProfile, a saved profile; launchRamGiB: {profile: GiB}
     // the RAM it holds) and the free memory now: the page offers it, or a lane to take over, when no model runs (2026-12-04)
     const launchInfo = () => { const f = (dashboardFile && dashboardFile.opencode) || {}; const free = memAvailableMib(); return { profile: f.launchProfile || null, ramGiB: f.launchRamGiB && typeof f.launchRamGiB === 'object' ? f.launchRamGiB : {}, ramFreeGiB: free == null ? null : Math.round(free / 102.4) / 10 }; };
-    ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget, backends: () => ag.detector.list(), launchInfo });
+    ocRoutesInst = ocRoutesModel.createRoutes({ manager: ocManager, gate: ocGate.createGate({ file: o.gateFile || ocGate.defaultFile(), log: (m) => console.log(m) }), parseBody, target: ocTarget,
+        // a backend at its usage limit: not available, with the time it resets (the picker greys it with a clock, 12-08)
+        backends: () => ag.detector.list().map((b) => { const l = ocManager.limitOf(b.id); return l ? { ...b, available: false, limitedUntil: l.until, limitText: ocManager.limitClock(l), note: `usage limit until ${ocManager.limitClock(l)}` } : b; }), launchInfo });
     return ocRoutesInst;
 }
 

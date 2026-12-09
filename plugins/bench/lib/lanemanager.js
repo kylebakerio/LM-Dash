@@ -160,7 +160,9 @@ function createLaneManager(deps = {}) {
         const idleMinutes = Number.isFinite(idl) && idl > 0 ? Math.min(idl, 24 * 60) : 15;
         // Kyle's borrow when the lane's item still runs: take it over now (default) or wait for its end
         const onBusy = lm.onBusy === 'wait' ? 'wait' : 'takeover';
-        return { lane, profile, maxMinutes, readyMinutes, idleMinutes, onBusy };
+        // the user's time zone for every time it says (labManager.timeZone, else the machine's)
+        const timeZone = require('./labcron').userTz(cfg.timeZone || lm.timeZone);
+        return { lane, profile, maxMinutes, readyMinutes, idleMinutes, onBusy, timeZone };
     }
 
     function clearWaitTimer() {
@@ -286,7 +288,8 @@ function createLaneManager(deps = {}) {
                     if (ls.state === 'stopped' || ls.state === 'error' || !ls.ownServer) { gone = ls.state || 'gone'; break; }
                     await sleep(pollMs);
                 }
-                if (!stopped && await isBusy()) {
+                const capped = !stopped && await isBusy();
+                if (capped) {
                     log(gone ? `[lab-lane] ${lane}: the engine stopped during the turn (${gone}); aborting turn`
                         : `[lab-lane] ${lane}: wall cap (${maxMinutes} min) hit; aborting turn`);
                     try { await abortTurn(); } catch (err) { log(`[lab-lane] abort: ${err.message}`); }
@@ -294,6 +297,12 @@ function createLaneManager(deps = {}) {
                     while (now() < settleEnd && await isBusy()) await sleep(200);
                 }
                 if (gone) throw new Error(`engine stopped during the turn (${gone})`);
+                // the rest of this check-in: Kyle's messages left for it, requests or crons that came meanwhile (2 turns more)
+                for (let round = 0; round < 2 && !stopped && !sticky && !capped && now() < deadline; round += 1) {
+                    const more = await deliver();
+                    if (!more || !more.delivered) break;
+                    while (!stopped && await isBusy()) { const l2 = launchState() || {}; if (l2.state === 'stopped' || l2.state === 'error' || !l2.ownServer) break; await sleep(pollMs); }
+                }
                 // Kyle wrote to it (or switched to it) during the wake: the card stays with him
                 if (sticky && !stopped) errMsg = await stickyWait(lane);
             }
@@ -337,7 +346,7 @@ function createLaneManager(deps = {}) {
             tellStatus();
         }
     }
-    const clock = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Denver', hour: 'numeric', minute: '2-digit' });
+    const clock = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: settings().timeZone, hour: 'numeric', minute: '2-digit' });
 
     // the borrow in words, for the chat's live status line
     function status() {
@@ -383,8 +392,8 @@ function createLaneManager(deps = {}) {
         const it = (q.running || {})[activeLane];
         const label = it && (it.label || it.name) ? String(it.label || it.name) : null;
         const since = it && (it.started_at || it.startedAt) ? new Date(String(it.started_at || it.startedAt).replace(' ', 'T').replace(/(\d)$/, '$1Z')) : null;
-        const t = since && !Number.isNaN(since.getTime()) ? since.toLocaleTimeString('en-US', { timeZone: 'America/Denver', hour: 'numeric', minute: '2-digit' }) : null;
-        const what = label ? `${activeLane} is running ${label}${it.id != null ? ` (item ${it.id})` : ''}${t ? `, started ${t} Denver` : ''}` : `${activeLane}'s card is still busy`;
+        const t = since && !Number.isNaN(since.getTime()) ? clock(since.getTime()) : null;
+        const what = label ? `${activeLane} is running ${label}${it.id != null ? ` (item ${it.id})` : ''}${t ? `, started ${t}` : ''}` : `${activeLane}'s card is still busy`;
         return `waiting for the card: ${what}. The local model starts when it finishes (the lane takes no new item meanwhile) and your message goes then. Meanwhile: switch to Claude Code or Gemini, or take the lane over now (its item pauses for continuance).`;
     }
 

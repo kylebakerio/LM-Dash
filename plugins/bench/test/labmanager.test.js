@@ -365,7 +365,7 @@ test('the Lab manager\'s own opencode session never gets the driver\'s edge-chec
 // lane events, labelled, whatever the wake mode; it is marked fired only once delivered, and fires once per occurrence.
 test('crons: a due one is delivered in its own labelled block (even with wake off), fired once; daily = once a day, never before it was set', async () => {
     const CR = require('../lib/labcron.js');
-    const { lm, chats, root, at } = setup({ wake: 'off' });
+    const { lm, chats, root, at } = setup({ wake: 'off', timeZone: 'America/Denver' });
     const t = Date.parse('2026-12-09T15:30:00Z');   // 8:30 AM Denver
     const doc = { crons: [
         { id: 'upstream-digest', name: 'Upstream digest', kind: 'daily', at: '08:00', prompt: 'Run the digest and tell Kyle what matters.', enabled: true, created_at: '2026-12-08T03:00:00Z', updated_at: '2026-12-08T03:00:00Z' },
@@ -373,7 +373,9 @@ test('crons: a due one is delivered in its own labelled block (even with wake of
         { id: 'new-daily', name: 'set after 8', kind: 'daily', at: '08:00', prompt: 'p', enabled: true, created_at: '2026-12-09T15:10:00Z', updated_at: '2026-12-09T15:10:00Z' },
     ] };
     fs.writeFileSync(path.join(root, 'crons.json'), JSON.stringify(doc));
-    const cr = CR.createCrons({ file: path.join(root, 'crons.json'), stateFile: path.join(root, 'crons-state.json'), logFile: path.join(root, 'crons-log.jsonl'), now: () => t });
+    const cr = CR.createCrons({ file: path.join(root, 'crons.json'), stateFile: path.join(root, 'crons-state.json'), logFile: path.join(root, 'crons-log.jsonl'), now: () => t, tz: 'America/Denver' });
+    // the same code on a dashboard in another zone: its 8:00 is that zone's (Berlin 8:00 = 07:00Z)
+    assert.strictEqual(new Date(CR.zoneAt(t, 8, 0, 'Europe/Berlin')).toISOString(), '2026-12-09T07:00:00.000Z');
     assert.deepStrictEqual(cr.due().map((c) => [c.id, c.at]), [['upstream-digest', '2026-12-09T15:00:00.000Z']], '8:00 AM Denver = 15:00Z; the one set at 8:10 waits for tomorrow');
     at(t);
     const r = await lm.tick();
@@ -385,7 +387,7 @@ test('crons: a due one is delivered in its own labelled block (even with wake of
     const rec = fs.readFileSync(path.join(root, 'thread.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).pop();
     assert.deepStrictEqual([rec.source, rec.crons], ['cron', ['upstream-digest']]);
     assert.deepStrictEqual(cr.due(), [], 'fired: not again today');
-    const tomorrow = CR.createCrons({ file: path.join(root, 'crons.json'), stateFile: path.join(root, 'crons-state.json'), logFile: path.join(root, 'crons-log.jsonl'), now: () => t + 24 * 3600 * 1000 });
+    const tomorrow = CR.createCrons({ file: path.join(root, 'crons.json'), stateFile: path.join(root, 'crons-state.json'), logFile: path.join(root, 'crons-log.jsonl'), now: () => t + 24 * 3600 * 1000, tz: 'America/Denver' });
     assert.deepStrictEqual(tomorrow.due().map((c) => c.id), ['upstream-digest', 'later', 'new-daily'], 'next day: the daily ones again, and the one-time one whose time came');
 });
 

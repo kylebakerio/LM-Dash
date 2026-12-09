@@ -236,7 +236,8 @@ exports.register = (ctx) => {
             launchState: () => (ctx.launchState ? ctx.launchState() : {}),
             startProfile: laneMgrLib.createLoopbackStarter({ logsDir: ctx.logsDir, loopback: () => ctx.loopback() }),
             stopEngine: () => (ctx.stopEngine ? ctx.stopEngine() : Promise.resolve()),
-            deliver: () => (lm ? lm.deliverNow() : Promise.resolve({ delivered: false, reason: 'not ready' })),
+            // a check-in: Kyle's messages left for it first (their prelude carries the lane events), else the wake-up
+            deliver: async () => { const r = chats.ready ? await chats.ready('lab') : null; return r && r.delivered ? r : (lm ? lm.deliverNow() : { delivered: false, reason: 'not ready' }); },
             isBusy: async () => { const st = await chats.live('lab'); return !!(st && st.busy); },
             abortTurn: () => (chats.abort ? chats.abort('lab') : Promise.resolve()),
             // Kyle's own switch to local (12-08): his queued messages go once the model is up (else the unread events), the
