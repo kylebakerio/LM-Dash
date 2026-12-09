@@ -61,8 +61,8 @@ function serverRss() {
     try { pids = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)); } catch { return null; }
     for (const pid of pids) {
         try {
-            const cmd = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf-8');
-            if (!/llama-server/.test(cmd.split('\0')[0] || '')) continue;
+            const cmd = require('../../../lib/procsafe').readCmdline(Number(pid));   // bounded: a wedged server must not freeze the dashboard (2026-12-09)
+            if (cmd == null || !/llama-server/.test(cmd.split('\0')[0] || '')) continue;
             const m = /VmRSS:\s+(\d+) kB/.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf-8'));
             if (m) { total += Number(m[1]) * 1024; found = true; }
         } catch { /* process gone */ }

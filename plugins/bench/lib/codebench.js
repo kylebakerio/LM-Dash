@@ -2863,7 +2863,8 @@ function defaultProcScan() {
     const out = [];
     let pids = []; try { pids = fs.readdirSync('/proc').filter((x) => /^\d+$/.test(x)); } catch { return out; }
     for (const pid of pids) {
-        let cmd = ''; try { cmd = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf-8'); } catch { continue; }
+        // procsafe: a model server holding its memory-map lock must not freeze this scan, nor the dashboard (2026-12-09)
+        const cmd = require('../../../lib/procsafe').readCmdline(Number(pid)); if (cmd == null) continue;
         const argv = cmd.split('\0').filter(Boolean);
         if (argv.length && /(^|\/)llama-server$/.test(argv[0])) out.push(argv);
     }
