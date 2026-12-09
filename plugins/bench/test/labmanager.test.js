@@ -146,10 +146,16 @@ test('lane events never push Kyle\'s message out of the seed; an unanswered mess
     assert.ok(!/UNANSWERED/.test(done), 'an answered message is not flagged');
 });
 
-test('Gemini (agy) with yolo off: the prompt list as deny rules (print mode cannot ask); yolo on: none', async () => {
-    const { lm } = setup({ yolo: false });
-    const o = lm.def.backendOptions('agy');
-    for (const r of ['command(git push)', 'command(pkill)', 'command(killall)', 'command(gh)', 'command(hf upload)', `write_file(${os.homedir()}/code/codebench/tasks)`]) assert.ok(o.deny.includes(r), r);
+test('Gemini (agy) with yolo off: the prompt list ASKS through the shims on its PATH (deny only for file edits, or with no shims); yolo on: none', async () => {
+    const { lm, dir } = setup({ yolo: false });
+    let o = lm.def.backendOptions('agy');
+    for (const r of ['command(git push)', 'command(pkill)', 'command(killall)', 'command(gh)', 'command(hf upload)', `write_file(${os.homedir()}/code/codebench/tasks)`]) assert.ok(o.deny.includes(r), `no shims: deny ${r}`);
+    assert.strictEqual(o.pathPrepend, undefined);
+    fs.mkdirSync(path.join(dir, 'shims')); fs.writeFileSync(path.join(dir, 'shims', 'git'), '#!/bin/sh\n');
+    o = lm.def.backendOptions('agy');
+    assert.deepStrictEqual(o.pathPrepend, [path.join(dir, 'shims')]);
+    assert.ok(!o.deny.some((r) => r.startsWith('command(')), 'commands ask, not deny');
+    assert.ok(o.deny.includes(`write_file(${os.homedir()}/code/codebench/tasks)`), 'file edits: deny (no ask path for agy\'s file tool)');
     assert.strictEqual(o.permissions, 'allow');
     const { lm: on } = setup({ yolo: true });
     assert.strictEqual(on.def.backendOptions('agy').deny, undefined);

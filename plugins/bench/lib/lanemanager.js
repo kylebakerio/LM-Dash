@@ -24,6 +24,15 @@
 // moves to another agent (chatBackend() is no longer opencode) or after idleMinutes (laneManager.idleMinutes, default 15)
 // with no turn and no message of his. touch() (his message, a switch to local) makes a running wake session sticky too,
 // so a wake that ends never stops the engine under him. waitNote() says what the card is waiting for.
+//
+// TAKE OVER NOW (Kyle 12-08 evening: "I don't see any reason to wait by default"): when his borrow finds an item running,
+// the lane is taken over (lib/takeover.js: stop-now, the item's -cont / -rest queued ahead, its kept engine freed) and the
+// local model loads on the card at once; laneManager.onBusy "wait" keeps the old wait for the item's end, and a take-over
+// the tool refuses (an item within 10 min of its cap, a shell item) falls back to it. The card goes back through the
+// take-over's give-back.
+// LEGIBLE (same evening): status() says in words what the borrow is doing (waiting / taking over / loading / working on
+// <what> / idle N min / card returned at <time>), onStatus() is called on every change (the chat shows it live), and every
+// borrow is one line in borrows.jsonl (borrowLog) and a note in the chat: start, end, minutes, how, what it did.
 
 const fs = require('fs');
 const path = require('path');
@@ -102,6 +111,10 @@ function createLaneManager(deps = {}) {
         onReady = null,                              // Kyle's borrow: the model is up -> send his queued messages
         chatBackend = async () => null,              // the Lab manager chat's agent now (opencode = still on local)
         note = () => {},                             // a line in the chat (the card waits, the card went back)
+        takeover = null,                             // lib/takeover.js: Kyle's borrow takes a busy lane over (onBusy takeover)
+        onStatus = () => {},                         // status() changed (the chat's live line)
+        borrowLog = () => {},                        // one record per borrow, at its end
+        summarize = () => null,                      // (startIso) -> what the manager did meanwhile, in a line
         pidAlive = (pid) => { try { process.kill(Number(pid), 0); return true; } catch (e) { return e && e.code !== 'ESRCH'; } },
         now = () => Date.now(),
         pollMs = 2000,
@@ -122,6 +135,12 @@ function createLaneManager(deps = {}) {
     let stopped = false;
     let sticky = false;      // Kyle's session: the card stays while he uses the local model (forOwner / touch)
     let ownerAt = 0;         // his last message or switch to local
+    let how = 'between';     // this borrow: between (at an item's end) | takeover (an item paused for continuance)
+    let pausedItem = null;   // {id, label} the take-over paused
+    let doing = '';          // what the manager is working on (setDoing: the wake's events, Kyle's message)
+    let lastBorrow = null;   // {lane, endedAt, minutes} of the last one, for the status line
+    let statusSig = '';
+    const tellStatus = () => { const t = status(); if (t !== statusSig) { statusSig = t; try { onStatus(t); } catch { /* ignore */ } } };
 
     function settings() {
         const cfg = (typeof config === 'function' ? config() : config) || {};
@@ -139,7 +158,9 @@ function createLaneManager(deps = {}) {
         // Kyle's session: the card goes back after this long with no turn and no message of his (12-08 default 15)
         const idl = Number(lm.idleMinutes);
         const idleMinutes = Number.isFinite(idl) && idl > 0 ? Math.min(idl, 24 * 60) : 15;
-        return { lane, profile, maxMinutes, readyMinutes, idleMinutes };
+        // Kyle's borrow when the lane's item still runs: take it over now (default) or wait for its end
+        const onBusy = lm.onBusy === 'wait' ? 'wait' : 'takeover';
+        return { lane, profile, maxMinutes, readyMinutes, idleMinutes, onBusy };
     }
 
     function clearWaitTimer() {
@@ -217,12 +238,14 @@ function createLaneManager(deps = {}) {
         waitTimer.unref?.();
     }
 
-    async function runBorrowedSession(lane, devices, profile, maxMinutes, readyMinutes = 15) {
+    async function runBorrowedSession(lane, devices, profile, maxMinutes, readyMinutes = 15, { release = null } = {}) {
         let startedOwn = false;
         let errMsg = null;
+        const wasSticky = sticky;
         try {
             phase = 'launching';
-            startedAt = now();
+            startedAt = startedAt || now();
+            tellStatus();
             log(`[lab-lane] ${lane} is between items; launching "${profile}" on ${devices.join(', ')} (${maxMinutes ? `cap ${maxMinutes} min` : 'no wall cap'}; ready within ${readyMinutes} min)`);
             const sr = await startProfile(profile, devices);
             if (!sr || !sr.ok) throw new Error((sr && sr.error) || 'profile launch failed');
@@ -242,6 +265,7 @@ function createLaneManager(deps = {}) {
             if ((launchState() || {}).state !== 'ready') throw new Error(`model did not become ready within ${readyMinutes} min`);
 
             phase = 'running';
+            tellStatus();
             // Kyle's borrow: his queued messages go first (their prelude carries the unread events); a wake: the events
             const dr = sticky && onReady ? await onReady() : await deliver();
             if (sticky) {
@@ -285,22 +309,49 @@ function createLaneManager(deps = {}) {
                 const stopEnd = now() + 15000;
                 while (now() < stopEnd && (launchState() || {}).ownServer) await sleep(200);
             }
-            if (sticky) note(`the local model stopped and ${lane} went back to the tests${errMsg ? ` (${errMsg.slice(0, 120)})` : ''}; a message to the local agent waits for the card again`);
+            const kyles = sticky || wasSticky;
             sticky = false;
             try {
-                const r = queue.releaseLane(lane, { actor: ACTOR, note: errMsg ? `Lab manager failed (${errMsg.slice(0, 120)}); card returned` : 'Lab manager check-in complete; card returned' });
+                const r = release ? await release() : queue.releaseLane(lane, { actor: ACTOR, note: errMsg ? `Lab manager failed (${errMsg.slice(0, 120)}); card returned` : 'Lab manager check-in complete; card returned' });
                 log(`[lab-lane] ${lane} returned to tests${r && r.ok ? '' : ` (${(r && r.reason) || 'not held'})`}`);
             } catch (err) {
                 log(`[lab-lane] releaseLane ${lane}: ${err.message}`);
             }
+            // the borrow, logged: one line in the chat and one record (start, end, minutes, how, what it did)
+            const t0 = startedAt || now();
+            const minutes = Math.round((now() - t0) / 60000);
+            let did = null;
+            try { did = summarize(new Date(t0).toISOString()); } catch { /* none */ }
+            const rec = { at: new Date(now()).toISOString(), lane, devices, start: new Date(t0).toISOString(), end: new Date(now()).toISOString(), minutes, for: kyles ? 'Kyle' : 'wake', how, pausedItem, doing: doing || null, did, error: errMsg || null };
+            try { borrowLog(rec); } catch { /* ignore */ }
+            note(`card: ${lane} held ${clock(t0)}-${clock(now())} (${minutes} min) ${kyles ? 'for your chat' : 'for a wake-up'}${how === 'takeover' && pausedItem ? ` (took it over: ${pausedItem.label} paused for continuance)` : ''}${did ? `; ${did}` : ''}${errMsg ? `; ended: ${errMsg.slice(0, 120)}` : ''}; returned to the tests${kyles ? '. Your next message to the local agent borrows it again' : ''}`);
+            lastBorrow = { lane, endedAt: now(), minutes };
+            how = 'between'; pausedItem = null; doing = '';
             phase = 'idle';
             activeLane = null;
             activeDevices = [];
             activeProfile = null;
             startedAt = 0;
             lastDoneAt = now();
+            tellStatus();
         }
     }
+    const clock = (ms) => new Date(ms).toLocaleTimeString('en-US', { timeZone: 'America/Denver', hour: 'numeric', minute: '2-digit' });
+
+    // the borrow in words, for the chat's live status line
+    function status() {
+        const lane = activeLane;
+        if (phase === 'waiting') {
+            const it = ((readQueue() || {}).running || {})[lane];
+            return `waiting for the boundary: ${lane} finishes ${it && it.label ? it.label : 'its item'} first`;
+        }
+        if (phase === 'taking') return `taking ${lane} over: pausing ${pausedItem ? pausedItem.label : 'its item'} for continuance`;
+        if (phase === 'launching') return `loading the local model on ${activeDevices.join(', ')} (${lane})`;
+        if (phase === 'running') return `local model up on ${lane} since ${clock(startedAt)}${doing ? `: working on ${doing}` : ''}${sticky ? ` (gives the card back after ${settings().idleMinutes} min idle or a switch)` : ''}`;
+        if (phase === 'releasing') return `giving ${lane} back to the tests`;
+        return lastBorrow ? `no card held; ${lastBorrow.lane} returned at ${clock(lastBorrow.endedAt)} after ${lastBorrow.minutes} min` : 'no card held';
+    }
+    function setDoing(text) { doing = String(text || '').slice(0, 160); tellStatus(); }
 
     // Kyle's session: hold the card while the chat is on local and in use; '' = ended normally, else why it ended badly
     async function stickyWait(lane) {
@@ -324,7 +375,7 @@ function createLaneManager(deps = {}) {
 
     // what Kyle's borrow waits for, in words (the lane's running item by its label, since when)
     function waitNote() {
-        if (phase === 'launching') return `the local model is loading on ${activeDevices.join(', ')}; your message goes when it is ready`;
+        if (phase === 'launching' || phase === 'taking') return `the local model is loading on ${activeDevices.join(', ')}; your message goes when it is ready`;
         if (phase === 'running') return 'the local model is up';
         if (phase !== 'waiting' || !activeLane) return '';
         const q = readQueue() || {};
@@ -340,8 +391,8 @@ function createLaneManager(deps = {}) {
     async function forOwner() {
         if (stopped) return { ok: false, reason: 'the dashboard is shutting down' };
         touch();
-        if (phase === 'waiting') { sticky = true; await advance(); return { ok: true, phase, note: waitNote() }; }
-        if (phase !== 'idle') { sticky = true; return { ok: true, phase, note: waitNote() }; }
+        if (phase === 'waiting') { sticky = true; await advance(); tellStatus(); return { ok: true, phase, note: waitNote() }; }
+        if (phase !== 'idle') { sticky = true; tellStatus(); return { ok: true, phase, note: phase === 'taking' ? status() : waitNote() }; }
         const s = settings();
         if (!s.lane) return { ok: false, reason: 'no lane is set for the local model ("Between-runs GPU borrow" in the chat settings): pick one, or launch a model / take a lane over yourself' };
         if (!s.profile) return { ok: false, reason: 'no launch profile is set for the local model (labManager.launchProfile)' };
@@ -352,12 +403,49 @@ function createLaneManager(deps = {}) {
         if (l.paused) return { ok: false, reason: `${s.lane} is paused (${l.paused_by || 'manual'}): its pause is not the Lab manager's to take over; resume it, or launch a model yourself` };
         const devs = devicesFor(s.lane);
         if (!devs.length) return { ok: false, reason: `no devices known for ${s.lane}` };
+        // the lane's item still runs: take it over now (Kyle 12-08 default), else (or if refused) wait for its end
+        let fallback = '';
+        if (s.onBusy === 'takeover' && takeover && devicesBusy(devs)) {
+            const it = ((readQueue() || {}).running || {})[s.lane] || null;
+            let r;
+            try { r = await takeover.start(s.lane); } catch (err) { r = { ok: false, refused: err.message }; }
+            if (r && r.ok) {
+                phase = 'taking'; sticky = true; how = 'takeover'; startedAt = now();
+                pausedItem = it ? { id: it.id, label: it.label || String(it.id) } : null;
+                activeLane = s.lane; activeDevices = devs; activeProfile = s.profile; lastError = null;
+                log(`[lab-lane] took ${s.lane} over for Kyle's local session (${pausedItem ? pausedItem.label : 'its item'} paused for continuance)`);
+                tellStatus();
+                followTakeover(s.lane);
+                return { ok: true, phase, note: `taking the card over now: ${s.lane}'s ${pausedItem ? `${pausedItem.label}${pausedItem.id != null ? ` (item ${pausedItem.id})` : ''}` : 'item'} is paused for continuance (its rest is queued to run next), then the local model loads (a few minutes) and your message goes. Waiting for the item's end instead: the chat's "When the card is busy" setting.` };
+            }
+            fallback = `could not take ${s.lane} over (${(r && r.refused) || 'refused'}): `;
+        }
         queue.holdLane(s.lane, devs, { actor: ACTOR, note: 'Lab manager: Kyle switched the chat to the local model; waiting for the current item to finish' });
         phase = 'waiting'; sticky = true;
         activeLane = s.lane; activeDevices = devs; activeProfile = s.profile; lastError = null;
         log(`[lab-lane] armed ${s.lane} (${devs.join(', ')}) for Kyle's local session`);
         await advance();
-        return { ok: true, phase, note: waitNote() };
+        tellStatus();
+        return { ok: true, phase, note: `${fallback}${waitNote()}` };
+    }
+
+    // a take-over for Kyle: when its item has stopped and its continuation is queued, free the lane's kept engine, load ours
+    function followTakeover(lane) {
+        const tick = async () => {
+            if (stopped || phase !== 'taking') return;
+            const t = ((takeover.state() || {}).lanes || {})[lane];
+            if (!t) { note(`the take-over of ${lane} ended before the local model loaded (given back elsewhere)`); phase = 'idle'; activeLane = null; sticky = false; how = 'between'; pausedItem = null; tellStatus(); return; }
+            if (t.phase === 'stopping') { setTimeout(tick, Math.max(pollMs, 1000)).unref?.(); return; }
+            if (t.phase === 'error') {
+                note(`the take-over of ${lane} failed: ${String(t.error || '').slice(0, 200)}; the lane is given back`);
+                try { takeover.giveBack(lane); } catch { /* ignore */ }
+                phase = 'idle'; activeLane = null; sticky = false; how = 'between'; pausedItem = null; tellStatus(); return;
+            }
+            try { const f = await takeover.free(lane); if (f && f.ok === false) log(`[lab-lane] free ${lane}: ${f.reason}`); } catch (err) { log(`[lab-lane] free ${lane}: ${err.message}`); }
+            const s = settings();
+            runBorrowedSession(lane, activeDevices.slice(), activeProfile || s.profile, s.maxMinutes, s.readyMinutes, { release: async () => takeover.giveBack(lane) }).catch(() => {});
+        };
+        setTimeout(tick, Math.min(pollMs, 1000)).unref?.();
     }
 
     async function advance() {
@@ -420,6 +508,7 @@ function createLaneManager(deps = {}) {
         lastError = null;
         log(`[lab-lane] armed ${s.lane} (${devs.join(', ')}) for between-runs wake`);
         await advance();
+        tellStatus();
         return { borrowed: true, phase, lane: s.lane };
     }
 
@@ -430,6 +519,7 @@ function createLaneManager(deps = {}) {
         try { queue.releaseLane(activeLane, { actor: ACTOR, note: 'Lab manager lane-borrow disabled' }); } catch { /* ignore */ }
         log(`[lab-lane] cancelled wait on ${activeLane}`);
         phase = 'idle'; activeLane = null; activeDevices = []; activeProfile = null; sticky = false;
+        tellStatus();
         return true;
     }
 
@@ -443,7 +533,7 @@ function createLaneManager(deps = {}) {
         return { phase, lane: activeLane, devices: activeDevices.slice(), profile: activeProfile, startedAt, lastError, lastDoneAt, sticky, settings: settings() };
     }
 
-    return { maybeBorrow, forOwner, touch, waitNote, advance, recover, cancelWait, stop, state, settings, phase: () => phase };
+    return { maybeBorrow, forOwner, touch, waitNote, status, setDoing, advance, recover, cancelWait, stop, state, settings, phase: () => phase };
 }
 
 module.exports = { createLaneManager, createLoopbackStarter, adaptProfileConfig, ACTOR, LANE_OPTIONS };

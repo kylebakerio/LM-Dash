@@ -244,6 +244,11 @@ exports.register = (ctx) => {
             onReady: async () => { const r = chats.ready ? await chats.ready('lab') : { delivered: false }; return r && r.delivered ? r : (lm ? lm.deliverNow() : r); },
             chatBackend: () => (chats.backend ? chats.backend('lab') : Promise.resolve(null)),
             note: (text) => { if (chats.note) chats.note('lab', text).catch(() => {}); },
+            // take over now (Kyle 12-08 evening), the chat's live status line, one record per borrow, what it did
+            takeover,
+            onStatus: () => { if (chats.refresh) chats.refresh('lab').catch(() => {}); },
+            borrowLog: (rec) => { if (lm) lm.logBorrow(rec); },
+            summarize: (since) => (lm ? lm.summarize(since) : null),
             log: (m) => console.log(m),
         });
         lm = require('./lib/labmanager').createLabManager({

@@ -43,6 +43,8 @@ const { LANE_OPTIONS } = require('./lanemanager');
 
 const KEY = 'lab';
 const WAKES = [['between', 'between tests: after a lane finishes an item (or an alert)'], ['scheduled', 'scheduled: every N minutes'], ['off', 'off: only when an agent starts, or with my messages']];
+// Kyle's local session when the lane's item still runs (12-08 evening: take it over by default)
+const ON_BUSY = [['takeover', 'take it over now (the item pauses for continuance)'], ['wait', 'wait for its item to end']];
 const WAKE_MINUTES = [['10', '10 min'], ['30', '30 min'], ['60', '1 h'], ['120', '2 h'], ['240', '4 h'], ['480', '8 h']];
 // what asks Kyle instead of running (Kyle 12-04: a prompt list, not a block list); labManager.promptList replaces it
 const PROMPT_LIST = Object.freeze({
@@ -325,15 +327,24 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
         needModel: async () => {
             if (!laneManager || typeof laneManager.forOwner !== 'function') return { ok: false, reason: 'no lane manager here: launch a model or take a lane over' };
             const r = await laneManager.forOwner();
+            if (r && r.ok && laneManager.setDoing) laneManager.setDoing('your message');
             return r && r.ok ? { ok: true, note: r.note || 'the local model is starting' } : { ok: false, reason: (r && r.reason) || 'the lane could not be borrowed' };
         },
         backendOptions: (backend) => {
             const rules = promptRules(cfg());
             if (backend === 'opencode') return { permission: yolo() ? { '*': 'allow' } : rules.opencode };
             const addDirs = (Array.isArray(cfg().addDirs) ? cfg().addDirs : ADD_DIRS).map((d) => home(String(d)));
-            // Gemini: print mode cannot ask, so with yolo off the prompt list is REFUSED there (agy deny rules hold even with
-            // --dangerously-skip-permissions; checked 12-08) and the agent asks Kyle in its reply instead
-            if (backend === 'agy') return { model: cfg().agyModel || null, permissions: yolo() ? 'bypass' : 'allow', addDirs, ...(yolo() ? {} : { deny: rules.agy }) };
+            // Gemini with yolo off (Kyle 12-08 evening: "must ASK, not deny"): its print mode cannot ask, so the prompt list's
+            // commands go through the ask shims first on its PATH (sweeps/lab-manager/shims -> bin/askshim: asks in this chat,
+            // blocks until Kyle answers). Its file tool has no such path: edits under the prompt list's folders stay agy deny
+            // rules (they hold even with --dangerously-skip-permissions, checked 12-08), as are the commands when the shims
+            // are missing
+            if (backend === 'agy') {
+                if (yolo()) return { model: cfg().agyModel || null, permissions: 'bypass', addDirs };
+                const shims = path.join(dir() || '', 'shims');
+                const ok = (() => { try { return fs.statSync(path.join(shims, 'git')).isFile(); } catch { return false; } })();
+                return { model: cfg().agyModel || null, permissions: 'allow', addDirs, ...(ok ? { pathPrepend: [shims], deny: rules.agy.filter((r) => r.startsWith('write_file(')) } : { deny: rules.agy }) };
+            }
             return { ask: rules.claude, deny: Array.isArray(cfg().deny) ? cfg().deny : [], model: cfg().claudeModel || null, permissions: yolo() ? 'bypass' : 'allow', addDirs };
         },
         controls: () => {
@@ -344,6 +355,9 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
                 { key: 'wakeMinutes', type: 'select', label: w.mode === 'scheduled' ? 'every' : 'at most every', value: String(w.minutes), options: WAKE_MINUTES },
                 { key: 'localModel', type: 'info', label: 'local model', value: cfg().localModel || cfg().launchProfile || 'not chosen (Claude only)' },
             ];
+            // the card the local model borrows, in words, live (12-08 evening: "this mode has felt a bit odd/nebulous")
+            if (laneManager && laneManager.status) list.push({ key: 'card', type: 'info', label: 'card', value: laneManager.status() });
+            if (laneManager) list.push({ key: 'onBusy', type: 'select', label: 'When the card is busy', value: (cfg().laneManager || {}).onBusy === 'wait' ? 'wait' : 'takeover', options: ON_BUSY });
             if (laneManager) {
                 const lmCfg = (cfg().laneManager && typeof cfg().laneManager === 'object') ? cfg().laneManager : {};
                 const curLane = typeof lmCfg.lane === 'string' && lmCfg.lane.trim() ? lmCfg.lane.trim() : 'off';
@@ -361,6 +375,9 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
             } else if (key === 'wakeMinutes') {
                 if (!WAKE_MINUTES.some(([k]) => k === v)) throw new Error(`wake minutes: one of ${WAKE_MINUTES.map(([k]) => k).join(', ')}`);
                 c.wakeMinutes = Number(v);
+            } else if (key === 'onBusy' && laneManager) {
+                if (!ON_BUSY.some(([k]) => k === v)) throw new Error(`onBusy: one of ${ON_BUSY.map(([k]) => k).join(', ')}`);
+                c.laneManager = { ...(c.laneManager && typeof c.laneManager === 'object' ? c.laneManager : {}), onBusy: v };
             } else if (key === 'laneBorrow' && laneManager) {
                 if (!LANE_OPTIONS.some(([k]) => k === v)) throw new Error(`laneBorrow: one of ${LANE_OPTIONS.map(([k]) => k).join(', ')}`);
                 c.laneManager = { ...(c.laneManager && typeof c.laneManager === 'object' ? c.laneManager : {}), lane: v };
@@ -408,6 +425,7 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
     /** Deliver all unread inbox events and requests right now (used by laneManager once it has loaded a local model). */
     async function deliverNow() {
         const u = unread();
+        if (laneManager && laneManager.setDoing && (u.lines.length || u.reqs.length)) laneManager.setDoing(`a wake-up: ${[u.lines.length ? `${u.lines.length} lane event${u.lines.length > 1 ? 's' : ''}` : '', u.reqs.length ? `${u.reqs.length} Claude request${u.reqs.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' + ')}`);
         if (!u.ib && !u.reqAny) return { delivered: false, reason: 'no inbox' };
         if (!u.lines.length && !u.reqs.length) {
             if (u.reqAny) u.rq.commit(u.reqEnd);   // malformed request lines only: passed over
@@ -484,7 +502,22 @@ function createLabManager({ config, saveConfig, chats, logsDir, profilesFile = n
     }
     const answer = (id) => asks.get(id) || null;
 
-    return { KEY, def, tick, deliverNow, ask, answer, notify, laneState: () => (laneManager ? laneManager.state() : null), enabled: () => !!dir(), yolo };
+    // every borrow of a card: one record (start, end, minutes, how, what it did) beside the thread
+    function logBorrow(rec) {
+        try { const f = path.join(path.dirname(thread().file), 'borrows.jsonl'); fs.appendFileSync(f, `${JSON.stringify(rec)}\n`); } catch (err) { log(`borrows: ${err.message}`); }
+    }
+    // what the manager did since a time, in a line: its replies (and Kyle's messages), the last reply's first line
+    function summarize(since) {
+        const t0 = Date.parse(since);
+        const recs = thread().read(200).filter((r) => Date.parse(r.at) >= t0);
+        const replies = recs.filter((r) => r.role === 'assistant');
+        const kyle = recs.filter((r) => r.role === 'owner').length;
+        if (!replies.length) return kyle ? `${kyle} message${kyle > 1 ? 's' : ''} of yours, no reply` : 'no reply';
+        const first = String(replies[replies.length - 1].text || '').split('\n').map((l) => l.replace(/[*#>`_]/g, '').trim()).find((l) => l.length > 3) || '';
+        return `${replies.length} repl${replies.length > 1 ? 'ies' : 'y'}${kyle ? ` to ${kyle} message${kyle > 1 ? 's' : ''} of yours` : ''}; last: "${clip(first, 140)}"`;
+    }
+
+    return { KEY, def, tick, deliverNow, ask, answer, notify, logBorrow, summarize, laneState: () => (laneManager ? laneManager.state() : null), enabled: () => !!dir(), yolo };
 }
 
 module.exports = { createLabManager, createThread, promptRules, seedText, toMessages, agentLabel, wakeOf, yoloLabel, PROMPT_LIST, WAKES, WAKE_MINUTES, ADD_DIRS };
