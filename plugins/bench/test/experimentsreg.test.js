@@ -143,6 +143,13 @@ test('an arm\'s batteries: its patterns, minus its exclusions, AND its regex; IN
     assert.deepEqual(m({ label: 'a', battery_like: ['arm-%'], battery_regex: '^arm-[a-z]-1$' }), ['arm-a-1', 'arm-b-1'], 'both: AND');
     assert.deepEqual(m({ label: 'a', battery_like: ['INVALID-last-L0-%'] }), ['INVALID-last-L0-arm-a-1'], 'an INVALID- pattern: its own attempts');
     assert.deepEqual(m({ label: 'a', battery_like: ['INVALID-last-%', 'arm-b-%'] }), ['arm-b-1', 'INVALID-last-L0-arm-a-1', 'INVALID-last-L1-arm-a-1'].sort((x, y) => names.indexOf(x) - names.indexOf(y)));
+    // v4.4b / v4.4c (12-10): <label>-preedge and <label>-preimprove are the same run graded earlier -- never an attempt of their own, unless a pattern of the arm itself ends with them
+    const tw = ['arm-a-1', 'arm-a-1-preedge', 'arm-a-1-preimprove', 'arm-a-2'];
+    const mt = (arm) => tw.filter(X.armMatcher(X.normalise({ experiments: [exp({ grid: { arms: [arm] } })] }).experiments[0].grid.arms[0]));
+    assert.deepEqual(mt({ label: 'a', battery_like: ['arm-a-%'] }), ['arm-a-1', 'arm-a-2'], 'a wide pattern never catches the twins');
+    assert.deepEqual(mt({ label: 'a', battery_like: ['arm-a-%-preedge'] }), ['arm-a-1-preedge'], 'a pattern that ends with -preedge names them');
+    assert.deepEqual(mt({ label: 'a', battery_like: ['arm-a-%-preimprove', 'arm-a-1'] }), ['arm-a-1', 'arm-a-1-preimprove']);
+    assert.deepEqual(mt({ label: 'a', battery_regex: '^arm-a-1-preedge$' }), ['arm-a-1-preedge'], 'a regex that names it');
 });
 
 // ------------------------------------------------------------------------------------------------ the grids
@@ -234,24 +241,30 @@ test('one row per arm AND serving config: runs and upcoming boxes of another con
         item({ label: 'arm-a-4', tasks: ['p1'], cmd: B, lane: 'local-rocm1' });                        // B's second run on p1
         item({ label: 'arm-a-5', tasks: ['p2'], cmd: A });                                             // A's first run on p2
         item({ label: 'arm-a-6', tasks: ['p2'], cmd: B, lane: 'laptop-4090' });
-        const reg = X.normalise({ experiments: [exp({ grid: { arms: [{ label: 'A', battery_like: ['arm-a-%'], exclude_like: ['%-preedge'] }, { label: 'B', battery_like: ['arm-b-%'] }, { label: 'A with twins', battery_like: ['arm-a-%'] }] } })] });
+        item({ label: 'arm-a-7', tasks: ['p1'], cmd: '/o/eC/bin-wrapped/llama-server -m /m/gamma.gguf -c 65536', status: 'cancelled' });   // a config that never ran: no row
+        // engines behind a wrapper word or in a bin-<name> dir are named too
+        for (const [b, cmd] of [['arm-r-1', '/o/eR/bin-radiance9/llama-server -m /m/rad.gguf -c 262144'], ['arm-r-2', 'capwrap /o/eW/build/bin/llama-server -m /m/wrap.gguf -c 8192']]) { item({ label: b, tasks: ['p1'], status: 'done', cmd }); run(b, 'p1'); }
+        const reg = X.normalise({ experiments: [exp({ grid: { arms: [{ label: 'A', battery_like: ['arm-a-%'] }, { label: 'B', battery_like: ['arm-b-%'] }, { label: 'A twins named', battery_like: ['arm-a-%-preedge'] }, { label: 'R', battery_like: ['arm-r-%'] }] } })] });
         const g = X.buildGrid(reg.experiments[0], { db, readers: READ, order: null, exists: () => false, N });
         const a = g.rows.filter((r) => r.armName === 'A');
-        assert.equal(a.length, 2, 'two configs ran arm A: two rows');
+        assert.equal(a.length, 2, 'two configs ran arm A: two rows (a cancelled third config has nothing to show: no row)');
         assert.equal(new Set(g.rows.map((r) => r.entry)).size, g.rows.length, 'every row has its own entry id');
         assert.ok(a.every((r) => r.group === 'A'), 'the arm is the group header');
         const alpha = a.find((r) => /alpha/i.test(r.model + r.detail)), beta = a.find((r) => /beta/i.test(r.model + r.detail));
         assert.ok(alpha && beta && alpha !== beta, 'each row is named by its config: ' + a.map((r) => r.model).join(' | '));
+        assert.ok(/eA/.test(alpha.model) && /eB/.test(beta.model), 'the engine (its install dir) is in the row\'s name: ' + [alpha.model, beta.model].join(' | '));
         assert.deepEqual(alpha.cells.p1.map((x) => x.dir), ['arm-a-1', 'arm-a-2']);
         assert.deepEqual(beta.cells.p1.map((x) => x.dir), ['arm-a-3']);
         assert.deepEqual((alpha.pending.p1 || []).map((x) => x.item), [], 'config B\'s queued run is not a box of config A');
         assert.deepEqual((beta.pending.p1 || []).map((x) => x.label), ['arm-a-4']);
         assert.deepEqual((alpha.pending.p2 || []).map((x) => x.label), ['arm-a-5']);
         assert.deepEqual((beta.pending.p2 || []).map((x) => x.label), ['arm-a-6']);
-        assert.equal(g.rows.length, 5, 'arm A: 2 config rows, the empty arm B: one row, the arm with twins: 2 config rows');
-        const tw = g.rows.filter((r) => r.armName === 'A with twins'), twAlpha = tw.find((r) => /alpha/i.test(r.model));
-        assert.equal(tw.length, 2, 'a -preedge twin is filed under its item\'s config, never a config of its own');
-        assert.deepEqual(twAlpha.cells.p1.map((x) => x.dir), ['arm-a-1', 'arm-a-2', 'arm-a-1-preedge'], 'without an exclusion the twin is a counted run (the registry\'s arm must exclude it)');
+        assert.equal(g.rows.length, 6, 'arm A: 2 config rows, the empty arm B: one row, the arm naming the twins: one, arm R: 2');
+        const rr = g.rows.filter((r) => r.armName === 'R').map((r) => r.model).sort();
+        assert.ok(/radiance9/.test(rr.join()) && /eW/.test(rr.join()), 'engine in the row names: ' + rr.join(' | '));
+        const tw = g.rows.filter((r) => r.armName === 'A twins named');
+        assert.equal(tw.length, 1, 'a -preedge twin is filed under its item\'s config (the alpha one), never a config of its own, and no other config gets an empty row');
+        assert.deepEqual(tw[0].cells.p1.map((x) => x.dir), ['arm-a-1-preedge']); assert.match(tw[0].model + tw[0].detail, /alpha/i);
         const s = X.summary(g);
         assert.deepEqual(s.arms.slice(0, 2).map((x) => [x.done, x.upcoming]), [[2, 1], [1, 2]], 'counts per config row, earliest run first');
         assert.ok(s.arms.slice(0, 2).every((x) => x.label.startsWith('A')), 'the card names a row by its arm first');

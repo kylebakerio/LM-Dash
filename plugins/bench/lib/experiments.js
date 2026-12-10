@@ -282,17 +282,21 @@ function likeRe(p) {
     return new RegExp(`^${s}$`, 'i');
 }
 const INVALID = /^INVALID-/i;
-/** A battery-set arm -> (battery or label) => does it belong to the arm (see above: INVALID- only through an INVALID- pattern). */
+// v4.4b / v4.4c (2026-12-10): <label>-preedge and <label>-preimprove are the SAME run graded before its closing turn(s), never an attempt of their own:
+// a wide pattern ("%-v44c-%") counted one run as 3 attempts. Like INVALID-, they count only when a pattern (or the regex) of the arm itself ends with them.
+const TWIN = /-pre(?:edge|improve)$/;
+/** A battery-set arm -> (battery or label) => does it belong to the arm (see above: INVALID- only through an INVALID- pattern, a -preedge / -preimprove twin only through one that ends with it). */
 function armMatcher(arm) {
-    const likes = (arm.battery_like || []).map((p) => ({ re: likeRe(p), inv: INVALID.test(p) }));
+    const likes = (arm.battery_like || []).map((p) => ({ re: likeRe(p), inv: INVALID.test(p), twin: TWIN.test(p) }));
     const rx = arm.battery_regex ? new RegExp(arm.battery_regex) : null;
+    const rxTwin = !!(arm.battery_regex && /pre(?:edge|improve)/.test(arm.battery_regex));
     const ex = (arm.exclude_like || []).map(likeRe);
     return (name) => {
-        const b = String(name ?? ''), inv = INVALID.test(b);
+        const b = String(name ?? ''), inv = INVALID.test(b), twin = TWIN.test(b);
         if (likes.length) {
             const hit = likes.filter((l) => l.re.test(b));
-            if (!hit.length || (inv && !hit.some((l) => l.inv))) return false;
-        } else if (inv) return false;
+            if (!hit.length || (inv && !hit.some((l) => l.inv)) || (twin && !hit.some((l) => l.twin) && !rxTwin)) return false;
+        } else if (inv || (twin && !rxTwin)) return false;
         if (rx && !rx.test(b)) return false;
         return !ex.some((r) => r.test(b));
     };
@@ -437,6 +441,15 @@ function officialRowsGrid(exp, cx, { catalog, fit, order, now }) {
     return { ...grid, experiment: exp.id, held };
 }
 
+/** The engine's install dir from a launch command: the first word that is a llama-server (not a wrapper before it); <root>/build-X/bin/llama-server gives root, <root>/bin-<name>/llama-server gives name. null when none. */
+function engineOf(cmd) {
+    const w = (String(cmd || '').match(/'[^']*'|"[^"]*"|\S+/g) || []).map((x) => x.replace(/['"]/g, '')).find((x) => /\/llama-server$/.test(x));
+    if (!w) return null;
+    const bits = w.split('/').filter(Boolean), up = bits[bits.length - 2] || '';
+    if (up === 'bin') return bits[bits.length - 4] || bits[bits.length - 3] || null;
+    if (/^bin-/.test(up)) return up.slice(4) || null;
+    return up || null;
+}
 /**
  * THE SERVING CONFIG OF A BATTERY OR A QUEUE LABEL (2026-12-10; Kyle's rule: rows are single configs, never pooled). A battery-set arm pools every
  * run its patterns take, and those can be several configs (the same arm run on a laptop's PolyStrata, the XTX's llama.cpp, Avalon, Radiance...):
@@ -457,7 +470,10 @@ function configIndex(cx, N) {
         if (!c) {
             let env = {}; try { env = JSON.parse(q.env_json || '{}') || {}; } catch { env = {}; }
             const k = QG.configOf({ label: q.label, runner: q.runner, model: q.model, launch_cmd: q.launch_cmd, env }, N);
-            c = { key: JSON.stringify([k.model, k.detail || null]), model: k.model, detail: k.detail || null };
+            // the engine behind a wrapper word ("xtx-capped /x/llama.cpp-b12973/build-hip/bin/llama-server") or in a bin-<name> dir, which configOf does not read
+            const eng = engineOf(q.launch_cmd);
+            const detail = [k.detail, eng && !String(k.detail || '').includes(eng) ? eng : null].filter(Boolean).join(' · ') || null;
+            c = { key: JSON.stringify([k.model, detail]), model: k.model, detail };
             memo.set(mk, c);
         }
         return c;
@@ -544,6 +560,9 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
         });
         // the earliest-run config first; one with nothing run yet after them, by its place in the queue
         out.sort((a, b) => (a.first === b.first ? 0 : a.first < b.first ? -1 : 1));
+        // a config that only appears as a cancelled / failed item has nothing to show: no row (the arm keeps at least its first)
+        const shows = (a) => Object.values(a.c._per || {}).some((l) => l.length) || Object.keys(a.boxes.pending).length || Object.keys(a.boxes.running).length;
+        if (split && out.some(shows)) out.splice(0, out.length, ...out.filter(shows));
         return out.map(({ first: _f, ...a }, j) => (j ? { ...a, head: { ...a.head, entry: `${exp.id}:${i}#${j}` } } : a));   // the arm's own id is its first row's; the others #1, #2...
     });
     // the columns
