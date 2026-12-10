@@ -83,6 +83,13 @@ function world({ tool = {}, plan = null, extra = {} } = {}) {
 }
 const until = async (fn, ms = 2000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await new Promise((r) => setTimeout(r, 10)); } return false; };
 
+test('takeover: the Chat list names the experiment of the running item (deps.experimentOf)', () => {
+    const { tk } = world({ extra: { experimentOf: (r) => ({ id: 'e1', title: 'An experiment', kind: 'experiment', label: r.label }) } });
+    const [r] = tk.records();
+    assert.strictEqual(r.experiment.title, 'An experiment');
+    assert.ok(r.experiment.label, 'asked with the queue item\'s row');
+});
+
 test('takeover: the Chat list says what the lane runs -- card, engine, build, model, context, KV, its card, its task', () => {
     const { tk, item } = world();
     const [r] = tk.records();

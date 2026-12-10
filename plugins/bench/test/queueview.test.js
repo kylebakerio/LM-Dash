@@ -17,7 +17,7 @@ const queue = (o = {}) => ({ lanes: [{ lane: 'local-gpu', paused: 0, alive: true
     history: [{ id: 9, lane: 'local-gpu', status: 'done', kind: 'run', label: 'old', model: 'm', outcome: { counts: { pass: 1 } } }],
     lane_est: { 'local-gpu': { hours: 18, items: 3, unknown: 0, done_at: '2026-10-08T13:00:00Z' } }, now: '2026-10-07T21:00:00Z', ...o });
 
-async function setup() {
+async function setup({ open = true } = {}) {
     const { window, document } = parseHTML('<!doctype html><html><head></head><body><div id="cb-view-queue"></div></body></html>');
     const had = { document: globalThis.document, window: globalThis.window, fetch: globalThis.fetch };
     const server = { queue: queue(), posts: [], fail: null };
@@ -36,6 +36,8 @@ async function setup() {
     const root = document.getElementById('cb-view-queue');
     const view = createQueueView(root);
     await view.refresh(true);
+    // 12-10: a lane's rows are drawn only while it is open (queueload.test.js); these tests are about the rows, so they open every lane first
+    if (open) for (const b of root.querySelectorAll('[data-col] [data-lane-toggle]')) b.click();
     const restore = () => { for (const k of Object.keys(had)) { if (had[k] === undefined) delete globalThis[k]; else globalThis[k] = had[k]; } };
     const note = (id) => root.querySelector(`[data-meta-host="${id}"] textarea`);
     const type = (id, text) => { const ta = note(id); ta.value = text; ta.dispatchEvent(new window.Event('input')); return ta; };
@@ -201,6 +203,8 @@ test('queue view: lanes show their cards; parked lanes fold away below the ones 
     click(root.querySelector('[data-qv-parked]'));
     assert.deepEqual(cols(), ['local-gpu', 'cloud', 'laptop-4090', 'local-rocm1', 'local-3060']);
     assert.ok(root.querySelector('[data-col="local-3060"] [data-lane-toggle="local-3060"]'));
+    assert.ok(root.querySelector('[data-lane="local-3060"]'));
+    click(root.querySelector('[data-col="local-3060"] [data-lane-toggle="local-3060"]'));   // (12-10: its rows are drawn once it is opened)
     assert.ok(root.querySelector('[data-lane="local-3060"] [data-item="77"]'));
     assert.doesNotMatch(root.querySelector('[data-col="local-3060"]').textContent, /RTX|3060 \(/);
     click(root.querySelector('[data-qv-parked]'));
@@ -231,7 +235,7 @@ const lanesQueue = (o = {}) => queue({
     pending: [item(2), item(3), item(4, { status: 'paused', clock: null }), item(5, { lane: 'laptop-3060', label: 'eg-wait' })], ...o });
 
 test('queue view (10-26): every lane opens closed, its header reading at a glance -- state, the running item and how far it got, pending and held counts, hours', async (t) => {
-    const { root, server, view, restore } = await setup(); t.after(restore);
+    const { root, server, view, restore } = await setup({ open: false }); t.after(restore);
     server.queue = lanesQueue(); await view.refresh(true);
     for (const lane of ['local-gpu', 'cloud', 'laptop-3060']) {
         assert.ok(root.querySelector(`[data-lane-body="${lane}"]`).hasAttribute('hidden'), `${lane} is closed`);
@@ -243,8 +247,9 @@ test('queue view (10-26): every lane opens closed, its header reading at a glanc
     assert.match(col('local-gpu'), /Now .*#1 .*~6 h left/, 'the running item and its time left');
     assert.match(col('cloud'), /cloud .*nothing waiting/);
     assert.match(col('laptop-3060'), /laptop-3060 paused .*1 next/);
-    // everything is still in the page, closed: the note boxes live in the lanes' lists
-    assert.equal(root.querySelectorAll('[data-meta-host] textarea').length, 5);
+    // closed lanes draw no rows (12-10): only the running item's note box is in the page; the waiting rows come when a lane opens
+    assert.equal(root.querySelectorAll('[data-meta-host] textarea').length, 1);
+    assert.equal(root.querySelectorAll('[data-item]').length, 0);
     // progress counts what the battery scored: on the second of two tasks, the rest timed
     server.queue = lanesQueue({ running: [item(1, { status: 'running', started_at: '2026-10-07T20:00:00Z', resolved_tasks: ['a', 'b'], est: { ...item(1).est, tasks: 1, hours: 0.5 } })] });
     await view.refresh(true);
@@ -256,10 +261,11 @@ test('queue view (10-26): every lane opens closed, its header reading at a glanc
 });
 
 test('queue view (10-26): the header opens a lane into a scroll box of its own; it stays open through redraws (an empty lane too) and a new page opens closed', async (t) => {
-    const { root, server, view, restore, note, type, window } = await setup(); t.after(restore);
+    const { root, server, view, restore, note, type, window } = await setup({ open: false }); t.after(restore);
     server.queue = lanesQueue(); await view.refresh(true);
-    const body = root.querySelector('[data-lane-body="local-gpu"]'); const ta = type(2, 'draft while closed');
+    const body = root.querySelector('[data-lane-body="local-gpu"]');
     click(root.querySelector('[data-lane-toggle="local-gpu"]'));
+    const ta = type(2, 'draft while open');   // (12-10: a closed lane draws no note boxes)
     assert.equal(body.hasAttribute('hidden'), false); assert.equal(root.querySelector('[data-lane-toggle="local-gpu"]').getAttribute('aria-expanded'), 'true');
     assert.ok(root.querySelector('[data-lane="local-gpu"]').classList.contains('qv-lane-open'));
     assert.match(body.className, /\bqv-scroll\b/); assert.match(body.className, /overflow-y-auto/, 'setHtml must see it as a scroller (same node, scroll kept)');
@@ -269,7 +275,7 @@ test('queue view (10-26): the header opens a lane into a scroll box of its own; 
     server.queue = lanesQueue({ pending: [item(3), item(2), item(4, { status: 'paused', clock: null }), item(5, { lane: 'laptop-3060', label: 'eg-wait' })] });
     await view.refresh(true); await view.refresh(true);
     assert.equal(root.querySelector('[data-lane-body="local-gpu"]'), body); assert.equal(body.hasAttribute('hidden'), false);
-    assert.equal(note(2), ta); assert.equal(ta.value, 'draft while closed');
+    assert.equal(note(2), ta); assert.equal(ta.value, 'draft while open');
     assert.ok(root.querySelector('[data-lane-body="cloud"]').hasAttribute('hidden'));
     // the empty lane: opened, then redrawn with other data, still open
     click(root.querySelector('[data-lane-toggle="cloud"]'));
@@ -291,8 +297,7 @@ test('queue view (10-26): the header opens a lane into a scroll box of its own; 
 
 test('queue view (10-26): drag-reordering works inside the scroll box', async (t) => {
     const { root, server, view, restore, window } = await setup(); t.after(restore);
-    server.queue = lanesQueue(); await view.refresh(true);
-    click(root.querySelector('[data-lane-toggle="local-gpu"]'));
+    server.queue = lanesQueue(); await view.refresh(true);   // every lane is open (setup)
     const row = (id) => root.querySelector(`[data-lane-body="local-gpu"] [data-item="${id}"]`);
     row(4).dispatchEvent(new window.Event('dragstart'));
     const over = new window.Event('dragover', { cancelable: true }); row(2).dispatchEvent(over);

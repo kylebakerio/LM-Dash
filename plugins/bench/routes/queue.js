@@ -29,6 +29,9 @@ module.exports = function queueRoutes(ctx, state, takeover = null) {
                 for (const l of out.body.lanes) if (takeover.ownModelBlocks(l)) l.ownModelBlocks = true;
             }
         }
+        // Compressed (2026-12-10): with 800+ held items the list was 3 MB as text -- the held items' notes alone 1 MB -- and ~130 KB as
+        // gzip; on a phone the Queue tab sat blank while it downloaded. Small answers (an action's reply) go out as they are.
+        if (out.code === 200 && typeof ctx.sendJsonCompressed === 'function') return ctx.sendJsonCompressed(req, res, out.body, noStore);
         return json(res, out.code, out.body, noStore);
     };
     ctx.route({ path: '/api/queue', handle: queueApi });

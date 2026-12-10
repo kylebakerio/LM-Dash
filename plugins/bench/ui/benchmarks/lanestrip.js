@@ -10,7 +10,7 @@
 //
 // stripCards({ batteries, running, lanes, selected, now }) -> [card]      pure: plugins/bench/test/lanestrip.test.js
 // stripHtml(cards, { laneName }) -> html                                  [data-battery] on each card
-import { labelTag, cloudName, ctxShort } from './runname.js';
+import { labelTag, cloudName, ctxShort, tagText, tagTitle } from './runname.js';
 import { fmtTok } from '../official/grid.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -54,11 +54,22 @@ export function stripCards({ batteries = [], running = [], lanes = [], selected 
         return {
             dir: b.dir, lane: b.lane || null, card: l ? (l.gpu || l.label || null) : null, engine: l ? l.engine || null : null,
             phase: l ? l.phase || 'idle' : null, gen: l ? l.gen || 0 : 0, prefill: l ? l.prefill || 0 : 0,
-            model, chips, done, total, task: r.task || null,
+            model, chips, done, total, task: r.task || null, experiment: l ? l.experiment || null : null,
             elapsed: b.started ? now / 1000 - Number(b.started) : null, cap: Number(b.cap_s) > 0 ? Number(b.cap_s) : null,
             paused: b.state === 'paused', selected: !!selected && b.dir === selected,
         };
     });
+}
+
+// The experiment this battery's queue item belongs to (the lanes record's `experiment`: lib/itemexperiment.js): its title, which opens its
+// Experiments entry (live.js: a card is a button, so the link is a span that live.js routes); a fill-in with what its row is for; none says none.
+const FILL_TIP = "started automatically so the card isn't idle; real runs take priority";
+function expHtml(e) {
+    if (!e) return '';
+    const go = (x, text) => `<span class="lv-lane-exp" data-exp="${esc(x.id)}" role="link" tabindex="0" title="open this experiment">${esc(text)}</span>`;
+    if (e.kind === 'experiment' && e.id) return `<span class="lv-lane-exps">${go(e, e.title)}</span>`;
+    if (e.kind === 'fill-in') return `<span class="lv-lane-exps"><span class="lv-lane-exp" title="${esc(FILL_TIP)}">fill-in</span>${e.for && e.for.id ? ` ${go(e.for, `for ${e.for.title}`)}` : ''}</span>`;
+    return '<span class="lv-lane-exps"><span class="lv-lane-exp is-none">no experiment</span></span>';
 }
 
 function cardHtml(c, laneName) {
@@ -73,7 +84,8 @@ function cardHtml(c, laneName) {
     return `<button type="button" class="lv-lane${c.selected ? ' is-on' : ''}" data-battery="${esc(c.dir)}" aria-pressed="${c.selected}" title="${esc(c.dir)}">
         <span class="lv-lane-top"><span class="lv-dot ph-${esc(c.paused ? 'paused' : c.phase || 'none')}" aria-hidden="true"></span><span class="lv-lane-name">${esc(name)}</span>${where ? `<span class="lv-lane-card">${esc(where)}</span>` : ''}<span class="lv-lane-rate">${esc(rate || '')}</span></span>
         <span class="lv-lane-model">${esc(c.model)}</span>
-        ${c.chips.length ? `<span class="lv-lane-chips">${c.chips.map((x) => `<span class="lv-chip">${esc(x)}</span>`).join('')}</span>` : ''}
+        ${expHtml(c.experiment)}
+        ${c.chips.length ? `<span class="lv-lane-chips">${c.chips.map((x) => `<span class="lv-chip"${tagTitle(x) ? ` title="${esc(tagTitle(x))}"` : ''}>${esc(tagText(x))}</span>`).join('')}</span>` : ''}
         <span class="lv-pbar${timed != null ? ' is-time' : ''}" title="${esc(barTitle)}"><i style="width:${pct}%"></i></span>
         <span class="lv-lane-foot"><span class="lv-lane-task">${esc([step, c.task].filter(Boolean).join(' · '))}</span><span>${c.elapsed != null ? esc(timed != null ? `${since(c.elapsed)} / ${since(c.cap)}` : since(c.elapsed)) : ''}</span></span>
     </button>`;
@@ -91,6 +103,11 @@ export const STRIP_CSS = `
 .lv-lane.is-on{border-color:rgb(var(--c-indigo-400));box-shadow:inset 0 0 0 1px rgb(var(--c-indigo-400) / .5)}
 .lv-lane:focus-visible{outline:2px solid rgb(var(--c-indigo-400));outline-offset:2px}
 .lv-lane-top{display:flex;align-items:center;gap:.4rem;font-size:11.5px;min-width:0}
+.lv-lane-exps{display:flex;flex-wrap:wrap;gap:.15rem .4rem;font-size:11px;color:rgb(var(--c-gray-400));min-width:0}
+.lv-lane-exp{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lv-lane-exp[data-exp]{text-decoration:underline dotted;cursor:pointer}
+.lv-lane-exp[data-exp]:hover{color:rgb(var(--c-gray-100))}
+.lv-lane-exp.is-none{color:rgb(var(--c-gray-600))}
 .lv-lane-name{font-weight:600;color:rgb(var(--c-gray-100));white-space:nowrap}
 .lv-lane-card{color:rgb(var(--c-gray-400));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .lv-lane-rate{margin-left:auto;font:500 11px ui-monospace,SFMono-Regular,Menlo,monospace;color:rgb(var(--c-gray-400));white-space:nowrap}

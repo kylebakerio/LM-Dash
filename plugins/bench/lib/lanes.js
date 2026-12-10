@@ -33,6 +33,7 @@ function createLanes(ctx, state) {
     const liveTokens = require('./livetokens');
     const queue = require('./queuestate').createQueueState({ dbPath: () => benchDb().DB_PATH });
     const laneInfo = () => queue.read();
+    const { experimentOf } = require('./itemexperiment');   // the experiment of a running item (the registry's feeder prefixes / arms): shown by the Monitor, the Live strip and the Lanes list
     const external = () => ctx.externalServer();
     const stats = () => { const t = ctx.telemetry(); return t && t.stats; };
 
@@ -324,8 +325,11 @@ function createLanes(ctx, state) {
     function lanes() {
         const now = Date.now();
         askedAt = now;
-        const info = laneInfo();
-        const local = laneTps.busyLocalLanes(info);
+        // One snapshot for the whole answer (12-10: "Cannot read properties of undefined (reading 'id')"): laneInfo() is the state's
+        // cache object, and any laneInfo() call below (relayForLane, laneBatteryLive...) replaces its running / taps in place once
+        // its 5 s are up -- or empties them when the database is busy -- so a lane listed busy above could read as idle below.
+        const info = { ...laneInfo() };
+        const local = laneTps.busyLocalLanes(info).filter((lane) => info.running[lane]);
         const keep = new Set();
         const release = () => { for (const r of lanesWanted) if (!keep.has(r)) { r.setWanted(false); lanesWanted.delete(r); } };
         const targets = [];
@@ -344,7 +348,7 @@ function createLanes(ctx, state) {
             const engine = probed.engine || null;
             targets.push({ lane, itemId: item.id, port: probed.port || Number(runtime.server_port) || null, engine });
             const c = laneTaskCtx(lane, item.id) || {};
-            return { lane, label: engine ? `${gpu} ${engine}` : gpu, gpu, engine, item: item.label || null, model: item.model || null,
+            return { lane, label: engine ? `${gpu} ${engine}` : gpu, gpu, engine, item: item.label || null, experiment: experimentOf(item), model: item.model || null,
                 enginePort: probed.port || null, ports: lanePortsMap.get(lane) || [],
                 tap: info.taps[lane], connected: relay.connected(), ...laneTps.laneRates(meter.rates(now), sampler.sample(lane), now),
                 runner: c.runner || null, task: c.task || null, index: c.index ?? null, total: c.total ?? null, taskStartedAt: c.taskStartedAt || null, capS: c.capS || null };

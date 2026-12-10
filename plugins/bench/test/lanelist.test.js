@@ -39,3 +39,14 @@ test('every lane is listed with a plain name, its state and its action; lanes th
     // no engine of the dashboard's own and no hold: the chat row is not shown
     assert.ok(!laneRecords({ lanes: [{ lane: 'chat', paused: 0 }], q: {}, launch: { ownServer: false } }).length);
 });
+
+test('a running lane names the experiment of its item (experimentOf), an idle one has none', () => {
+    const lanes = [{ lane: 'laptop-4090', paused: 0 }, { lane: 'cloud', paused: 0 }];
+    const q = { running: { 'laptop-4090': { id: 7957, label: 'radiance-qwen4-x-1', started_at: '2026-12-09T09:07:44Z' } } };
+    const experimentOf = (it) => ({ id: 'radiance-qwen4', title: 'Radiance 2.7.0', kind: 'experiment', label: it.label });
+    const by = Object.fromEntries(laneRecords({ lanes, q, experimentOf }).map((r) => [r.lane, r]));
+    assert.strictEqual(by['laptop-4090'].experiment.title, 'Radiance 2.7.0');
+    assert.strictEqual(by['laptop-4090'].experiment.label, 'radiance-qwen4-x-1', 'asked with the running item');
+    assert.strictEqual(by.cloud.experiment, null);
+    assert.strictEqual(laneRecords({ lanes, q })[0].experiment, null, 'no resolver given: none');
+});

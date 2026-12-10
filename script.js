@@ -7848,6 +7848,7 @@ function renderMonitorServers(lanes) {
                     <div class="h-1.5 bg-gray-800 rounded-full overflow-hidden mt-1"><div class="h-full rounded-full bg-indigo-400" data-f="vbar" style="width:0%"></div></div>
                 </div>
                 <div class="min-w-0">
+                    <div class="text-[11px] text-gray-400 truncate" data-f="exp"></div>
                     <div class="text-[12px] text-gray-300 truncate" data-f="item"></div>
                     <div class="text-[11px] text-gray-500 truncate" data-f="task"></div>
                 </div>
@@ -7873,6 +7874,15 @@ function renderMonitorServers(lanes) {
         f('label').title = l.own ? `launched from this dashboard${l.enginePort ? ` (port ${l.enginePort})` : ''}` : `queue lane ${l.lane}`;
         f('phase').textContent = text;
         f('phase').className = `text-[10px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${cls}`;
+        // the experiment the item belongs to (2026-12-10, lib/itemexperiment.js): its title linking to its Experiments entry, "fill-in" (and what for), or none
+        {
+            const e = l.own ? null : l.experiment, x = f('exp');
+            const link = (t, id) => `<a class="underline decoration-dotted hover:text-gray-100" href="#lab/experiments/${encodeURIComponent(id)}" title="open this experiment">${escapeHtml(t)}</a>`;
+            const html = !e ? '' : e.kind === 'experiment' && e.id ? link(e.title, e.id)
+                : e.kind === 'fill-in' ? `<span title="started automatically so the card isn&#39;t idle; real runs take priority">fill-in</span>${e.for && e.for.id ? ` · for ${link(e.for.title, e.for.id)}` : ''}`
+                    : '<span class="text-gray-600">no experiment</span>';
+            if (x && x.dataset.html !== html) { x.dataset.html = html; x.innerHTML = html; }
+        }
         f('item').textContent = l.item || l.model || '';
         f('item').title = l.item || '';
         f('task').textContent = l.task ? `${l.task}${l.index != null && l.total ? `  (${l.index} of ${l.total})` : ''}` : (l.own ? 'launched from this dashboard' : 'no task running');

@@ -47,6 +47,18 @@ const STATE = {
     error: ['bg-red-400', 'needs a look'],
 };
 
+// The experiment a running item belongs to (2026-12-10, Kyle; lib/itemexperiment.js): its title linking to its Experiments entry; a fill-in the
+// floor started so the card is not idle (with the experiment its row belongs to); "no experiment" for anything else.
+const FILL_TIP = "started automatically so the card isn't idle; real runs take priority";
+const expHref = (id) => `#lab/experiments/${encodeURIComponent(id)}`;
+function expHtml(e) {
+    if (!e) return '';
+    const link = (x) => `<a class="underline decoration-dotted hover:text-gray-100" href="${esc(expHref(x.id))}" title="open this experiment">${esc(x.title)}</a>`;
+    const what = e.kind === 'experiment' && e.id ? link(e)
+        : e.kind === 'fill-in' ? `<span title="${esc(FILL_TIP)}">fill-in</span>${e.for ? ` · for ${link(e.for)}` : ''}`
+            : '<span class="text-gray-600">no experiment</span>';
+    return `<div class="mt-1 text-xs text-gray-400" data-experiment>${what}</div>`;
+}
 function card(l) {
     const u = ui.get(l.lane) || {};
     const [dot, word] = l.inChat ? ['bg-indigo-400 animate-pulse', 'in Chat'] : (STATE[l.state] || ['bg-gray-500', l.state || '']);
@@ -105,6 +117,7 @@ function card(l) {
             <span class="text-sm font-semibold text-gray-100">${esc(l.title || l.lane)}</span>
         </div>
         <div class="mt-1 text-xs text-gray-300">${esc(l.status || l.state)}${l.since ? ` · since ${esc(since(l.since))}` : ''}</div>
+        ${l.state === 'running' ? expHtml(l.experiment) : ''}
         ${buttons ? `<div class="mt-2.5 flex flex-wrap gap-2">${buttons}</div>` : ''}
         ${body}
     </div>`;
@@ -117,6 +130,7 @@ function card(l) {
             <span class="text-xs text-gray-400">${esc(word)}</span>
         </div>
         <div class="mt-1 text-sm font-semibold text-gray-100 break-words">${esc(l.model || 'unknown model')}</div>
+        ${expHtml(l.experiment)}
         <div class="mt-1.5 flex flex-wrap gap-1">${chips}</div>
         <div class="mt-1.5 text-xs text-gray-400">${task}</div>
         ${buttons ? `<div class="mt-2.5 flex flex-wrap gap-2">${buttons}</div>` : ''}

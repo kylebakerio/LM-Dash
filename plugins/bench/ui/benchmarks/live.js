@@ -1008,7 +1008,12 @@ export function createLiveView(root, opts) {
         for (const bt of root.querySelectorAll('[data-plan-rev]')) bt.addEventListener('click', () => { const i = +bt.dataset.planRev; planView.rev = i; render(); });
         // Controls name the battery on screen: the server refuses if its live view has since switched lanes.
         const bq = b.name ? `?battery=${encodeURIComponent(b.name)}` : '';
-        for (const bt of root.querySelectorAll('[data-battery]')) bt.addEventListener('click', () => nav.battery(bt.dataset.battery));
+        // a lane card's experiment (lanestrip.js): its Experiments entry; anywhere else on the card selects the battery
+        for (const bt of root.querySelectorAll('[data-battery]')) bt.addEventListener('click', (e) => {
+            const x = e.target && e.target.closest ? e.target.closest('[data-exp]') : null;
+            if (x) { e.stopPropagation(); window.location.hash = `#lab/experiments/${encodeURIComponent(x.dataset.exp)}`; return; }
+            nav.battery(bt.dataset.battery);
+        });
         for (const bt of root.querySelectorAll('[data-attempts-metric]')) bt.addEventListener('click', () => { attemptsMetric = bt.dataset.attemptsMetric; try { localStorage.setItem('cb-live-attempts-metric', attemptsMetric); } catch { /* session only */ } render(); });
         root.querySelector('[data-attempts-details]')?.addEventListener('toggle', (e) => { attemptsOpen = e.target.open; });
         root.querySelector('[data-act=pause]')?.addEventListener('click', async () => { note(await post(`/api/codebench/pause${bq}`)); poll(); });

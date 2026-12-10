@@ -15,8 +15,8 @@
 // own when open (see "lanes" below); a paused lane says who paused it, when and why, with a "Resume lane" button in
 // its header; and "again" on a finished item queues the copy at the TOP of its lane (/api/queue/item/duplicate
 // position 'top'), not at the end.
-import { esc, loadingHtml, fmtDur, api, post, setHtml, harnessLabel, pollEvery, ctxLabel } from './util.js';
-import { describeRun } from './runname.js';
+import { esc, loadingHtml, drawLoading, fmtDur, api, post, setHtml, harnessLabel, pollEvery, ctxLabel } from './util.js';
+import { describeRun, tagText, tagTitle } from './runname.js';
 
 const BTN = 'px-2 py-0.5 rounded border border-gray-700 text-[11px] text-gray-300 hover:bg-gray-800';
 const PRIMARY = 'px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-md text-xs font-semibold';
@@ -223,7 +223,7 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
         filter: '', mode: 'next', showParked: false, hist: 'all' };
 
     async function refresh(force) {
-        const j = await api('/api/queue');
+        const j = await api('/api/queue', undefined, 60000);   // a phone on a slow link: the default 20 s cut a slow answer off and asked again from zero
         if (j.error) { st.err = j.error; } else { st.err = null; st.data = j; }
         // Re-render only when something changed (or every 30 s, for the elapsed clocks): a rebuild under the
         // pointer loses hover / focus and detaches the row being dragged. Never tear down a form being typed into.
@@ -423,6 +423,8 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
             card.classList.toggle('hidden', !open);   // the lane's panel below the columns (the redesign)
             const b = card.querySelector('[data-lane-toggle]'); if (b) { b.setAttribute('aria-expanded', String(open)); b.title = `${open ? 'hide' : 'show'} this lane's items`; }
             const body = card.querySelector('[data-lane-body]'); if (!body) continue;
+            const lazy = open ? body.querySelector('[data-list][data-lazy]') : null;
+            if (lazy) fillLane(lane, lazy);   // opened with a form up: the rows are drawn now, the form is not touched
             if (open) body.removeAttribute('hidden'); else body.setAttribute('hidden', '');
             if (open) for (const host of body.querySelectorAll('[data-meta-host]')) { const m = st.meta.get(Number(host.dataset.metaHost)); if (m) fitNote(m); }
         }
@@ -514,11 +516,11 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
         const f = lc(st.filter).trim();
         if (!f) return true;
         const d = describeRun(it);
-        return [it.label, it.id, it.lane, d.model, d.tag, ...d.chips, it.notes, it.user_note, it.question].some((x) => lc(x).includes(f));
+        return [it.label, it.id, it.lane, d.model, d.tag, tagText(d.tag), ...d.chips, it.notes, it.user_note, it.question].some((x) => lc(x).includes(f));
     }
     function runHtml(it) {
         const d = describeRun(it);
-        return `<span class="rn" title="${esc(`#${it.id} ${it.label || ''}`)}"><span class="rn-model">${esc(d.model)}</span> ${d.chips.map((c) => `<span class="rn-chip">${esc(c)}</span>`).join(' ')}${d.tag ? ` <span class="rn-tag">${esc(d.tag)}</span>` : ''}</span>`;
+        return `<span class="rn" title="${esc(`#${it.id} ${it.label || ''}`)}"><span class="rn-model">${esc(d.model)}</span> ${d.chips.map((c) => `<span class="rn-chip">${esc(c)}</span>`).join(' ')}${d.tag ? ` <span class="rn-tag"${tagTitle(d.tag) ? ` title="${esc(tagTitle(d.tag))}"` : ''}>${esc(tagText(d.tag))}</span>` : ''}</span>`;
     }
     /** how far the running item has got, 0..100: its tasks, else its time against the estimate */
     function progressPct(it) {
@@ -593,6 +595,15 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
             <button type="button" class="qv-more-btn" data-lane-toggle="${esc(lane)}" aria-expanded="${open}" aria-controls="qv-lbody-${esc(lane)}">${open ? 'hide the list ▴' : `${rest > 0 ? `+ ${rest} more · ` : ''}all items ▾`}</button>
         </section>`;
     }
+    // A lane's rows are drawn only while it is OPEN (2026-12-10: 831 rows, each with a note box, were 4.8 MB of markup and 835 text areas for a
+    // page that shows three items per lane, and the Queue tab took long to appear on a phone). A closed lane's list is empty (data-lazy);
+    // toggleLane fills it in place when it is opened while a form is up (fillLane), and a redraw draws it from st.lanesOpen.
+    const rowsHtml = (list) => list.map((it, i) => pendingHtml(it, i)).join('') || `<div class="text-[11px] text-gray-600 py-1">${st.filter ? 'nothing matches the filter' : 'nothing pending'}</div>`;
+    function fillLane(lane, host) {
+        host.innerHTML = rowsHtml(laneItems(lane).all.filter(matches));
+        host.removeAttribute('data-lazy');
+        attachMeta(); wire(host);
+    }
     /** A lane's full list (its "all items"), below the columns: every item in lane order (the filter applies) with every
      *  control the queue had. In the page closed too (hidden): the note boxes live in it (attachMeta). */
     function panelHtml(lane) {
@@ -605,7 +616,7 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
                 <span class="qv-lacts"><button type="button" class="${BTN}" data-new="${esc(lane)}">＋ item</button><button type="button" class="${BTN}" data-lane-toggle="${esc(lane)}">close</button></span></div>
             <div class="qv-scroll qv-lbody overflow-y-auto" id="qv-lbody-${esc(lane)}" data-lane-body="${esc(lane)}" data-key="qv-lbody-${esc(lane)}"${open ? '' : ' hidden'}>
                 ${running.map(runningHtml).join('')}
-                <div data-list="${esc(lane)}">${list.map((it, i) => pendingHtml(it, i)).join('') || `<div class="text-[11px] text-gray-600 py-1">${st.filter ? 'nothing matches the filter' : 'nothing pending'}</div>`}</div>
+                <div data-list="${esc(lane)}"${open ? '' : ' data-lazy'}>${open ? rowsHtml(list) : ''}</div>
             </div>
         </div>`;
     }
@@ -659,9 +670,16 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
         const fl = st.flash && st.flash.until > Date.now() ? `<span class="qv-ok">${esc(st.flash.text)}</span> · ` : '';
         if (el) el.innerHTML = st.err ? `<span class="text-red-300">${esc(st.err)}</span>` : `${fl}updated ${new Date().toLocaleTimeString()}`;
     }
+    // BEFORE THE FIRST ANSWER (2026-12-10, Kyle: the Queue tab sat blank for a long time on his phone): "Loading the queue… N s" at once and
+    // each second; a failure says what failed with a Try again button (the page keeps asking every 5 s as well). Never an empty card.
+    function drawFirstLoad(waitedMs = 0) {
+        if (st.err) setHtml(root, `<div class="space-y-2"><div class="text-xs text-red-300">Could not load the queue: ${esc(st.err)}. Asking again every few seconds.</div><button type="button" class="${BTN}" data-retry>Try again</button></div>`);
+        else drawLoading(root, `Loading the queue… ${Math.floor(waitedMs / 1000)} s`);
+    }
+    root.addEventListener('click', (e) => { const b = e.target && e.target.closest ? e.target.closest('[data-retry]') : null; if (b) { e.preventDefault(); refresh(true); } });
     function render() {
         st.renderedAt = Date.now();
-        if (!st.data) { setHtml(root, st.err ? `<div class="text-xs text-red-300">${esc(st.err)}</div>` : loadingHtml('Reading the queue…')); return; }
+        if (!st.data) { drawFirstLoad(); return; }
         const lanes = st.data.laneNames || ['local-gpu', 'cloud'];
         // Lanes in use first. A parked lane (/api/queue lanes[].parked: paused with no live runner, or set up for
         // cards this machine does not have) is folded into one line below them, with how many items wait on it --
@@ -824,8 +842,8 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
     }
 
     // ---------------------------------------------------------------- wiring
-    function wire() {
-        const on = (sel, fn) => root.querySelectorAll(sel).forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); fn(b); }));
+    function wire(scope = root) {   // scope: a lane's list filled in place (fillLane); the rows only, so nothing is bound twice
+        const on = (sel, fn) => scope.querySelectorAll(sel).forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); fn(b); }));
         on('[data-reload]', () => refresh(true));
         on('[data-lane-toggle]', (b) => toggleLane(b.dataset.laneToggle));
         // Pause sends an empty note (2026-10-26): the API keeps the lane's old note when none is sent, and the header now
@@ -882,7 +900,7 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
         });
         // drag to reorder (desktop; touch uses the arrows)
         let dragId = null;
-        root.querySelectorAll('.qv-row[draggable]').forEach((row) => {
+        scope.querySelectorAll('.qv-row[draggable]').forEach((row) => {
             row.addEventListener('dragstart', (e) => { dragId = Number(row.dataset.item); row.classList.add('qv-drag'); try { e.dataTransfer.setData('text/plain', String(dragId)); e.dataTransfer.effectAllowed = 'move'; } catch { /* old browsers */ } });
             row.addEventListener('dragend', () => row.classList.remove('qv-drag'));
             row.addEventListener('dragover', (e) => { if (dragId != null && row.dataset.laneOf === (root.querySelector(`[data-item="${dragId}"]`) || {}).dataset?.laneOf) { e.preventDefault(); row.classList.add('qv-over'); } });
@@ -897,12 +915,22 @@ export function createQueueView(root, { onOpenLive, onOpenRun } = {}) {
                 act('/api/queue/reorder', { lane, ids });
             });
         });
-        if (st.edit) renderForm();
+        if (st.edit && scope === root) renderForm();
     }
 
     return {
-        async load() { st.visible = true; await refresh(true); if (!st.timer) st.timer = pollEvery(() => (st.visible ? refresh() : null), 5000); },
+        async load() {
+            st.visible = true;
+            if (!st.data) {
+                const t0 = Date.now();
+                drawFirstLoad(0);
+                const tick = setInterval(() => { if (!st.data && !st.err) drawFirstLoad(Date.now() - t0); }, 1000);
+                try { await refresh(true); } finally { clearInterval(tick); }
+            } else await refresh(true);
+            if (!st.timer) st.timer = pollEvery(() => (st.visible ? refresh() : null), 5000);
+        },
         hide() { st.visible = false; },
+        stop() { st.visible = false; if (st.timer) { st.timer.stop(); st.timer = null; } },
         refresh,
     };
 }

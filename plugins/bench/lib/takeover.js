@@ -271,6 +271,7 @@ function toolRunner({ codebenchRoot, python = 'python3', timeoutMs = 60000 } = {
 // ------------------------------------------------------------------ the take-overs
 function createTakeover(deps) {
     const { queue, readQueue, laneRecords = () => [], runTool, stateFile } = deps;
+    const experimentOf = deps.experimentOf || ((r) => require('./itemexperiment').experimentOf(r));   // the experiment of a running item (2026-12-10)
     const procRead = deps.procRead || ((pid) => readProc(pid));
     const getPort = deps.freePort || (() => freePort());
     const now = deps.now || (() => Date.now());
@@ -366,7 +367,7 @@ function createTakeover(deps) {
             const d = describe(r, runtime, rec);
             seen.add(lane);
             out.push({
-                id: lane, lane, ...d, devices: itemDevices(r, runtime), item: { id: r.id, label: r.label },
+                id: lane, lane, ...d, devices: itemDevices(r, runtime), item: { id: r.id, label: r.label }, experiment: experimentOf(r),
                 task: rec && rec.task ? { name: rec.task, index: rec.index ?? null, total: rec.total ?? null, startedAt: rec.taskStartedAt || null, capS: rec.capS || null } : null,
                 phase: (rec && rec.phase) || null, state: 'running', since: r.started_at || null,
                 actions: actionsFor(lane, 'running', d),

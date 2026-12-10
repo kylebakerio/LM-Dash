@@ -11,7 +11,7 @@
 // Pure at load (no DOM access until createExperimentsView is called), so node tests can import it.
 import { esc, fmtDur, fmtDate, fmtN, xy, xyClass, statusChip, api, btn, th, td, setHtml, harnessLabel, scaffoldBit } from './util.js';
 import { wilson } from '../shared/leaderboard.js';
-import { describeRun } from './runname.js';
+import { describeRun, tagText, tagTitle } from './runname.js';
 
 const PAGE = 20;
 
@@ -291,7 +291,7 @@ function lqRowHtml(it, now) {
     const prob = it.problems && it.problems.length ? `${it.problems.slice(0, it.nProblems > 3 ? 1 : 3).join(', ')}${it.nProblems > 3 ? ` +${it.nProblems - 1}` : ''}` : it.kind !== 'run' ? it.kind : '';
     const starts = it.starts_at ? Date.parse(it.starts_at) - now : null;
     const when = starts == null ? '' : starts < 60000 ? 'next' : `in ${durText(starts / 1000)}`;
-    const cfg = `${mine ? `<span class="inline-block text-[10px] px-1 rounded bg-indigo-900 text-indigo-100 mr-1" title="this experiment's: its row">◀ ${esc(mine.join(' / '))}</span>` : ''}<span class="${mine ? 'text-gray-100' : 'text-gray-300'}">${esc(d.model || '')}</span>${d.chips.length ? ` <span class="text-gray-500">${esc(d.chips.filter((c) => !(it.problems || []).some((p) => String(p).startsWith(c))).join(' · '))}</span>` : ''}${d.tag ? ` <span class="text-gray-600">${esc(d.tag)}</span>` : ''}`;
+    const cfg = `${mine ? `<span class="inline-block text-[10px] px-1 rounded bg-indigo-900 text-indigo-100 mr-1" title="this experiment's: its row">◀ ${esc(mine.join(' / '))}</span>` : ''}<span class="${mine ? 'text-gray-100' : 'text-gray-300'}">${esc(d.model || '')}</span>${d.chips.length ? ` <span class="text-gray-500">${esc(d.chips.filter((c) => !(it.problems || []).some((p) => String(p).startsWith(c))).join(' · '))}</span>` : ''}${d.tag ? ` <span class="text-gray-600"${tagTitle(d.tag) ? ` title="${esc(tagTitle(d.tag))}"` : ''}>${esc(tagText(d.tag))}</span>` : ''}`;
     return `<tr data-item="${esc(it.id)}"${mine ? ' data-mine class="bg-indigo-950/40"' : ''} title="${esc(`#${it.id} ${it.label || ''}`)}">
         <td class="px-1.5 py-1 align-top text-right font-mono text-gray-400 whitespace-nowrap">${where}</td>
         <td class="px-1.5 py-1 align-top min-w-0" style="overflow-wrap:anywhere">${cfg}</td>

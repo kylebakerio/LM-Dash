@@ -30,8 +30,9 @@ function plainName(l, runtime = {}) {
  * @param {object|null} o.lab     the lane manager's state() ({phase, lane, sticky}) or null
  * @param {object} o.launch       the core's launchState() ({ownServer, ...})
  * @param {object} o.pending      lane -> pending item count
+ * @param {Function|null} o.experimentOf  (running item) -> { id, title, kind } (lib/itemexperiment.js); a running lane's record carries it
  */
-function laneRecords({ shown = [], lanes = [], q = {}, lab = null, launch = {}, pending = {} } = {}) {
+function laneRecords({ shown = [], lanes = [], q = {}, lab = null, launch = {}, pending = {}, experimentOf = null } = {}) {
     const seen = new Set(shown.map((r) => r.lane));
     const out = [];
     // what keeps the two-card lane (local-xtx: XTX #1 + #2 together) from starting: the single-card lanes busy or held
@@ -44,7 +45,8 @@ function laneRecords({ shown = [], lanes = [], q = {}, lab = null, launch = {}, 
         const runtime = (q.runtimes || {})[l.lane] || jparse(l.runtime_json);
         const item = (q.running || {})[l.lane] || null;
         const held = Array.isArray(l.held) ? l.held : [];
-        const base = { id: l.lane, lane: l.lane, kind: 'lane', title: plainName(l, runtime), devices: held.length ? held : (runtime.devices || []), since: null, actions: [], pending: pending[l.lane] || 0 };
+        const base = { id: l.lane, lane: l.lane, kind: 'lane', title: plainName(l, runtime), devices: held.length ? held : (runtime.devices || []), since: null, actions: [], pending: pending[l.lane] || 0,
+            experiment: item && experimentOf ? experimentOf(item) : null };
         if (l.lane === 'chat') {
             if (!l.paused && !launch.ownServer) continue;   // no engine of the dashboard's own: nothing to show
             const labs = lab && lab.phase && lab.phase !== 'idle';

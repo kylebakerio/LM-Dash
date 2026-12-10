@@ -186,7 +186,7 @@ exports.register = (ctx) => {
             const qs = state.queue();
             const pending = {};
             try { for (const r of qs.open().prepare("SELECT lane, count(*) n FROM queue_items WHERE status='pending' GROUP BY lane").all()) pending[r.lane] = r.n; } catch { /* none */ }
-            recs = recs.concat(require('./lib/lanelist').laneRecords({ shown: recs, lanes: qs.lanes(), q: queue.read(), lab: labLaneManager ? labLaneManager.state() : null, launch: (ctx.launchState && ctx.launchState()) || {}, pending }));
+            recs = recs.concat(require('./lib/lanelist').laneRecords({ shown: recs, lanes: qs.lanes(), q: queue.read(), lab: labLaneManager ? labLaneManager.state() : null, launch: (ctx.launchState && ctx.launchState()) || {}, pending, experimentOf: require('./lib/itemexperiment').experimentOf }));
         } catch (err) { console.warn(`[lanes] ${err.message}`); }
         return recs;
     });

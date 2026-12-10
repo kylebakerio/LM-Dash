@@ -59,6 +59,12 @@ export function labelTag(label) {
     return t;
 }
 
+/** How a label's tag reads on the page (display only; the tag itself, the label and the notes are as they were). "floor" is the planner's
+ *  fill-in: a run it starts by itself so a card is not idle (Kyle 12-10: the word meant nothing on the page). */
+const TAG_WORDS = { floor: { text: 'fill-in', title: "started automatically so the card isn't idle; real runs take priority" } };
+export const tagText = (tag) => (TAG_WORDS[tag] ? TAG_WORDS[tag].text : tag);
+export const tagTitle = (tag) => (TAG_WORDS[tag] ? TAG_WORDS[tag].title : '');
+
 export function describeRun(it) {
     const out = { model: null, chips: [], tag: labelTag(it && it.label), title: (it && it.label) || '' };
     if (!it) return out;

@@ -66,6 +66,8 @@ const ID = /^[\w.-]+$/;
 const isBonus = (t) => /\+bonus$/.test(String(t));
 const NOT_BONUS = "task NOT LIKE '%+bonus'";
 const ENV_KEY = /^[A-Z_][A-Z0-9_]*$/;
+// Lanes that no longer have a runner or a card on this machine (local-3060: the 3060 left the desktop 10-12 and runs as laptop-3060).
+const RETIRED_LANES = new Set(['local-3060']);
 const JSON_COLS = ['env_json', 'tasks_json', 'task_source_json', 'approved_json', 'wait_json', 'resolved_tasks_json', 'outcome_json'];
 const EDITABLE = ['lane', 'kind', 'label', 'runner', 'model', 'launch_cmd', 'env', 'tasks', 'task_source', 'approved', 'wait', 'shell_cmd',
     'sandbox', 'timeout_s', 'record', 'notes'];
@@ -501,7 +503,10 @@ function createQueue(opts = {}) {
             if (!out.lanes[r.lane]) out.lanes[r.lane] = { running: 0, pending: 0, held: 0 };
             out.lanes[r.lane][k] += r.n;
         }
-        out.pausedLanes = open().prepare('SELECT lane FROM queue_lanes WHERE paused = 1 ORDER BY lane').all().map((l) => l.lane);
+        // a retired lane (RETIRED_LANES) is named only while it holds items: its pause is permanent, not news (Kyle 12-10: the Lab header
+        // listed "paused: local-3060, ..." for a desktop lane unused since 10-12)
+        out.pausedLanes = open().prepare('SELECT lane FROM queue_lanes WHERE paused = 1 ORDER BY lane').all().map((l) => l.lane)
+            .filter((l) => !RETIRED_LANES.has(l) || out.lanes[l]);
         return out;
     }
     function list({ history = 40 } = {}) {
@@ -1331,4 +1336,4 @@ function laneCardInfo(lanes, topology, itemsCtx = null) {
     });
 }
 
-module.exports = { pidAlive, createQueue, handleApi, parseEnvFile, expandPreview, buildHistory, historyKeys, estimateItem, laneClocks, laneCardInfo, localKey, HISTORY_SQL, META_MAX, LOCAL_ALL, ENV_FILES, LANES, PLANNER_ENV, CLOUD_HOLD_NOTE };
+module.exports = { RETIRED_LANES, pidAlive, createQueue, handleApi, parseEnvFile, expandPreview, buildHistory, historyKeys, estimateItem, laneClocks, laneCardInfo, localKey, HISTORY_SQL, META_MAX, LOCAL_ALL, ENV_FILES, LANES, PLANNER_ENV, CLOUD_HOLD_NOTE };
