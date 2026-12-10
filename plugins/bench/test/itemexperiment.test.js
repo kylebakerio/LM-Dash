@@ -12,13 +12,13 @@ const registry = { experiments: [
         grid: { arms: [{ label: 'Gemini', official_entry: 'gemini4-medium' }] } },
     { id: 'radiance-qwen4', title: 'Radiance 2.7.0 on one XTX', queueing: { priority: 2, feeder: { type: 'command', match: ['radiance-qwen4-'] } }, grid: { arms: [{ label: 'r', battery_like: ['radiance-qwen4-%'] }] } },
     { id: 'old-study', title: 'An old study', queueing: null, grid: { arms: [{ label: 'x', battery_like: ['oldstudy-%'], exclude_like: ['oldstudy-skip-%'] }] } },
-    { id: 'broad', title: 'Broad', queueing: { priority: 3, feeder: { type: 'command', match: ['radiance-'] } }, grid: null },
+    { id: 'broad', title: 'Broad', queueing: { priority: 1, feeder: { type: 'command', match: ['radiance-'] } }, grid: null },
 ] };
 const board = { entries: [{ id: 'qwen4-plain', fresh_prefixes: ['official-v1-qwen4-plain-', 'floor-qwen4-plain-'] }, { id: 'gemini4-medium', fresh_prefix: 'official-v1-gemini4-medium-' }] };
 
 test('an item resolves by a feeder prefix, a grid arm pattern or an official entry; the most specific claim (a prefix) first', () => {
     const { experimentOf } = createResolver(() => registry, () => board);
-    assert.deepEqual(experimentOf({ label: 'radiance-qwen4-iq4r-depth3-1' }), { id: 'radiance-qwen4', title: 'Radiance 2.7.0 on one XTX', kind: 'experiment' }, 'its own prefix beats the broader "radiance-"');
+    assert.deepEqual(experimentOf({ label: 'radiance-qwen4-iq4r-depth3-1' }), { id: 'radiance-qwen4', title: 'Radiance 2.7.0 on one XTX', kind: 'experiment' }, 'its own, longer prefix beats the broader "radiance-" even though that experiment has the higher priority');
     assert.equal(experimentOf({ label: 'radiance-2.8.0-other-1' }).id, 'broad', 'a prefix of the broad one only');
     assert.equal(experimentOf({ label: 'official-v1-qwen4-35b-xyz' }).id, 'official-v1.1');
     assert.equal(experimentOf({ label: 'official-v1-gemini4-medium-1' }).id, 'official-v1.1', 'an arm\'s official entry');

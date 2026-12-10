@@ -7,6 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseHTML } = require('linkedom');
+const path = require('path');
 
 const item = (id, lane, o = {}) => ({ id, lane, position: id, status: 'pending', kind: 'run', label: `leg-${id}`, runner: 'opencode', model: 'local-128k',
     launch_cmd: '$STOCK -m /m/q4.gguf -c 131072', tasks: ['a'], timeout_s: 7200, question: null, user_note: '', est: null, clock: null, ...o });
@@ -88,4 +89,11 @@ test('opening a lane while the New item form is open draws its rows without touc
     assert.equal(root.querySelector('[data-qv-form] [data-f="label"]').value, 'half-typed-label', 'the form was not rebuilt');
     // and the rows work: hold / release is wired to the new rows
     assert.ok(root.querySelector('[data-lane="laptop-3060"] [data-status="release"]'));
+});
+
+test('the Lab page puts "Loading the queue…" in the card before the lazily imported queue.js is even fetched', () => {
+    const src = require('fs').readFileSync(path.join(__dirname, '..', 'ui', 'benchmarks', 'index.js'), 'utf8');
+    const fn = src.slice(src.indexOf('function loadQueue()'));
+    assert.ok(fn.indexOf("loadingHtml('Loading the queue…')") > 0, 'a loading card');
+    assert.ok(fn.indexOf("loadingHtml('Loading the queue…')") < fn.indexOf("import('./queue.js')"), 'drawn before the import starts');
 });

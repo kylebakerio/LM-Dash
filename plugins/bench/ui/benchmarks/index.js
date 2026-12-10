@@ -21,7 +21,7 @@ import { createRunsView } from './runs.js';
 import { createBoardView } from './board.js';
 import { createLiveView } from './live.js';
 import { createKickoffView } from './kickoff.js';
-import { api, pollEvery } from './util.js';
+import { api, pollEvery, loadingHtml } from './util.js';
 
 // THE PANEL (#lab-panel, 2026-12-02): New run and Auto-queue rules beside the view they were opened from, as the
 // Leaderboard's row drawer sits beside its table (curated.js .cu-drawer): fixed to the right, below the header, scrolling on
@@ -154,6 +154,7 @@ function init() {
     let queueView = null;
     function loadQueue() {
         const el = card.querySelector('#cb-view-queue');
+        if (!queueView && !el.firstChild) el.innerHTML = loadingHtml('Loading the queue…');   // at once: queue.js (a large module) is fetched before the view can draw anything
         (queueView ? Promise.resolve(queueView) : import('./queue.js').then((m) => (queueView = m.createQueueView(el, {
             onOpenLive: (dir) => go(dir ? { view: 'live', dir } : { view: 'live' }), onOpenRun: (dir) => go({ view: 'runs', dir }) }))))
             .then((v) => v.load())
