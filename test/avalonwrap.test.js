@@ -24,15 +24,15 @@ test('Avalon 1-XTX wrapper maps -dev ROCm0 / ROCm1 -> HIP_VISIBLE_DEVICES=0|1 + 
     assert.strictEqual(run(['--list-devices']), 'HIP=UNSET|MOE=UNSET|CKPT=UNSET|ARGS=--list-devices');
     assert.strictEqual(
         run(['-m', 'a.gguf', '-dev', 'ROCm0', '--port', '8097']),
-        'HIP=0|MOE=8192|CKPT=4|ARGS=-m a.gguf -dev ROCm0 --port 8097'
+        'HIP=0|MOE=20480|CKPT=4|ARGS=-m a.gguf -dev ROCm0 --port 8097'
     );
     assert.strictEqual(
         run(['-m', 'a.gguf', '-dev', 'ROCm1', '--port', '8097']),
-        'HIP=1|MOE=8192|CKPT=4|ARGS=-m a.gguf -dev ROCm0 --port 8097'
+        'HIP=1|MOE=20480|CKPT=4|ARGS=-m a.gguf -dev ROCm0 --port 8097'
     );
     assert.strictEqual(
         run(['-m', 'a.gguf', '--device=ROCm1', '--port', '8097']),
-        'HIP=1|MOE=8192|CKPT=4|ARGS=-m a.gguf --device=ROCm0 --port 8097'
+        'HIP=1|MOE=20480|CKPT=4|ARGS=-m a.gguf --device=ROCm0 --port 8097'
     );
 });
 
