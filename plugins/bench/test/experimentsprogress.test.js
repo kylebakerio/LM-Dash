@@ -174,7 +174,7 @@ test('candidate experiments: a registry status of their own ("planned", its firs
     assert.deepEqual(X.ordered(reg.experiments).map((e) => e.id), ['r-1', 'p-1', 'c-1']);
     assert.equal(X.stateOf({ status: 'candidate', grid: { arms: [] } }, { done: 1, passed: 1, upcoming: 3, running: 1, held: 0, total: 4, pct: 25 }), 'candidate', 'a matching running item makes it no less a candidate');
     const { db, run, item } = fixture();
-    run('arm-a-1', 'p1'); item('arm-a-run', ['p2'], 'running'); db.close();
+    run('arm-a-1', 'p1'); item('arm-a-1', ['p1'], 'done'); item('arm-a-run', ['p2'], 'running'); db.close();   // a run's config is its queue item's
     fs.writeFileSync(process.env.OFFICIAL_BOARD_FILE, JSON.stringify({ current: 's', sets: { s: { problems: ['p1'] } }, entries: [] }));
     fs.writeFileSync(process.env.EXPERIMENTS_FILE, JSON.stringify({ experiments: [{ id: 'p-2', title: 'Candidate with a grid', status: 'candidate', question: 'Q', method: 'M', grid: { arms: [{ label: 'A', battery_like: ['arm-a-%'] }] } }] }));
     const d = new (require('better-sqlite3'))(process.env.BENCH_DB, { readonly: true });

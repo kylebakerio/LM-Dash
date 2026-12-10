@@ -38,7 +38,7 @@ function fixture(file = path.join(TMP, `e-${Math.random().toString(36).slice(2)}
         o.at ?? `2026-11-29T00:00:${String(++n % 60).padStart(2, '0')}Z`, 'x', o.mp ?? '/m/alpha.gguf', o.ctx ?? 131072, o.excluded ?? 0, 'b', o.runner ?? 'opencode', null, 1000, 100, 5, 1, 1, '2026-11-30');
     const ins = db.prepare('INSERT INTO queue_items (id, lane, position, status, kind, label, runner, model, launch_cmd, env_json, tasks_json, resolved_tasks_json, task_source_json, started_at, result_dir, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
     let q = 100;
-    const item = (o) => ins.run(o.id ?? ++q, o.lane ?? 'local-gpu', o.pos ?? ++q, o.status ?? 'pending', o.kind ?? 'run', o.label, 'opencode', 'm', '/o/e/build/bin/llama-server -m /m/alpha.gguf -c 131072',
+    const item = (o) => ins.run(o.id ?? ++q, o.lane ?? 'local-gpu', o.pos ?? ++q, o.status ?? 'pending', o.kind ?? 'run', o.label, 'opencode', 'm', o.cmd ?? '/o/e/build/bin/llama-server -m /m/alpha.gguf -c 131072',
         JSON.stringify(o.env ?? {}), JSON.stringify(o.tasks ?? []), null, null, o.started ?? null, o.dir ?? null, 'u');
     return { db, run, item };
 }
@@ -223,6 +223,41 @@ test('the queue: an arm\'s upcoming items as "<lane> <n>" boxes, n the place in 
     } finally { db.close(); }
 });
 
+test('one row per arm AND serving config: runs and upcoming boxes of another config never share a row (2026-12-10: a 4th gray box on a problem that is another config\'s first run)', async () => {
+    const { N } = await require('../lib/rowsgrid').uiModules();
+    const { db, run, item } = fixture();
+    const A = '/o/eA/build/bin/llama-server -m /m/alpha.gguf -c 131072', B = '/o/eB/build/bin/llama-server -m /m/beta.gguf -c 262144';
+    try {
+        for (const [b, cmd, st] of [['arm-a-1', A, 'pass'], ['arm-a-2', A, 'fail'], ['arm-a-3', B, 'fail']]) { item({ label: b, tasks: ['p1'], status: 'done', cmd }); run(b, 'p1', { status: st, mp: cmd === A ? '/m/alpha.gguf' : '/m/beta.gguf' }); }
+        item({ label: 'arm-a-1', tasks: ['p1'], status: 'done', cmd: A });
+        run('arm-a-1-preedge', 'p1', { status: 'fail', mp: '/m/alpha.gguf' });                        // v4.4b's pre-edge twin: filed under its item's config
+        item({ label: 'arm-a-4', tasks: ['p1'], cmd: B, lane: 'local-rocm1' });                        // B's second run on p1
+        item({ label: 'arm-a-5', tasks: ['p2'], cmd: A });                                             // A's first run on p2
+        item({ label: 'arm-a-6', tasks: ['p2'], cmd: B, lane: 'laptop-4090' });
+        const reg = X.normalise({ experiments: [exp({ grid: { arms: [{ label: 'A', battery_like: ['arm-a-%'], exclude_like: ['%-preedge'] }, { label: 'B', battery_like: ['arm-b-%'] }, { label: 'A with twins', battery_like: ['arm-a-%'] }] } })] });
+        const g = X.buildGrid(reg.experiments[0], { db, readers: READ, order: null, exists: () => false, N });
+        const a = g.rows.filter((r) => r.armName === 'A');
+        assert.equal(a.length, 2, 'two configs ran arm A: two rows');
+        assert.equal(new Set(g.rows.map((r) => r.entry)).size, g.rows.length, 'every row has its own entry id');
+        assert.ok(a.every((r) => r.group === 'A'), 'the arm is the group header');
+        const alpha = a.find((r) => /alpha/i.test(r.model + r.detail)), beta = a.find((r) => /beta/i.test(r.model + r.detail));
+        assert.ok(alpha && beta && alpha !== beta, 'each row is named by its config: ' + a.map((r) => r.model).join(' | '));
+        assert.deepEqual(alpha.cells.p1.map((x) => x.dir), ['arm-a-1', 'arm-a-2']);
+        assert.deepEqual(beta.cells.p1.map((x) => x.dir), ['arm-a-3']);
+        assert.deepEqual((alpha.pending.p1 || []).map((x) => x.item), [], 'config B\'s queued run is not a box of config A');
+        assert.deepEqual((beta.pending.p1 || []).map((x) => x.label), ['arm-a-4']);
+        assert.deepEqual((alpha.pending.p2 || []).map((x) => x.label), ['arm-a-5']);
+        assert.deepEqual((beta.pending.p2 || []).map((x) => x.label), ['arm-a-6']);
+        assert.equal(g.rows.length, 5, 'arm A: 2 config rows, the empty arm B: one row, the arm with twins: 2 config rows');
+        const tw = g.rows.filter((r) => r.armName === 'A with twins'), twAlpha = tw.find((r) => /alpha/i.test(r.model));
+        assert.equal(tw.length, 2, 'a -preedge twin is filed under its item\'s config, never a config of its own');
+        assert.deepEqual(twAlpha.cells.p1.map((x) => x.dir), ['arm-a-1', 'arm-a-2', 'arm-a-1-preedge'], 'without an exclusion the twin is a counted run (the registry\'s arm must exclude it)');
+        const s = X.summary(g);
+        assert.deepEqual(s.arms.slice(0, 2).map((x) => [x.done, x.upcoming]), [[2, 1], [1, 2]], 'counts per config row, earliest run first');
+        assert.ok(s.arms.slice(0, 2).every((x) => x.label.startsWith('A')), 'the card names a row by its arm first');
+    } finally { db.close(); }
+});
+
 test('an official arm counts exactly the board entry\'s attempts (the official grid\'s cells), queued by its prefixes; a whole entry gets the fit\'s strength, a restricted one none', () => {
     const { db, run, item } = fixture();
     const { board, cfg } = boardAndCfg();
@@ -281,7 +316,7 @@ async function route() {
     fs.rmSync(process.env.BENCH_DB, { force: true });
     const { db, run, item } = fixture(process.env.BENCH_DB);
     db.exec("INSERT INTO queue_lanes VALUES ('local-gpu', 0)");
-    run('arm-a-1', 'p1'); run('arm-b-1', 'p1', { status: 'fail' }); item({ label: 'arm-a-2', tasks: ['p2'] });
+    run('arm-a-1', 'p1'); run('arm-b-1', 'p1', { status: 'fail' }); item({ label: 'arm-a-1', tasks: ['p1'], status: 'done' }); item({ label: 'arm-a-2', tasks: ['p2'] });   // a run's config is its queue item's
     db.close();
     boardAndCfg();
     fs.writeFileSync(process.env.EXPERIMENTS_FILE, JSON.stringify({ experiments: [
@@ -314,7 +349,7 @@ test('GET /api/experiments: the registry, running first, with each arm\'s counts
     const j = l.json();
     assert.deepEqual(j.experiments.map((e) => [e.id, e.status]), [['e-run', 'running'], ['e-text', 'queued'], ['e-done', 'done']]);
     const run = j.experiments[0];
-    assert.deepEqual(run.counts.arms.map((a) => [a.label, a.done, a.passed, a.upcoming]), [['A', 1, 1, 1]]);
+    assert.deepEqual(run.counts.arms.map((a) => [a.label.startsWith('A · '), a.done, a.passed, a.upcoming]), [[true, 1, 1, 1]], 'one config: one row, named by its arm first');
     assert.equal(j.experiments[1].counts, null); assert.equal(j.experiments[1].view, 'verify-on-fail');
     assert.ok(!l.body.includes('battery_like') && !l.body.includes('arm-a-%') && !l.body.includes(TMP), 'no patterns or paths in the list');
     const n = asks();

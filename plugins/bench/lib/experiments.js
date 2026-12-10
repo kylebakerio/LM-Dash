@@ -438,10 +438,50 @@ function officialRowsGrid(exp, cx, { catalog, fit, order, now }) {
 }
 
 /**
+ * THE SERVING CONFIG OF A BATTERY OR A QUEUE LABEL (2026-12-10; Kyle's rule: rows are single configs, never pooled). A battery-set arm pools every
+ * run its patterns take, and those can be several configs (the same arm run on a laptop's PolyStrata, the XTX's llama.cpp, Avalon, Radiance...):
+ * its "earliest 3 runs" were then 3 configs' first runs, and the next config's first queued run looked like a 4th attempt of the problem. So a
+ * battery arm is cut into one row per config. The config is what the queue's own rows call a config for a run item (lib/queuegrid.js configOf:
+ * model + quant, context, harness and driver, engine build, declared row variant), WITHOUT the launch command's every flag and the card: the same
+ * weights + engine + context + variant on the 4090 and the 3060 is one row (Kyle: quality rows are never split by card). A run's config is its
+ * queue item's (a -preedge / -preimprove twin the item's), else the run record's own launch command.
+ * -> (label) => { key, model, detail } | null; null when N (ui/benchmarks/runname.js) is not given.
+ */
+function configIndex(cx, N) {
+    if (!N) return null;
+    if (cx.configs) return cx.configs;
+    const memo = new Map(), by = new Map();
+    const of = (q) => {
+        const mk = JSON.stringify([q.launch_cmd, q.env_json, q.runner, q.model]);
+        let c = memo.get(mk);
+        if (!c) {
+            let env = {}; try { env = JSON.parse(q.env_json || '{}') || {}; } catch { env = {}; }
+            const k = QG.configOf({ label: q.label, runner: q.runner, model: q.model, launch_cmd: q.launch_cmd, env }, N);
+            c = { key: JSON.stringify([k.model, k.detail || null]), model: k.model, detail: k.detail || null };
+            memo.set(mk, c);
+        }
+        return c;
+    };
+    try { for (const q of cx.db.prepare("SELECT label, runner, model, launch_cmd, env_json FROM queue_items WHERE kind = 'run' AND label IS NOT NULL ORDER BY id").all()) by.set(q.label, of(q)); } catch { /* no queue table */ }
+    require('./models').addPreedgeTwins(by);
+    const lookup = (label) => {
+        if (by.has(label)) return by.get(label);
+        let c = null;
+        let r = null;
+        try { r = cx.db.prepare('SELECT runner, runner_model AS model, launch_command AS launch_cmd FROM runs WHERE battery = ? LIMIT 1').get(label); }
+        catch { try { r = cx.db.prepare('SELECT launch_command AS launch_cmd FROM runs WHERE battery = ? LIMIT 1').get(label); } catch { r = null; } }   // an older table
+        if (r) c = of({ ...r, label, env_json: null });
+        by.set(label, c);
+        return c;
+    };
+    return (cx.configs = lookup);
+}
+
+/**
  * One experiment's grid (see above). cx: context(); fit(ids, setId): ui/shared/officialfit.js gridFit over the catalog (null: no
  * strengths); keepProblem: the corpus' problems (from-arms columns); order: the live ranking (undefined: read it; null: none).
  */
-function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, readers = null, catalog = null, fit = null, keepProblem = null, order = undefined, exists = null, armFits = false, now = Date.now() } = {}) {
+function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, readers = null, catalog = null, fit = null, keepProblem = null, order = undefined, exists = null, armFits = false, N = null, now = Date.now() } = {}) {
     const g = exp && exp.grid;
     if (!g) return null;
     cx = cx || context({ db, board, cfg, readers, catalog, exists });
@@ -460,33 +500,51 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
     const extraIds = whole.filter((id) => !baseIds.includes(id));
     const base = whole.length || setCol ? fitOf(baseIds, setCol || gridSet) : null;
     const more = extraIds.length ? fitOf([...baseIds, ...extraIds], setCol || gridSet) : null;
-    const arms = g.arms.map((arm, i) => {
+    const cfgOf = configIndex(cx, N);
+    const arms = g.arms.flatMap((arm, i) => {
         const head = { entry: `${exp.id}:${i}`, model: arm.label, detail: arm.note || null, arm: null, armLabel: null, free: true, modelKey: null, configs: 0, group: arm.group || null, ...(arm.reference ? { reference: true } : {}) };
         if (arm.official_entry) {
             const e = board && board.entries.find((x) => x.id === arm.official_entry);
-            if (!e || !board.sets[e.set]) return { head, error: `no board entry ${arm.official_entry}` };
+            if (!e || !board.sets[e.set]) return [{ head, error: `no board entry ${arm.official_entry}` }];
             const es = board.sets[e.set], n = arm.attempt || arm.attempts || es.attempts;
             let c = OB.countEntry(cx.db, { ...es, attempts: Math.min(n, es.attempts) }, e, cx.ql, cx.rd, cx.qe, { detail: true });
             const have = haveOf(c);
             if (arm.attempt) c = onlyAttempt(c, arm.attempt);
             const fitted = arm.attempt || arm.attempts ? null : baseIds.includes(e.id) ? base : more;
             const strength = (fitted && fitted.strengths && fitted.strengths[e.id]) || null;
-            return { head: { ...head, kind: 'official', official: { label: e.label, set: e.set }, prefixes: (e.fresh_prefixes || [e.fresh_prefix]).slice(),
+            return [{ head: { ...head, kind: 'official', official: { label: e.label, set: e.set }, prefixes: (e.fresh_prefixes || [e.fresh_prefix]).slice(),
                 countedAs: arm.attempt ? `attempt ${arm.attempt} of the official entry "${e.label}" on ${e.set} (its counted attempts, as the official grid counts them)`
                     : arm.attempts ? `the first ${arm.attempts} counted attempt${arm.attempts === 1 ? '' : 's'} of the official entry "${e.label}" on ${e.set}` : null },
-            c, strength, nth: arm.attempt || null, boxes: boxesFor(queueBoxes(cx, entryMatcher(e), want), have, arm), match: entryMatcher(e) };
+            c, strength, nth: arm.attempt || null, boxes: boxesFor(queueBoxes(cx, entryMatcher(e), want), have, arm), match: entryMatcher(e) }];
         }
         const match = armMatcher(arm), dirs = cx.names().filter(match);
         const n = arm.attempt || arm.attempts || attempts;
-        let c = OB.countEntry(cx.db, { problems: [], attempts: n, cap_s: cap },
-            { id: head.entry, fresh_prefixes: [], fresh_prefix: null, filter: { model_path_like: [], battery_like: [], batteries: dirs, n_ctx: null, kv: null, engine: null, any: true, invalid_ok: dirs.some((d) => INVALID.test(d)) } },
-            new Map(), cx.rd, cx.qe, { detail: true });
-        const have = haveOf(c);
-        if (arm.attempt) c = onlyAttempt(c, arm.attempt);
+        // one row per serving config (configIndex): a config's runs, and the queued runs of that config alone, are its row's
+        const groups = new Map();
+        if (cfgOf) for (const d of dirs) { const c = cfgOf(d), k = c ? c.key : '?'; if (!groups.has(k)) groups.set(k, { cfg: c, dirs: [] }); groups.get(k).dirs.push(d); }
+        const split = groups.size > 0;
+        const parts = split ? [...groups.entries()] : [['', { cfg: null, dirs }]];
         const own = (arm.battery_like || []).some((p) => INVALID.test(p));
-        return { head: { ...head, kind: 'arm', prefixes: [...(arm.battery_like || []).map((p) => p.replace(/%$/, '')), ...(arm.battery_regex ? [`/${arm.battery_regex}/`] : [])],
-            countedAs: `${arm.attempt ? `attempt ${arm.attempt}` : `the earliest ${n}`} scored run${n === 1 || arm.attempt ? '' : 's'} per problem of the batteries this arm names, at whatever prompt setup they ran (bonus tests out${own ? '; its INVALID- batteries are this experiment\'s own attempts' : ', INVALID- follow-ups out'})` },
-        c, strength: null, nth: arm.attempt || null, boxes: boxesFor(queueBoxes(cx, match, want), have, arm), batteries: dirs.length, match };
+        const out = parts.map(([key, grp], j) => {
+            const gm = split ? (name) => match(name) && (((cfgOf(name) || {}).key || '?') === key) : match;
+            let c = OB.countEntry(cx.db, { problems: [], attempts: n, cap_s: cap },
+                { id: `${exp.id}:${i}`, fresh_prefixes: [], fresh_prefix: null, filter: { model_path_like: [], battery_like: [], batteries: grp.dirs, n_ctx: null, kv: null, engine: null, any: true, invalid_ok: grp.dirs.some((d) => INVALID.test(d)) } },
+                new Map(), cx.rd, cx.qe, { detail: true });
+            const have = haveOf(c);
+            if (arm.attempt) c = onlyAttempt(c, arm.attempt);
+            const h = { ...head };
+            if (split) {
+                const named = [grp.cfg.model, grp.cfg.detail].filter(Boolean).join(' · ');
+                Object.assign(h, { model: arm.group ? `${arm.label} · ${named}` : named, group: arm.group || arm.label, armName: arm.label, detail: arm.note || null });
+            }
+            const first = Math.min(Infinity, ...Object.values(c._per || {}).flat().map((x) => Date.parse(x.started_at)).filter(Number.isFinite));
+            return { first, head: { ...h, kind: 'arm', prefixes: [...(arm.battery_like || []).map((p) => p.replace(/%$/, '')), ...(arm.battery_regex ? [`/${arm.battery_regex}/`] : [])],
+                countedAs: `${arm.attempt ? `attempt ${arm.attempt}` : `the earliest ${n}`} scored run${n === 1 || arm.attempt ? '' : 's'} per problem of the batteries this arm names${split ? ' that ran this serving config' : ''}, at whatever prompt setup they ran (bonus tests out${own ? '; its INVALID- batteries are this experiment\'s own attempts' : ', INVALID- follow-ups out'})` },
+            c, strength: null, nth: arm.attempt || null, boxes: boxesFor(queueBoxes(cx, gm, want), have, arm), batteries: grp.dirs.length, match: gm };
+        });
+        // the earliest-run config first; one with nothing run yet after them, by its place in the queue
+        out.sort((a, b) => (a.first === b.first ? 0 : a.first < b.first ? -1 : 1));
+        return out.map(({ first: _f, ...a }, j) => (j ? { ...a, head: { ...a.head, entry: `${exp.id}:${i}#${j}` } } : a));   // the arm's own id is its first row's; the others #1, #2...
     });
     // the columns
     const ids = new Set(fixed ? [...fixed] : []), firstDone = new Map();
@@ -546,7 +604,7 @@ function buildGrid(exp, { cx = null, db = null, board = null, cfg = null, reader
     const own = arms.some((a) => !a.head.reference), seen = new Set();
     const heldRuns = arms.reduce((n, a) => n + (a.match && (!own || !a.head.reference) ? heldCount(cx, a.match, want, seen) : 0), 0);
     return { v: 1, kind: 'rows', compact: true, experiment: exp.id, title: exp.title, note: null, held: heldRuns,
-        foot: `One row per arm of this experiment. A box is the arm's earliest ${attempts} scored runs on the problem (an official entry's row: its counted attempts, as the official grid counts them; an arm marked with one attempt shows only that one). Gray boxes: its upcoming runs, by lane and place in that lane's queue. Strength /100 with its 95% range: the official grid's own fit, every arm a group of its own (an official entry's whole record; any other arm's attempts on these problems); "n too small" under ${FIT_MIN} problems.`,
+        foot: `One row per arm and serving config of this experiment (an arm that ran several configs is cut into one row each, under the arm's header: model + quant, context, engine, declared row variant; never pooled). A box is the arm's earliest ${attempts} scored runs on the problem (an official entry's row: its counted attempts, as the official grid counts them; an arm marked with one attempt shows only that one). Gray boxes: its upcoming runs, by lane and place in that lane's queue. Strength /100 with its 95% range: the official grid's own fit, every arm a group of its own (an official entry's whole record; any other arm's attempts on these problems); "n too small" under ${FIT_MIN} problems.`,
         set: { id: 'rows', attempts, cap_s: cap, points: setPoints, order: list ? 'list' : rank ? 'info' : 'completed', problems }, rows, officialSet: null, scope: 'all', generatedAt: now, catalogAt: (catalog && catalog.generatedAt) || null };
 }
 
@@ -628,7 +686,7 @@ function rowHistoryKey(db, r, dirs) {
 function summary(g) {
     if (!g || !Array.isArray(g.rows)) return null;
     const n = (o) => Object.values(o || {}).reduce((s, l) => s + (Array.isArray(l) ? l.length : 1), 0);
-    return { problems: (g.set && g.set.problems.length) || 0, arms: g.rows.map((r) => ({ label: g.kind === 'rows' ? r.model : `${r.model}${r.arm ? ` (${r.arm})` : ''}`, done: r.counted || 0, passed: r.passes || 0,
+    return { problems: (g.set && g.set.problems.length) || 0, arms: g.rows.map((r) => ({ label: g.kind === 'rows' ? (r.armName && !String(r.model).startsWith(r.armName) ? `${r.armName} · ${r.model}` : r.model) : `${r.model}${r.arm ? ` (${r.arm})` : ''}`, done: r.counted || 0, passed: r.passes || 0,
         problems: r.problemsRun || 0, solved: r.problemsPassed || 0, upcoming: n(r.pending), running: Object.keys(r.running || {}).length, ...(r.error ? { error: r.error } : {}) })) };
 }
 
@@ -731,17 +789,19 @@ const NAME_ENV = ['CODEBENCH_PROMPT_LEVEL', 'CODEBENCH_SYSPROMPT', 'CODEBENCH_TA
 function rowMatchers(e, g, board) {
     const out = [], arms = (e && e.grid && e.grid.arms) || [];
     const entryOf = (id) => (board && Array.isArray(board.entries) ? board.entries.find((x) => x.id === id) : null);
+    const armsDone = new Set();   // a battery arm cut into config rows (armName) is still one arm: one matcher, named by the arm
     for (const r of (g && g.rows) || []) {
         if (!r || r.compare) continue;
         let m = null;
         const be = entryOf(r.entry);
         if (be) m = entryMatcher(be);
         else {
-            const k = /:(\d+)$/.exec(String(r.entry || '')), arm = k && String(r.entry).slice(0, -k[0].length) === String(e.id) ? arms[Number(k[1])] : null;
+            const k = /:(\d+)(?:#\d+)?$/.exec(String(r.entry || '')), arm = k && String(r.entry).slice(0, -k[0].length) === String(e.id) ? arms[Number(k[1])] : null;
             if (arm && arm.official_entry) { const oe = entryOf(arm.official_entry); m = oe ? entryMatcher(oe) : null; }
             else if (arm) { try { m = armMatcher(arm); } catch { m = null; } }
         }
-        if (m) out.push({ label: [r.model, r.armLabel || r.arm].filter(Boolean).join(' · '), match: m });
+        if (r.armName) { if (armsDone.has(r.armName)) continue; armsDone.add(r.armName); }
+        if (m) out.push({ label: r.armName || [r.model, r.armLabel || r.arm].filter(Boolean).join(' · '), match: m });
     }
     return out;
 }
@@ -838,18 +898,19 @@ let kept = { sig: null, grids: new Map() };   // the last signature's grids: the
  * A question -> { code, body (JSON text) }. query: { id } (one grid) or {} (the list with every arm's counts); `sig` (the route's
  * signature) keeps the built grids until it moves, `tag` names the catalog for the fit. L: ui/shared/leaderboard.js (the corpus' problems).
  */
-async function answer(query, { catalog = null, L = null, db, board = OB.load(), cfg = OG.loadConfig(), readers = null, order = undefined, exists = null, fit = undefined, etaRows = null, now = Date.now() } = {}) {
+async function answer(query, { catalog = null, L = null, N = undefined, db, board = OB.load(), cfg = OG.loadConfig(), readers = null, order = undefined, exists = null, fit = undefined, etaRows = null, now = Date.now() } = {}) {
     const q = query || {};
     const reg = checkEntries(load(), board);
     if (!(q.sig && kept.sig === q.sig)) kept = { sig: q.sig || null, grids: new Map() };
     const fitFn = fit === undefined ? await fitFor(catalog, q.tag || (catalog && catalog.generatedAt) || '') : fit;
     const keepProblem = catalog && L ? RG.problemFilter(catalog, L) : null;
+    if (N === undefined) { try { N = (await RG.uiModules()).N; } catch { N = null; } }   // the runname module: a battery arm's runs are cut by serving config
     let cx = null;
     const gridOf = (e, armFits = false) => {
         const k = `${e.id}|${armFits ? 'fits' : ''}`;
         if (kept.sig && kept.grids.has(k)) return kept.grids.get(k);
         cx = cx || context({ db, board, cfg, readers, catalog, exists });
-        let g = buildGrid(e, { cx, catalog, fit: fitFn, keepProblem, order, now, armFits });
+        let g = buildGrid(e, { cx, catalog, fit: fitFn, keepProblem, order, now, armFits, N });
         // the grid's page (armFits): each column's difficulty, each box's expected odds and time (expectations, 2026-12-04)
         if (armFits && g && !g.error) {
             let mfit = null, hist = null;
