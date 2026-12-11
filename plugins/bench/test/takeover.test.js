@@ -289,7 +289,7 @@ test('reuse: the engine the lane left running is used in Chat as it is -- no rel
     const w = keptWorld();
     await takenOver(w);
     let r = w.tk.records()[0];
-    assert.deepStrictEqual(r.kept, { port: 18082, engine: 'llama.cpp' });
+    assert.deepStrictEqual(r.kept, { port: 18082, engine: 'llama.cpp', pair: false });
     assert.deepStrictEqual(r.actions.map((a) => a.id), ['use', 'free', 'giveback']);
     const a = w.tk.attach('local-rocm1');
     assert.strictEqual(a.ok, true);
@@ -325,6 +325,26 @@ test('reuse: "stop its engine" kills only the lane\'s own process, forgets the h
     assert.strictEqual(f2.ok, false);
     assert.match(f2.reason, /not the lane's engine/);
     assert.ok(!w2.calls.kill.some(([, s]) => s === 'SIGTERM'));
+});
+
+test('handoff C (12-10): the pair/proxy engine a dualdriver item left is not a Chat model -- attach refuses, stop it instead', async () => {
+    const PAIR_CMD = '/usr/bin/python3 /home/u/code/codebench/tools/dualdriver-pair-server.py --planning-port 8097 --implementing-port 8098';
+    const w = keptWorld({ procRead: (pid) => (pid === 5150 ? { argv: [...PAIR_CMD.split(' '), '--port', '18082'], env: {} } : null) });
+    await w.tk.start('local-rocm1');
+    w.q.open().prepare("UPDATE queue_items SET status='cancelled' WHERE id=?").run(w.item.id);
+    w.q.open().prepare("UPDATE queue_lanes SET handover_json=? WHERE lane='local-rocm1'").run(JSON.stringify({ pid: 5150, port: 18082, item_id: w.item.id, model: null, ctx: null, engine: 'dualdriver-pair-server', launch_cmd: PAIR_CMD }));
+    assert.ok(await until(() => w.tk.state().lanes['local-rocm1'].phase === 'free'));
+    const r = w.tk.records()[0];
+    assert.strictEqual(r.kept.pair, true);
+    assert.deepStrictEqual(r.actions.map((a) => a.id), ['free', 'giveback'], 'the first action is stopping the leftover pair engine');
+    assert.match(r.actions[0].label, /Stop the leftover/);
+    const a = w.tk.attach('local-rocm1');
+    assert.strictEqual(a.ok, false);
+    assert.match(a.reason, /pair\/proxy engine .*stop it instead/);
+    assert.deepStrictEqual(w.calls.attach, [], 'Chat never attaches to a pair server');
+    const f = await w.tk.free('local-rocm1');
+    assert.strictEqual(f.ok, true, f.reason);
+    assert.ok(w.calls.kill.some(([pid, s]) => pid === 5150 && s === 'SIGTERM'), 'stopping it kills the pair server');
 });
 
 test('reuse: idle for 30 minutes in Chat -> Chat lets go of it and the lane gets it back', async () => {

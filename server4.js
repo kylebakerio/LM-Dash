@@ -38,6 +38,7 @@ const ROOT_DIR = path.join(__dirname, '..');
 // `listenHost`, else 3000 on every interface. Read here, before the config loader runs, because PORT is used at load time.
 const { listenSettings, isModelLoadedLine } = require('./lib/listen');
 const { tokenizeCommand } = require('./lib/cmdline');
+const { attachedEngineIsDead } = require('./lib/attachliveness');
 const LISTEN = listenSettings(process.env, (() => { try { return JSON.parse(require('fs').readFileSync(path.join(__dirname, 'dashboard.config.json'), 'utf8')); } catch { return {}; } })());
 // 2026-12-08 (Kyle): the launcher's Images switch starts on wherever the launch can read pictures, unless dashboard.config.json
 // says "imagesDefault": false (the 8 GB kit writes that); read at each preview (the preview's images.defaultOn)
@@ -841,6 +842,18 @@ setInterval(() => {
         }
     }
     if (deadClients.length > 0) clients = clients.filter(c => !deadClients.includes(c));
+}, 15000).unref();
+
+// --- ATTACHED-ENGINE LIVENESS (handoff C, 12-10) ---
+// The engine Chat attached to (a lane's kept engine) can die under it -- the runner stopped it, or it crashed -- and
+// then attachedEngine stays set: Chat routes to a dead port, the lane's cards stay held, /api/start refuses with
+// "another engine is running". Reap on a quiet interval: when the pid probe says ESRCH, let go (the take-over side
+// already forgets the handover on its own liveness check; this frees Chat and the cards).
+setInterval(() => {
+    if (attachedEngineIsDead(attachedEngine, (pid, sig) => process.kill(pid, sig))) {
+        console.log(`[attach] the engine on :${attachedEngine.port} (pid ${attachedEngine.pid}) is gone: letting go`);
+        detachEngine();
+    }
 }, 15000).unref();
 
 // --- REMOTE ACCESS: Cloudflare tunnel + hard password gate ---

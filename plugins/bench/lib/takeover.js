@@ -293,6 +293,9 @@ function createTakeover(deps) {
         try { kill(Number(h.pid), 0); } catch (err) { if (err && err.code === 'ESRCH') return null; }
         return h;
     };
+    /** A pair/proxy server is not a model Chat can use (12-10 handoff C): the runner's dualdriver pair server, a
+     *  record-proxy. Never attach to one -- the lane's action is to stop it (free()). */
+    const pairEngine = (h) => /dualdriver|pair-server|record-proxy/i.test(`${(h && h.launch_cmd) || ''} ${(h && h.engine) || ''}`);
     const idleMs = () => { const v = typeof deps.idleMs === 'function' ? deps.idleMs() : deps.idleMs; return Number(v) > 0 ? Number(v) : 30 * 60 * 1000; };
     const keepMs = Number(deps.keepMs) > 0 ? Number(deps.keepMs) : KEEP_MS;
     const keepMaxMs = Number(deps.keepMaxMs) > 0 ? Number(deps.keepMaxMs) : KEEP_MAX_MS;
@@ -340,9 +343,15 @@ function createTakeover(deps) {
         const q = encodeURIComponent(lane);
         const kept = state === 'yours' ? handoverOf(lane) : null;
         if (kept && !inChat(lane)) {
-            out.push({ id: 'use', label: 'Use in Chat', style: 'primary', post: '/api/lanes/takeover/attach', body: { lane } });
-            out.push({ id: 'free', label: 'Stop its engine (to load my own)', post: '/api/lanes/takeover/free', body: { lane },
-                confirm: `Stop the ${d.model || 'lane\'s'} engine on ${(d.devices || []).join(', ') || 'its card'}? The card stays yours, empty, for a model you load yourself.` });
+            // a pair/proxy engine is not usable in Chat (12-10 handoff C): lead with stopping it, not "Use in Chat"
+            if (pairEngine(kept)) {
+                out.push({ id: 'free', label: `Stop the leftover ${kept.label || 'pair'} engine`, style: 'primary', post: '/api/lanes/takeover/free', body: { lane },
+                    confirm: `Stop the leftover pair/proxy engine from ${kept.label || `item ${kept.item_id}`} on ${(d.devices || []).join(', ') || 'its card'}? It is not a model Chat can use.` });
+            } else {
+                out.push({ id: 'use', label: 'Use in Chat', style: 'primary', post: '/api/lanes/takeover/attach', body: { lane } });
+                out.push({ id: 'free', label: 'Stop its engine (to load my own)', post: '/api/lanes/takeover/free', body: { lane },
+                    confirm: `Stop the ${d.model || 'lane\'s'} engine on ${(d.devices || []).join(', ') || 'its card'}? The card stays yours, empty, for a model you load yourself.` });
+            }
         } else if (state === 'yours' && !kept && d.launchable) {
             out.push({ id: 'load', label: 'Load in Chat', style: 'primary', launch: `/api/lanes/takeover/launch?lane=${q}` });
         }
@@ -380,7 +389,7 @@ function createTakeover(deps) {
             const d = { ...(t.describe || {}), devices: t.devices || [] };
             out.push({
                 id: t.lane, lane: t.lane, ...d, item: { id: t.itemId, label: t.label },
-                kept: kept ? { port: Number(kept.port), engine: kept.engine || d.engine || null } : null, inChat: inChat(t.lane),
+                kept: kept ? { port: Number(kept.port), engine: kept.engine || d.engine || null, pair: pairEngine(kept) } : null, inChat: inChat(t.lane),
                 task: null, state: t.phase === 'free' ? 'yours' : t.phase, since: t.at, error: t.error || null,
                 giveBackAt: t.phase === 'free' ? iso(dueAt(t)) : null, idleMinutes: Math.round(idleMs() / 60000),
                 queued: t.queued || [], actions: actionsFor(t.lane, t.phase === 'free' ? 'yours' : t.phase, d),
@@ -552,6 +561,9 @@ function createTakeover(deps) {
         if (!t || t.phase !== 'free') return { ok: false, reason: t ? `the take-over is ${t.phase}` : `${lane} is not taken over` };
         const h = handoverOf(lane);
         if (!h) return { ok: false, reason: 'the lane left no engine running (its runner stopped it, or it has exited)' };
+        if (pairEngine(h)) {
+            return { ok: false, reason: `leftover pair/proxy engine from ${h.label || `item ${h.item_id}`} -- not a model Chat can use; stop it instead` };
+        }
         const d = t.describe || {};
         try {
             attachEngine({ port: Number(h.port), pid: Number(h.pid), model: h.model || d.model || null, modelPath: null, ctx: Number(h.ctx) || d.ctx || null,
