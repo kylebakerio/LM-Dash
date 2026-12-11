@@ -559,3 +559,17 @@ test('"/" in agentDirs allows any folder (Kyle 12-10)', async () => {
     assert.strictEqual(m.allowedDir(path.join(home, 'private')), fs.realpathSync(path.join(home, 'private')));
     assert.strictEqual(m.allowedDir('/'), '/');
 });
+
+test('ownTarget: the served model id comes from /v1/models and opencode sends it (Radiance rejects any other name)', async () => {
+    const f = async (url) => String(url).endsWith('/v1/models')
+        ? { ok: true, json: async () => ({ data: [{ id: 'qwen4-35b-a3b' }] }) }
+        : { ok: true, json: async () => ({ default_generation_settings: { n_ctx: 32768 } }) };
+    const t = await S.ownTarget({ state: 'ready', model: '/m/q.rad', launchConfig: {}, launchCommand: 'llama-server --port 18080' }, f);
+    assert.strictEqual(t.servedId, 'qwen4-35b-a3b');
+    const cfg = C.buildConfig({ target: t, paths: {} });
+    for (const k of Object.keys(cfg.provider.lldash.models)) assert.strictEqual(cfg.provider.lldash.models[k].id, 'qwen4-35b-a3b');
+    const noModels = async (url) => String(url).endsWith('/v1/models') ? { ok: false } : { ok: true, json: async () => ({ default_generation_settings: { n_ctx: 8192 } }) };
+    const t2 = await S.ownTarget({ state: 'ready', launchConfig: {}, launchCommand: 'llama-server --port 8080' }, noModels);
+    assert.strictEqual(t2.servedId, null);
+    assert.strictEqual(C.buildConfig({ target: t2, paths: {} }).provider.lldash.models['lldash-8k'].id, undefined);
+});
