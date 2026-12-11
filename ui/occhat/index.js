@@ -251,6 +251,13 @@ const CSS = `
 .oc-bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;background:var(--surface-1);border:1px solid var(--border);border-radius:var(--radius);max-width:100%;min-width:0;box-sizing:border-box}
 .oc-chip{display:inline-flex;align-items:center;gap:4px;padding:1px 8px;border:1px solid var(--border-strong);border-radius:999px;font-size:11.5px;color:var(--text-2);white-space:nowrap;max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;box-sizing:border-box}
 .oc-chip.oc-busy{border-color:var(--accent-line);color:var(--accent)}
+.oc-whoq{position:relative;overflow:visible;padding:0}
+.oc-whoq[hidden]{display:none}
+.oc-whoq>summary{list-style:none;cursor:pointer;padding:1px 7px;font-weight:700;color:var(--text-2);user-select:none}
+.oc-whoq>summary::-webkit-details-marker{display:none}
+.oc-whoq>summary:hover{color:var(--text-1)}
+.oc-whoq-body{position:absolute;top:calc(100% + 6px);left:0;z-index:6;display:flex;flex-direction:column;gap:3px;background:var(--surface-1);border:1px solid var(--border-strong);border-radius:var(--radius);box-shadow:0 2px 10px rgba(0,0,0,.14);padding:6px 10px;font-size:12px;line-height:1.45;min-width:220px;max-width:min(80vw,460px);white-space:normal;overflow-wrap:anywhere}
+#composer-status-slot .oc-whoq-body{top:auto;bottom:calc(100% + 6px)}
 .oc-more{max-width:100%;min-width:0}
 .oc-more>summary{cursor:pointer;font-size:11.5px;color:var(--text-2);padding:2px 6px;user-select:none}
 .oc-more[open]{flex-basis:100%;width:100%}
@@ -312,6 +319,9 @@ const CSS = `
 .oc-think{white-space:pre-wrap;color:var(--text-muted);font-size:12px;padding:0 8px 8px;overflow-wrap:anywhere}
 .oc-perm{border:1px solid var(--warn);border-radius:var(--radius);padding:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;max-width:100%;box-sizing:border-box}
 .oc-err{color:var(--bad);font-size:12px;overflow-wrap:anywhere}
+.oc-err-limit{display:flex;flex-direction:column;gap:2px;padding:6px 9px;border:1px solid var(--warn);border-radius:7px;background:var(--surface-1);color:var(--warn);font-size:12px;line-height:1.4}
+.oc-err-limit-main{font-weight:600}
+.oc-err-limit-raw{font-size:11px;color:var(--text-3);overflow-wrap:anywhere}
 .oc-side{display:flex;flex-direction:column;gap:6px;min-width:0;max-width:100%}
 .oc-list{margin:0;padding:0 8px 8px 22px;font-size:12px;color:var(--text-2)}
 .oc-add{color:var(--good)} .oc-del{color:var(--bad)}
@@ -363,6 +373,8 @@ const CSS = `
 .oc-switch{display:flex;gap:6px;align-items:center;flex:0 0 auto;overflow-x:auto;overflow-y:hidden;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--surface-1);max-width:100%;box-sizing:border-box;scrollbar-width:thin}
 .oc-switch[hidden]{display:none}
 .oc-tab{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;max-width:16rem;padding:3px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface-2);color:var(--text-2);font-size:12px;line-height:1.5;cursor:pointer;white-space:nowrap}
+.oc-tab-new{border-style:dashed;color:var(--text-3);font-weight:600}
+.oc-tab-new:hover{border-color:var(--accent-line);color:var(--text-1)}
 .oc-tab.is-on{border-color:var(--text-1);color:var(--text-1);font-weight:600;box-shadow:inset 0 -2px 0 var(--text-1)}
 .oc-tab-title{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .oc-tab-edit{flex:none;font-size:10.5px;opacity:.6;line-height:1}
@@ -848,8 +860,9 @@ function createEntryNode(doc, e, waitId, opts, live, now) {
     }
     if (e.kind === 'tool') return createToolChip(doc, e, waitId, now);
     if (e.kind === 'error') {
-        const d = el(doc, 'div', 'oc-err', e.text);
-        d._ocRaw = e.text;
+        const d = el(doc, 'div', 'oc-err', '');
+        renderLimitOrText(doc, d, e.text, opts && opts.chat, now);
+        d._ocRaw = `${e.text}|${(opts && opts.chat && opts.chat.limit && opts.chat.limit.until) || ''}`;
         return d;
     }
     return el(doc, 'div', null, '');
@@ -872,7 +885,11 @@ function patchEntryNode(doc, node, e, waitId, opts, live, now) {
         return;
     }
     if (e.kind === 'error') {
-        if (node._ocRaw !== e.text) { node.textContent = e.text; node._ocRaw = e.text; }
+        const key = `${e.text}|${(opts && opts.chat && opts.chat.limit && opts.chat.limit.until) || ''}`;
+        if (node._ocRaw !== key) {
+            renderLimitOrText(doc, node, e.text, opts && opts.chat, now);
+            node._ocRaw = key;
+        }
     }
 }
 
@@ -1000,12 +1017,33 @@ const modelStem = (s) => (s ? String(s).split('/').pop().replace(/\.gguf$/i, '')
 // the lane manager's own status names the model its card is held for: "local model <stem> up on <lane> (devices) since ..."
 const cardModel = (card) => { const m = /local model (\S+) up on/.exec(String(card || '')); return m ? modelStem(m[1]) : ''; };
 const cardHasModel = (card) => /local model (?:\S+ )?up on/.test(String(card || ''));
-export function whoOf(chat, model) {
+export function modelDisplayLabel(backend, modelId, backends = []) {
+    if (!modelId) return '';
+    const spec = modelsForBackend(backend, backends).find((m) => m && m.id === modelId);
+    let raw = String((spec && spec.label) || modelId).trim();
+    if (backend === 'agy') {
+        raw = raw.replace(/^Gemini(?:\s+\d+)?\s+/i, '').trim();
+        const om = /^Orchestrator\s+\(([^)]+)\)$/i.exec(raw);
+        if (om) raw = `Orchestrator · ${om[1]}`;
+        return `${AGENT_NAMES.agy} (${raw || modelId})`;
+    }
+    if (backend === 'claude') {
+        raw = raw.replace(/^Claude\s+/i, '').trim();
+        return `${AGENT_NAMES.claude} (${raw || modelId})`;
+    }
+    const base = AGENT_NAMES[backend] || backend;
+    return `${base} (${raw})`;
+}
+export function whoOf(chat, model, backends = []) {
     const b = (chat && chat.backend) || 'opencode';
-    if (b !== 'opencode') return AGENT_NAMES[b] || b;
+    if (b !== 'opencode') {
+        const mId = (chat && chat.settings && chat.settings.model) || (chat && chat.agentModel) || '';
+        return mId ? modelDisplayLabel(b, mId, backends) : (AGENT_NAMES[b] || b);
+    }
     const card = ((chat && chat.controls) || []).find((c) => c.key === 'card');
+    // just the model's name (12-10, Kyle: "'opencode' removed from 'answering: opencode...', just the model name is enough")
     const m = modelStem(model) || cardModel(card && card.value);
-    return `opencode${m ? ` · ${m}` : ''}`;
+    return m || 'local model';
 }
 
 // The agent in plain words (2026-12-09, Kyle: "what does auto mean? ... how can I tell whether a local model is active"): Claude
@@ -1023,12 +1061,101 @@ export function agentWords(id, profile = null) {
     return m ? `Local model (${m})` : 'Local model';
 }
 
-// the running times tick without a redraw (every second): a running tool's line, compaction prefill, and the busy chip
+// Usage-limit / quota reached formatting: live countdown + end time (2026-12-10, Kyle).
+const UI_LIMIT_RE = /usage limit|limit reached|hit your (?:usage )?limit|out of (?:extra )?usage|quota (?:exceeded|exhausted|limit|reached)|resource.?exhausted|exhausted your capacity|too many requests|rate.?limit|\b429\b/i;
+export function isLimitError(text) { return UI_LIMIT_RE.test(String(text || '')); }
+export function formatCountdown(ms) {
+    const s = Math.max(0, Math.ceil(Number(ms || 0) / 1000));
+    const d = Math.floor(s / 86400);
+    const h = Math.floor((s % 86400) / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    if (d > 0) return `${d}d ${h}h ${pad(m)}m ${pad(sec)}s`;
+    if (h > 0) return `${h}h ${pad(m)}m ${pad(sec)}s`;
+    if (m > 0) return `${m}m ${pad(sec)}s`;
+    return `${sec}s`;
+}
+export function formatEndTime(untilMs, estimated = false, nowMs = Date.now()) {
+    const dt = new Date(Number(untilMs));
+    const cur = new Date(Number(nowMs));
+    const sameDay = dt.getFullYear() === cur.getFullYear() && dt.getMonth() === cur.getMonth() && dt.getDate() === cur.getDate();
+    const tStr = dt.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const full = sameDay ? tStr : `${dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}, ${tStr}`;
+    return `${estimated ? 'about ' : ''}${full}`;
+}
+export function parseLimitResetMs(text, nowMs = Date.now()) {
+    const s = String(text || '');
+    let m = /\|(\d{10})\b/.exec(s);
+    if (m) return Number(m[1]) * 1000;
+    m = /\b(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2}|\s+[A-Z]{2,5}))\b/.exec(s);
+    if (m) { const p = Date.parse(m[1]); if (Number.isFinite(p) && p > nowMs) return p; }
+    m = /(?:try again|resets?|retry)\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)[\s,]*)+)/i.exec(s);
+    if (m) {
+        let add = 0;
+        const unitRe = /(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b/gi;
+        let u;
+        while ((u = unitRe.exec(m[1])) !== null) {
+            const n = Number(u[1]);
+            const ch = u[2][0].toLowerCase();
+            add += ch === 'd' ? n * 86400000 : ch === 'h' ? n * 3600000 : ch === 'm' ? n * 60000 : n * 1000;
+        }
+        if (add > 0) return nowMs + add;
+    }
+    return null;
+}
+export function limitStatusText(untilMs, estimated = false, nowMs = Date.now()) {
+    const until = Number(untilMs);
+    if (!Number.isFinite(until)) return '';
+    const endStr = formatEndTime(until, estimated, nowMs);
+    if (until > nowMs) return `resets in ${formatCountdown(until - nowMs)} · ends ${endStr}`;
+    return `limit window ended (${endStr}) — ready to retry`;
+}
+function limitDetailsOf(rawText, chat, nowMs) {
+    const lim = chat && chat.limit && Number.isFinite(Number(chat.limit.until)) ? chat.limit : null;
+    const isLim = isLimitError(rawText);
+    if (!lim && !isLim) return null;
+    const until = lim ? Number(lim.until) : parseLimitResetMs(rawText, nowMs);
+    if (!Number.isFinite(until)) return null;
+    const bk = (chat && chat.backend) || 'opencode';
+    const label = `${(lim && lim.name) || AGENT_NAMES[bk] || bk} quota reached`;
+    return { label, until, estimated: !!(lim && lim.estimated), detail: rawText ? String(rawText) : '' };
+}
+function buildLimitBanner(doc, info, nowMs) {
+    const box = el(doc, 'div', 'oc-err-limit');
+    box.dataset.ocLimitUntil = String(info.until);
+    box.dataset.ocLimitEst = info.estimated ? '1' : '0';
+    box.dataset.ocLimitLabel = info.label;
+    const live = el(doc, 'div', 'oc-err-limit-main', `${info.label} — ${limitStatusText(info.until, info.estimated, nowMs)}`);
+    live.setAttribute('data-oc-limit-live', '');
+    box.appendChild(live);
+    if (info.detail) box.appendChild(el(doc, 'div', 'oc-err-limit-raw', info.detail));
+    return box;
+}
+function renderLimitOrText(doc, node, text, chat, nowMs) {
+    node.textContent = '';
+    const info = limitDetailsOf(text, chat, nowMs);
+    if (info) {
+        node.className = '';
+        node.appendChild(buildLimitBanner(doc, info, nowMs));
+    } else {
+        node.className = 'oc-err';
+        node.textContent = text;
+    }
+}
+
+// the running times tick without a redraw (every second): a running tool's line, compaction's, and any live quota countdown.
 export function tickTimes(root, now = Date.now()) {
     for (const sm of root.querySelectorAll('summary[data-oc-start]')) sm.textContent = `${sm.dataset.ocIcon || '⚙'} [running · ${M.elapsed(now - Number(sm.dataset.ocStart))}] ${sm.dataset.ocBase || ''}`;
     for (const m of root.querySelectorAll('summary [data-oc-compact-start]')) m.textContent = `compacting context · ${M.elapsed(now - Number(m.dataset.ocCompactStart))}`;
-    for (const c of root.querySelectorAll('[data-oc-busy][data-oc-start]')) c.textContent = `working · running ${c.dataset.ocTool || ''} ${M.elapsed(now - Number(c.dataset.ocStart))}${c.dataset.ocSuffix || ''}`;
-    for (const c of root.querySelectorAll('[data-oc-busy][data-oc-compact-start]')) c.textContent = `working · compacting ${M.elapsed(now - Number(c.dataset.ocCompactStart))}${c.dataset.ocSuffix || ''}`;
+    for (const lim of root.querySelectorAll('[data-oc-limit-until]')) {
+        const until = Number(lim.dataset.ocLimitUntil);
+        if (!Number.isFinite(until)) continue;
+        const est = lim.dataset.ocLimitEst === '1';
+        const lbl = lim.dataset.ocLimitLabel || 'Usage limit reached';
+        const live = lim.querySelector('[data-oc-limit-live]') || lim;
+        live.textContent = `${lbl} — ${limitStatusText(until, est, now)}`;
+    }
 }
 
 function wireScroll(root) {
@@ -1042,6 +1169,19 @@ function wireScroll(root) {
     }, { passive: true });
 }
 
+// The "?" beside "answering:" (12-10, Kyle: the "In charge" message "just wastes vertical space ... hidden behind a
+// question mark next to the 'answering:'"): the pinned chat's status -- who holds the lane, what runs, what waits --
+// opens here instead of a panel sticky over the transcript.
+function whoQ(doc) {
+    const q = el(doc, 'details', 'oc-chip oc-whoq');
+    q.setAttribute('data-oc-whoq', '');
+    q.hidden = true;
+    q.title = 'Who is in charge, what is running, what waits';
+    q.appendChild(el(doc, 'summary', null, '?'));
+    q.appendChild(el(doc, 'div', 'oc-whoq-body'));
+    return q;
+}
+
 function ensureSkeleton(root, doc) {
     let view = [...(root.children || [])].find((c) => c.dataset && c.dataset.ocRoot === '1');
     if (view) return view;
@@ -1052,6 +1192,7 @@ function ensureSkeleton(root, doc) {
     bar.dataset.ocPart = 'bar';
     const whoChip = el(doc, 'span', 'oc-chip', '');
     whoChip.setAttribute('data-oc-who', '');
+    const whoq = whoQ(doc);
     const busyChip = el(doc, 'span', 'oc-chip', '');
     busyChip.setAttribute('data-oc-busy', '');
     const stopBtn = el(doc, 'button', 'oc-btn oc-danger', 'Stop');
@@ -1065,7 +1206,7 @@ function ensureSkeleton(root, doc) {
     const forgetBtn = el(doc, 'button', 'oc-btn', 'Forget');
     forgetBtn.type = 'button'; forgetBtn.dataset.ocForgetBtn = '1';
     forgetBtn.title = 'Remove this chat from the list (opencode keeps the session)';
-    bar.append(whoChip, busyChip, stopBtn, more, forgetBtn);
+    bar.append(whoChip, whoq, busyChip, stopBtn, more, forgetBtn);
 
     const side = el(doc, 'div', 'oc-side');
     side.dataset.ocPart = 'side';
@@ -1104,7 +1245,7 @@ export function progressText(state, now = Date.now()) {
 }
 const nowLine = (state, now) => { const b = M.busyLine(state, now); const pt = progressText(state, now); return pt && !/^working · (running|compacting|waiting)/.test(b) ? `working · ${pt}` : b; };
 
-export function pinnedStatus(chat = {}, state = null, { model = null, now = Date.now() } = {}) {
+export function pinnedStatus(chat = {}, state = null, { model = null, backends = [], now = Date.now() } = {}) {
     const nm = (b) => ({ claude: 'Claude Code', agy: 'Gemini', opencode: 'the local model' })[b] || b || '?';
     const bk = chat.backend || 'opencode';
     const short = modelStem;
@@ -1120,7 +1261,7 @@ export function pinnedStatus(chat = {}, state = null, { model = null, now = Date
         else if (model || cardHasModel(card) || (state && state.busy)) {
             lines.push(`In charge: local model ${m || 'the local model'}, loaded${srv}${card ? ` · ${card}` : ''}`);
         } else lines.push(`In charge: the local model, NOT loaded now${card ? ` · ${card}` : ''}`);
-    } else lines.push(`In charge: ${nm(bk)}${card && !/^no card held/.test(card) ? ` · ${card}` : ''}`);
+    } else lines.push(`In charge: ${whoOf(chat, model, backends)}${card && !/^no card held/.test(card) ? ` · ${card}` : ''}`);
     if (state && state.busy) {
         const t = state.turnStartedAt ? new Date(state.turnStartedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
         const by = state.turnBy === 'you' ? 'your message' : state.turnBy || 'a turn';
@@ -1148,33 +1289,6 @@ export function renderView(root, state, opts = {}) {
     const permsBox = [...view.children].find((c) => c.dataset.ocPart === 'perms');
     const errsBox = [...view.children].find((c) => c.dataset.ocPart === 'errs');
     const planBox = [...view.children].find((c) => c.dataset.ocPart === 'plan');
-    // the pinned chat's status panel, on top of the transcript (always visible)
-    let pinBox = [...view.children].find((c) => c.dataset.ocPart === 'pinstat');
-    if (chat.pinned) {
-        if (!pinBox) {
-            pinBox = el(doc, 'div', 'oc-pinstat');
-            pinBox.dataset.ocPart = 'pinstat';
-            pinBox.setAttribute('style', 'position:sticky;top:0;z-index:3;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--surface-1);font-size:12px;line-height:1.45');
-            view.insertBefore(pinBox, msgs || view.firstChild);
-        }
-        const ps = pinnedStatus(chat, state, { model: opts.model, now });
-        const sig = JSON.stringify(ps);
-        if (pinBox._sig !== sig) {
-            pinBox._sig = sig;
-            pinBox.textContent = '';
-            ps.lines.forEach((t, i) => {
-                const d = el(doc, 'div', i === 0 ? 'oc-pinstat-head' : null, t);
-                if (i === 0) d.style.fontWeight = '600';
-                if (ps.pending && /^Switching to /.test(t)) {
-                    const b = el(doc, 'button', 'oc-btn', 'Cancel'); b.type = 'button'; b.dataset.ocCancelSwitch = '1';
-                    b.style.marginLeft = '8px';
-                    b.onclick = () => opts.onBackend && opts.onBackend(chat.backend || 'opencode');
-                    d.appendChild(b);
-                }
-                pinBox.appendChild(d);
-            });
-        }
-    } else if (pinBox) pinBox.remove();
 
     // When statusHost (#composer-status-slot) is provided, the answering/status/Stop/error strip lives integrated at the
     // bottom inside the composer card instead of sticky at the top of the transcript.
@@ -1187,12 +1301,13 @@ export function renderView(root, state, opts = {}) {
             statusHost._ocWired = true;
             statusHost.textContent = '';
             const wc = el(doc, 'span', 'oc-chip', ''); wc.setAttribute('data-oc-who', '');
+            const wq = whoQ(doc);
             const bc = el(doc, 'span', 'oc-chip', ''); bc.setAttribute('data-oc-busy', '');
             const sb = el(doc, 'button', 'oc-btn oc-danger', 'Stop'); sb.type = 'button'; sb.dataset.ocStopBtn = '1';
             const fb = el(doc, 'button', 'oc-btn', 'Forget'); fb.type = 'button'; fb.dataset.ocForgetBtn = '1';
             fb.title = 'Remove this chat from the list (opencode keeps the session)';
             const eb = el(doc, 'div', 'oc-err', ''); eb.dataset.ocStatusErr = '1'; eb.style.flexBasis = '100%'; eb.style.display = 'none';
-            statusHost.append(wc, bc, sb, fb, eb);
+            statusHost.append(wc, wq, bc, sb, fb, eb);
             statusHost._ocStopBtn = sb;
             statusHost._ocForgetBtn = fb;
         }
@@ -1200,47 +1315,54 @@ export function renderView(root, state, opts = {}) {
     } else {
         bar.style.display = '';
     }
-    // One sticky strip, not two (12-10, Kyle: the status "weirdly hovers and has text that slides underneath and behind
-    // it"): the pinned status panel and the answering strip were both sticky at top:0, so the strip slid behind the panel.
-    if (pinBox) bar.style.top = `${pinBox.offsetHeight || 0}px`;
-    else bar.style.top = '';
-
     // ---- status strip + settings fold (patched in place so controls stay interactive while streaming)
-    const who = whoOf(chat, opts.model);
+    const who = whoOf(chat, opts.model, opts.backends);
     const whoChip = statusTarget.querySelector('[data-oc-who]');
     const whoText = `answering: ${who}`;
     if (whoChip.textContent !== whoText) whoChip.textContent = whoText;
+
+    // The pinned chat's status -- who is in charge, what runs, what waits -- behind the "?" beside "answering:"
+    // (12-10, Kyle: the "In charge" message "just wastes vertical space"). It was a panel sticky over the transcript.
+    const whoq = statusTarget.querySelector('[data-oc-whoq]');
+    if (whoq) {
+        if (chat.pinned) {
+            const ps = pinnedStatus(chat, state, { model: opts.model, backends: opts.backends, now });
+            const sig = JSON.stringify(ps);
+            whoq.hidden = false;
+            const body = whoq.querySelector('.oc-whoq-body');
+            if (body && body._sig !== sig) {
+                body._sig = sig;
+                body.textContent = '';
+                ps.lines.forEach((t, i) => {
+                    const d = el(doc, 'div', null, t);
+                    if (i === 0) d.style.fontWeight = '600';
+                    if (ps.pending && /^Switching to /.test(t)) {
+                        const b = el(doc, 'button', 'oc-btn', 'Cancel'); b.type = 'button'; b.dataset.ocCancelSwitch = '1';
+                        b.style.marginLeft = '8px';
+                        b.onclick = () => opts.onBackend && opts.onBackend(chat.backend || 'opencode');
+                        d.appendChild(b);
+                    }
+                    body.appendChild(d);
+                });
+            }
+        } else whoq.hidden = true;
+    }
 
     const entries = state ? M.view(state) : [];
     const busy = !!(state && state.busy);
     const busyChip = statusTarget.querySelector('[data-oc-busy]');
     const busyClass = `oc-chip${busy ? ' oc-busy' : ''}`;
     if (busyChip.className !== busyClass) busyChip.className = busyClass;
-    // a turn in progress says when it started and which agent runs it (12-08: a page reopened mid-turn shows it), and a
-    // switch asked for meanwhile says it waits for the turn's end
-    const agentNm = (b) => ({ claude: 'Claude Code', agy: 'Gemini', opencode: 'local model' })[b] || b;
-    const startedAt = busy && state && state.turnStartedAt ? new Date(state.turnStartedAt) : null;
-    const busySuffix = `${startedAt ? ` (started ${startedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}, ${agentNm(state.turnBackend || chat.backend || 'opencode')})` : ''}${busy && chat.pendingBackend ? ` · then switching to ${agentNm(chat.pendingBackend)}` : ''}`;
-    const busyText = `${nowLine(state, now)}${busySuffix}`;
-    if (busyChip.dataset.ocSuffix !== busySuffix) busyChip.dataset.ocSuffix = busySuffix;
+    // just "working" (12-10, Kyle: "'working' is enough"): what followed it -- the running tool and its time, the
+    // tokens/s, when the turn started -- repeated the transcript; a switch waiting for the turn's end says so in the
+    // "?" and the agent picker.
+    const busyText = busy ? 'working' : 'idle';
     if (busyChip.textContent !== busyText) busyChip.textContent = busyText;
-    const runTool = busy && !((state && state.permissions) || []).length ? [...entries].reverse().find((x) => x.kind === 'tool' && x.status !== 'completed' && x.status !== 'error' && x.time && x.time.start) : null;
-    const runCompact = busy && entries.length && entries[entries.length - 1].kind === 'compaction' && entries[entries.length - 1].status === 'running' ? entries[entries.length - 1] : null;
-    if (runTool && /^working · running /.test(busyText)) {
-        busyChip.dataset.ocStart = String(runTool.time.start);
-        busyChip.dataset.ocTool = runTool.tool;
-        delete busyChip.dataset.ocCompactStart;
-    } else if (runCompact && /^working · compacting/.test(busyText)) {
-        if (!busyChip._ocCompactStart) busyChip._ocCompactStart = runCompact.startedAt || now;
-        busyChip.dataset.ocCompactStart = String(runCompact.startedAt || busyChip._ocCompactStart);
-        delete busyChip.dataset.ocStart;
-        delete busyChip.dataset.ocTool;
-    } else {
-        delete busyChip.dataset.ocStart;
-        delete busyChip.dataset.ocTool;
-        delete busyChip.dataset.ocCompactStart;
-        busyChip._ocCompactStart = null;
-    }
+    delete busyChip.dataset.ocSuffix;
+    delete busyChip.dataset.ocStart;
+    delete busyChip.dataset.ocTool;
+    delete busyChip.dataset.ocCompactStart;
+    busyChip._ocCompactStart = null;
 
     const stopBtn = statusTarget.querySelector('[data-oc-stop-btn]') || statusTarget._ocStopBtn;
     const showStop = !!(busy && opts.onStop);
@@ -1638,21 +1760,41 @@ export function renderView(root, state, opts = {}) {
     permsBox.style.display = perms.length || asks.length ? '' : 'none';
 
     const errLines = [];
-    if (state && state.error) errLines.push(`opencode: ${state.error}`);
-    if (opts.error) errLines.push(opts.error);
-    const errSig = errLines.join('\n');
+    const errBk = AGENT_NAMES[(chat && chat.backend) || 'opencode'] || (chat && chat.backend) || 'opencode';
+    if (state && state.error) errLines.push({ text: `${errBk}: ${state.error}`, raw: state.error });
+    if (opts.error) errLines.push({ text: opts.error, raw: opts.error });
+    const activeLim = chat && chat.limit && Number(chat.limit.until) > now ? chat.limit : null;
+    const hasLimitErr = errLines.some((x) => isLimitError(x.raw));
+    if (activeLim && !hasLimitErr) errLines.push({ text: '', raw: '', forceLimit: true });
+    const errSig = JSON.stringify([errLines, activeLim ? [activeLim.until, activeLim.estimated] : null]);
+    const renderErrInto = (box) => {
+        box.textContent = '';
+        for (const item of errLines) {
+            const info = limitDetailsOf(item.raw, chat, now);
+            if (info) box.appendChild(buildLimitBanner(doc, info, now));
+            else box.appendChild(el(doc, 'div', 'oc-err', item.text));
+        }
+    };
     if (statusHost) {
         const eb = statusHost.querySelector('[data-oc-status-err]');
         if (eb) {
-            if (eb.textContent !== errSig) eb.textContent = errSig;
+            if (eb._ocSig !== errSig) {
+                eb._ocSig = errSig;
+                if (errLines.length === 1 && !limitDetailsOf(errLines[0].raw, chat, now)) {
+                    eb.className = 'oc-err';
+                    eb.textContent = errLines[0].text;
+                } else {
+                    eb.className = '';
+                    renderErrInto(eb);
+                }
+            }
             eb.style.display = errLines.length ? '' : 'none';
         }
         errsBox.style.display = 'none';
     } else {
         if (errsBox._ocSig !== errSig) {
             errsBox._ocSig = errSig;
-            errsBox.textContent = '';
-            for (const line of errLines) errsBox.appendChild(el(doc, 'div', 'oc-err', line));
+            renderErrInto(errsBox);
         }
         errsBox.style.display = errLines.length ? '' : 'none';
     }
@@ -1861,9 +2003,9 @@ function boot() {
                 onControl: (key, value) => api('POST', `/api/oc/chats/${cid}/control`, { key, value }).then((r) => { conv.chat = { ...conv.chat, ...r.chat }; conv.error = null; if (conv === active) draw(); }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
                 modes: (cfg && cfg.modes) || setup.modes || null,
                 onMode: (mode) => api('POST', `/api/oc/chats/${cid}/settings`, { settings: { mode } }).then((r) => { conv.chat = { ...conv.chat, ...r.chat }; conv.error = null; if (conv === active) draw(); drawSwitcher(); }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
-                onModel: (model) => api('POST', `/api/oc/chats/${cid}/settings`, { settings: { model: model || null } }).then((r) => { conv.chat = { ...conv.chat, ...r.chat }; conv.error = null; if (conv === active) { draw(); syncThinking(); } }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
+                onModel: (model) => api('POST', `/api/oc/chats/${cid}/settings`, { settings: { model: model || null } }).then((r) => { conv.chat = { ...conv.chat, ...r.chat }; conv.error = null; if (conv === active) { draw(); syncThinking(); chipLabel && chipLabel(); } }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
                 onForgetDevice: (b) => api('POST', '/api/oc/device/forget', {}).then(() => { b.textContent = 'This device is forgotten'; b.disabled = true; }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
-                onBackend: (backend) => api('POST', `/api/oc/chats/${cid}/backend`, { backend }).then((r) => { conv.chat = { ...conv.chat, ...r.chat }; conv.error = null; if (conv === active) { draw(); syncThinking(); } }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
+                onBackend: (backend) => api('POST', `/api/oc/chats/${cid}/backend`, { backend }).then((r) => { conv.chat = { ...conv.chat, ...r.chat }; conv.error = null; if (conv === active) { draw(); syncThinking(); chipLabel && chipLabel(); } }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
                 onClose: () => { api('DELETE', `/api/oc/chats/${cid}`).catch(() => {}); if (window.ChatHost) window.ChatHost.forgetOc(cid); drop(cid); if (conv === active) { OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); } },
             });
             syncComposer();
@@ -1989,6 +2131,10 @@ function boot() {
         else if (e.type === 'lldash.settings') { conv.chat = { ...conv.chat, settings: e.settings }; drawSwitcher(); if (conv === active) syncThinking(); }   // its mode word / model
         else if (e.type === 'lldash.title') { conv.chat = { ...conv.chat, title: e.title }; if (window.ChatHost) window.ChatHost.updateOc(conv.chat.id, { title: e.title }); drawSwitcher(); }
         else if (e.type === 'lldash.controls') conv.chat = { ...conv.chat, controls: e.controls };
+        else if (e.type === 'lldash.limit') {
+            conv.chat = { ...conv.chat, limit: e.limit || null };
+            if (conv === active) loadConfig(conv.chat.id).then(draw);
+        }
         else if (e.type === 'lldash.progress') { if (conv.state) conv.state = { ...conv.state, progress: e.progress }; }
         else if (conv.state) conv.state = M.reduce(conv.state, e);
         const nowBusy = !!(conv.state && conv.state.busy);
@@ -2176,6 +2322,20 @@ function boot() {
             };
             sw.appendChild(b);
         }
+        if (window.ChatHost && typeof window.ChatHost.newChat === 'function') {
+            const addBtn = el(doc, 'button', 'oc-tab oc-tab-new', '+ New');
+            addBtn.type = 'button';
+            addBtn.setAttribute('data-oc-new-tab', '1');
+            addBtn.title = 'Start a new chat tab';
+            addBtn.onclick = () => {
+                renamingId = null;
+                if (active) OcChat.leave();
+                window.ChatHost.newChat();
+                const inp = doc.getElementById('user-prompt');
+                if (inp && typeof inp.focus === 'function') try { inp.focus(); } catch { /* ignore */ }
+            };
+            sw.appendChild(addBtn);
+        }
     }
 
     // The settings' data (defaults, allowed roots, the model, the agents) is an open chat's (GET /api/oc/chats/:id/config,
@@ -2287,7 +2447,7 @@ function boot() {
             if (!setup.enabled) { b.textContent = 'agent · set up'; return; }
             // an agent chat open: the chip shows THAT chat (the server's state), and its settings live in the chat's strip
             // -- never a second agent picker that can disagree with it (12-04)
-            if (active && active.chat && active.chat.id) { b.textContent = `agent · ${whoOf(active.chat, cfg && cfg.model && cfg.model.model)}`; return; }
+            if (active && active.chat && active.chat.id) { b.textContent = `agent · ${whoOf(active.chat, cfg && cfg.model && cfg.model.model, (cfg && cfg.backends) || setup.backends || [])}`; return; }
             const st = settings();
             const pin = st.pinned && (setup.pinned || []).find((p) => p.key === st.pinned);
             b.textContent = !lsGet(LS_MODE, false) ? 'agent · off' : pin ? `agent · ${pin.title.toLowerCase()} · ${st.backend || 'opencode'}` : `agent · ${st.backend || 'opencode'}${st.dir ? ` · ${st.dir.split('/').pop()}` : ''}`;

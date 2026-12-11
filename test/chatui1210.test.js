@@ -114,6 +114,35 @@ test('renderView cog drawer shows backend-specific model picker and hides openco
     assert.deepStrictEqual(picked, [null]);
 });
 
+test('whoOf and answering chip show specific Gemini/Claude model variants when selected', async () => {
+    const { whoOf, renderView } = await loadOc();
+    const { document } = parseHTML('<!doctype html><html><body><div id="c"></div><div id="status"></div></body></html>');
+    const c = document.getElementById('c');
+    const statusHost = document.getElementById('status');
+    const backends = [
+        { id: 'agy', name: 'Gemini (agy)', available: true, models: [
+            { id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high', 'xhigh'] },
+            { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] },
+            { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', efforts: [] },
+        ] },
+        { id: 'claude', name: 'Claude Code', available: true, models: [
+            { id: 'opus', label: 'Claude Opus', efforts: ['low', 'high'] },
+        ] },
+    ];
+    assert.strictEqual(whoOf({ backend: 'agy', settings: { model: 'gemini-4-neon' } }, null, backends), 'Gemini (Neon)');
+    assert.strictEqual(whoOf({ backend: 'agy', settings: { model: 'gemini-4-hydrogen' } }, null, backends), 'Gemini (Hydrogen)');
+    assert.strictEqual(whoOf({ backend: 'agy', settings: { model: 'gemini-pro-orchestrator-neon' } }, null, backends), 'Gemini (Orchestrator · Neon)');
+    assert.strictEqual(whoOf({ backend: 'claude', settings: { model: 'opus' } }, null, backends), 'Claude Code (Opus)');
+    assert.strictEqual(whoOf({ backend: 'agy', settings: {} }, null, backends), 'Gemini');
+
+    renderView(c, globalThis.OcChatModel.initial('s1'), {
+        chat: { id: 'b'.repeat(32), dir: '/home', backend: 'agy', settings: { model: 'gemini-4-neon' } },
+        backends,
+        statusHost,
+    });
+    assert.strictEqual(statusHost.querySelector('[data-oc-who]').textContent, 'answering: Gemini (Neon)');
+});
+
 function fakeAltServe() {
     let n = 0;
     return () => {
@@ -255,4 +284,105 @@ test('ocroutes POST /api/oc/chats/:id/rename renames chat behind owner cookie an
         fs.rmSync(tmp, { recursive: true, force: true });
     }
 });
+
+test('quota reached renders live countdown + end time that ticks every second and clears at expiry', async () => {
+    const { renderView, tickTimes, formatCountdown, limitStatusText } = await loadOc();
+    assert.strictEqual(formatCountdown(4 * 3600000 + 23 * 60000 + 12000), '4h 23m 12s');
+    assert.strictEqual(formatCountdown(65000), '1m 05s');
+    assert.strictEqual(formatCountdown(9000), '9s');
+
+    const now0 = Date.parse('2026-12-11T05:00:00Z');
+    const until = now0 + 125 * 1000; // 2m 05s later
+    const { document } = parseHTML('<!doctype html><html><body><div id="c"></div><div id="status"></div></body></html>');
+    const c = document.getElementById('c');
+    const status = document.getElementById('status');
+    const st = {
+        ...globalThis.OcChatModel.initial('s1'),
+        error: 'RESOURCE_EXHAUSTED: quota exceeded',
+    };
+    renderView(c, st, {
+        chat: { id: 'a'.repeat(32), dir: '/home', backend: 'agy', settings: {}, limit: { backend: 'agy', name: 'Gemini (agy)', until, estimated: false } },
+        statusHost: status,
+        backends: [{ id: 'agy', name: 'Gemini (agy)', available: true }],
+    });
+
+    const limNode = status.querySelector('[data-oc-limit-until]');
+    assert.ok(limNode, 'quota banner rendered with data-oc-limit-until');
+    tickTimes(status, now0);
+    assert.match(limNode.textContent, /Gemini \(agy\) quota reached — resets in 2m 05s · ends /);
+    tickTimes(status, now0 + 5000);
+    assert.match(limNode.textContent, /resets in 2m 00s · ends /);
+    tickTimes(status, until + 1000);
+    assert.match(limNode.textContent, /limit window ended \(.*\) — ready to retry/);
+    assert.match(limitStatusText(until, false, now0), /resets in 2m 05s · ends /);
+});
+
+test('manager.noteLimit parses compound durations + ISO timestamps and pushes lldash.limit to active chats', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-limit-'));
+    const dir = path.join(tmp, 'proj');
+    fs.mkdirSync(dir, { recursive: true });
+    let t = Date.parse('2026-12-11T05:00:00Z');
+    const mgr = S.createManager({
+        home: tmp,
+        allowRoots: [tmp],
+        sweepMs: 0,
+        now: () => t,
+        timeZone: () => 'America/Denver',
+        altBackends: { agy: fakeAltServe() },
+    });
+    try {
+        const chat = await mgr.open({ dir, backend: 'agy', owner: 'o1' });
+        const events = [];
+        const unsub = mgr.subscribe(chat.id, (e) => events.push(e));
+        await mgr.noteLimit('agy', 'Quota exceeded; try again in 1h 15m 30s');
+        const lim = mgr.limitOf('agy');
+        assert.ok(lim);
+        assert.strictEqual(lim.until, t + (3600 + 15 * 60 + 30) * 1000);
+        const ev = events.find((e) => e.type === 'lldash.limit');
+        assert.ok(ev && ev.limit && ev.limit.until === lim.until, 'lldash.limit broadcast immediately');
+
+        await mgr.noteLimit('agy', 'Quota exhausted until 2026-12-11T09:58:11Z');
+        assert.strictEqual(mgr.limitOf('agy').until, Date.parse('2026-12-11T09:58:11Z'));
+        unsub();
+    } finally {
+        await mgr.stopAll();
+        fs.rmSync(tmp, { recursive: true, force: true });
+    }
+});
+
+test('chat switcher includes a + New tab button that leaves active chat and starts a new tab', async () => {
+    const { window, document } = parseHTML('<!doctype html><html><body><div id="composer-card"><div id="composer-drawer" hidden><div id="composer-agent-slot"></div></div><textarea id="user-prompt"></textarea><div id="composer-mode-slot"></div></div><div id="chat-container"></div></body></html>');
+    const store = new Map();
+    let newChatClicks = 0;
+    globalThis.OcChatModel = require('../ui/occhat/model.js');
+    globalThis.ChatLive = require('../ui/shared/chatlive.js');
+    globalThis.PageDiet = require('../ui/shared/pagediet.js');
+    Object.assign(globalThis, {
+        window, document,
+        localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) },
+        requestAnimationFrame: (f) => setTimeout(f, 0),
+        EventSource: class { close() {} },
+        fetch: async (u) => {
+            if (String(u) === '/api/oc/status') return { ok: true, status: 200, json: async () => ({ enabled: true, hint: null, backends: [{ id: 'agy', name: 'Gemini (agy)', available: true }] }) };
+            return { ok: true, status: 200, json: async () => ({}) };
+        },
+    });
+    window.ChatHost = {
+        isNewChat: () => true, isModelLoaded: () => false,
+        adoptOc() {}, updateOc() {}, forgetOc() {}, syncComposer() {}, syncDraft() {},
+        newChat: () => { newChatClicks += 1; },
+        webState: () => ({ title: 'Web chat', busy: false, unread: 0 }),
+    };
+    await import(`../ui/occhat/index.js?newtab=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 30));
+    window.OcChat.show({ id: 'b'.repeat(32), dir: '/home', title: 'alpha', backend: 'agy' });
+    await new Promise((r) => setTimeout(r, 10));
+    const sw = document.getElementById('chat-switcher');
+    const newBtn = sw.querySelector('[data-oc-new-tab]');
+    assert.ok(newBtn, '+ New tab button rendered in #chat-switcher');
+    newBtn.onclick();
+    assert.strictEqual(newChatClicks, 1);
+    assert.strictEqual(window.OcChat.activeId(), null, 'leaves active agent chat onto the new tab');
+});
+
 

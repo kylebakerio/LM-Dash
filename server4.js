@@ -3037,7 +3037,11 @@ function agyUsageReset(bin) {
         try {
             require('child_process').execFile(bin, ['usage'], { encoding: 'utf8', timeout: 20000 }, (err, out) => {
                 if (err) return resolve(null);
-                const at = String(out).split('\n').map((l) => l.split('\t')).filter((c) => c.length >= 4 && /^0%$/.test(c[2].trim())).map((c) => Date.parse(c[3].trim())).filter(Number.isFinite);
+                const at = String(out).split('\n')
+                    .map((l) => (l.includes('\t') ? l.split('\t') : l.trim().split(/\s{2,}/)))
+                    .filter((c) => c.length >= 4 && /^0(?:\.0+)?%$/.test(c[2].trim()))
+                    .map((c) => Date.parse(c[3].trim()))
+                    .filter(Number.isFinite);
                 resolve(at.length ? Math.max(...at) : null);
             });
         } catch { resolve(null); }
