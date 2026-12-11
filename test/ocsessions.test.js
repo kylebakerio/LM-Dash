@@ -553,3 +553,9 @@ test('info(): the defaults and the driver / prompt labels, with the serve and ch
     assert.strictEqual(i.serves, 0);
     assert.strictEqual(i.chats, 0);
 });
+
+test('"/" in agentDirs allows any folder (Kyle 12-10)', async () => {
+    const { m, home } = setup({ allowRoots: ['/'] });
+    assert.strictEqual(m.allowedDir(path.join(home, 'private')), fs.realpathSync(path.join(home, 'private')));
+    assert.strictEqual(m.allowedDir('/'), '/');
+});
