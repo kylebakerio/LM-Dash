@@ -375,7 +375,7 @@ test('the view: queued messages listed under the thread; a lab wake with details
     const fold = r.querySelector('details[data-key="ev:u1"]');
     assert.ok(fold, 'the raw lines folded'); assert.match(fold.querySelector('summary').textContent, /show events \(3\)/);
     assert.ok(!fold.open, 'closed by default');
-    assert.match(r.querySelector('[data-oc-queued]').textContent, /queued -- delivered when (the current turn ends|the agent can take it): hello/);
+    assert.match(r.querySelector('[data-oc-queued]').textContent, /^queued: hello/);
     // While busy, a queued message exposes an inline "Send now" button (no browser confirm dialog)
     let sentNow = 0;
     const rb = root();
@@ -657,7 +657,7 @@ test('the view: a queued message gets Edit and Delete; Edit opens its text with 
     const r = root();
     renderView(r, st, opts());
     const q = r.querySelector('[data-oc-queued]');
-    assert.match(q.textContent, /queued -- delivered when the current turn ends: please also run the tests/);
+    assert.match(q.textContent, /^queued: please also run the tests/);
     const labels = [...q.querySelectorAll('button')].map((b) => b.textContent);
     assert.deepStrictEqual(labels, ['Send now', 'Edit', 'Delete'], 'in words (e-ink); Send now first, apart from Edit (12-09: a tap meant for it opened Edit)');
     q.querySelector('[data-oc-queued-delete]').onclick();

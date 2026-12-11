@@ -65,7 +65,8 @@ test('thinking choices follow the agent: Claude Code effort levels, opencode lev
     assert.deepStrictEqual(o.options.map((x) => x.label), ['template default', 'on · xhigh', 'on · high', 'on · medium', 'on · low', 'off']);
     assert.strictEqual(o.def, 'xhigh');
     assert.deepStrictEqual(thinkingChoices('opencode').options.map((x) => x.value), ['', 'xhigh', 'high', 'medium', 'low', 'off'], 'before a chat config');
-    assert.deepStrictEqual(thinkingChoices('agy').options.map((x) => x.value), ['']);
+    assert.deepStrictEqual(thinkingChoices('agy').options.map((x) => x.value), ['', 'none', 'low', 'medium', 'high', 'xhigh', 'max']);
+    assert.deepStrictEqual(thinkingChoices('other').options.map((x) => x.value), ['']);
     assert.strictEqual(thinkingChoices(null), null);
 });
 

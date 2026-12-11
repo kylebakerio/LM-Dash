@@ -1376,6 +1376,7 @@
     <script src="./ui/shared/pagediet.js"></script> <!-- the page's memory diet: telemetry thinned, the status stream closed while hidden, transcript windows (2026-12-07); before script.js -->
     <script src="./ui/shared/chatlive.js"></script> <!-- the chat's live pieces: message times, the prompt-reading bar, thinking sentences (2026-12-07); before script.js, which reads globalThis.ChatLive -->
     <script src="./ui/shared/composerkeys.js"></script> <!-- the chat composer's keys: Enter sends, Shift+Enter a newline (2026-12-04, Kyle); before script.js, which reads globalThis.ComposerKeys -->
+    <script src="./ui/shared/composerdraft.js"></script> <!-- unsent composer drafts kept in localStorage per chat so a PWA kill/reload never loses them (2026-12-10, Kyle); before script.js -->
     <script src="./ui/shared/composerdrawer.js"></script> <!-- the composer's settings menu (cog: toggles, closes outside / on Esc) and the web calls toggle (2026-12-08, Kyle); before script.js, which reads globalThis.ComposerDrawer -->
     <script src="./ui/shared/versioncheck.js"></script> <!-- a page that does not stay old: on return to the screen it asks for index.html again and reloads (or offers Reload) when the code hash changed (2026-12-09, Kyle's phone) -->
     <script src="./ui/shared/push.js"></script> <!-- PWA Web Push alerts for Lab manager (2026-12-06) -->

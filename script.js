@@ -3526,6 +3526,7 @@ const chatStamp = () => (window.ChatLive ? ChatLive.fmtTime(Date.now()) : new Da
 async function submitPrompt(forceInterrupt = false, { later = false } = {}) {
     const inputEl = document.getElementById('user-prompt');
     const text = inputEl.value.trim();
+    const sentDraftScope = composerDraft ? composerDraft.scope() : null;
     // an agent chat at work: empty Stop click stops the turn (ignoring bounce within 800 ms of sending);
     // typing a message queues by default (no browser confirm dialog), while the dedicated "Send now" button passes forceInterrupt = true.
     let interrupt = forceInterrupt === true;
@@ -3541,15 +3542,18 @@ async function submitPrompt(forceInterrupt = false, { later = false } = {}) {
     // on and this is a new chat's first message (the server decides; anything else comes back here as a plain chat).
     if (window.OcChat) {
         inputEl.value = '';
+        if (composerDraft && sentDraftScope) composerDraft.clear(sentDraftScope);
         syncComposerSize();
         syncAgentComposer();
         let taken = false;
         const images = attachedMedia.filter((m) => m.kind === 'image' && typeof m.dataUrl === 'string').map((m) => ({ dataUrl: m.dataUrl, name: m.name }));
         lastOcSendAt = Date.now();
-        try { taken = await window.OcChat.beforeSend(text, { images, interrupt, later }); } catch (e) { inputEl.value = text; syncComposerSize(); return; }   // unsent, never on to the model
+        try { taken = await window.OcChat.beforeSend(text, { images, interrupt, later }); } catch (e) { inputEl.value = text; if (composerDraft) composerDraft.flush(); syncComposerSize(); return; }   // unsent, never on to the model
         if (taken) {
             // an agent chat took the message and its pictures (12-04): they do not stay for the next one
             if (images.length) { attachedMedia = []; const box = document.getElementById('attached-images'); if (box) box.remove(); }
+            const tokEl = document.getElementById('input-token-count');
+            if (tokEl && !inputEl.value) tokEl.innerText = '~0 tokens';
             return;
         }
     }
@@ -3564,6 +3568,8 @@ async function submitPrompt(forceInterrupt = false, { later = false } = {}) {
     // whatever the user had typed in the meantime if they'd started drafting
     // their next message before this one finished.
     inputEl.value = '';
+    if (composerDraft && sentDraftScope) composerDraft.clear(sentDraftScope);
+    if (composerDraft) composerDraft.rebind(`web:${webSid}`);
     syncComposerSize();
 
     const timestamp = chatStamp();
@@ -4251,13 +4257,38 @@ document.getElementById('user-prompt').addEventListener('keydown', (e) => {
     if (menu && !menu.hidden) return;
     if (e.key === 'Escape' && window.OcChat && typeof window.OcChat.busy === 'function' && window.OcChat.busy()) { e.preventDefault(); window.OcChat.stop(); }
 });
-// Single-line collapsible composer + attached cog settings drawer
+// Single-line collapsible composer + attached cog settings drawer + localStorage draft persistence
+let composerDraft = null;
+function currentDraftScope() {
+    const ocId = window.OcChat && typeof window.OcChat.activeId === 'function' ? window.OcChat.activeId() : null;
+    if (ocId) return `oc:${ocId}`;
+    const saved = allChatSessions.some((s) => s.id === currentSessionId && !s.oc);
+    if (saved || chatContext.length > 0) return `web:${currentSessionId}`;
+    return 'new';
+}
+function refreshComposerAfterDraft() {
+    const up = document.getElementById('user-prompt');
+    const tok = document.getElementById('input-token-count');
+    if (tok && up) tok.innerText = `~${Math.ceil(up.value.length / 4)} tokens`;
+    syncComposerSize();
+    syncAgentComposer();
+}
+function syncComposerDraft() {
+    if (composerDraft) composerDraft.switchTo(currentDraftScope());
+}
 {
     const up = document.getElementById('user-prompt');
     if (up) {
         up.addEventListener('input', () => { syncComposerSize(); syncAgentComposer(); });
         up.addEventListener('focus', syncComposerSize);
         up.addEventListener('blur', syncComposerSize);
+        if (globalThis.ComposerDraft) {
+            composerDraft = globalThis.ComposerDraft.create({
+                input: up,
+                getScope: currentDraftScope,
+                onRestore: refreshComposerAfterDraft,
+            });
+        }
     }
     // the cog toggles the settings menu (once per tap: ui/shared/composerdrawer.js), a tap outside or Esc closes it
     const cog = document.getElementById('composer-cog-btn');
@@ -5870,6 +5901,7 @@ function renderChatHistory() {
                 }
                 const realIdx = session.messages.findIndex(m => m === msg);
                 renderChatSession(session.messages, realIdx);
+                syncComposerDraft();
             };
             msgList.appendChild(row);
         });
@@ -5888,6 +5920,7 @@ function renderChatHistory() {
                 chatContext = [...session.messages];
                 renderChatSession(chatContext, -1);
             }
+            syncComposerDraft();
             syncAgentComposer();
         };
         
@@ -5919,7 +5952,25 @@ window.ChatHost = {
         try { persistChatHistory(allChatSessions); } catch (e) { /* quota */ }
         renderChatHistory();
     },
+    ocIds: () => allChatSessions.filter((y) => y.oc && y.oc.id).map((y) => y.oc.id),
+    refreshHistory: () => renderChatHistory(),
+    // Populate owned agent chats returned by the server (verified via HttpOnly oc_owner cookie) into memory-only
+    // history so they appear in the left sidebar after a reload / PWA kill without ever saving them to localStorage.
+    restoreOc(list) {
+        if (!Array.isArray(list) || !list.length) return;
+        for (const c of list) {
+            if (!c || !c.id) continue;
+            const patch = { id: c.id, dir: c.dir || '', title: c.title || '', ...(c.pinned ? { pinned: c.pinned } : {}) };
+            const x = allChatSessions.find((y) => y.oc && y.oc.id === c.id);
+            if (x) Object.assign(x.oc, patch);
+            else allChatSessions.push({ id: String(c.updatedAt || c.createdAt || Date.now()), messages: [], oc: patch });
+        }
+        renderChatHistory();
+    },
+    syncDraft: () => syncComposerDraft(),
+    flushDraft: () => { if (composerDraft) composerDraft.flush(); },
     forgetOc(id) {
+        if (composerDraft) composerDraft.clear(`oc:${id}`);
         allChatSessions = allChatSessions.filter((y) => !(y.oc && y.oc.id === id));
         try { persistChatHistory(allChatSessions); } catch (e) { /* quota */ }
         renderChatHistory();
@@ -5951,6 +6002,7 @@ window.ChatHost = {
             if (back && back.messages.length) { currentSessionId = back.id; chatContext = [...back.messages]; renderChatSession(chatContext, -1); }
             else document.getElementById('btn-new-chat').click();
         }
+        syncComposerDraft();
         syncAgentComposer();
         if (window.OcChat && window.OcChat.refreshSwitcher) window.OcChat.refreshSwitcher();
     },
@@ -6040,7 +6092,9 @@ document.getElementById('btn-new-chat').addEventListener('click', () => {
     currentSessionId = Date.now().toString();
     document.getElementById('chat-container').innerHTML = `<div class="flex flex-col items-center justify-center h-full text-gray-600 text-sm" id="empty-state"><svg class="w-12 h-12 mb-3 opacity-20" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>New chat started. Type your prompt below.</div>`;
     updateContextUI(0, currentContextLimit);
-    document.getElementById('input-token-count').innerText = '~0 tokens';
+    syncComposerDraft();
+    const up = document.getElementById('user-prompt');
+    document.getElementById('input-token-count').innerText = `~${up ? Math.ceil(up.value.length / 4) : 0} tokens`;
     syncAgentComposer();
 });
 

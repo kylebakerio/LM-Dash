@@ -2977,9 +2977,11 @@ function agentBackends(o) {
     const strs = (a) => (Array.isArray(a) ? a.map(String) : []);
     const altBackends = {
         claude: ({ dir, settings, env, options = {} }) => new CcServe({ bin: claudeBin, cwd: dir, env, tokenFile, store: path.join(ocSessions.privateDir(home), 'claude-sessions'),
-            ask: strs(options.ask), deny: strs(options.deny), addDirs: strs(options.addDirs), model: options.model || null, permissions: options.permissions || settings.permissions }),
+            ask: strs(options.ask), deny: strs(options.deny), addDirs: strs(options.addDirs), model: (settings && settings.model) || options.model || null, permissions: options.permissions || settings.permissions }),
         agy: ({ dir, settings, env, options = {} }) => new AgyServe({ bin: agyBin, cwd: dir, env, store: path.join(ocSessions.privateDir(home), 'agy-sessions'),
-            addDirs: strs(options.addDirs), model: options.model || o.agyModel || null, permissions: options.permissions || settings.permissions, deny: strs(options.deny), pathPrepend: strs(options.pathPrepend) }),
+            addDirs: strs(options.addDirs), model: (settings && settings.model) || options.model || o.agyModel || null,
+            modelCatalog: () => ((detector.list().find((b) => b.id === 'agy') || {}).models || []),
+            permissions: options.permissions || settings.permissions, deny: strs(options.deny), pathPrepend: strs(options.pathPrepend) }),
     };
     return { altBackends, detector, agyBin };
 }

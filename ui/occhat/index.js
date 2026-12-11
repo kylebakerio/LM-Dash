@@ -21,6 +21,24 @@ import '../shared/pagediet.js';
 const M = globalThis.OcChatModel;
 const L = globalThis.ChatLive;
 const D = globalThis.PageDiet;
+// A chat's sidebar name should be a name, not a stamp (2026-12-10, Kyle). The server names a chat from its first human
+// message (lib/ocsessions.js chatName -- the same rule, kept in step by test/chatnames.test.js); this catches the chats
+// that predate it: a timestamped scratch folder, a session id, or an empty title.
+const TIMED_NAME_RE = /^[\d\W]*\d[\d\s:.TZ+\-/]*$|^(?:session|chat|tmp|scratch|new|[0-9a-f]{8,})\b/i;
+function timedName(s) {
+    const t = String(s == null ? '' : s).trim();
+    if (!t) return true;
+    if (TIMED_NAME_RE.test(t)) return true;
+    return (t.match(/\d/g) || []).length >= 6 && !/[A-Za-z]{4}/.test(t);
+}
+// The sidebar label for one chat: a name, never a stamp. Pinned chats keep the name their plugin gives them.
+export function chatLabel(chat = {}) {
+    const word = (s) => { const v = String(s == null ? '' : s).trim(); return v && !timedName(v) ? v : ''; };
+    if (chat.pinned) return chat.title || 'Lab manager';
+    const dir = word(chat.dir ? String(chat.dir).split(/[\\/]/).filter(Boolean).pop() : '');   // a dated folder never shows
+    const name = word(chat.title) || dir || 'agent chat';
+    return dir && dir !== name ? `${name} · ${dir}` : name;
+}
 // A long transcript (the Lab manager's thread: ~1,500 entries) draws its newest TRANSCRIPT_WINDOW entries; "show earlier"
 // adds TRANSCRIPT_MORE at a time (2026-12-07, the tablet's memory: most of the page's DOM was the transcript).
 export const TRANSCRIPT_WINDOW = 150, TRANSCRIPT_MORE = 200;
@@ -88,6 +106,34 @@ export function miniMarkdown(text) {
     }).join('');
 }
 
+// Shell code-block detection for the chat's inline Run button (2026-12-10, Kyle).
+const SHELL_LANGS = new Set(['bash', 'sh', 'shell', 'zsh', 'console']);
+export function isRunnableShell(lang, code) {
+    const text = String(code || '').trim();
+    if (!text) return false;
+    const l = String(lang || '').toLowerCase();
+    if (SHELL_LANGS.has(l)) return true;
+    if (l) return false;
+    // Unlabeled fenced block: allow shell-looking commands, skip URLs, JSON, markup, diffs, headings, tables
+    if (/^(?:https?:\/\/|[\[{<]|---|^\+\+\+|@@ |diff --git|#{1,6}\s|\|)/m.test(text)) return false;
+    const first = text.split('\n').map((x) => x.trim()).find((x) => x && !x.startsWith('#')) || '';
+    if (!first) return false;
+    return /^(?:\$\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=|[./~]?[a-zA-Z0-9_./-]+\b)/.test(first);
+}
+export function normalizeShellCommand(lang, code) {
+    const text = String(code || '').trim();
+    const l = String(lang || '').toLowerCase();
+    if (!text) return '';
+    if (l === 'console' || !l) {
+        const lines = text.split('\n');
+        const nonEmpty = lines.filter((x) => x.trim());
+        if (nonEmpty.length && nonEmpty.every((x) => /^\s*\$\s+/.test(x))) {
+            return lines.map((x) => x.replace(/^\s*\$\s+/, '')).join('\n').trim();
+        }
+    }
+    return text;
+}
+
 // Full safe markdown (marked + allowlist + DOMPurify via ui/shared/safemd.js) when loaded in the browser; falls back to
 // miniMarkdown in bare environments/tests. Tables are wrapped so wide tables scroll inside the answer instead of widening the page.
 export function renderMarkdown(text) {
@@ -111,12 +157,43 @@ export function liveTail(text, maxChars = 240) {
 // levels the dashboard's opencode config defines (GET /api/oc/chats/:id/config thinkLevels, lib/occonfig.js); another
 // agent: its own default only. null = a plain chat (the page's own list stays). The choice is kept per agent.
 export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+export const AGY_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 const OC_LEVELS = ['xhigh', 'high', 'medium', 'low', 'off'];
-export function thinkingChoices(backend, levels = null) {
+export const DEFAULT_CLAUDE_MODELS = [
+    { id: 'opus', label: 'Claude Opus', efforts: CLAUDE_EFFORTS },
+    { id: 'sonnet', label: 'Claude Sonnet', efforts: CLAUDE_EFFORTS },
+    { id: 'haiku', label: 'Claude Haiku', efforts: CLAUDE_EFFORTS },
+];
+export const DEFAULT_AGY_MODELS = [
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon', efforts: ['low', 'medium', 'high', 'xhigh'] },
+    { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', efforts: ['low', 'medium', 'high'] },
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', efforts: ['low', 'medium', 'high', 'xhigh'] },
+    { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', efforts: [] },
+    { id: 'gemini-pro-orchestrator', label: 'Orchestrator (Carbon)', efforts: [] },
+    { id: 'gemini-pro-orchestrator-argon', label: 'Orchestrator (Argon)', efforts: [] },
+];
+export function modelsForBackend(backend, backends = []) {
+    if (backend !== 'claude' && backend !== 'agy') return [];
+    const hit = (Array.isArray(backends) ? backends : []).find((b) => b && b.id === backend);
+    if (hit && Array.isArray(hit.models) && hit.models.length) return hit.models;
+    return backend === 'claude' ? DEFAULT_CLAUDE_MODELS : DEFAULT_AGY_MODELS;
+}
+export function thinkingChoices(backend, levels = null, modelSpec = null) {
     if (!backend) return null;
     if (backend === 'claude') {
-        return { label: 'Effort', def: 'xhigh', title: 'Claude Code --effort, sent with each message (Claude default = no --effort flag)',
-            options: [{ value: '', label: 'Claude default' }, ...CLAUDE_EFFORTS.map((l) => ({ value: l, label: l }))] };
+        const effs = modelSpec && Array.isArray(modelSpec.efforts) ? modelSpec.efforts : CLAUDE_EFFORTS;
+        return { label: 'Effort', def: effs.includes('xhigh') ? 'xhigh' : (effs.includes('high') ? 'high' : ''), title: 'Claude Code --effort, sent with each message (Claude default = no --effort flag)',
+            options: [{ value: '', label: 'Claude default' }, ...effs.map((l) => ({ value: l, label: l }))] };
+    }
+    if (backend === 'agy') {
+        const hasModelEffs = modelSpec && Array.isArray(modelSpec.efforts);
+        const effs = hasModelEffs ? modelSpec.efforts : AGY_EFFORTS;
+        if (hasModelEffs && !effs.length) {
+            return { label: 'Thinking', def: '', title: `${modelSpec.label || modelSpec.id}: uses its own default (no separate thinking level)`,
+                options: [{ value: '', label: 'model default' }] };
+        }
+        return { label: 'Thinking', def: effs.includes('high') ? 'high' : '', title: 'Gemini (agy) thinking / reasoning effort, sent with each message',
+            options: [{ value: '', label: 'Gemini default' }, ...effs.map((l) => ({ value: l, label: l }))] };
     }
     if (backend === 'opencode') {
         const lv = (Array.isArray(levels) && levels.length ? levels : OC_LEVELS).filter((l) => l && l !== 'default');
@@ -192,6 +269,25 @@ const CSS = `
 .oc-text.prose pre{background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:8px;overflow-x:auto;font-family:var(--font-mono);font-size:12px}
 .oc-text.prose table{width:auto;min-width:0}
 .oc-pre{background:var(--surface-2);border:1px solid var(--border);border-radius:6px;padding:8px;overflow-x:auto;font-family:var(--font-mono);font-size:12px;white-space:pre;max-width:100%;box-sizing:border-box}
+.oc-code-wrap{border:1px solid var(--border);border-radius:8px;background:var(--surface-2);margin:8px 0;overflow:hidden;max-width:100%}
+.oc-code-wrap>pre,.oc-text.prose .oc-code-wrap>pre{margin:0;border:0;border-radius:0;background:transparent}
+.oc-code-bar{display:flex;align-items:center;gap:6px;padding:4px 8px;border-bottom:1px solid var(--border);background:var(--surface-1);font-size:11.5px;color:var(--text-3)}
+.oc-code-lang{font-family:var(--font-mono);margin-right:auto;opacity:.85}
+.oc-code-btn{padding:2px 9px;border:1px solid var(--border);border-radius:5px;background:var(--surface-2);color:var(--text-2);font-size:11.5px;line-height:1.45;cursor:pointer;font-family:inherit}
+.oc-code-btn:hover{border-color:var(--accent-line);color:var(--text-1)}
+.oc-code-btn:disabled{opacity:.5;cursor:default}
+.oc-code-btn.oc-run{border-color:var(--accent-line);color:var(--accent);font-weight:600}
+.oc-code-btn.oc-run-confirm{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.oc-run-out{border-top:1px solid var(--border);background:var(--surface-1);padding:6px 8px;font-size:12px}
+.oc-run-out[hidden]{display:none}
+.oc-run-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;font-size:11.5px;color:var(--text-3)}
+.oc-run-status{font-family:var(--font-mono);margin-right:auto}
+.oc-run-status.ok{color:var(--ok,#4ade80)}
+.oc-run-status.err{color:var(--bad)}
+.oc-run-status.busy{color:var(--accent)}
+.oc-run-pre{margin:0;padding:6px 8px;border-radius:5px;background:var(--surface-2);border:1px solid var(--border);font-family:var(--font-mono);font-size:11.5px;line-height:1.45;white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto;color:var(--text-1)}
+.oc-run-err{color:var(--bad)}
+@media (pointer:coarse){.oc-code-btn{min-height:36px;padding:4px 12px;font-size:12.5px}}
 .oc-code{font-family:var(--font-mono);font-size:12px;background:var(--surface-2);padding:0 3px;border-radius:3px}
 .oc-table-wrap{overflow-x:auto;margin:6px 0;max-width:100%}
 .oc-table{border-collapse:collapse;font-size:12.5px}
@@ -269,6 +365,9 @@ const CSS = `
 .oc-tab{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;max-width:16rem;padding:3px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface-2);color:var(--text-2);font-size:12px;line-height:1.5;cursor:pointer;white-space:nowrap}
 .oc-tab.is-on{border-color:var(--text-1);color:var(--text-1);font-weight:600;box-shadow:inset 0 -2px 0 var(--text-1)}
 .oc-tab-title{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.oc-tab-edit{flex:none;font-size:10.5px;opacity:.6;line-height:1}
+.oc-tab.is-on:hover .oc-tab-edit{opacity:1}
+.oc-tab-rename{width:10rem;max-width:14rem;min-width:5rem;padding:0 5px;border:1px solid var(--accent-line);border-radius:5px;background:var(--surface-1);color:var(--text-1);font:inherit;font-size:12px;font-weight:500;line-height:1.4;outline:none}
 .oc-tab-words{flex:none;font-size:11px;font-weight:600;color:var(--text-3)}
 .oc-tab-mode{flex:none;font-size:10.5px;padding:0 5px;border:1px solid var(--border-strong);border-radius:6px;color:var(--text-2)}
 .oc-tab.is-busy .oc-tab-words{color:var(--accent)}
@@ -544,6 +643,163 @@ function stampTime(node, e) {
 
 // Create or patch one entry of M.view. Reusing the existing node keeps <details> open/closed state and prevents click loss
 // while streaming tokens at high speed.
+function fenceLangs(md) {
+    const out = [];
+    const parts = String(md || '').split(/```/);
+    for (let i = 1; i < parts.length; i += 2) {
+        const m = /^([\w+#.-]*)\n/.exec(parts[i]);
+        out.push(m && m[1] ? m[1].toLowerCase() : '');
+    }
+    return out;
+}
+
+// Decorate fenced code blocks inside an agent chat text bubble with Copy + inline-confirmed Run (2026-12-10, Kyle).
+// Idempotent across redraws; run output lives in opts.runResults (per conversation) so SSE updates never wipe it.
+function decorateCodeBlocks(doc, textNode, entryId, opts, rawMd = '') {
+    if (!textNode || !opts || typeof opts.onRun !== 'function') return;
+    const pres = [...textNode.querySelectorAll('pre')].filter((p) => !p.closest('.oc-run-out'));
+    let langs = null;
+    let idx = 0;
+    for (const pre of pres) {
+        const blockIdx = idx++;
+        const runKey = `${entryId || 'm'}:${blockIdx}`;
+        let wrap = pre.parentNode && pre.parentNode.classList && pre.parentNode.classList.contains('oc-code-wrap') ? pre.parentNode : null;
+        if (!wrap) {
+            const codeEl = pre.querySelector('code');
+            const rawText = codeEl ? codeEl.textContent : pre.textContent;
+            const cls = codeEl ? String(codeEl.getAttribute('class') || '') : '';
+            const lm = /\blanguage-([a-z0-9+#._-]+)/i.exec(cls);
+            if (!lm && !langs && rawMd) langs = fenceLangs(rawMd);
+            const lang = lm ? lm[1].toLowerCase() : ((langs && langs[blockIdx]) || '');
+            const runnable = isRunnableShell(lang, rawText);
+            const cmd = runnable ? normalizeShellCommand(lang, rawText) : '';
+
+            wrap = el(doc, 'div', 'oc-code-wrap');
+            wrap.setAttribute('data-oc-code-key', runKey);
+            const bar = el(doc, 'div', 'oc-code-bar');
+            bar.appendChild(el(doc, 'span', 'oc-code-lang', lang || (runnable ? 'shell' : 'code')));
+
+            const copyBtn = el(doc, 'button', 'oc-code-btn', 'Copy');
+            copyBtn.type = 'button';
+            copyBtn.setAttribute('data-oc-copy', '');
+            copyBtn.onclick = () => {
+                const txt = String(rawText || '').replace(/\n$/, '');
+                const done = () => { copyBtn.textContent = 'Copied'; setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1400); };
+                if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+                    navigator.clipboard.writeText(txt).then(done).catch(() => {});
+                } else { done(); }
+            };
+            bar.appendChild(copyBtn);
+
+            if (runnable) {
+                let confirmTimer = null;
+                const runBtn = el(doc, 'button', 'oc-code-btn oc-run', 'Run');
+                runBtn.type = 'button';
+                runBtn.setAttribute('data-oc-run', '');
+                runBtn.title = `Run in ${(opts.chat && opts.chat.dir) || 'chat folder'}`;
+                const confirmBtn = el(doc, 'button', 'oc-code-btn oc-run-confirm', 'Confirm run');
+                confirmBtn.type = 'button';
+                confirmBtn.setAttribute('data-oc-run-confirm', '');
+                confirmBtn.hidden = true;
+                const cancelBtn = el(doc, 'button', 'oc-code-btn', 'Cancel');
+                cancelBtn.type = 'button';
+                cancelBtn.setAttribute('data-oc-run-cancel', '');
+                cancelBtn.hidden = true;
+
+                const resetConfirm = () => {
+                    clearTimeout(confirmTimer); confirmTimer = null;
+                    runBtn.hidden = false; confirmBtn.hidden = true; cancelBtn.hidden = true;
+                };
+                runBtn.onclick = () => {
+                    runBtn.hidden = true; confirmBtn.hidden = false; cancelBtn.hidden = false;
+                    clearTimeout(confirmTimer);
+                    confirmTimer = setTimeout(resetConfirm, 6000);
+                };
+                cancelBtn.onclick = resetConfirm;
+                confirmBtn.onclick = () => {
+                    resetConfirm();
+                    opts.onRun(cmd, runKey);
+                };
+                wrap._ocRunBtn = runBtn;
+                bar.append(runBtn, confirmBtn, cancelBtn);
+            }
+
+            const outBox = el(doc, 'div', 'oc-run-out');
+            outBox.hidden = true;
+            wrap._ocOutBox = outBox;
+            wrap._ocCmd = cmd;
+
+            pre.parentNode.insertBefore(wrap, pre);
+            wrap.append(bar, pre, outBox);
+        }
+
+        // Sync run status/output panel from conversation state
+        const rec = opts.runResults && typeof opts.runResults.get === 'function' ? opts.runResults.get(runKey) : null;
+        const sig = rec ? `${rec.status}|${rec.note || ''}|${rec.error || ''}|${rec.result ? `${rec.result.ok}:${rec.result.code}:${rec.result.durationMs}:${(rec.result.stdout || '').length}:${(rec.result.stderr || '').length}` : ''}` : '';
+        if (wrap._ocRunSig === sig) continue;
+        wrap._ocRunSig = sig;
+        const outBox = wrap._ocOutBox;
+        const runBtn = wrap._ocRunBtn;
+        if (runBtn) {
+            const busy = !!(rec && (rec.status === 'running' || rec.status === 'detached'));
+            runBtn.disabled = busy;
+            runBtn.textContent = rec && rec.status === 'running' ? 'Running…' : 'Run';
+        }
+        if (!outBox) continue;
+        if (!rec) { outBox.hidden = true; outBox.textContent = ''; continue; }
+        outBox.hidden = false;
+        outBox.textContent = '';
+
+        const head = el(doc, 'div', 'oc-run-head');
+        const st = el(doc, 'span', 'oc-run-status');
+        if (rec.status === 'running') {
+            st.className = 'oc-run-status busy';
+            st.textContent = `Running in ${(opts.chat && opts.chat.dir) || 'chat folder'}…`;
+        } else if (rec.status === 'detached') {
+            st.className = 'oc-run-status busy';
+            st.textContent = rec.note || '↻ Running detached (restarting dashboard)…';
+        } else if (rec.status === 'error') {
+            st.className = 'oc-run-status err';
+            st.textContent = `✕ ${rec.error || 'failed to run'}`;
+        } else if (rec.result) {
+            const r = rec.result;
+            const dur = r.durationMs != null ? ` · ${(r.durationMs / 1000).toFixed(r.durationMs < 10000 ? 1 : 0)}s` : '';
+            st.className = `oc-run-status ${r.ok ? 'ok' : 'err'}`;
+            st.textContent = r.timedOut ? `✕ timed out${dur}` : `${r.ok ? '✓' : '✕'} exit ${r.code ?? '?'}${dur}`;
+        }
+        head.appendChild(st);
+
+        if (rec.status === 'done' && rec.result && typeof opts.onSendOutput === 'function') {
+            const sendBtn = el(doc, 'button', 'oc-code-btn', 'Send output');
+            sendBtn.type = 'button';
+            sendBtn.onclick = () => {
+                const r = rec.result;
+                const combined = [r.stdout, r.stderr].filter(Boolean).join('\n').trim();
+                const snippet = combined.length > 4000 ? `${combined.slice(0, 4000)}\n...(truncated)` : (combined || '(no output)');
+                opts.onSendOutput(`Ran \`${String(rec.command || wrap._ocCmd || '').split('\n')[0]}\` (exit ${r.code ?? '?'}):\n\`\`\`\n${snippet}\n\`\`\``);
+            };
+            head.appendChild(sendBtn);
+        }
+        if (rec.status !== 'running' && typeof opts.onRunDismiss === 'function') {
+            const hideBtn = el(doc, 'button', 'oc-code-btn', 'Hide');
+            hideBtn.type = 'button';
+            hideBtn.onclick = () => opts.onRunDismiss(runKey);
+            head.appendChild(hideBtn);
+        }
+        outBox.appendChild(head);
+
+        if (rec.status === 'done' && rec.result) {
+            const r = rec.result;
+            const outPre = el(doc, 'pre', 'oc-run-pre');
+            if (r.stdout) outPre.appendChild(doc.createTextNode(r.stdout));
+            if (r.stderr) outPre.appendChild(el(doc, 'span', 'oc-run-err', (r.stdout && !r.stdout.endsWith('\n') ? '\n' : '') + r.stderr));
+            if (!r.stdout && !r.stderr) outPre.textContent = '(no output)';
+            if (r.truncated) outPre.appendChild(el(doc, 'span', 'oc-run-err', '\n[output truncated]'));
+            outBox.appendChild(outPre);
+        }
+    }
+}
+
 function createEntryNode(doc, e, waitId, opts, live, now) {
     if (e.kind === 'user' && e.details && e.details.length) {
         const d = el(doc, 'div', 'oc-user oc-followup');
@@ -564,6 +820,7 @@ function createEntryNode(doc, e, waitId, opts, live, now) {
         const d = el(doc, 'div', 'oc-text prose');
         d.innerHTML = renderMarkdown(e.text);
         d._ocRaw = e.text;
+        decorateCodeBlocks(doc, d, e.id, opts, e.text);
         stampTime(d, e);
         return d;
     }
@@ -604,6 +861,7 @@ function patchEntryNode(doc, node, e, waitId, opts, live, now) {
     if (e.kind === 'tool') { patchToolNode(doc, node, e, waitId, now); return; }
     if (e.kind === 'text') {
         if (node._ocRaw !== e.text) { node.innerHTML = renderMarkdown(e.text); node._ocRaw = e.text; }
+        decorateCodeBlocks(doc, node, e.id, opts, e.text);
         stampTime(node, e);
         return;
     }
@@ -994,20 +1252,22 @@ export function renderView(root, state, opts = {}) {
     const moreRow = hostRow || more.querySelector('[data-oc-settings-row]');
     more.style.display = hostRow ? 'none' : '';
     const ocBackend = (chat.backend || 'opencode') === 'opencode';
+    const curBackend = chat.backend || 'opencode';
     const ctxI = ocBackend ? ctxInfo(state, opts.window, chat) : { text: '', title: '' };
     const ctx = ctxI.text;
     opts = { ...opts, compactAt: ocBackend ? compactionPoint(chat, opts.window) : null };
     const bks = (opts.backends || []).filter((b) => b.available || b.id === chat.backend);
     const bksAll = (opts.backends || []).filter((b) => b.available || b.id === chat.backend || b.limitText);
-    const modes = !chat.pinned && Array.isArray(opts.modes) && opts.modes.length && chat.settings && chat.settings.mode ? opts.modes : null;
-    const settingsSig = JSON.stringify([chat.id, chat.dir, chat.pinned, chat.backend, chat.pendingBackend || null, opts.model, ctx, chat.settings, chat.controls, bksAll.map((b) => [b.id, b.name, b.limitText || '']), !!hostRow, modes && modes.map((m) => m.id)]);
+    const bkModels = modelsForBackend(curBackend, opts.backends);
+    const modes = ocBackend && !chat.pinned && Array.isArray(opts.modes) && opts.modes.length && chat.settings && chat.settings.mode ? opts.modes : null;
+    const settingsSig = JSON.stringify([chat.id, chat.dir, chat.pinned, chat.backend, chat.pendingBackend || null, ocBackend ? opts.model : null, ctx, chat.settings, chat.controls, bksAll.map((b) => [b.id, b.name, b.limitText || '']), bkModels.map((m) => m.id), !!hostRow, modes && modes.map((m) => m.id)]);
     if (moreRow._ocSig !== settingsSig) {
         moreRow._ocSig = settingsSig;
         moreRow.textContent = '';
         const target = hostRow ? el(doc, 'div', 'oc-drawer-active') : moreRow;
         if (hostRow) moreRow.appendChild(target);
         target.appendChild(el(doc, 'span', 'oc-chip', `📁 ${chat.dir || ''}`));
-        if (opts.model) target.appendChild(el(doc, 'span', 'oc-chip', String(opts.model).split('/').pop()));
+        if (ocBackend && opts.model) target.appendChild(el(doc, 'span', 'oc-chip', String(opts.model).split('/').pop()));
         const s = chat.settings || {};
         if (chat.pinned) {
             if (bksAll.length) {
@@ -1032,7 +1292,30 @@ export function renderView(root, state, opts = {}) {
                 input.setAttribute('data-oc-control', c.key);
                 target.appendChild(lab);
             }
-        } else target.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'task driver' : 'no task driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
+        } else if (ocBackend) {
+            target.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'task driver' : 'no task driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
+        } else {
+            target.appendChild(el(doc, 'span', 'oc-chip', s.permissions === 'ask' ? 'asks first' : 'allow all'));
+        }
+        // Backend-specific model picker for Claude Code and Gemini (agy), live from next message
+        if (!ocBackend && bkModels.length && opts.onModel) {
+            const lab = el(doc, 'label', 'oc-chip', 'model ');
+            const sel = el(doc, 'select', null);
+            const defName = curBackend === 'claude' ? 'Claude default' : 'Gemini default';
+            const defOpt = el(doc, 'option', null, defName); defOpt.value = ''; if (!s.model) defOpt.selected = true; sel.appendChild(defOpt);
+            let matched = !s.model;
+            for (const m of bkModels) {
+                const o = el(doc, 'option', null, m.label || m.id);
+                o.value = m.id;
+                if (s.model && s.model === m.id) { o.selected = true; matched = true; }
+                sel.appendChild(o);
+            }
+            if (s.model && !matched) { const o = el(doc, 'option', null, s.model); o.value = s.model; o.selected = true; sel.appendChild(o); }
+            sel.setAttribute('data-oc-model', '');
+            sel.title = 'Model for this chat, applied from the next message';
+            sel.onchange = () => opts.onModel(sel.value || null);
+            lab.appendChild(sel); target.appendChild(lab);
+        }
         // this browser is remembered for agent chats (12-09): forgetting it is one tap
         if (opts.onForgetDevice) {
             const fb = el(doc, 'button', 'oc-btn', 'Forget this device'); fb.type = 'button'; fb.setAttribute('data-oc-forget-device', '');
@@ -1049,7 +1332,7 @@ export function renderView(root, state, opts = {}) {
             sel.onchange = () => opts.onMode && opts.onMode(sel.value);
             lab.appendChild(sel); target.appendChild(lab);
         }
-        if (hostRow && (chat.pinned || modes)) target.appendChild(el(doc, 'div', 'oc-note', 'Changes here apply at once, from the chat\'s next message: there is nothing to save.'));
+        if (hostRow && (chat.pinned || modes || (!ocBackend && bkModels.length))) target.appendChild(el(doc, 'div', 'oc-note', 'Changes here apply at once, from the chat\'s next message: there is nothing to save.'));
         if (ctx) { const cc = el(doc, 'span', 'oc-chip', ctx); cc.title = ctxI.title; cc.setAttribute('data-oc-ctx', ''); target.appendChild(cc); }
     }
 
@@ -1279,7 +1562,7 @@ export function renderView(root, state, opts = {}) {
     for (let qi = 0; qi < (chat.queued || []).length; qi += 1) {
         const raw = chat.queued[qi];
         const q = typeof raw === 'string' ? { id: null, text: raw } : (raw || { id: null, text: '' });
-        const qText = raw && raw.later ? `left for the next check-in (no test is paused for it): ${q.text}` : `queued -- delivered when ${busy ? 'the current turn ends' : 'the agent can take it'}: ${q.text}`;
+        const qText = raw && raw.later ? `left for the next check-in (no test is paused for it): ${q.text}` : `queued: ${q.text}`;
         const canSendNow = !!(busy && opts.onStop);
         const canEdit = !!(q.id && edits && opts.onQueueEdit && opts.onQueueDelete);
         const editing = canEdit && edits.has(q.id);
@@ -1437,7 +1720,7 @@ function boot() {
     let pageThinking = null;   // the page's own list, for a plain chat: { html, value, label, title }
     let thinkingShown = null;  // what the select shows now: 'plain' | backend|levels
     let thinkingFor = 'plain'; // whose choice a change is saved as
-    function syncThinking() {
+    function syncThinking(override = null) {
         const sel = doc.getElementById('chat-thinking');
         if (!sel) return;
         const lab = sel.closest('label');
@@ -1446,17 +1729,30 @@ function boot() {
             pageThinking = { html: sel.innerHTML, value: sel.value, label: span ? span.textContent : 'Thinking', title: lab ? lab.title : '' };
             sel.addEventListener('change', () => lsSet(LS_THINK + thinkingFor, sel.value));
         }
-        let bk = null;
-        try {
-            bk = agentBackend({ mode: !!lsGet(LS_MODE, false), settings: settings(), setup, active,
-                newChat: !!(window.ChatHost && window.ChatHost.isNewChat && window.ChatHost.isNewChat()) });
-        } catch { bk = null; }
+        let bk = override && 'backend' in override ? override.backend : null;
+        if (!(override && 'backend' in override)) {
+            try {
+                bk = agentBackend({ mode: !!lsGet(LS_MODE, false), settings: settings(), setup, active,
+                    newChat: !!(window.ChatHost && window.ChatHost.isNewChat && window.ChatHost.isNewChat()) });
+            } catch { bk = null; }
+        }
+        // Web-chat-only drawer fields (System prompt, Extra kwargs JSON) only apply to plain Web chat, not Agent/Lab modes
+        for (const fid of ['system-prompt', 'chat-kwargs']) {
+            const inp = doc.getElementById(fid);
+            const fld = inp && inp.closest('.composer-drawer-field');
+            if (fld) fld.hidden = !!bk;
+        }
+        const bks = (cfg && cfg.backends) || setup.backends || [];
+        const modelId = override && 'model' in override ? override.model : (active && active.chat ? (active.chat.settings && active.chat.settings.model) || null : (settings().model || null));
+        const bkModels = modelsForBackend(bk, bks);
+        const modelSpec = modelId ? bkModels.find((m) => m.id === modelId) || null : null;
         const levels = bk === 'opencode' && cfg && Array.isArray(cfg.thinkLevels) ? cfg.thinkLevels : null;
-        const key = bk ? `${bk}|${(levels || []).join(',')}` : 'plain';
+        const effKey = modelSpec && Array.isArray(modelSpec.efforts) ? modelSpec.efforts.join(',') : '';
+        const key = bk ? `${bk}|${(levels || []).join(',')}|${modelId || ''}|${effKey}` : 'plain';
         if (key === thinkingShown) return;
         thinkingShown = key;
-        thinkingFor = bk || 'plain';
-        const ch = thinkingChoices(bk, levels);
+        thinkingFor = bk ? `${bk}${modelId ? `.${modelId}` : ''}` : 'plain';
+        const ch = thinkingChoices(bk, levels, modelSpec);
         if (!ch) {
             sel.innerHTML = pageThinking.html;
             if (span) span.textContent = pageThinking.label;
@@ -1466,7 +1762,7 @@ function boot() {
             if (span) span.textContent = ch.label;
             if (lab) lab.title = ch.title;
         }
-        const saved = lsGet(LS_THINK + thinkingFor, null);
+        const saved = lsGet(LS_THINK + thinkingFor, bk ? lsGet(LS_THINK + bk, null) : null);
         const def = ch ? ch.def : pageThinking.value;
         sel.value = saved != null && [...sel.options].some((o) => o.value === saved) ? saved : def;
     }
@@ -1516,29 +1812,43 @@ function boot() {
             if (!c) return;
             const agentSlot = doc.getElementById('composer-agent-slot');
             const statusSlot = doc.getElementById('composer-status-slot');
-            renderView(c, active.state, {
-                chat: active.chat, model: cfg && cfg.model && cfg.model.model, window: (active.chat.settings && active.chat.settings.window) || (cfg && cfg.model && cfg.model.ctx),
-                tasks: active.tasks, error: active.error, greeting: active.greeting || null, loading: active.loading || null, prefill: prefillNow(),
+            const conv = active;
+            const cid = conv.chat.id;
+            renderView(c, conv.state, {
+                chat: conv.chat, model: cfg && cfg.model && cfg.model.model, window: (conv.chat.settings && conv.chat.settings.window) || (cfg && cfg.model && cfg.model.ctx),
+                tasks: conv.tasks, error: conv.error, greeting: conv.greeting || null, loading: conv.loading || null, prefill: prefillNow(),
                 planOpen: !!lsGet('occhat.planOpen', false), onPlanToggle: (o) => lsSet('occhat.planOpen', !!o),
                 resume, onRelaunch: relaunchModel,
                 queueEdits, redraw: draw,
+                runResults: conv.runs,
+                onRun: (command, runKey) => runCodeBlock(conv, command, runKey),
+                onRunDismiss: (runKey) => { conv.runs.delete(runKey); if (conv === active) draw(); },
+                onSendOutput: (text) => {
+                    const inp = doc.getElementById('user-prompt');
+                    if (!inp) return;
+                    inp.value = inp.value ? `${inp.value}\n\n${text}` : text;
+                    if (window.ChatHost && typeof window.ChatHost.flushDraft === 'function') window.ChatHost.flushDraft();
+                    try { inp.focus(); } catch { /* ignore */ }
+                    syncComposer();
+                },
                 onQueueEdit: (qid, text) => queueOp({ id: qid, text }),
                 onQueueDelete: (qid) => queueOp({ id: qid, delete: true }),
                 settingsHost: agentSlot || null,
                 statusHost: statusSlot || null,
-                onStop: () => api('POST', `/api/oc/chats/${active.chat.id}/abort`).catch((e) => { active.error = e.message; draw(); }),
+                onStop: () => api('POST', `/api/oc/chats/${cid}/abort`).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
                 // a queued message's Send now (12-09): stop the running turn, saying why; the queued message(s) go next
-                onSendNow: () => api('POST', `/api/oc/chats/${active.chat.id}/abort`, { sendNow: true }).catch((e) => { active.error = e.message; draw(); }),
-                onReply: (id, reply) => api('POST', `/api/oc/chats/${active.chat.id}/permission`, { requestId: id, reply }).catch((e) => { active.error = e.message; draw(); }),
-                onAnswer: (rq, answers) => api('POST', `/api/oc/chats/${active.chat.id}/question`, { requestId: rq, answers }).then(() => true, (e) => { active.error = e.message; draw(); return false; }),
-                onDismiss: (rq) => api('POST', `/api/oc/chats/${active.chat.id}/question`, { requestId: rq, reject: true }).catch((e) => { active.error = e.message; draw(); }),
+                onSendNow: () => api('POST', `/api/oc/chats/${cid}/abort`, { sendNow: true }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
+                onReply: (id, reply) => api('POST', `/api/oc/chats/${cid}/permission`, { requestId: id, reply }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
+                onAnswer: (rq, answers) => api('POST', `/api/oc/chats/${cid}/question`, { requestId: rq, answers }).then(() => true, (e) => { conv.error = e.message; if (conv === active) draw(); return false; }),
+                onDismiss: (rq) => api('POST', `/api/oc/chats/${cid}/question`, { requestId: rq, reject: true }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
                 backends: (cfg && cfg.backends) || setup.backends || [],
-                onControl: (key, value) => api('POST', `/api/oc/chats/${active.chat.id}/control`, { key, value }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
+                onControl: (key, value) => api('POST', `/api/oc/chats/${cid}/control`, { key, value }).then((r) => { conv.chat = { ...conv.chat, ...r.chat }; conv.error = null; if (conv === active) draw(); }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
                 modes: (cfg && cfg.modes) || setup.modes || null,
-                onMode: (mode) => api('POST', `/api/oc/chats/${active.chat.id}/settings`, { settings: { mode } }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); drawSwitcher(); }).catch((e) => { active.error = e.message; draw(); }),
-                onForgetDevice: (b) => api('POST', '/api/oc/device/forget', {}).then(() => { b.textContent = 'This device is forgotten'; b.disabled = true; }).catch((e) => { active.error = e.message; draw(); }),
-                onBackend: (backend) => api('POST', `/api/oc/chats/${active.chat.id}/backend`, { backend }).then((r) => { active.chat = { ...active.chat, ...r.chat }; active.error = null; draw(); }).catch((e) => { active.error = e.message; draw(); }),
-                onClose: () => { const id = active.chat.id; api('DELETE', `/api/oc/chats/${id}`).catch(() => {}); if (window.ChatHost) window.ChatHost.forgetOc(id); drop(id); OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); },
+                onMode: (mode) => api('POST', `/api/oc/chats/${cid}/settings`, { settings: { mode } }).then((r) => { conv.chat = { ...conv.chat, ...r.chat }; conv.error = null; if (conv === active) draw(); drawSwitcher(); }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
+                onModel: (model) => api('POST', `/api/oc/chats/${cid}/settings`, { settings: { model: model || null } }).then((r) => { conv.chat = { ...conv.chat, ...r.chat }; conv.error = null; if (conv === active) { draw(); syncThinking(); } }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
+                onForgetDevice: (b) => api('POST', '/api/oc/device/forget', {}).then(() => { b.textContent = 'This device is forgotten'; b.disabled = true; }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
+                onBackend: (backend) => api('POST', `/api/oc/chats/${cid}/backend`, { backend }).then((r) => { conv.chat = { ...conv.chat, ...r.chat }; conv.error = null; if (conv === active) { draw(); syncThinking(); } }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
+                onClose: () => { api('DELETE', `/api/oc/chats/${cid}`).catch(() => {}); if (window.ChatHost) window.ChatHost.forgetOc(cid); drop(cid); if (conv === active) { OcChat.leave(); if (window.ChatHost) window.ChatHost.newChat(); } },
             });
             syncComposer();
         });
@@ -1573,12 +1883,60 @@ function boot() {
         loadResume();
     }
 
+    async function runCodeBlock(conv, command, runKey) {
+        if (!conv || !conv.chat || !conv.chat.id || !command) return;
+        const chatId = conv.chat.id;
+        conv.runs.set(runKey, { status: 'running', command, startedAt: Date.now() });
+        if (conv === active) draw();
+        try {
+            const r = await api('POST', `/api/oc/chats/${chatId}/exec`, { command });
+            if (r && r.detached) {
+                conv.runs.set(runKey, { status: 'detached', command, result: r, note: '↻ Restarting dashboard in background — waiting for server…' });
+                if (conv === active) draw();
+                waitForDashboardReload(conv, runKey);
+                return;
+            }
+            conv.runs.set(runKey, { status: 'done', command, result: r });
+        } catch (e) {
+            conv.runs.set(runKey, { status: 'error', command, error: (e && e.message) || 'command failed' });
+        }
+        if (conv === active) draw();
+    }
+    function waitForDashboardReload(conv, runKey) {
+        const started = Date.now();
+        let sawDown = false;
+        const poll = async () => {
+            if (Date.now() - started > 30000) {
+                const cur = conv.runs.get(runKey);
+                if (cur && cur.status === 'detached') {
+                    conv.runs.set(runKey, { ...cur, status: 'error', error: 'Timed out waiting for dashboard — refresh manually.' });
+                    if (conv === active) draw();
+                }
+                return;
+            }
+            try {
+                const r = await fetch('/api/oc/status', { cache: 'no-store', credentials: 'same-origin' });
+                if (r.ok && (sawDown || Date.now() - started >= 2800)) {
+                    const cur = conv.runs.get(runKey);
+                    if (cur) conv.runs.set(runKey, { ...cur, note: '✓ Dashboard is back — reloading…' });
+                    if (conv === active) draw();
+                    setTimeout(() => { try { window.location.reload(); } catch { /* ignore */ } }, 400);
+                    return;
+                }
+            } catch {
+                sawDown = true;
+            }
+            setTimeout(poll, 1200);
+        };
+        setTimeout(poll, 1200);
+    }
+
     // ---- conversations
     const chatTabShown = () => { const c = container(); return !!c && !(c.classList && c.classList.contains('hidden')); };
     const onScreen = (conv) => conv === active && chatTabShown() && !doc.hidden;
     function convOf(chat) {
         let conv = convs.get(chat.id);
-        if (!conv) { conv = { chat: { ...chat }, state: null, es: null, tasks: null, error: null, loading: null, greeting: null, unread: 0, polledBusy: false }; convs.set(chat.id, conv); }
+        if (!conv) { conv = { chat: { ...chat }, state: null, es: null, tasks: null, error: null, loading: null, greeting: null, unread: 0, polledBusy: false, runs: new Map() }; convs.set(chat.id, conv); }
         return conv;
     }
     function drop(id) {
@@ -1612,7 +1970,8 @@ function boot() {
         }
         else if (e.type === 'lldash.error') conv.error = e.error;
         else if (e.type === 'lldash.question') { if (conv.state) conv.state = { ...conv.state, questions: (conv.state.questions || []).map((q) => (q.id === e.id ? { ...q, expiresAt: e.expiresAt } : q)) }; }
-        else if (e.type === 'lldash.settings') { conv.chat = { ...conv.chat, settings: e.settings }; drawSwitcher(); }   // its mode word
+        else if (e.type === 'lldash.settings') { conv.chat = { ...conv.chat, settings: e.settings }; drawSwitcher(); if (conv === active) syncThinking(); }   // its mode word / model
+        else if (e.type === 'lldash.title') { conv.chat = { ...conv.chat, title: e.title }; if (window.ChatHost) window.ChatHost.updateOc(conv.chat.id, { title: e.title }); drawSwitcher(); }
         else if (e.type === 'lldash.controls') conv.chat = { ...conv.chat, controls: e.controls };
         else if (e.type === 'lldash.progress') { if (conv.state) conv.state = { ...conv.state, progress: e.progress }; }
         else if (conv.state) conv.state = M.reduce(conv.state, e);
@@ -1668,6 +2027,7 @@ function boot() {
         if (!active && window.ChatHost && typeof window.ChatHost.parkWeb === 'function') { try { window.ChatHost.parkWeb(); } catch { /* the page's */ } }
         queueEdits.clear();
         active = conv;
+        if (window.ChatHost && typeof window.ChatHost.syncDraft === 'function') window.ChatHost.syncDraft();
         conv.unread = 0;
         if (!conv.state && !conv.loading) { conv.loading = { since: Date.now(), failed: null }; watchLoading(conv); }
         const c = container();
@@ -1706,41 +2066,97 @@ function boot() {
         return '';
     }
     let switcherSig = null;
+    let renamingId = null;   // chat id currently showing an inline rename input in the switcher
     // a chat's interaction mode in a word (2026-12-08): only where the kit's mode plugin gave it one
     const MODE_WORDS = { autonomous: 'autonomous', 'plan-first': 'plan first', interactive: 'interactive' };
     const modeWord = (chat) => (chat && chat.settings && MODE_WORDS[chat.settings.mode]) || null;
+    async function commitRename(conv, raw) {
+        renamingId = null;
+        const next = String(raw || '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim();
+        const prev = String(conv.chat.title || '').trim();
+        if (!next || next === prev) { drawSwitcher(); return; }
+        conv.chat = { ...conv.chat, title: next };
+        if (window.ChatHost) window.ChatHost.updateOc(conv.chat.id, { title: next });
+        drawSwitcher();
+        try {
+            const r = await api('POST', `/api/oc/chats/${conv.chat.id}/rename`, { title: next });
+            if (r && r.chat) {
+                conv.chat = { ...conv.chat, ...r.chat };
+                if (window.ChatHost) window.ChatHost.updateOc(conv.chat.id, { title: conv.chat.title });
+            }
+        } catch (e) {
+            conv.chat = { ...conv.chat, title: prev };
+            if (window.ChatHost) window.ChatHost.updateOc(conv.chat.id, { title: prev });
+            conv.error = `rename: ${e.message}`;
+            if (conv === active) draw();
+        }
+        drawSwitcher();
+    }
     function drawSwitcher() {
         const sw = ensureSwitcher();
         if (!sw) return;
         const web = (window.ChatHost && typeof window.ChatHost.webState === 'function' && window.ChatHost.webState()) || { title: 'Web chat', busy: false, unread: 0 };
-        const tabs = [{ key: 'web', title: web.title || 'Web chat', words: web.busy ? 'working' : web.unread ? `${web.unread} new` : '', on: !active, busy: !!web.busy }];
+        const tabs = [{ key: 'web', title: web.title || 'Web chat', words: web.busy ? 'working' : web.unread ? `${web.unread} new` : '', on: !active, busy: !!web.busy, pinned: false }];
         for (const conv of convs.values()) {
-            const base = conv.chat.dir ? String(conv.chat.dir).split('/').pop() : '';
-            const t = conv.chat.pinned ? (conv.chat.title || 'Lab manager') : `${conv.chat.title || 'agent'}${base && base !== conv.chat.title ? ` · ${base}` : ''}`;
-            tabs.push({ key: conv.chat.id, title: t, words: convWords(conv), mode: conv.chat.pinned ? null : modeWord(conv.chat), on: conv === active, busy: convWords(conv) === 'working', asks: convWords(conv) === 'waiting for you' });
+            const t = chatLabel(conv.chat);   // a name, never a date (12-10)
+            tabs.push({ key: conv.chat.id, title: t, rawTitle: conv.chat.title || '', words: convWords(conv), mode: conv.chat.pinned ? null : modeWord(conv.chat), on: conv === active, busy: convWords(conv) === 'working', asks: convWords(conv) === 'waiting for you', pinned: !!conv.chat.pinned });
         }
         const show = convs.size > 0 && chatTabShown();
-        const sig = JSON.stringify([show, tabs]);
+        const sig = JSON.stringify([show, renamingId, tabs]);
         if (sig === switcherSig) return;
         switcherSig = sig;
         sw.hidden = !show;
         sw.textContent = '';
         if (!show) return;
         for (const t of tabs) {
+            const canRename = !!(t.on && t.key !== 'web' && !t.pinned);
+            if (canRename && renamingId === t.key) {
+                const conv = convs.get(t.key);
+                const box = el(doc, 'div', `oc-tab is-on${t.busy ? ' is-busy' : ''}${t.asks ? ' is-asking' : ''}`);
+                box.setAttribute('data-conv', t.key);
+                if (t.busy || t.asks) { const d = el(doc, 'span', 'oc-tab-dot'); d.setAttribute('aria-hidden', 'true'); box.appendChild(d); }
+                const inp = el(doc, 'input', 'oc-tab-rename');
+                inp.type = 'text';
+                inp.maxLength = 80;
+                inp.value = t.rawTitle || t.title;
+                inp.setAttribute('data-oc-rename-input', '');
+                inp.setAttribute('aria-label', 'Rename chat session');
+                let done = false;
+                const finish = (save) => {
+                    if (done) return;
+                    done = true;
+                    if (save && conv) commitRename(conv, inp.value);
+                    else { renamingId = null; drawSwitcher(); }
+                };
+                inp.addEventListener('keydown', (ev) => {
+                    if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+                    else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+                });
+                inp.addEventListener('blur', () => finish(true));
+                box.appendChild(inp);
+                if (t.words) box.appendChild(el(doc, 'span', 'oc-tab-words', t.words));
+                sw.appendChild(box);
+                setTimeout(() => { try { inp.focus(); inp.select(); } catch { /* ignore */ } }, 0);
+                continue;
+            }
             const b = el(doc, 'button', `oc-tab${t.on ? ' is-on' : ''}${t.busy ? ' is-busy' : ''}${t.asks ? ' is-asking' : ''}`);
             b.type = 'button';
             b.setAttribute('role', 'tab');
             b.setAttribute('aria-selected', t.on ? 'true' : 'false');
             b.setAttribute('data-conv', t.key);
-            b.title = `${t.title}${t.words ? ` (${t.words})` : ''}`;
+            b.title = `${t.title}${t.words ? ` (${t.words})` : ''}${canRename ? ' — click to rename' : ''}`;
             if (t.busy || t.asks) { const d = el(doc, 'span', 'oc-tab-dot'); d.setAttribute('aria-hidden', 'true'); b.appendChild(d); }
             b.appendChild(el(doc, 'span', 'oc-tab-title', t.title));
+            if (canRename) { const ed = el(doc, 'span', 'oc-tab-edit', '✎'); ed.setAttribute('aria-hidden', 'true'); b.appendChild(ed); }
             if (t.mode) { const mw = el(doc, 'span', 'oc-tab-mode', t.mode); mw.setAttribute('data-oc-tab-mode', ''); mw.title = `how the agent works in this chat: ${t.mode}`; b.appendChild(mw); }
             if (t.words) b.appendChild(el(doc, 'span', 'oc-tab-words', t.words));
             b.onclick = () => {
-                if (t.key === 'web') { if (active && window.ChatHost && typeof window.ChatHost.showWeb === 'function') window.ChatHost.showWeb(); return; }
+                if (t.key === 'web') { renamingId = null; if (active && window.ChatHost && typeof window.ChatHost.showWeb === 'function') window.ChatHost.showWeb(); return; }
                 const conv = convs.get(t.key);
-                if (conv) open(conv.chat);
+                if (!conv) return;
+                if (canRename) { renamingId = t.key; drawSwitcher(); return; }
+                renamingId = null;
+                open(conv.chat);
             };
             sw.appendChild(b);
         }
@@ -1948,6 +2364,34 @@ function boot() {
         backend.setAttribute('data-oc-backend', '');
         for (const o of backend.options) o.disabled = !(bks.find((b) => b.id === o.value) || {}).available;
         for (const b of bks) if (b.note) agentFields.appendChild(el(doc, 'div', 'oc-note', `${b.name}: ${b.note}`));
+        // Backend-specific model picker for Claude Code / Gemini (agy) — hidden when opencode (local) is selected
+        const modelSel = el(doc, 'select', null);
+        modelSel.setAttribute('data-oc-model', '');
+        const modelRow = el(doc, 'label', null);
+        modelRow.appendChild(el(doc, 'span', null, 'Model'));
+        modelRow.appendChild(modelSel);
+        agentFields.appendChild(modelRow);
+        const savedModels = (d.modelsByBackend && typeof d.modelsByBackend === 'object') ? { ...d.modelsByBackend } : {};
+        if (d.model && d.backend && d.backend !== 'opencode' && !savedModels[d.backend]) savedModels[d.backend] = d.model;
+        const fillModelOptions = () => {
+            const bkId = backend.value;
+            const list = modelsForBackend(bkId, bks);
+            modelRow.style.display = list.length ? '' : 'none';
+            modelSel.disabled = !list.length;
+            modelSel.textContent = '';
+            if (!list.length) return;
+            const defName = bkId === 'claude' ? 'Claude default' : 'Gemini default';
+            const want = savedModels[bkId] || '';
+            const defOpt = el(doc, 'option', null, defName); defOpt.value = ''; if (!want) defOpt.selected = true; modelSel.appendChild(defOpt);
+            let matched = !want;
+            for (const m of list) {
+                const o = el(doc, 'option', null, m.label || m.id);
+                o.value = m.id;
+                if (want && want === m.id) { o.selected = true; matched = true; }
+                modelSel.appendChild(o);
+            }
+            if (want && !matched) { const o = el(doc, 'option', null, want); o.value = want; o.selected = true; modelSel.appendChild(o); }
+        };
         const dir = el(doc, 'input', null); dir.type = 'text'; dir.value = d.dir || ''; dir.placeholder = (cfg && cfg.roots && cfg.roots[0]) ? `${cfg.roots[0]}/…` : '/path/to/project';
         const dl = el(doc, 'datalist', null); dl.id = 'oc-dirs';
         for (const x of lsGet(LS_DIRS, [])) { const o = el(doc, 'option', null); o.value = x; dl.appendChild(o); }
@@ -1956,30 +2400,46 @@ function boot() {
         agentFields.appendChild(dirWrap);
         row('Directory', dir, dirWrap); dirWrap.appendChild(dl);
         const perms = row('Permissions', sel([['allow', 'allow everything'], ['ask', 'ask before edits / commands']], d.permissions || 'allow'), dirWrap);
+        // opencode-only settings container: hidden whenever Claude Code or Gemini (agy) is selected
+        const ocOnlyWrap = el(doc, 'div', 'oc-drawer-form');
+        ocOnlyWrap.setAttribute('data-oc-only', '');
+        dirWrap.appendChild(ocOnlyWrap);
         const info = cfg || setup;   // an open chat's config, else the dashboard's set-up answer (its defaults and labels)
-        const driver = row(info.driver ? `Task driver (${info.driver})` : 'Task driver (none configured)', chk(d.driver === true), dirWrap);
-        const prompt = row(info.prompt ? `System prompt (${info.prompt})` : 'System prompt (none configured)', chk(d.prompt === true), dirWrap);
+        const driver = row(info.driver ? `Task driver (${info.driver})` : 'Task driver (none configured)', chk(d.driver === true), ocOnlyWrap);
+        const prompt = row(info.prompt ? `System prompt (${info.prompt})` : 'System prompt (none configured)', chk(d.prompt === true), ocOnlyWrap);
         if (!info.driver) driver.disabled = true;
         if (!info.prompt) prompt.disabled = true;
-        const docs = row('Offline docs (webfetch says offline)', chk(!!d.docs), dirWrap);
-        const agent = row('opencode agent', sel([['build', 'build'], ['plan', 'plan (read-only)']], d.agent || 'build'), dirWrap);
+        const docs = row('Offline docs (webfetch says offline)', chk(!!d.docs), ocOnlyWrap);
+        const agent = row('opencode agent', sel([['build', 'build'], ['plan', 'plan (read-only)']], d.agent || 'build'), ocOnlyWrap);
         // the interaction modes (2026-12-08, the 8 GB kit's plugin; the server lists them only where it is named): how the
         // agent works with you -- interactive and plan first ask their questions in the chat, autonomous never does
         const modes = Array.isArray(info.modes) && info.modes.length ? info.modes : null;
         let modeSel = null;
         if (modes) {
-            modeSel = row('How the agent works', sel(modes.map((x) => [x.id, `${x.label}${x.untested ? ' (untested)' : ''}`]), d.mode || (info.defaults && info.defaults.mode) || 'autonomous'), dirWrap);
+            modeSel = row('How the agent works', sel(modes.map((x) => [x.id, `${x.label}${x.untested ? ' (untested)' : ''}`]), d.mode || (info.defaults && info.defaults.mode) || 'autonomous'), ocOnlyWrap);
             modeSel.setAttribute('data-oc-imode', '');
             const modeNote = el(doc, 'div', 'oc-note', '');
             const sayMode = () => { const x = modes.find((y) => y.id === modeSel.value); modeNote.textContent = x ? `${x.note}${x.id === 'autonomous' ? '' : '; its questions come up in the chat'}` : ''; };
             modeSel.addEventListener('change', sayMode);
             sayMode();
-            dirWrap.appendChild(modeNote);
+            ocOnlyWrap.appendChild(modeNote);
         }
-        const reserved = el(doc, 'input', null); reserved.type = 'number'; reserved.min = '0'; reserved.value = d.reserved || 22528; row('Compaction reserve', reserved, dirWrap);
-        const win = el(doc, 'input', null); win.type = 'number'; win.min = '1024'; win.placeholder = cfg && cfg.model ? `server: ${cfg.model.ctx}` : 'server context'; win.value = d.window || ''; row('Window (blank = server)', win, dirWrap);
+        const reserved = el(doc, 'input', null); reserved.type = 'number'; reserved.min = '0'; reserved.value = d.reserved || 22528; row('Compaction reserve', reserved, ocOnlyWrap);
+        const win = el(doc, 'input', null); win.type = 'number'; win.min = '1024'; win.placeholder = cfg && cfg.model ? `server: ${cfg.model.ctx}` : 'server context'; win.value = d.window || ''; row('Window (blank = server)', win, ocOnlyWrap);
         const own = [dir, perms, driver, prompt, docs, agent, reserved, win, ...(modeSel ? [modeSel] : [])];
         const was = own.map((x) => x.disabled);
+        const localModelNote = el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the Thinking select in this menu, per message.` : labNow ? 'Thinking: the Thinking select in this menu, per message.' : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`);
+        const syncBackendFields = () => {
+            const m = selectedMode();
+            const isOc = backend.value === 'opencode';
+            fillModelOptions();
+            ocOnlyWrap.style.display = isOc ? '' : 'none';
+            localModelNote.style.display = isOc ? '' : 'none';
+            if (inline) {
+                const effBk = m === 'chat' ? null : backend.value;
+                syncThinking({ backend: effBk, model: isOc ? null : (modelSel.value || null) });
+            }
+        };
         const syncModeUI = (changedByUser) => {
             const m = selectedMode();
             for (const [k, obj] of Object.entries(radios)) obj.label.classList.toggle('is-on', k === m);
@@ -1994,16 +2454,21 @@ function boot() {
                 const a = [...backend.options].find((o) => o.value === liveAgent && !o.disabled);   // the agent in charge now
                 if (a) a.selected = true;
             }
+            syncBackendFields();
             if (typeof drawOffer === 'function') drawOffer();
         };
         for (const obj of Object.values(radios)) obj.input.onchange = () => syncModeUI(true);
+        modelSel.addEventListener('change', () => {
+            savedModels[backend.value] = modelSel.value || '';
+            if (inline) syncThinking({ backend: selectedMode() === 'chat' ? null : backend.value, model: modelSel.value || null });
+        });
         const modelUp = !!(cfg && cfg.model) || !!(window.ChatHost && typeof window.ChatHost.isModelLoaded === 'function' && window.ChatHost.isModelLoaded());
         const lmName = agentWords('opencode', pinInfo && pinInfo.launchProfile);
         const labNote = () => (liveAgent === 'opencode'
             ? (modelUp ? `${lmName} is loaded and in charge.` : `${lmName} not loaded: it loads at the next check-in, or when you press Chat now.`)
             : `${agentWords(liveAgent)} is in charge: no local model is needed.`);
         if (labNow) agentFields.appendChild(el(doc, 'div', 'oc-note', labNote()));
-        agentFields.appendChild(el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the Thinking select in this menu, per message.` : labNow ? 'Thinking: the Thinking select in this menu, per message.' : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`));
+        agentFields.appendChild(localModelNote);
         if (cfg && cfg.roots) agentFields.appendChild(el(doc, 'div', 'oc-note', `Directories under: ${cfg.roots.join(', ')}`));
         // The model a local-model agent runs on (Kyle 12-04: "offer to let me steal a lane for this, OR to launch a model of
         // choice, with a default offered"): take over a lane (the Chat tab's lane cards: plan, confirm, Use in Chat), or
@@ -2074,18 +2539,21 @@ function boot() {
                 catch (e) { note.textContent = `not started: ${e.message}`; }
             };
         };
-        backend.addEventListener('change', drawOffer);
+        backend.addEventListener('change', () => { syncBackendFields(); drawOffer(); });
         syncModeUI(!(d.pinned && d.backend));
         const save = el(doc, 'button', 'oc-btn', active ? 'Save (this chat: from its next message)' : 'Save');
         save.type = 'button'; save.setAttribute('data-oc-save', '');
         save.onclick = async () => {
             const m = selectedMode();
-            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: m === 'lab' && backend.value === liveAgent ? 'auto' : backend.value, pinned: m === 'lab' ? pinKey : null, ...(modeSel ? { mode: modeSel.value } : {}) };
+            const isOc = backend.value === 'opencode';
+            const pickedModel = !isOc ? (modelSel.value || null) : null;
+            if (!isOc) savedModels[backend.value] = pickedModel || '';
+            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: m === 'lab' && backend.value === liveAgent ? 'auto' : backend.value, model: pickedModel, modelsByBackend: savedModels, pinned: m === 'lab' ? pinKey : null, ...(modeSel ? { mode: modeSel.value } : {}) };
             lsSet(LS_SETTINGS, s);
             lsSet(LS_MODE, m !== 'chat');
             if (s.dir) lsSet(LS_DIRS, [s.dir, ...lsGet(LS_DIRS, []).filter((x) => x !== s.dir)].slice(0, 10));
             if (active) {
-                const { dir: _d, ...rest } = s;
+                const { dir: _d, modelsByBackend: _mb, ...rest } = s;
                 try { const r = await api('POST', `/api/oc/chats/${active.chat.id}/settings`, { settings: rest }); active.chat = { ...active.chat, ...r.chat }; draw(); } catch (e) { active.error = e.message; draw(); }
             }
             label();
@@ -2129,7 +2597,8 @@ function boot() {
         for (const h of heads) {
             const c = by.get(h.dataset.ocId);
             const s = h.querySelector('[data-oc-status]');
-            if (s) s.textContent = !c ? 'gone' : c.busy ? '● working' : 'agent';
+            const hasDraft = !!(globalThis.ComposerDraft && globalThis.ComposerDraft.has(`oc:${h.dataset.ocId}`));
+            if (s) s.textContent = `${!c ? 'gone' : c.busy ? '● working' : 'agent'}${hasDraft ? ' · draft' : ''}`;
         }
     }
     const tickTimer = setInterval(() => {
@@ -2154,14 +2623,17 @@ function boot() {
                 catch (e) {
                     active.error = e.message;
                     const inp = doc.getElementById('user-prompt');
-                    if (inp && !inp.value) inp.value = text;
+                    if (inp && !inp.value) {
+                        inp.value = text;
+                        if (window.ChatHost && typeof window.ChatHost.flushDraft === 'function') window.ChatHost.flushDraft();
+                    }
                     draw();
                 }
                 return true;
             }
             const host = window.ChatHost;
             if (!setup.enabled || !lsGet(LS_MODE, false) || !host || !host.isNewChat()) return false;
-            const { dir: dir0, labManager, pinned, ...rest0 } = settings();
+            const { dir: dir0, labManager, pinned, modelsByBackend, ...rest0 } = settings();
             const pinKey = pinned || (labManager ? 'lab' : null);
             const lab = !!(pinKey && (setup.pinned || []).some((p) => p.key === pinKey));
             const { backend: bk, ...rest } = rest0;
@@ -2169,17 +2641,24 @@ function boot() {
             if (lab) rest.pinned = pinKey;
             if (bk && bk !== 'opencode' && bk !== 'auto') rest.backend = bk;
             else if (lab && bk === 'opencode') rest.backend = 'opencode';
+            const effBk = bk && bk !== 'auto' ? bk : (lab ? (((setup.pinned || []).find((p) => p.key === pinKey) || {}).backend || 'opencode') : 'opencode');
+            if (effBk === 'opencode') delete rest.model;
+            else if (!rest.model && modelsByBackend && modelsByBackend[effBk]) rest.model = modelsByBackend[effBk];
             let r, noAnswer = false;
             // a dashboard that does not answer at all (12-09: it was frozen for 20 minutes and the message simply vanished) says
             // so after 25 s -- the same words for any first message, so they tell nothing about what the message was
-            try { r = await api('POST', '/api/oc/first', { text, settings: { dir, ...rest } }, { timeoutMs: 25000 }); } catch (e) { r = null; noAnswer = !!(e && e.name === 'AbortError'); }
+            const firstVariant = thinking();
+            try { r = await api('POST', '/api/oc/first', { text, ...(firstVariant && firstVariant !== 'default' ? { variant: firstVariant } : {}), settings: { dir, ...rest } }, { timeoutMs: 25000 }); } catch (e) { r = null; noAnswer = !!(e && e.name === 'AbortError'); }
             if (r && r.plain === true) return false;
             if (!r || !r.opencode) {
                 if (noAnswer) { const c = container(); if (c) renderView(c, null, { chat: { dir, settings: rest }, error: 'The dashboard is not answering. Your message is back in the box: send it again when the page loads.' }); }
                 // the route did not answer: keep the message here, unsent -- it may be the gate phrase, which must never
                 // go on to the model as a plain first message
                 const i = doc.getElementById('user-prompt');
-                if (i) i.value = text;
+                if (i) {
+                    i.value = text;
+                    if (window.ChatHost && typeof window.ChatHost.flushDraft === 'function') window.ChatHost.flushDraft();
+                }
                 return true;
             }
             if (r.error) {
@@ -2199,6 +2678,7 @@ function boot() {
         // the agent chat goes off screen; it stays a conversation (its stream kept while it works)
         leave() {
             active = null;
+            if (window.ChatHost && typeof window.ChatHost.syncDraft === 'function') window.ChatHost.syncDraft();
             manageStreams();
             drawSwitcher();
             const slot = doc.getElementById('composer-agent-slot');
@@ -2213,6 +2693,7 @@ function boot() {
         isPinnedUnlocked: (key) => unlockedPins.has(key),
         isOcUnlocked: (oc) => !!(oc && ((oc.pinned && unlockedPins.has(oc.pinned)) || (oc.id && unlockedIds.has(oc.id)))),
         isActive: () => !!active,
+        activeId: () => (active && active.chat && active.chat.id) || null,
         // the switcher again (script.js: the web chat started or finished a reply, or another web chat shows)
         refreshSwitcher: () => drawSwitcher(),
         conversations: () => [...convs.values()].map((c) => ({ id: c.chat.id, title: c.chat.title || '', pinned: c.chat.pinned || null, busy: !!(c.state && c.state.busy), unread: c.unread, streaming: !!c.es, onScreen: c === active })),
@@ -2225,10 +2706,64 @@ function boot() {
     // Mount mode toggle / chip immediately so the user never waits on /api/oc/status to switch modes or open settings.
     chip();
     syncComposer();
+    function urlOcId() {
+        try {
+            const loc = window.location;
+            if (!loc) return null;
+            const fromSearch = new URLSearchParams(loc.search || '').get('oc');
+            if (fromSearch && /^[0-9a-f]{32}$/.test(fromSearch)) return fromSearch;
+            const hash = String(loc.hash || '');
+            const qi = hash.indexOf('?');
+            if (qi >= 0) {
+                const fromHash = new URLSearchParams(hash.slice(qi + 1)).get('oc');
+                if (fromHash && /^[0-9a-f]{32}$/.test(fromHash)) return fromHash;
+            }
+        } catch { /* ignore */ }
+        return null;
+    }
+    // Re-unlock & restore chats owned by this browser's HttpOnly oc_owner cookie across page reloads / PWA kills
+    // (and dashboard restarts). localStorage never stores agent chats; unauthenticated visitors get chats=[] so
+    // nothing is revealed without the cookie. Also honors ?oc=<32-hex-id> (verified via the same cookie) to reconnect directly.
+    async function restoreOwnedChats() {
+        if (!setup.enabled) return;
+        const host = window.ChatHost;
+        const wantId = urlOcId();
+        const canRestore = !!(host && (typeof host.restoreOc === 'function' || typeof host.ocIds === 'function'));
+        if (!canRestore && !wantId) return;
+        const knownIds = host && typeof host.ocIds === 'function' ? host.ocIds() : [];
+        const ids = wantId && !knownIds.includes(wantId) ? [...knownIds, wantId] : knownIds;
+        let st = null;
+        try { st = await api('POST', '/api/oc/chats/status', { ids, owned: true }); } catch { st = null; }
+        const chats = Array.isArray(st && st.chats) ? st.chats.filter((c) => c && c.id) : [];
+        // Fallback for ?oc=<id> when the running server hasn't restarted yet and the chat is only on disk:
+        // /config checks the HttpOnly oc_owner cookie and loads the chat from chats.json.
+        if (wantId && !chats.some((c) => c.id === wantId)) {
+            try {
+                await api('GET', `/api/oc/chats/${wantId}/config`);
+                chats.push({ id: wantId, dir: '', title: 'agent', settings: {} });
+            } catch { /* not owned or missing */ }
+        }
+        if (!chats.length) return;
+        for (const c of chats) {
+            unlockedIds.add(c.id);
+            if (c.pinned) unlockedPins.add(c.pinned);
+        }
+        if (host && typeof host.restoreOc === 'function') {
+            host.restoreOc(chats);
+        } else {
+            for (const c of chats) if (host && typeof host.updateOc === 'function') host.updateOc(c.id, { title: c.title, dir: c.dir });
+            if (host && typeof host.refreshHistory === 'function') host.refreshHistory();
+        }
+        decorate();
+        if (wantId) {
+            const target = chats.find((c) => c.id === wantId);
+            if (target) open(target);
+        }
+    }
     const refreshStatus = (retry = true) => api('GET', '/api/oc/status')
         .then((st) => { setup = st && typeof st === 'object' ? st : setup; })
         .catch(() => { if (retry) setTimeout(() => refreshStatus(false), 2000); })
-        .finally(() => { chip(); if (chipLabel) chipLabel(); pinnedEntry(); syncComposer(); syncDrawerPanel(); });
+        .finally(() => { chip(); if (chipLabel) chipLabel(); pinnedEntry(); syncComposer(); syncDrawerPanel(); restoreOwnedChats(); });
     refreshStatus(true);
     decorate();
 }
