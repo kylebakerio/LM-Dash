@@ -163,6 +163,17 @@ test('a row is one exact serving config and arm: docs on or off, the agent\'s co
     } finally { db.close(); }
 });
 
+test('the Radiance launcher dir bin-radiance270 ran the 2.8.0 image from 2026-12-10 20:59Z: an item that started then (or has not started) is the config of bin-radiance280, an earlier one is not', async () => {
+    const n = await N();
+    const flags = '-m /m/rad.rad -c 262144 -dev ROCm0';
+    const of = (dir, started) => QG.configOf({ label: 'x', runner: 'opencode', model: 'm', launch_cmd: `/o/sw/${dir}/llama-server ${flags}`, started_at: started, env: {} }, n);
+    const now = of('bin-radiance280', null);
+    assert.equal(of('bin-radiance270', '2026-12-10T21:19:11Z').key, now.key, 'after the cutover: the same config');
+    assert.equal(of('bin-radiance270', null).key, now.key, 'not started: it will run 2.8.0');
+    assert.notEqual(of('bin-radiance270', '2026-12-10T10:00:00Z').key, now.key, 'before the cutover: the 2.7.0 era is its own config');
+    assert.deepEqual(of('bin-radiance270', '2026-12-10T21:19:11Z').parts, now.parts);
+});
+
 test('two cloud items of other models with the same settings are two rows, finished ones too', async () => {
     const { db, item, run } = fixture();
     try {

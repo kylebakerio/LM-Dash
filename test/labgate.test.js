@@ -109,3 +109,25 @@ test('a lane card shows the task, minutes into it of its cap, task i of n and th
         task: { name: 'clubapp-dropin-savedcard', index: 2, total: 4, startedAt: Date.now() - 37 * 60000, capS: 7200 }, actions: [] });   // the live record's epoch ms
     assert.match(html, /clubapp-dropin-savedcard<\/span> · 37 of 120 min in · task 2 of 4 \(item 8062\)/);
 });
+
+test('lanes UI stays empty inline when closed and opens as a modal via LaneEngines.openModal / trigger click', async () => {
+    const p = page({ bench: true, body: '<button id="btn-choose-lanes" class="hidden"></button><section id="lane-engines"></section>' });
+    p.window.fetch = async (u) => {
+        p.calls.push(String(u));
+        return { ok: true, status: 200, json: async () => ({ lanes: [{ lane: 'local-gpu', kind: 'lane', state: 'idle', title: 'RX 7900 XTX #1 (local-gpu)', status: 'idle', actions: [] }], ownServer: false, state: 'stopped' }) };
+    };
+    globalThis.fetch = p.window.fetch;
+    const mod = await import(`../ui/laneengines/index.js?modal=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 15));
+    const sec = p.document.getElementById('lane-engines');
+    const trigger = p.document.getElementById('btn-choose-lanes');
+    assert.strictEqual(trigger.hidden, false, 'trigger unhidden when bench plugin active');
+    assert.strictEqual(trigger.classList.contains('hidden'), false);
+    assert.strictEqual(sec.innerHTML, '', 'renders nothing inline above the chat until opened');
+    assert.strictEqual(mod.openModal(), true);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(sec.querySelector('[data-lanes-dialog]'), 'modal dialog opens cleanly');
+    assert.match(sec.textContent, /RX 7900 XTX #1/);
+    mod.closeModal();
+    assert.strictEqual(sec.innerHTML, '', 'closing clears the modal from the chat layout');
+});

@@ -30,13 +30,20 @@
             banner = doc.createElement('div');
             banner.setAttribute('data-version-banner', '');
             banner.setAttribute('role', 'status');
-            banner.style.cssText = 'position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:80;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border:1px solid var(--accent,#888);border-radius:10px;background:var(--surface-2,#222);color:var(--text-1,#eee);font:13px/1.3 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35)';
+            const topbar = typeof doc.querySelector === 'function' ? doc.querySelector('.app-topbar') : null;
+            const inline = !!(topbar && topbar.parentNode);
+            banner.style.cssText = inline
+                ? 'flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 12px;border-bottom:1px solid var(--accent,#6366f1);background:var(--surface-2,#222);color:var(--text-1,#eee);font:12.5px/1.3 system-ui,sans-serif'
+                : 'position:fixed;left:8px;right:8px;top:calc(8px + env(safe-area-inset-top,0px));z-index:80;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border:1px solid var(--accent,#6366f1);border-radius:10px;background:var(--surface-2,#222);color:var(--text-1,#eee);font:13px/1.3 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35)';
             const t = doc.createElement('span'); t.textContent = 'A new version of this page is ready.';
             const b = doc.createElement('button'); b.type = 'button'; b.textContent = 'Reload';
-            b.style.cssText = 'min-height:44px;min-width:88px;padding:0 16px;border-radius:8px;border:1px solid var(--accent,#888);background:var(--surface-1,#111);color:inherit;font:inherit;font-weight:600';
+            b.style.cssText = inline
+                ? 'min-height:30px;min-width:74px;padding:0 12px;border-radius:6px;border:1px solid var(--accent,#6366f1);background:var(--surface-1,#111);color:inherit;font:inherit;font-weight:600;cursor:pointer'
+                : 'min-height:36px;min-width:84px;padding:0 14px;border-radius:8px;border:1px solid var(--accent,#6366f1);background:var(--surface-1,#111);color:inherit;font:inherit;font-weight:600;cursor:pointer';
             b.onclick = () => go(hash);
             banner.append(t, b);
-            doc.body.appendChild(banner);
+            if (inline) topbar.parentNode.insertBefore(banner, topbar);
+            else doc.body.insertBefore(banner, doc.body.firstChild || null);
         }
         function go(hash) {
             let url;

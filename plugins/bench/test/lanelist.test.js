@@ -29,7 +29,7 @@ test('every lane is listed with a plain name, its state and its action; lanes th
     assert.ok(withWork.actions[0].confirm, 'asked first, in the card');
     assert.strictEqual(by['laptop-4090'].status, 'running quantpair-x · 37 min in (item 7957)', 'how far in, and which item (Kyle picks the lane to interrupt by it)');
     assert.strictEqual(by['laptop-4090'].actions[0].label, 'Pause after this item');
-    assert.strictEqual(by.cloud.status, 'idle · 3 waiting');
+    assert.ok(!by.cloud, 'cloud lane is excluded from local Chat lane takeover list');
     assert.match(by.chat.status, /the dashboard's own engine \(the Lab manager's local model\) holds ROCm1/);
     assert.strictEqual(by.chat.actions[0].post, '/api/lab-manager/return');
     assert.strictEqual(by['local-xtx'].state, 'idle');
@@ -47,6 +47,6 @@ test('a running lane names the experiment of its item (experimentOf), an idle on
     const by = Object.fromEntries(laneRecords({ lanes, q, experimentOf }).map((r) => [r.lane, r]));
     assert.strictEqual(by['laptop-4090'].experiment.title, 'Radiance 2.7.0');
     assert.strictEqual(by['laptop-4090'].experiment.label, 'radiance-qwen4-x-1', 'asked with the running item');
-    assert.strictEqual(by.cloud.experiment, null);
+    assert.ok(!by.cloud, 'cloud lane is omitted even when present in queue lanes');
     assert.strictEqual(laneRecords({ lanes, q })[0].experiment, null, 'no resolver given: none');
 });

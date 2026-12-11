@@ -122,3 +122,27 @@ test('compaction is visible immediately during prefill, streams reasoning+summar
     v = M.view(st);
     assert.strictEqual(v[0].status, 'completed');
 });
+
+// 12-10 (Kyle: "I still don't see the todolist"): a reopened chat's history carries its last todowrite call, so the plan
+// panel has the list again -- before any new todo.updated event -- after a page reload or a dashboard restart.
+test('fromMessages restores the todo list from the newest todowrite call', () => {
+    const todos = [
+        { content: 'read the code', status: 'completed', priority: 'high' },
+        { content: 'fix the bug', status: 'in_progress', priority: 'high' },
+        { content: 'run the tests', status: 'pending', priority: 'medium' },
+    ];
+    const list = [
+        { info: { id: 'u1', role: 'user', time: { created: 1000 } }, parts: [{ id: 'u1:0', type: 'text', text: 'go' }] },
+        { info: { id: 'a1', role: 'assistant', time: { created: 2000 } }, parts: [
+            { id: 't1', type: 'tool', tool: 'todowrite', state: { status: 'completed', input: { todos: todos.slice(0, 2) }, output: 'ok' } },
+            { id: 't2', type: 'tool', tool: 'bash', state: { status: 'completed', input: { command: 'ls' } } },
+            { id: 't3', type: 'tool', tool: 'todowrite', state: { status: 'completed', input: { todos }, output: 'ok' } },
+        ] },
+    ];
+    const st = M.fromMessages(SID, list, { sent: ['go'] });
+    assert.deepStrictEqual(st.todos, todos, 'the newest todowrite is the list opencode holds');
+    // an older call only: still restored; no todowrite at all: empty, as before
+    const older = M.fromMessages(SID, [{ info: { id: 'a0', role: 'assistant' }, parts: [{ id: 't0', type: 'tool', tool: 'todowrite', state: { status: 'completed', input: { todos: todos.slice(0, 1) } } }] }]);
+    assert.deepStrictEqual(older.todos, todos.slice(0, 1));
+    assert.deepStrictEqual(M.fromMessages(SID, list.filter((m) => m.info.id !== 'a1')).todos, []);
+});

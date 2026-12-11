@@ -271,6 +271,33 @@ test('one row per arm AND serving config: runs and upcoming boxes of another con
     } finally { db.close(); }
 });
 
+test('bin-radiance270 ran the 2.8.0 image from 2026-12-10 13:59 MST (20:59Z): a finished run through it is the config row of bin-radiance280 and reads radiance280; one before the cutover stays radiance270 (2026-12-10: 2.8.0 runs labelled 2.7.0)', async () => {
+    const { N } = await require('../lib/rowsgrid').uiModules();
+    const { db, run, item } = fixture();
+    const flags = '-m /m/rad.rad -c 262144 -dev ROCm0 --reasoning-effort high';
+    const OLD = `/o/sw/bin-radiance270/llama-server ${flags}`, NEW = `/o/sw/bin-radiance280/llama-server ${flags}`;
+    try {
+        item({ label: 'arm-r-1', tasks: ['p1'], status: 'done', cmd: OLD, started: '2026-12-10T21:19:11Z' });   // after the cutover: 2.8.0
+        run('arm-r-1', 'p1');
+        item({ label: 'arm-r-0', tasks: ['p1'], status: 'done', cmd: OLD, started: '2026-12-10T10:00:00Z' });   // before it: 2.7.0
+        run('arm-r-0', 'p1');
+        item({ label: 'arm-r-2', tasks: ['p1'], cmd: NEW });                                                       // queued on the new launcher
+        item({ label: 'arm-r-3', tasks: ['p2'], cmd: OLD });                                                       // queued on the old path, not started: will run 2.8.0
+        const reg = X.normalise({ experiments: [exp({ grid: { arms: [{ label: 'R', battery_like: ['arm-r-%'] }] } })] });
+        const g = X.buildGrid(reg.experiments[0], { db, readers: READ, order: null, exists: () => false, N });
+        const rows = g.rows.filter((r) => r.armName === 'R'), name = (r) => `${r.model} ${r.detail || ''}`;
+        const v28 = rows.filter((r) => /radiance280/.test(name(r))), v27 = rows.filter((r) => /radiance270/.test(name(r)));
+        assert.equal(rows.length, 2, 'the 2.7.0-era run and the 2.8.0 runs are two rows: ' + rows.map(name).join(' | '));
+        assert.equal(v28.length, 1, '2.8.0 is one row, named radiance280: ' + rows.map(name).join(' | '));
+        assert.equal(v27.length, 1, 'only the pre-cutover run keeps radiance270');
+        assert.deepEqual((v28[0].cells.p1 || []).map((x) => x.dir), ['arm-r-1'], 'the run through the old dir after the cutover is in the 2.8.0 row');
+        assert.deepEqual((v28[0].pending.p1 || []).map((x) => x.label), ['arm-r-2'], 'the queued bin-radiance280 item is a box of the same row');
+        assert.deepEqual((v28[0].pending.p2 || []).map((x) => x.label), ['arm-r-3'], 'so is an unstarted item still on the old path');
+        assert.deepEqual((v27[0].cells.p1 || []).map((x) => x.dir), ['arm-r-0']);
+        assert.ok(!/radiance270/.test(name(v28[0])), 'no 2.7.0 label on a 2.8.0 row');
+    } finally { db.close(); }
+});
+
 test('an official arm counts exactly the board entry\'s attempts (the official grid\'s cells), queued by its prefixes; a whole entry gets the fit\'s strength, a restricted one none', () => {
     const { db, run, item } = fixture();
     const { board, cfg } = boardAndCfg();

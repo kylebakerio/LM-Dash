@@ -10,7 +10,7 @@ const { parseHTML } = require('linkedom');
 const V = require('../ui/shared/versioncheck.js');
 
 const OLD = 'a1b2c3d4e5f6', NEW = '0f9e8d7c6b5a';
-const pageHtml = (h) => `<html><head><script src="/v/${h}/script.js"></script><link rel="stylesheet" href="/v/${h}/vendor/tailwind.css"></head><body><textarea id="user-prompt"></textarea><button id="abort-btn" class="hidden"></button></body></html>`;
+const pageHtml = (h) => `<html><head><script src="/v/${h}/script.js"></script><link rel="stylesheet" href="/v/${h}/vendor/tailwind.css"></head><body><main><div class="app-topbar"><nav class="nav-tabs"></nav></div><textarea id="user-prompt"></textarea><button id="abort-btn" class="hidden"></button></main></body></html>`;
 
 function mk({ served = pageHtml(NEW), ok = true, throws = false, now = { t: 1e6 } } = {}) {
     const { document } = parseHTML(pageHtml(OLD));
@@ -51,6 +51,9 @@ test('the same hash: nothing; a draft or a streaming reply: a Reload bar, nothin
     assert.deepStrictEqual(draft.reloads, [], 'a draft is not thrown away');
     const bar = draft.document.querySelector('[data-version-banner]');
     assert.ok(bar && /new version/i.test(bar.textContent));
+    assert.strictEqual(bar.nextElementSibling, draft.document.querySelector('.app-topbar'), 'banner sits above the topbar nav tabs');
+    assert.doesNotMatch(bar.style.cssText, /(?:^|;)bottom:/, 'never anchored at the bottom over the input');
+    assert.doesNotMatch(bar.style.cssText, /position:\s*fixed/, 'inline strip above topbar, not fixed overlay');
     bar.querySelector('button').onclick();
     assert.strictEqual(draft.reloads.length, 1);
     const streaming = mk();

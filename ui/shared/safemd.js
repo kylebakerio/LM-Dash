@@ -100,10 +100,31 @@
         return P && P.isSupported && typeof P.sanitize === 'function' ? String(P.sanitize(html, STRICT)) : html;
     }
 
+    // Single-tilde strikethrough (~foo~) in GFM turns prose like "~88-90 t/s ... ~49 GiB" or "~/AI ... ~/code" into
+    // erroneous <del> strikeouts (Kyle 2026-12-11). Require double tildes (~~strike~~) for <del> on marked instances.
+    const MARKED_CACHE = typeof WeakMap === 'function' ? new WeakMap() : null;
+    function parserFor(m) {
+        if (!m || typeof m.parse !== 'function') return null;
+        if (typeof m.Marked !== 'function') return m;
+        if (MARKED_CACHE && MARKED_CACHE.has(m)) return MARKED_CACHE.get(m);
+        const inst = new m.Marked({
+            gfm: true,
+            tokenizer: {
+                del(src) {
+                    const cap = /^~~(?=\S)([\s\S]*?\S)~~(?!~)/.exec(src);
+                    if (cap) return { type: 'del', raw: cap[0], text: cap[1], tokens: this.lexer.inlineTokens(cap[1]) };
+                    return undefined;
+                },
+            },
+        });
+        if (MARKED_CACHE) MARKED_CACHE.set(m, inst);
+        return inst;
+    }
+
     /** Markdown -> sanitized HTML (marked, then the allowlist, then DOMPurify where it is loaded). */
     function render(md, opts = {}) {
-        const m = opts.marked || root.marked;
-        const html = m && typeof m.parse === 'function' ? m.parse(String(md == null ? '' : md)) : `<pre>${esc(md == null ? '' : md)}</pre>`;
+        const m = parserFor(opts.marked || root.marked);
+        const html = m ? m.parse(String(md == null ? '' : md)) : `<pre>${esc(md == null ? '' : md)}</pre>`;
         return purify(sanitize(html, opts), opts);
     }
 

@@ -2630,6 +2630,22 @@ function syncAgentComposer() {
     // test's card is taken at once), "Leave for check-in" keeps the message for the next between-runs wake-up
     const twoWay = !!(a && a.twoWay);
     if (later) later.classList.toggle('hidden', !twoWay);
+    syncAttachButton();
+    const lanesBtn = document.querySelector('#empty-state [data-open-lanes]');
+    if (lanesBtn && window.LaneEngines && window.LaneEngines.enabled) {
+        const selBk = window.OcChat && typeof window.OcChat.selectedBackend === 'function' ? window.OcChat.selectedBackend() : null;
+        const hideLanes = !!(selBk && selBk !== 'opencode');
+        lanesBtn.classList.toggle('hidden', hideLanes);
+        lanesBtn.hidden = hideLanes;
+    }
+    const privChip = document.getElementById('chat-private-chip');
+    const privBox = document.getElementById('chat-private');
+    const isAgentOn = !!(a || (window.OcChat && typeof window.OcChat.isActive === 'function' && window.OcChat.isActive()));
+    if (privChip) privChip.classList.toggle('hidden', isAgentOn);
+    if (privBox && !isAgentOn) {
+        const curSess = allChatSessions.find((s) => s.id === currentSessionId && !s.oc);
+        if (curSess) privBox.checked = !!curSess.private;
+    }
     btn.title = twoWay ? 'Chat now (Enter): takes a test\'s card at once (the test pauses for continuance) and answers' : '';
     // the open agent chat works: empty = Stop; with text = Queue by default, plus a dedicated "Send now" interrupt button
     const busy = !!(window.OcChat && typeof window.OcChat.busy === 'function' && window.OcChat.busy());
@@ -3501,9 +3517,11 @@ let lastOcSendAt = 0;
 // THE WEB CHAT AMONG SEVERAL CONVERSATIONS (2026-12-07, Kyle: "several concurrent conversations to switch between"): the
 // switcher above the chat (ui/occhat) lists the web chat beside the agent chats. While an agent chat shows, the web chat's
 // page is parked (ChatHost.parkWeb) when a reply is still streaming into it, so it goes on and is there on the way back.
-let lastWebId = null;      // the web chat last on screen (its session id)
-let webStreaming = false;  // a web reply is streaming
-let webUnread = 0;         // web replies finished while the web chat was off screen
+let lastWebId = null;      // the chatbot last on screen (its session id)
+let webStreaming = false;  // a chatbot reply is streaming
+let webPhase = 'working';  // live chatbot phase: 'reading' | 'thinking' | 'working'
+let webDone = false;       // chatbot finished a turn
+let webUnread = 0;         // chatbot replies finished while off screen
 function webOnScreen() {
     const c = document.getElementById('chat-container');
     return !!c && !c.classList.contains('hidden') && !document.hidden && !(window.OcChat && window.OcChat.isActive && window.OcChat.isActive());
@@ -3511,7 +3529,7 @@ function webOnScreen() {
 function webReplied() {
     if (webOnScreen()) return;
     webUnread += 1;
-    try { window.dispatchEvent(new CustomEvent('lmdash:chat-reply', { detail: { id: 'web', title: 'Web chat' } })); } catch { /* old browser */ }
+    try { window.dispatchEvent(new CustomEvent('lmdash:chat-reply', { detail: { id: 'web', title: 'Chatbot' } })); } catch { /* old browser */ }
     if (window.OcChat && window.OcChat.refreshSwitcher) window.OcChat.refreshSwitcher();
 }
 function dropParkedWeb() {
@@ -3561,6 +3579,8 @@ async function submitPrompt(forceInterrupt = false, { later = false } = {}) {
     const webSid = currentSessionId, webCtx = chatContext;
     lastWebId = webSid;
     webStreaming = true;
+    webPhase = 'reading';
+    webDone = false;
     if (window.OcChat && window.OcChat.refreshSwitcher) window.OcChat.refreshSwitcher();
     // Clear immediately on send, not at completion -- clearing at completion
     // both delayed the visual feedback of having sent (the box kept showing
@@ -3580,6 +3600,7 @@ async function submitPrompt(forceInterrupt = false, { later = false } = {}) {
         // images, just the name for video/audio.
         mediaPreview: attachedMedia.length > 0 ? attachedMedia.map(({ kind, name, thumbUrl }) => ({ kind, name, thumbUrl: thumbUrl || null })) : null,
     });
+    saveChatSession(webSid, webCtx);
 
     // Always pass full chat context so the server can reuse KV-cache.
     // Build API messages: when a user message has attached media, format as
@@ -4034,6 +4055,10 @@ async function submitPrompt(forceInterrupt = false, { later = false } = {}) {
                                 const delta = data.choices[0].delta;
                             
                                 if (delta.reasoning_content) {
+                                    if (webPhase !== 'thinking') {
+                                        webPhase = 'thinking';
+                                        if (window.OcChat && window.OcChat.refreshSwitcher) window.OcChat.refreshSwitcher();
+                                    }
                                     if (reasoningTokenCount === 0) {
                                         timelineEls.tLbl.classList.remove('hidden');
                                     }
@@ -4055,6 +4080,10 @@ async function submitPrompt(forceInterrupt = false, { later = false } = {}) {
                                     reasoningTokens.innerText = `(~${Math.ceil(fullReasoning.length/4)} tokens)`;
                                 }
                                 if (delta.content) {
+                                    if (webPhase !== 'working') {
+                                        webPhase = 'working';
+                                        if (window.OcChat && window.OcChat.refreshSwitcher) window.OcChat.refreshSwitcher();
+                                    }
                                     if (timeToFirstContent === 0) {
                                         // Phase transition: think → answer
                                         currentResponsePhase = 'answer';
@@ -4213,6 +4242,7 @@ async function submitPrompt(forceInterrupt = false, { later = false } = {}) {
     } catch (err) { if(err.name!=='AbortError') contentBody.insertAdjacentHTML('beforeend', `<br>Error: ${escapeHtml(err.message)}`); }
     finally {
         webStreaming = false;
+        webDone = true;
         if (window.OcChat && window.OcChat.refreshSwitcher) window.OcChat.refreshSwitcher();
         clearInterval(tpsLoop); clearInterval(slotsLoop); abortController = null;
         inputEl.disabled = false; inputEl.focus(); document.getElementById('submit-btn').disabled = false;
@@ -4319,12 +4349,23 @@ let attachedMedia = []; // [{ kind: 'image'|'video'|'audio', dataUrl?, dataB64?,
 // `vision` (server4.js, lib/vision.js: the launch's projector flags, then the engine's own GET /props). Unknown is off,
 // with the reason on hover.
 const ATTACH_TITLE = document.getElementById('attach-image-btn')?.title || '';
+let lastEngineStatus = null;
 function syncAttachButton(data) {
+    if (data && data.state) lastEngineStatus = data;
+    const d = data || lastEngineStatus;
     const btn = document.getElementById('attach-image-btn');
-    if (!btn || !data || !data.state) return;
-    const why = data.state !== 'ready' ? 'No model is running in Chat.'
-        : data.vision === true ? ''
-        : data.vision === false ? 'This model was started without an image projector (mmproj): turn Images on in the launcher and reload it to attach images.'
+    if (!btn) return;
+    const selBk = window.OcChat && typeof window.OcChat.selectedBackend === 'function' ? window.OcChat.selectedBackend() : null;
+    if (selBk === 'claude' || selBk === 'agy') {
+        btn.disabled = false;
+        btn.classList.remove('opacity-40', 'cursor-not-allowed');
+        btn.title = selBk === 'claude' ? 'Attach image(s) for Claude Code' : 'Attach image(s) for Gemini';
+        return;
+    }
+    if (!d || !d.state) return;
+    const why = d.state !== 'ready' ? 'No model is running in Chat.'
+        : d.vision === true ? ''
+        : d.vision === false ? 'This model was started without an image projector (mmproj): turn Images on in the launcher and reload it to attach images.'
         : 'The running engine does not say whether it reads images, so attaching is off.';
     btn.disabled = !!why;
     btn.classList.toggle('opacity-40', !!why);
@@ -4366,11 +4407,16 @@ function readAsRawBase64(file) {
 }
 
 if (attachBtn && imageInput) {
-    attachBtn.addEventListener('click', () => imageInput.click());
+    attachBtn.addEventListener('click', () => { if (!attachBtn.disabled) imageInput.click(); });
     imageInput.addEventListener('change', () => {
+        const selBk = window.OcChat && typeof window.OcChat.selectedBackend === 'function' ? window.OcChat.selectedBackend() : null;
         Array.from(imageInput.files).forEach(file => {
             const kind = mediaKindOf(file);
             if (!kind) { window.uiAlert(`"${file.name}": not a recognized image/video/audio type`); return; }
+            if (kind !== 'image' && (selBk === 'claude' || selBk === 'agy')) {
+                window.uiAlert('Only image attachments are supported in Claude / Gemini chats.');
+                return;
+            }
             const avCount = attachedMedia.filter(m => m.kind !== 'image').length;
             if (kind === 'image' && file.size > MAX_IMG_BYTES) {
                 window.uiAlert(`"${file.name}" is ${(file.size / 1048576).toFixed(1)} MB -- over the ${MAX_IMG_BYTES / 1048576} MB image limit`);
@@ -5859,7 +5905,8 @@ function renderChatHistory() {
     
     // a pinned agent chat (the lab manager, 2026-12-04) first, then newest first -- shown only once unlocked in this session
     const pinnedOf = (x) => (x.oc && x.oc.pinned ? 1 : 0);
-    allChatSessions.sort((a,b) => pinnedOf(b) - pinnedOf(a) || b.id - a.id).forEach(session => {
+    const timeOf = (x) => Number(x.updatedAt || x.createdAt || x.id || 0) || 0;
+    allChatSessions.sort((a,b) => pinnedOf(b) - pinnedOf(a) || timeOf(b) - timeOf(a)).forEach(session => {
         if (session.oc && !(window.OcChat && typeof window.OcChat.isOcUnlocked === 'function' && window.OcChat.isOcUnlocked(session.oc))) {
             return;
         }
@@ -5872,7 +5919,7 @@ function renderChatHistory() {
         header.className = 'p-2 cursor-pointer hover:bg-gray-800 text-indigo-300 font-medium flex justify-between items-center';
         header.innerHTML = session.oc
             ? `<span class="truncate min-w-0" data-oc-title></span><span class="text-[10px] text-gray-500 shrink-0 ml-2" data-oc-status>agent</span>`
-            : `<span>Session: ${date}</span><span class="text-[10px] text-gray-500">${session.messages.length} msgs</span>`;
+            : `<span class="truncate min-w-0">Session: ${date}</span><span class="flex items-center gap-1.5 shrink-0 ml-2">${session.private ? '<span class="px-1.5 py-0.5 rounded bg-amber-900/50 text-amber-300 border border-amber-700/50 text-[9px] font-medium">private</span>' : ''}<span class="text-[10px] text-gray-500">${session.messages.length} msgs</span></span>`;
         if (session.oc) {
             // an opencode chat: its title / directory as text, never as HTML (the title is the agent's first request)
             header.dataset.ocId = session.oc.id;
@@ -6011,7 +6058,9 @@ window.ChatHost = {
         const msgs = cur && cur.oc ? ((allChatSessions.find((x) => x.id === lastWebId && !x.oc) || {}).messages || []) : chatContext;
         const first = (msgs.find((m) => m.role === 'user') || {}).content || '';
         const words = String(first).replace(/\s+/g, ' ').trim();
-        return { title: words ? `web · ${words.length > 24 ? `${words.slice(0, 24)}…` : words}` : 'Web chat', busy: webStreaming, unread: webUnread };
+        const hasParked = !!(document.getElementById('chat-parked') && document.getElementById('chat-parked').childNodes.length);
+        const done = !webStreaming && (webDone || msgs.some((m) => m.role === 'assistant'));
+        return { title: words ? `chatbot · ${words.length > 24 ? `${words.slice(0, 24)}…` : words}` : 'Chatbot', busy: webStreaming, phase: webStreaming ? webPhase : '', done, unread: webUnread, active: !!(webStreaming || webUnread > 0 || hasParked || msgs.length > 0), backend: 'local' };
     },
     syncComposer: () => syncAgentComposer(),   // ui/occhat/index.js: its settings, status or open chat changed (2026-12-04)
 };
@@ -6027,14 +6076,90 @@ var chatUnread = window.ChatLive && ChatLive.unreadBadge   // var: showInteracti
 window.addEventListener('lmdash:chat-reply', () => { if (chatUnread) chatUnread.reply(); });
 document.addEventListener('visibilitychange', () => { if (chatUnread && !document.hidden && isInteractiveModeActive) chatUnread.viewed(); });
 
+function syncChatbotSessionToServer(session) {
+    if (!session || session.oc || session.private || !Array.isArray(session.messages) || session.messages.length === 0) return;
+    fetch(`/api/chatbot/sessions/${encodeURIComponent(session.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            id: session.id,
+            createdAt: session.createdAt,
+            updatedAt: session.updatedAt,
+            messages: session.messages,
+        }),
+    }).catch(() => {});
+}
+
+function deleteChatbotSessionOnServer(id) {
+    if (!id) return;
+    fetch(`/api/chatbot/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+}
+
+function mergeServerChatbotSessions(serverSessions) {
+    if (!Array.isArray(serverSessions)) return;
+    let changed = false;
+    let activeUpdated = null;
+    for (const srv of serverSessions) {
+        if (!srv || !srv.id || srv.oc || srv.private || !Array.isArray(srv.messages)) continue;
+        const cleanMsgs = srv.messages.map(({ media: _drop, images: _drop2, ...rest }) => rest);
+        const existingIdx = allChatSessions.findIndex((s) => s.id === srv.id);
+        if (existingIdx > -1) {
+            const cur = allChatSessions[existingIdx];
+            if (cur.private || cur.oc) continue;
+            const srvTime = Number(srv.updatedAt || srv.createdAt || 0) || 0;
+            const curTime = Number(cur.updatedAt || cur.createdAt || 0) || 0;
+            if (srvTime > curTime || cleanMsgs.length > (cur.messages || []).length) {
+                const updated = { id: srv.id, createdAt: srv.createdAt || cur.createdAt || Number(srv.id) || Date.now(), updatedAt: srvTime || Date.now(), messages: cleanMsgs };
+                allChatSessions[existingIdx] = updated;
+                changed = true;
+                if (srv.id === currentSessionId && !webStreaming) activeUpdated = updated;
+            }
+        } else {
+            allChatSessions.push({ id: srv.id, createdAt: srv.createdAt || Number(srv.id) || Date.now(), updatedAt: srv.updatedAt || srv.createdAt || Date.now(), messages: cleanMsgs });
+            changed = true;
+        }
+    }
+    if (changed) {
+        try { persistChatHistory(allChatSessions); } catch (e) { /* quota: keep in memory */ }
+        renderChatHistory();
+        if (activeUpdated && (!window.OcChat || !window.OcChat.isActive || !window.OcChat.isActive())) {
+            chatContext = [...activeUpdated.messages];
+            renderChatSession(chatContext, -1);
+        }
+    }
+}
+
+let chatbotSyncInFlight = false;
+async function syncChatbotSessionsFromServer() {
+    if (chatbotSyncInFlight || document.hidden) return;
+    chatbotSyncInFlight = true;
+    try {
+        const res = await fetch('/api/chatbot/sessions', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && Array.isArray(data.sessions)) mergeServerChatbotSessions(data.sessions);
+    } catch (e) { /* offline or restarting */ }
+    finally { chatbotSyncInFlight = false; }
+}
+
 function saveChatSession(sid = currentSessionId, ctx = chatContext) {
     // Strip .media from messages before persisting — base64 data (images,
     // and now much larger video/audio payloads) would blow past the ~5MB
     // localStorage quota on a single attachment.
     const msgsWithoutMedia = ctx.map(({ media: _drop, ...rest }) => rest);
     const existingIndex = allChatSessions.findIndex(s => s.id === sid);
-    const session = { id: sid, messages: msgsWithoutMedia };
-    if (existingIndex > -1 && allChatSessions[existingIndex].oc) session.oc = allChatSessions[existingIndex].oc;   // an opencode chat stays one
+    const prev = existingIndex > -1 ? allChatSessions[existingIndex] : null;
+    const privBox = document.getElementById('chat-private');
+    const isPrivate = prev ? !!prev.private : !!(privBox && privBox.checked && sid === currentSessionId);
+    const nowTs = Date.now();
+    const session = {
+        id: sid,
+        createdAt: (prev && prev.createdAt) || (Number(sid) > 1e11 ? Number(sid) : nowTs),
+        updatedAt: nowTs,
+        ...(isPrivate ? { private: true } : {}),
+        messages: msgsWithoutMedia,
+    };
+    if (prev && prev.oc) session.oc = prev.oc;   // an opencode chat stays one
     if (existingIndex > -1) {
         allChatSessions[existingIndex] = session;
     } else {
@@ -6053,7 +6178,26 @@ function saveChatSession(sid = currentSessionId, ctx = chatContext) {
             }
         } else throw e;
     }
+    if (!session.oc && !session.private) syncChatbotSessionToServer(session);
     renderChatHistory();
+}
+
+const privToggleEl = document.getElementById('chat-private');
+if (privToggleEl) {
+    privToggleEl.addEventListener('change', () => {
+        const idx = allChatSessions.findIndex((s) => s.id === currentSessionId && !s.oc);
+        if (idx === -1) return;
+        if (privToggleEl.checked) {
+            allChatSessions[idx].private = true;
+            deleteChatbotSessionOnServer(currentSessionId);
+        } else {
+            delete allChatSessions[idx].private;
+            allChatSessions[idx].updatedAt = Date.now();
+            syncChatbotSessionToServer(allChatSessions[idx]);
+        }
+        try { persistChatHistory(allChatSessions); } catch (e) { /* quota */ }
+        renderChatHistory();
+    });
 }
 
 try {
@@ -6069,6 +6213,9 @@ try {
         renderChatHistory();
     }
 } catch(e) {}
+syncChatbotSessionsFromServer();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncChatbotSessionsFromServer(); });
+setInterval(() => { if (!document.hidden && !webStreaming) syncChatbotSessionsFromServer(); }, 15000);
 
 document.getElementById('btn-clear-history').addEventListener('click', async () => {
     if (await uiConfirm('Clear all chat history?', { ok: 'Clear' })) {
@@ -6077,6 +6224,7 @@ document.getElementById('btn-clear-history').addEventListener('click', async () 
         chatContext = [];
         currentSessionId = Date.now().toString();
         localStorage.removeItem('cluster_chat_history');
+        fetch('/api/chatbot/sessions', { method: 'DELETE' }).catch(() => {});
         document.getElementById('chat-container').innerHTML = `<div class="flex flex-col items-center justify-center h-full text-gray-600 text-sm" id="empty-state"><svg class="w-12 h-12 mb-3 opacity-20" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>Cluster Offline. Boot the server to begin.</div>`;
         renderChatHistory();
     }
@@ -6086,11 +6234,16 @@ document.getElementById('btn-clear-history').addEventListener('click', async () 
 document.getElementById('btn-new-chat').addEventListener('click', () => {
     if (window.OcChat) window.OcChat.leave();
     dropParkedWeb();
+    lastWebId = null;
     webUnread = 0;
+    webDone = false;
     if (chatContext.length > 0) saveChatSession();
     chatContext = [];
     currentSessionId = Date.now().toString();
-    document.getElementById('chat-container').innerHTML = `<div class="flex flex-col items-center justify-center h-full text-gray-600 text-sm" id="empty-state"><svg class="w-12 h-12 mb-3 opacity-20" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>New chat started. Type your prompt below.</div>`;
+    const privBox = document.getElementById('chat-private');
+    if (privBox) privBox.checked = false;
+    document.getElementById('chat-container').innerHTML = `<div class="flex flex-col items-center justify-center h-full text-gray-600 text-sm" id="empty-state"><svg class="w-12 h-12 mb-3 opacity-20" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg><span>New chat started. Type your prompt below.</span><button type="button" data-open-lanes class="${window.LaneEngines && window.LaneEngines.enabled ? '' : 'hidden '}mt-3 px-3 py-1.5 rounded-lg border border-gray-700 hover:border-indigo-500 text-xs text-gray-300 hover:text-white transition-colors">Choose card(s) / lanes…</button></div>`;
+    if (window.LaneEngines && typeof window.LaneEngines.syncTriggers === 'function') window.LaneEngines.syncTriggers();
     updateContextUI(0, currentContextLimit);
     syncComposerDraft();
     const up = document.getElementById('user-prompt');

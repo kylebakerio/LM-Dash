@@ -403,9 +403,9 @@ test('no user-visible chat string mentions a passphrase', () => {
 });
 
 // 12-04 (Kyle on an e-ink tablet: "the colors are not clear, I didn't see any green pytest line"): a tool call's state is WORDS
-// on its line -- "running · 4m 12s" (ticking), "waiting for your approval", "done", "failed" -- and the busy chip says what it
-// is doing ("working · running Bash 4m 12s").
-test('states in words: running with its time (ticking), waiting for approval, done, failed; the busy chip names the running tool', async () => {
+// on its line -- "running · 4m 12s" (ticking), "waiting for your approval", "done", "failed". The busy chip itself just says
+// "working" (12-10, Kyle): the details after it repeated the transcript.
+test('states in words: running with its time (ticking), waiting for approval, done, failed; the busy chip says just "working"', async () => {
     const { renderView, tickTimes } = await load();
     const t0 = Date.now() - (4 * 60 + 12) * 1000;
     const st = (perms = []) => ({ sessionID: 's', busy: true, status: 'busy', permissions: perms, todos: [], diff: [], error: null, sent: ['go'],
@@ -419,14 +419,14 @@ test('states in words: running with its time (ticking), waiting for approval, do
     const lines = [...r.querySelectorAll('details.oc-tool > summary')].map((x) => x.textContent);
     assert.deepStrictEqual(lines.slice(0, 2), ['$ [done] Bash: ls', '$ [failed] Bash: false']);
     assert.match(lines[2], /^\$ \[running · 4m 1[2-3]s\] Bash: pytest -q$/);
-    assert.match(r.querySelector('[data-oc-busy]').textContent, /^working · running Bash 4m 1[2-3]s$/);
+    assert.strictEqual(r.querySelector('[data-oc-busy]').textContent, 'working');
     tickTimes(r, t0 + (5 * 60 + 1) * 1000);
     assert.strictEqual([...r.querySelectorAll('details.oc-tool > summary')][2].textContent, '$ [running · 5m 1s] Bash: pytest -q', 'the time ticks without a redraw');
-    assert.strictEqual(r.querySelector('[data-oc-busy]').textContent, 'working · running Bash 5m 1s');
+    assert.strictEqual(r.querySelector('[data-oc-busy]').textContent, 'working', 'the chip does not tick: just "working"');
     const r2 = root();
     renderView(r2, st([{ id: 'p1', permission: 'Bash', patterns: ['pytest -q'], metadata: { command: 'pytest -q' } }]), { chat: CHAT, onStop: () => {}, onReply: () => {} });
     assert.strictEqual([...r2.querySelectorAll('details.oc-tool > summary')][2].textContent, '$ [waiting for your approval] Bash: pytest -q');
-    assert.strictEqual(r2.querySelector('[data-oc-busy]').textContent, 'working · waiting for your approval');
+    assert.strictEqual(r2.querySelector('[data-oc-busy]').textContent, 'working');
     const r3 = root();
     renderView(r3, { ...st(), busy: false, status: 'idle' }, { chat: CHAT });
     assert.strictEqual(r3.querySelector('[data-oc-busy]').textContent, 'idle');
@@ -437,7 +437,7 @@ test('states in words: running with its time (ticking), waiting for approval, do
 // "settings" (closed by default: the strip is one line on the tablet).
 test('who is answering, each answer labelled with its agent, settings folded into one place', async () => {
     const { renderView, whoOf } = await load();
-    assert.strictEqual(whoOf({ backend: 'opencode' }, '/data/models/Q/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'), 'opencode · Qwen4-35B-A3B-UD-IQ4_XS');
+    assert.strictEqual(whoOf({ backend: 'opencode' }, '/data/models/Q/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'), 'Qwen4-35B-A3B-UD-IQ4_XS');
     assert.strictEqual(whoOf({ backend: 'claude' }, '/x/m.gguf'), 'Claude Code');
     const st = { sessionID: 's', busy: false, status: 'idle', permissions: [], todos: [], diff: [], error: null, sent: [],
         messages: [{ info: { id: 'u1', role: 'user' }, parts: [{ id: 'u1:0', type: 'text', text: 'one' }] },
@@ -467,7 +467,7 @@ test('live thinking: collapsed row shows inline single-line token tail, DOM node
     const sum1 = fold1.querySelector('summary');
     assert.strictEqual(sum1.querySelector('.oc-think-meta').textContent, 'thinking · 22 chars');
     assert.strictEqual(sum1.querySelector('[data-oc-tail]').textContent, 'First line second line', 'newlines flattened to single inline tail');
-    assert.strictEqual(r.querySelector('[data-oc-agent]').textContent, '— opencode · Qwen4 —', 'internal build mode uses real agent label');
+    assert.strictEqual(r.querySelector('[data-oc-agent]').textContent, '— Qwen4 —', 'internal build mode uses real agent label');
 
     // User opens the fold while streaming, then more deltas arrive -> SAME <details> node kept open
     fold1.open = true;
@@ -503,10 +503,10 @@ test('compaction renders live during prefill with ticking timer, styles like thi
     assert.ok(fold, 'compaction fold rendered immediately during prefill');
     assert.strictEqual(fold.dataset.status, 'running');
     assert.match(fold.querySelector('.oc-think-meta').textContent, /^compacting context · 1[23]s$/);
-    assert.match(r.querySelector('[data-oc-busy]').textContent, /^working · compacting 1[23]s$/);
+    assert.strictEqual(r.querySelector('[data-oc-busy]').textContent, 'working');
     tickTimes(r, t0 + 35000);
     assert.strictEqual(fold.querySelector('.oc-think-meta').textContent, 'compacting context · 35s');
-    assert.strictEqual(r.querySelector('[data-oc-busy]').textContent, 'working · compacting 35s');
+    assert.strictEqual(r.querySelector('[data-oc-busy]').textContent, 'working', 'the chip stays "working"; the fold ticks');
 
     // Summary streams in and finishes
     st = M.reduce(st, { type: 'message.updated', properties: { info: { id: 'ca', sessionID: 's2', role: 'assistant', mode: 'compaction', summary: true, agent: 'compaction', finish: 'stop' } } });
@@ -561,10 +561,10 @@ test('ternary mode toggle (Chat | Agent | Lab) mounts immediately in #composer-m
     assert.strictEqual(c.querySelector('details[data-key="oc-settings"]').style.display, 'none', 'top bar settings fold hidden when attached drawer host is active');
     assert.strictEqual(c.querySelector('[data-oc-part="bar"]').style.display, 'none', 'top bar hidden when bottom statusHost is active');
     assert.strictEqual(status.hidden, false, 'bottom statusHost shown');
-    assert.strictEqual(status.querySelector('[data-oc-who]').textContent, 'answering: opencode · Qwen3.8-Flash-Next-Avalon-IQ3KS');
+    assert.strictEqual(status.querySelector('[data-oc-who]').textContent, 'answering: Qwen3.8-Flash-Next-Avalon-IQ3KS');
     assert.strictEqual(status.querySelector('[data-oc-status-err]').textContent, 'model refused');
 
-    // Full page boot with #composer-mode-slot ALWAYS starts on "Web chat", even if localStorage previously saved Lab mode
+    // Full page boot with #composer-mode-slot ALWAYS starts on "Chatbot", even if localStorage previously saved Lab mode
     const { window: w2, document: d2 } = parseHTML('<html><head></head><body><div id="composer-card"><div id="composer-drawer" hidden><div id="composer-agent-slot"></div></div><textarea id="user-prompt"></textarea><div id="composer-mode-slot"></div><label><select id="chat-thinking"><option value="low" selected>low</option></select></label></div><div id="chat-container"></div></body></html>');
     const store = new Map([['occhat.mode', 'true'], ['occhat.settings', JSON.stringify({ pinned: 'lab', labManager: true, dir: '/home/u/code/p' })]]);
     Object.assign(globalThis, {
@@ -575,7 +575,7 @@ test('ternary mode toggle (Chat | Agent | Lab) mounts immediately in #composer-m
     w2.ChatHost = { isNewChat: () => true, isModelLoaded: () => true, setDrawerOpen() {}, adoptOc() {}, updateOc() {}, forgetOc() {}, newChat() {}, syncComposer() {} };
     await import(`../ui/occhat/index.js?ternary=${Math.random()}`);
     const chatBtn = d2.querySelector('#composer-mode-slot [data-oc-mode="chat"]');
-    assert.ok(chatBtn && chatBtn.textContent === 'Web chat' && chatBtn.getAttribute('aria-checked') === 'true', 'Web chat is always the default on boot even when Lab was saved previously');
+    assert.ok(chatBtn && chatBtn.textContent === 'Chatbot' && chatBtn.getAttribute('aria-checked') === 'true', 'Chatbot is always the default on boot even when Lab was saved previously');
     assert.strictEqual(JSON.parse(store.get('occhat.mode')), false);
     assert.strictEqual(w2.OcChat.isOcUnlocked({ id: 'x'.repeat(32) }), false, 'agent chats locked until unlocked in this session');
     assert.ok(d2.querySelector('#composer-mode-slot [data-oc-mode="agent"]'), 'Agent segment mounted immediately');
@@ -778,10 +778,12 @@ test('an open chat offers its interaction mode; a change goes to onMode; none fo
     assert.strictEqual(n.querySelector('[data-oc-chat-mode]'), null, 'no mode: no choice');
 });
 
-// 12-08 (Kyle, 9:50 PM: "whether a local model is currently connected as lab manager or not should be a lot clearer"): the
-// pinned chat shows its status on top -- who is in charge (the local model by name, loaded or not), the card, the running
-// turn (who started it, since when), a switch waiting for the turn's end with Cancel, the messages waiting.
-test('pinned chat: an always-visible status panel on top; Cancel undoes a scheduled switch; the picker shows it as "(after this turn)"', async () => {
+// 12-08 (Kyle, 9:50 PM: "whether a local model is currently connected as lab manager or not should be a lot clearer"): who
+// is in charge (the local model by name, loaded or not), the card, the running turn (who started it, since when), a switch
+// waiting for the turn's end with Cancel, the messages waiting. 12-10 (Kyle: the "In charge" message "just wastes vertical
+// space ... hidden behind a question mark next to the 'answering:'"): behind the "?" beside the answering chip, not a panel
+// sticky over the transcript.
+test('pinned chat: the status behind the "?" next to "answering:"; Cancel undoes a scheduled switch; the picker shows it as "(after this turn)"', async () => {
     const { renderView, pinnedStatus } = await load();
     const r = root();
     const picked = [];
@@ -789,14 +791,15 @@ test('pinned chat: an always-visible status panel on top; Cancel undoes a schedu
         controls: [{ key: 'card', type: 'info', label: 'card', value: 'local model up on local-rocm1 since 9:09 PM: working on a wake-up: 103 lane events' }] };
     const st = { ...stateUpTo((e) => e.type === 'message.part.updated'), busy: true, turnStartedAt: Date.parse('2026-12-09T04:09:20Z'), turnBy: 'a check-in (lane events)', turnBackend: 'opencode' };
     renderView(r, st, { chat, model: '/data/m/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf', backends: [{ id: 'opencode', name: 'opencode', available: true }, { id: 'agy', name: 'agy', available: true }], onBackend: (b) => picked.push(b), onStop: () => {} });
-    const panel = r.querySelector('[data-oc-part="pinstat"]');
-    assert.ok(panel, 'the status panel is there');
-    const text = panel.textContent;
+    assert.strictEqual(r.querySelector('[data-oc-part="pinstat"]'), null, 'no sticky panel over the transcript');
+    const q = r.querySelector('[data-oc-whoq]');
+    assert.ok(q && !q.hidden, 'the "?" beside "answering:"');
+    const text = q.textContent;
     assert.match(text, /In charge: local model Qwen4-35B-A3B-UD-IQ4_XS, loaded · local model up on local-rocm1/);
     assert.match(text, /Now: working on a check-in \(lane events\) since/);
     assert.match(text, /Switching to Gemini when this turn ends/);
     assert.match(text, /1 message of yours waiting/);
-    panel.querySelector('[data-oc-cancel-switch]').onclick();
+    q.querySelector('[data-oc-cancel-switch]').onclick();
     assert.deepStrictEqual(picked, ['opencode'], 'Cancel picks the current agent = the switch is cancelled');
     const opt = [...r.querySelectorAll('[data-oc-backend] option')].find((o) => o.value === 'agy');
     assert.ok(opt && /\(after this turn\)/.test(opt.textContent) && opt.selected, 'the picker shows the scheduled switch');
@@ -804,10 +807,10 @@ test('pinned chat: an always-visible status panel on top; Cancel undoes a schedu
     const idle = pinnedStatus({ pinned: 'lab', backend: 'opencode', controls: [{ key: 'card', value: 'no card held; local-rocm1 returned at 9:50 PM after 41 min' }] }, { busy: false }, { model: null });
     assert.match(idle.lines[0], /In charge: the local model, NOT loaded now · no card held/);
     assert.strictEqual(idle.lines[1], 'Now: idle, nothing running');
-    // a plain chat: no panel
+    // a plain chat: no "?"
     const r2 = root();
     renderView(r2, st, { chat: CHAT, model: '/m/x.gguf', onStop: () => {} });
-    assert.strictEqual(r2.querySelector('[data-oc-part="pinstat"]'), null);
+    assert.strictEqual(r2.querySelector('[data-oc-whoq]').hidden, true);
 });
 
 // Kyle 12-10 ~8:30 PM: the panel said "the local model, NOT loaded now" while the card underneath said "local model up
@@ -825,7 +828,7 @@ test('the status is one answer: a card that says the model is up never sits unde
     // still honest when nothing is up
     const idle = pinnedStatus({ pinned: 'lab', backend: 'opencode', controls: [{ key: 'card', value: 'no card held' }] }, null, { model: null });
     assert.match(idle.lines[0], /NOT loaded now/);
-    assert.strictEqual(whoOf({ pinned: 'lab', backend: 'opencode', controls: [{ key: 'card', value: 'no card held' }] }, null), 'opencode');
+    assert.strictEqual(whoOf({ pinned: 'lab', backend: 'opencode', controls: [{ key: 'card', value: 'no card held' }] }, null), 'local model');
 });
 
 // Kyle 12-09, 2:45 AM: "The compacting context tool should also do the sentence flashes like the thinking chunks do."
@@ -883,6 +886,6 @@ test('progress: reading the prompt n / total (t/s), then writing n tokens, in th
     assert.strictEqual(progressText(w, now), 'writing 120 tokens (40 t/s) · 3s');
     const r = root();
     renderView(r, w, { chat: { ...CHAT, pinned: 'lab', backend: 'opencode' }, onStop: () => {} });
-    assert.match(r.querySelector('[data-oc-busy]').textContent, /^working · writing \d+ tokens \(40 t\/s\) · \d+s/);
+    assert.strictEqual(r.querySelector('[data-oc-busy]').textContent, 'working', 'the chip stays "working"; the progress is in the "?"');
     assert.strictEqual(progressText({ ...st, busy: false }, now), null, 'nothing when no turn runs');
 });

@@ -465,27 +465,29 @@ function configIndex(cx, N) {
     if (cx.configs) return cx.configs;
     const memo = new Map(), by = new Map();
     const of = (q) => {
-        const mk = JSON.stringify([q.launch_cmd, q.env_json, q.runner, q.model]);
+        // a command through bin-radiance270 that started after the 2.8.0 cutover is bin-radiance280's (QG.engineAlias): the memo and the engine see that
+        const cmd = QG.engineAlias(q.launch_cmd, q.started_at);
+        const mk = JSON.stringify([cmd, q.env_json, q.runner, q.model]);
         let c = memo.get(mk);
         if (!c) {
             let env = {}; try { env = JSON.parse(q.env_json || '{}') || {}; } catch { env = {}; }
-            const k = QG.configOf({ label: q.label, runner: q.runner, model: q.model, launch_cmd: q.launch_cmd, env }, N);
+            const k = QG.configOf({ label: q.label, runner: q.runner, model: q.model, launch_cmd: q.launch_cmd, started_at: q.started_at, env }, N);
             // the engine behind a wrapper word ("xtx-capped /x/llama.cpp-b12973/build-hip/bin/llama-server") or in a bin-<name> dir, which configOf does not read
-            const eng = engineOf(q.launch_cmd);
+            const eng = engineOf(cmd);
             const detail = [k.detail, eng && !String(k.detail || '').includes(eng) ? eng : null].filter(Boolean).join(' · ') || null;
             c = { key: JSON.stringify([k.model, detail]), model: k.model, detail };
             memo.set(mk, c);
         }
         return c;
     };
-    try { for (const q of cx.db.prepare("SELECT label, runner, model, launch_cmd, env_json FROM queue_items WHERE kind = 'run' AND label IS NOT NULL ORDER BY id").all()) by.set(q.label, of(q)); } catch { /* no queue table */ }
+    try { for (const q of cx.db.prepare("SELECT label, runner, model, launch_cmd, env_json, started_at FROM queue_items WHERE kind = 'run' AND label IS NOT NULL ORDER BY id").all()) by.set(q.label, of(q)); } catch { /* no queue table */ }
     require('./models').addPreedgeTwins(by);
     const lookup = (label) => {
         if (by.has(label)) return by.get(label);
         let c = null;
         let r = null;
-        try { r = cx.db.prepare('SELECT runner, runner_model AS model, launch_command AS launch_cmd FROM runs WHERE battery = ? LIMIT 1').get(label); }
-        catch { try { r = cx.db.prepare('SELECT launch_command AS launch_cmd FROM runs WHERE battery = ? LIMIT 1').get(label); } catch { r = null; } }   // an older table
+        try { r = cx.db.prepare('SELECT runner, runner_model AS model, launch_command AS launch_cmd, started_at FROM runs WHERE battery = ? LIMIT 1').get(label); }
+        catch { try { r = cx.db.prepare('SELECT launch_command AS launch_cmd, started_at FROM runs WHERE battery = ? LIMIT 1').get(label); } catch { r = null; } }   // an older table
         if (r) c = of({ ...r, label, env_json: null });
         by.set(label, c);
         return c;

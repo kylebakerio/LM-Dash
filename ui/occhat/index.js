@@ -45,9 +45,12 @@ export const TRANSCRIPT_WINDOW = 150, TRANSCRIPT_MORE = 200;
 const LS_MODE = 'occhat.mode';
 const LS_SETTINGS = 'occhat.settings';
 const LS_DIRS = 'occhat.dirs';
+const SS_ACTIVE = 'occhat.active';
 
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } };
+const ssGetActive = () => { try { const v = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(SS_ACTIVE) : null; return v && /^[0-9a-f]{32}$/.test(v) ? v : null; } catch { return null; } };
+const ssSetActive = (id) => { try { if (typeof sessionStorage === 'undefined') return; if (id && /^[0-9a-f]{32}$/.test(id)) sessionStorage.setItem(SS_ACTIVE, id); else sessionStorage.removeItem(SS_ACTIVE); } catch { /* private window */ } };
 
 export function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -353,7 +356,7 @@ const CSS = `
 .oc-drawer-active .oc-chip{white-space:normal;overflow-wrap:anywhere;border-radius:8px;padding:4px 8px;flex-wrap:wrap;max-width:100%;min-width:0;overflow:visible}
 .oc-drawer-active .oc-chip select,.oc-drawer-active .oc-chip input{max-width:100%;min-width:0}
 @media (max-width:767px){.oc-seg-btn{padding:2px 6px;font-size:11px}}
-@media (max-width:480px){.oc-btn{min-height:44px;padding:0 16px;font-size:14px}.oc-seg-btn{min-height:44px;padding:0 14px;font-size:14px}.oc-seg{padding:3px}.oc-tab{min-height:44px;padding:0 14px;font-size:14px}.oc-chip{font-size:13px}.oc-drawer-form{font-size:14px}.oc-drawer-form input[type=text],.oc-drawer-form input[type=number],.oc-drawer-form select,.oc-drawer-active select{min-height:44px;font-size:16px;padding:6px 10px}.oc-drawer-form label>span{flex-basis:100%}.oc-drawer-form input[type=checkbox]{width:24px;height:24px}.oc-note{font-size:13px}.composer-drawer-foot .oc-btn{width:100%}}
+@media (max-width:480px){.oc-btn{min-height:40px;padding:0 12px;font-size:13.5px}.oc-seg-btn{min-height:36px;padding:0 9px;font-size:12.5px}.oc-seg{padding:2px}.oc-chip{font-size:13px}.oc-drawer-form{font-size:14px}.oc-drawer-form input[type=text],.oc-drawer-form input[type=number],.oc-drawer-form select,.oc-drawer-active select{min-height:44px;font-size:16px;padding:6px 10px}.oc-drawer-form label>span{flex-basis:100%}.oc-drawer-form input[type=checkbox]{width:24px;height:24px}.oc-note{font-size:13px}.composer-drawer-foot .oc-btn{width:100%}}
 .oc-user[data-oc-time]::after,.oc-text[data-oc-time]::after{content:attr(data-oc-time);display:block;margin-top:3px;font-family:var(--font-mono);font-size:10.5px;line-height:1.2;font-style:normal;color:var(--text-muted)}
 .oc-user[data-oc-time]::after{text-align:right}
 .oc-tools{display:flex;flex-wrap:wrap;gap:4px;align-items:flex-start;min-width:0;max-width:100%}
@@ -370,22 +373,29 @@ const CSS = `
 .oc-tool-body .oc-pre{margin:4px 0;max-height:320px;overflow:auto}
 .oc-tool-more{padding:1px 9px;border:1px dashed var(--border-strong);border-radius:999px;background:transparent;font-family:var(--font-mono);font-size:11.5px;line-height:1.6;color:var(--text-3);cursor:pointer}
 .oc-fold-reason>summary{display:block;white-space:normal;overflow:hidden}
-.oc-switch{display:flex;gap:6px;align-items:center;flex:0 0 auto;overflow-x:auto;overflow-y:hidden;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--surface-1);max-width:100%;box-sizing:border-box;scrollbar-width:thin}
+.oc-switch{display:flex;flex-wrap:wrap;gap:6px;align-items:stretch;flex:0 0 auto;padding:6px 12px;border-bottom:1px solid var(--border);background:var(--surface-1);max-width:100%;box-sizing:border-box}
 .oc-switch[hidden]{display:none}
-.oc-tab{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;max-width:16rem;padding:3px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface-2);color:var(--text-2);font-size:12px;line-height:1.5;cursor:pointer;white-space:nowrap}
-.oc-tab-new{border-style:dashed;color:var(--text-3);font-weight:600}
+.oc-tab{flex:0 0 13.75rem;width:13.75rem;max-width:100%;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);color:var(--text-2);font-size:12px;line-height:1.4;cursor:pointer;white-space:nowrap;overflow:hidden}
+.oc-tab-new{flex:0 0 auto;width:auto;min-width:4.5rem;border-style:dashed;color:var(--text-3);font-weight:600;justify-content:center}
 .oc-tab-new:hover{border-color:var(--accent-line);color:var(--text-1)}
+.oc-tab-pinned{border-color:var(--accent-line)}
 .oc-tab.is-on{border-color:var(--text-1);color:var(--text-1);font-weight:600;box-shadow:inset 0 -2px 0 var(--text-1)}
-.oc-tab-title{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.oc-tab-kind{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:4px;border:1px solid var(--border-strong);background:var(--surface-1);font-family:var(--font-mono);font-size:10.5px;font-weight:700;line-height:1;color:var(--text-2)}
+.oc-tab-title{flex:1 1 0;overflow:hidden;text-overflow:ellipsis;min-width:0;text-align:left}
 .oc-tab-edit{flex:none;font-size:10.5px;opacity:.6;line-height:1}
 .oc-tab.is-on:hover .oc-tab-edit{opacity:1}
-.oc-tab-rename{width:10rem;max-width:14rem;min-width:5rem;padding:0 5px;border:1px solid var(--accent-line);border-radius:5px;background:var(--surface-1);color:var(--text-1);font:inherit;font-size:12px;font-weight:500;line-height:1.4;outline:none}
-.oc-tab-words{flex:none;font-size:11px;font-weight:600;color:var(--text-3)}
-.oc-tab-mode{flex:none;font-size:10.5px;padding:0 5px;border:1px solid var(--border-strong);border-radius:6px;color:var(--text-2)}
-.oc-tab.is-busy .oc-tab-words{color:var(--accent)}
-.oc-tab.is-asking{border-color:var(--warn)}.oc-tab.is-asking .oc-tab-words{color:var(--warn)}
-.oc-tab-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);animation:oc-dot 1.1s ease-in-out infinite}
-.oc-tab.is-asking .oc-tab-dot{background:var(--warn)}
+.oc-tab-rename{flex:1 1 0;min-width:3rem;padding:0 5px;border:1px solid var(--accent-line);border-radius:5px;background:var(--surface-1);color:var(--text-1);font:inherit;font-size:12px;font-weight:500;line-height:1.4;outline:none}
+.oc-tab-words{flex:none;width:4.4rem;text-align:right;font-family:var(--font-mono);font-size:11px;font-weight:600;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.oc-tab-mode{flex:none;font-size:10.5px;padding:0 4px;border:1px solid var(--border-strong);border-radius:5px;color:var(--text-2)}
+.oc-tab-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--text-muted);opacity:.45}
+.oc-tab.is-busy .oc-tab-dot{background:#3b82f6;opacity:1;box-shadow:0 0 0 2px rgba(59,130,246,.22);animation:oc-dot 1.1s ease-in-out infinite}
+.oc-tab.is-busy .oc-tab-words{color:#3b82f6}
+.oc-tab.is-done .oc-tab-dot{background:#22c55e;opacity:1;animation:none}
+.oc-tab.is-done .oc-tab-words{color:#22c55e}
+.oc-tab.is-asking{border-color:#eab308}
+.oc-tab.is-asking .oc-tab-dot{background:#eab308;opacity:1;box-shadow:0 0 0 2px rgba(234,179,8,.22);animation:none}
+.oc-tab.is-asking .oc-tab-words{color:#eab308}
+@media (max-width:480px){.oc-tab{flex:1 1 calc(50% - 3px);width:calc(50% - 3px);min-width:9.5rem;min-height:40px;padding:4px 8px;font-size:13px}.oc-tab-new{flex:0 0 auto;width:auto;min-width:4.5rem}}
 @keyframes oc-dot{50%{opacity:.3}}
 .oc-ask{border:2px solid var(--warn);border-radius:var(--radius);padding:8px 10px;display:flex;flex-direction:column;gap:7px;background:var(--surface-1);max-width:100%;box-sizing:border-box}
 .oc-ask-head{font-size:12px;font-weight:700;color:var(--text-1)}.oc-ask-head span{font-weight:400;color:var(--text-3)}
@@ -406,6 +416,13 @@ const CSS = `
 .oc-think-line .oc-think-tail{display:flex}
 .oc-think-line [data-oc-frozen],.oc-think-line [data-oc-flash]{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:normal;overflow-wrap:anywhere;font-family:var(--font-sans);font-style:italic}
 .oc-fold-reason[open] .oc-think-line{display:none}
+.oc-who-btn{cursor:pointer;background:var(--surface-2);border-color:var(--border-strong);font-weight:500;color:var(--text-1)}
+.oc-who-btn:hover,.oc-who-btn[aria-expanded="true"]{border-color:var(--accent-line);background:var(--surface-1)}
+.oc-who-btn::after{content:"\\25BE";font-size:10px;opacity:.7;margin-left:3px}
+.oc-model-pop{border-bottom:1px solid var(--border);background:var(--surface-2);padding:10px 12px;display:flex;flex-direction:column;gap:8px;max-height:min(60vh,30rem);max-height:min(60dvh,30rem);overflow-y:auto;overflow-x:hidden;box-sizing:border-box}
+.oc-model-pop[hidden]{display:none!important}
+.oc-model-pop-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;color:var(--text-1)}
+.oc-model-pop-body{display:flex;flex-direction:column;gap:8px;min-width:0}
 @media (prefers-reduced-motion: reduce){.oc-tool>summary{animation:none!important}}
 `;
 
@@ -1190,7 +1207,8 @@ function ensureSkeleton(root, doc) {
     view.dataset.ocRoot = '1';
     const bar = el(doc, 'div', 'oc-bar');
     bar.dataset.ocPart = 'bar';
-    const whoChip = el(doc, 'span', 'oc-chip', '');
+    const whoChip = el(doc, 'button', 'oc-chip oc-who-btn', '');
+    whoChip.type = 'button';
     whoChip.setAttribute('data-oc-who', '');
     const whoq = whoQ(doc);
     const busyChip = el(doc, 'span', 'oc-chip', '');
@@ -1261,7 +1279,7 @@ export function pinnedStatus(chat = {}, state = null, { model = null, backends =
         else if (model || cardHasModel(card) || (state && state.busy)) {
             lines.push(`In charge: local model ${m || 'the local model'}, loaded${srv}${card ? ` · ${card}` : ''}`);
         } else lines.push(`In charge: the local model, NOT loaded now${card ? ` · ${card}` : ''}`);
-    } else lines.push(`In charge: ${whoOf(chat, model, backends)}${card && !/^no card held/.test(card) ? ` · ${card}` : ''}`);
+    } else lines.push(`In charge: ${whoOf(chat, model, backends)}`);
     if (state && state.busy) {
         const t = state.turnStartedAt ? new Date(state.turnStartedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
         const by = state.turnBy === 'you' ? 'your message' : state.turnBy || 'a turn';
@@ -1299,8 +1317,9 @@ export function renderView(root, state, opts = {}) {
         statusHost.hidden = false;
         if (!statusHost._ocWired) {
             statusHost._ocWired = true;
+            statusHost._ocNewWired = false;
             statusHost.textContent = '';
-            const wc = el(doc, 'span', 'oc-chip', ''); wc.setAttribute('data-oc-who', '');
+            const wc = el(doc, 'button', 'oc-chip oc-who-btn', ''); wc.type = 'button'; wc.setAttribute('data-oc-who', '');
             const wq = whoQ(doc);
             const bc = el(doc, 'span', 'oc-chip', ''); bc.setAttribute('data-oc-busy', '');
             const sb = el(doc, 'button', 'oc-btn oc-danger', 'Stop'); sb.type = 'button'; sb.dataset.ocStopBtn = '1';
@@ -1320,6 +1339,13 @@ export function renderView(root, state, opts = {}) {
     const whoChip = statusTarget.querySelector('[data-oc-who]');
     const whoText = `answering: ${who}`;
     if (whoChip.textContent !== whoText) whoChip.textContent = whoText;
+    if (opts.onWhoClick) {
+        whoChip.title = 'Choose model, agent backend, thinking effort, or cards';
+        whoChip.setAttribute('aria-expanded', opts.modelOpen ? 'true' : 'false');
+        whoChip.onclick = opts.onWhoClick;
+    } else {
+        whoChip.onclick = null;
+    }
 
     // The pinned chat's status -- who is in charge, what runs, what waits -- behind the "?" beside "answering:"
     // (12-10, Kyle: the "In charge" message "just wastes vertical space"). It was a panel sticky over the transcript.
@@ -1386,6 +1412,7 @@ export function renderView(root, state, opts = {}) {
 
     const more = bar.querySelector('details.oc-more');
     const hostRow = opts.settingsHost || null;
+    const modelHost = opts.modelHost || null;
     if (hostRow) { const foot = doc.getElementById('composer-drawer-foot'); if (foot && foot.firstChild) foot.textContent = ''; }   // a new chat's Save has no place beside an open chat
     const moreRow = hostRow || more.querySelector('[data-oc-settings-row]');
     more.style.display = hostRow ? 'none' : '';
@@ -1398,14 +1425,18 @@ export function renderView(root, state, opts = {}) {
     const bksAll = (opts.backends || []).filter((b) => b.available || b.id === chat.backend || b.limitText);
     const bkModels = modelsForBackend(curBackend, opts.backends);
     const modes = ocBackend && !chat.pinned && Array.isArray(opts.modes) && opts.modes.length && chat.settings && chat.settings.mode ? opts.modes : null;
-    const settingsSig = JSON.stringify([chat.id, chat.dir, chat.pinned, chat.backend, chat.pendingBackend || null, ocBackend ? opts.model : null, ctx, chat.settings, chat.controls, bksAll.map((b) => [b.id, b.name, b.limitText || '']), bkModels.map((m) => m.id), !!hostRow, modes && modes.map((m) => m.id)]);
-    if (moreRow._ocSig !== settingsSig) {
+    const LOCAL_LAB_CONTROLS = new Set(['localModel', 'card', 'onBusy', 'laneBorrow']);
+    const settingsSig = JSON.stringify([chat.id, chat.dir, chat.pinned, chat.backend, chat.pendingBackend || null, ocBackend ? opts.model : null, ctx, chat.settings, chat.controls, bksAll.map((b) => [b.id, b.name, b.limitText || '']), bkModels.map((m) => m.id), !!hostRow, !!modelHost, !!opts.onTakeover, modes && modes.map((m) => m.id)]);
+    if (moreRow._ocSig !== settingsSig || (modelHost && modelHost._ocSig !== settingsSig)) {
         moreRow._ocSig = settingsSig;
         moreRow.textContent = '';
         const target = hostRow ? el(doc, 'div', 'oc-drawer-active') : moreRow;
         if (hostRow) moreRow.appendChild(target);
+        if (modelHost) { modelHost._ocSig = settingsSig; modelHost.textContent = ''; }
+        const modelTarget = modelHost ? el(doc, 'div', 'oc-drawer-active') : target;
+        if (modelHost) modelHost.appendChild(modelTarget);
         target.appendChild(el(doc, 'span', 'oc-chip', `📁 ${chat.dir || ''}`));
-        if (ocBackend && opts.model) target.appendChild(el(doc, 'span', 'oc-chip', String(opts.model).split('/').pop()));
+        if (ocBackend && opts.model) modelTarget.appendChild(el(doc, 'span', 'oc-chip', String(opts.model).split('/').pop()));
         const s = chat.settings || {};
         if (chat.pinned) {
             if (bksAll.length) {
@@ -1419,16 +1450,19 @@ export function renderView(root, state, opts = {}) {
                 for (const b of bksAll) { const o = el(doc, 'option', null, `${nm(b)}${chat.pendingBackend && b.id === chat.pendingBackend ? ' (after this turn)' : ''}`); o.value = b.id; if (b.limitText && b.id !== (chat.backend || 'opencode')) o.disabled = true; if (b.id === shown) o.selected = true; sel.appendChild(o); }
                 sel.setAttribute('data-oc-backend', '');
                 sel.onchange = () => opts.onBackend && opts.onBackend(sel.value);
-                lab.appendChild(sel); target.appendChild(lab);
+                lab.appendChild(sel); modelTarget.appendChild(lab);
             }
             for (const c of chat.controls || []) {
+                const isLocalCtrl = LOCAL_LAB_CONTROLS.has(c.key);
+                if (isLocalCtrl && !ocBackend) continue;   // never show local-model/card controls when Gemini or Claude is selected
+                const dest = isLocalCtrl ? modelTarget : target;
                 const lab = el(doc, 'label', 'oc-chip', '');
                 let input;
-                if (c.type === 'info') { lab.textContent = `${c.label}: ${c.value}`; lab.setAttribute('data-oc-control', c.key); target.appendChild(lab); continue; }
+                if (c.type === 'info') { lab.textContent = `${c.label}: ${c.value}`; lab.setAttribute('data-oc-control', c.key); dest.appendChild(lab); continue; }
                 if (c.type === 'checkbox') { input = el(doc, 'input', null); input.type = 'checkbox'; input.checked = !!c.value; input.onchange = () => opts.onControl && opts.onControl(c.key, input.checked); lab.appendChild(input); lab.appendChild(doc.createTextNode(` ${c.label}`)); }
                 else { input = el(doc, 'select', null); for (const [v, t] of c.options || []) { const o = el(doc, 'option', null, t); o.value = v; if (String(v) === String(c.value)) o.selected = true; input.appendChild(o); } input.onchange = () => opts.onControl && opts.onControl(c.key, input.value); lab.appendChild(doc.createTextNode(`${c.label} `)); lab.appendChild(input); }
                 input.setAttribute('data-oc-control', c.key);
-                target.appendChild(lab);
+                dest.appendChild(lab);
             }
         } else if (ocBackend) {
             target.appendChild(el(doc, 'span', 'oc-chip', `${s.driver ? 'task driver' : 'no task driver'} · ${s.permissions === 'ask' ? 'asks first' : 'allow all'}`));
@@ -1452,7 +1486,13 @@ export function renderView(root, state, opts = {}) {
             sel.setAttribute('data-oc-model', '');
             sel.title = 'Model for this chat, applied from the next message';
             sel.onchange = () => opts.onModel(sel.value || null);
-            lab.appendChild(sel); target.appendChild(lab);
+            lab.appendChild(sel); modelTarget.appendChild(lab);
+        }
+        if (ocBackend && opts.onTakeover && modelHost) {
+            const tb = el(doc, 'button', 'oc-btn', 'Choose card(s) / lanes…');
+            tb.type = 'button'; tb.setAttribute('data-oc-takeover', '');
+            tb.onclick = opts.onTakeover;
+            modelTarget.appendChild(tb);
         }
         // this browser is remembered for agent chats (12-09): forgetting it is one tap
         if (opts.onForgetDevice) {
@@ -1470,8 +1510,8 @@ export function renderView(root, state, opts = {}) {
             sel.onchange = () => opts.onMode && opts.onMode(sel.value);
             lab.appendChild(sel); target.appendChild(lab);
         }
-        if (hostRow && (chat.pinned || modes || (!ocBackend && bkModels.length))) target.appendChild(el(doc, 'div', 'oc-note', 'Changes here apply at once, from the chat\'s next message: there is nothing to save.'));
-        if (ctx) { const cc = el(doc, 'span', 'oc-chip', ctx); cc.title = ctxI.title; cc.setAttribute('data-oc-ctx', ''); target.appendChild(cc); }
+        if (hostRow && (chat.pinned || modes || (!modelHost && !ocBackend && bkModels.length))) target.appendChild(el(doc, 'div', 'oc-note', 'Changes here apply at once, from the chat\'s next message: there is nothing to save.'));
+        if (ctx) { const cc = el(doc, 'span', 'oc-chip', ctx); cc.title = ctxI.title; cc.setAttribute('data-oc-ctx', ''); modelTarget.appendChild(cc); }
     }
 
     // ---- the plan (2026-12-07, Kyle: "Todo list + task list in a fixed element that never scrolls out of view"): ONE
@@ -1925,8 +1965,312 @@ function boot() {
         sel.value = saved != null && [...sel.options].some((o) => o.value === saved) ? saved : def;
     }
     let chipLabel = null;
+    const isModelPopOpen = () => { const p = doc.getElementById('oc-model-pop'); return !!(p && !p.hidden); };
+    function setModelPopOpen(open) {
+        const p = open ? ensureModelPop().pop : doc.getElementById('oc-model-pop');
+        if (!p) return;
+        const want = !!open;
+        if (want && window.ChatHost && typeof window.ChatHost.setDrawerOpen === 'function') {
+            try { window.ChatHost.setDrawerOpen(false); } catch { /* ignore */ }
+        }
+        p.hidden = !want;
+        const whoBtn = doc.querySelector('#composer-status-slot [data-oc-who]');
+        if (whoBtn) whoBtn.setAttribute('aria-expanded', want ? 'true' : 'false');
+        if (want) {
+            if (active && active.chat) {
+                renderActiveThinkingExtra();
+            } else {
+                fillNewModelPop();
+            }
+        }
+    }
+    function openLanesModal() {
+        setModelPopOpen(false);
+        const popEl = doc.getElementById('oc-pop'); if (popEl) popEl.classList.remove('oc-open');
+        if (window.ChatHost && window.ChatHost.setDrawerOpen) window.ChatHost.setDrawerOpen(false);
+        if (window.LaneEngines && typeof window.LaneEngines.openModal === 'function') window.LaneEngines.openModal();
+        else { const le = doc.getElementById('lane-engines'); if (le && le.scrollIntoView) le.scrollIntoView({ block: 'start' }); }
+    }
+    function ensureModelPop() {
+        let pop = doc.getElementById('oc-model-pop');
+        if (pop) return { pop, host: doc.getElementById('oc-model-host'), extra: doc.getElementById('oc-model-extra') };
+        const card = doc.getElementById('composer-card');
+        if (!card) return { pop: null, host: null, extra: null };
+        pop = el(doc, 'div', 'oc-model-pop');
+        pop.id = 'oc-model-pop';
+        pop.hidden = true;
+        const head = el(doc, 'div', 'oc-model-pop-head');
+        head.appendChild(el(doc, 'span', null, 'Model & cards'));
+        const doneBtn = el(doc, 'button', 'oc-btn', 'Done');
+        doneBtn.type = 'button';
+        doneBtn.onclick = () => setModelPopOpen(false);
+        head.appendChild(doneBtn);
+        const host = el(doc, 'div', 'oc-model-pop-body');
+        host.id = 'oc-model-host';
+        const extra = el(doc, 'div', 'oc-model-pop-body');
+        extra.id = 'oc-model-extra';
+        pop.append(head, host, extra);
+        const anchor = doc.getElementById('composer-status-slot');
+        if (anchor && anchor.parentNode === card) card.insertBefore(pop, anchor);
+        else card.appendChild(pop);
+        if (!doc._ocModelPopWired && typeof doc.addEventListener === 'function') {
+            doc._ocModelPopWired = true;
+            doc.addEventListener('pointerdown', (ev) => {
+                const p = doc.getElementById('oc-model-pop');
+                if (!p || p.hidden) return;
+                if (p.contains(ev.target)) return;
+                if (ev.target && typeof ev.target.closest === 'function' && ev.target.closest('[data-oc-who]')) return;
+                setModelPopOpen(false);
+            });
+            doc.addEventListener('keydown', (ev) => {
+                if (ev.key !== 'Escape') return;
+                const p = doc.getElementById('oc-model-pop');
+                if (p && !p.hidden) { ev.preventDefault(); setModelPopOpen(false); }
+            });
+        }
+        return { pop, host, extra };
+    }
+    function mountThinkingSelect(parent, bk, modelId) {
+        if (!parent || !bk) return;
+        const bks = (cfg && cfg.backends) || setup.backends || [];
+        const bkModels = modelsForBackend(bk, bks);
+        const modelSpec = modelId ? bkModels.find((m) => m.id === modelId) || null : null;
+        const levels = bk === 'opencode' && cfg && Array.isArray(cfg.thinkLevels) ? cfg.thinkLevels : null;
+        const ch = thinkingChoices(bk, levels, modelSpec);
+        if (!ch) return;
+        const key = `${bk}${modelId ? `.${modelId}` : ''}`;
+        const saved = lsGet(LS_THINK + key, lsGet(LS_THINK + bk, null));
+        const curVal = saved != null && ch.options.some((o) => o.value === saved) ? saved : ch.def;
+        const lab = el(doc, 'label', 'oc-chip', `${ch.label} `);
+        lab.title = ch.title || '';
+        const sel = el(doc, 'select', null);
+        sel.setAttribute('data-oc-model-thinking', '');
+        for (const o of ch.options) {
+            const op = doc.createElement('option');
+            op.value = o.value; op.textContent = o.label;
+            if (o.value === curVal) op.selected = true;
+            sel.appendChild(op);
+        }
+        sel.onchange = () => {
+            lsSet(LS_THINK + key, sel.value);
+            const mainSel = doc.getElementById('chat-thinking');
+            if (mainSel && [...mainSel.options].some((o) => o.value === sel.value)) mainSel.value = sel.value;
+        };
+        lab.appendChild(sel);
+        parent.appendChild(lab);
+    }
+    function renderActiveThinkingExtra() {
+        const extra = doc.getElementById('oc-model-extra');
+        if (!extra) return;
+        extra.textContent = '';
+        if (!active || !active.chat) return;
+        mountThinkingSelect(extra, active.chat.backend || 'opencode', (active.chat.settings && active.chat.settings.model) || null);
+    }
+    function buildOfferSection(offer, { bkId, lab, pinInfo, pinKey }) {
+        offer.textContent = '';
+        if (bkId !== 'opencode') return;
+        offer.setAttribute('data-oc-offer', lab ? 'lab' : 'agent');
+        const running = cfg && cfg.model ? String(cfg.model.model).split('/').pop() : null;
+        offer.appendChild(el(doc, 'div', 'oc-note', lab ? 'Or, now:' : running ? `Model running: ${running}. Or:` : 'No model is running: the agent needs one.'));
+        const lanesHere = !(window.LMDash && typeof window.LMDash.hasPlugin === 'function') || window.LMDash.hasPlugin('bench');
+        if (lanesHere) {
+            const take = el(doc, 'button', 'oc-btn', 'Choose card(s) / lanes…');
+            take.type = 'button'; take.setAttribute('data-oc-takeover', '');
+            take.title = 'Open the GPU cards & lanes modal: choose what card(s) to run on or take over a busy lane, then Use in Chat';
+            take.onclick = openLanesModal;
+            offer.appendChild(take);
+        }
+        const pickKey = `${LS_SETTINGS}.launch.${lab ? 'lab' : 'agent'}`;
+        const def = lab ? (pinInfo && pinInfo.launchProfile) : setup.launch && setup.launch.profile;
+        const pick = el(doc, 'select', null); pick.setAttribute('data-oc-launch', '');
+        const go = el(doc, 'button', 'oc-btn', 'Launch'); go.type = 'button';
+        const note = el(doc, 'div', 'oc-note', '');
+        const lbl = el(doc, 'label', null); lbl.appendChild(el(doc, 'span', null, 'or launch')); lbl.appendChild(pick);
+        offer.appendChild(lbl); offer.appendChild(go); offer.appendChild(note);
+        if (lab) { lbl.style.display = 'none'; go.textContent = 'Load it now (pauses a running test for later)'; }
+        const ramNote = () => {
+            const need = setup.launch && setup.launch.ramGiB ? Number(setup.launch.ramGiB[pick.value]) : NaN;
+            const free = setup.launch ? setup.launch.ramFreeGiB : null;
+            note.textContent = Number.isFinite(need) && free != null ? `needs ~${need} GiB of RAM; ${free} GiB free now${need > free ? ': does NOT fit (stop something first)' : ''}` : '';
+        };
+        pick.onchange = ramNote;
+        api('GET', '/api/launch/simple').then((j) => {
+            const saved = (j && j.saved) || [];
+            const want = lsGet(pickKey, null) || def;
+            for (const x of saved) {
+                const o = el(doc, 'option', null, `${x.name === def ? '(default) ' : ''}${x.name}${x.runnable ? '' : ` (${x.status}${x.reason ? `: ${x.reason}` : ''})`}`);
+                o.value = x.name; o.disabled = !x.runnable; if (x.name === want) o.selected = true;
+                pick.appendChild(o);
+            }
+            if (!saved.length) note.textContent = 'No saved launch profiles.';
+            else ramNote();
+        }).catch((e) => { note.textContent = `launch profiles: ${e.message}`; });
+        go.onclick = async () => {
+            const name = pick.value;
+            if (lab) {
+                lsSet(pickKey, name);
+                note.textContent = 'asking for a card…';
+                try { const r = await api('POST', '/api/lab-manager/local', {}); note.textContent = r && r.ok ? (r.note || 'the local model is starting') : `not started: ${(r && r.reason) || 'no answer'}`; }
+                catch (e) { note.textContent = `not started: ${e.message}`; }
+                return;
+            }
+            if (!name || !window.LaunchForm) { note.textContent = 'the launcher is not on this page'; return; }
+            lsSet(pickKey, name);
+            note.textContent = `starting ${name}…`;
+            try { const r = await window.LaunchForm.startProfileAs(name, null, { fromChat: true }); note.textContent = r && r.ok === false ? `not started: ${r.error || r.status}` : `started ${name}: it loads in the background`; }
+            catch (e) { note.textContent = `not started: ${e.message}`; }
+        };
+    }
+    const newBackendOf = () => {
+        const st = settings();
+        const pins = pinsList();
+        const pinKey = pins.length ? pins[0].key : null;
+        const pinInfo = pinKey ? pins.find((x) => x.key === pinKey) || null : null;
+        const labNow = currentMode() === 'lab';
+        const bks = (cfg && cfg.backends) || setup.backends || [{ id: 'opencode', name: 'opencode', available: true }];
+        const okAgent = (id) => !!id && id !== 'auto' && !!(bks.find((b) => b.id === id) || {}).available;
+        const liveAgent = (pinInfo && pinInfo.backend) || 'opencode';
+        return labNow ? (okAgent(st.backend) ? st.backend : okAgent(liveAgent) ? liveAgent : 'opencode') : (okAgent(st.backend) ? st.backend : 'opencode');
+    };
+    const newWhoText = () => {
+        const st = settings();
+        const bk = newBackendOf();
+        const bks = (cfg && cfg.backends) || setup.backends || [];
+        const savedModels = (st.modelsByBackend && typeof st.modelsByBackend === 'object') ? st.modelsByBackend : {};
+        const modelId = bk !== 'opencode' ? (savedModels[bk] || st.model || null) : (cfg && cfg.model && cfg.model.model) || null;
+        return whoOf({ backend: bk, settings: { model: modelId } }, bk === 'opencode' ? (cfg && cfg.model && cfg.model.model) : null, bks);
+    };
+    function fillNewModelPop() {
+        const { host, extra } = ensureModelPop();
+        if (!host) return;
+        host._ocSig = null;
+        host.textContent = '';
+        if (extra) extra.textContent = '';
+        if (active && active.chat) return;
+        const m = currentMode();
+        if (m === 'chat' || !setup.enabled) return;
+        const d = { ...(((cfg || setup) && (cfg || setup).defaults) || {}), ...settings() };
+        const labNow = m === 'lab';
+        const pins = pinsList();
+        const pinKey = pins.length ? pins[0].key : null;
+        const pinInfo = pinKey ? pins.find((x) => x.key === pinKey) || null : null;
+        const liveAgent = (pinInfo && pinInfo.backend) || 'opencode';
+        const bks = (cfg && cfg.backends) || setup.backends || [{ id: 'opencode', name: 'opencode', available: true }];
+        const bkNow = newBackendOf();
+        const form = el(doc, 'div', 'oc-drawer-form');
+        const row = (text, input, parent = form) => { const l = el(doc, 'label', null); l.appendChild(el(doc, 'span', null, text)); l.appendChild(input); parent.appendChild(l); return input; };
+        const selEl = (opts, v) => { const s = el(doc, 'select', null); for (const [val, t] of opts) { const o = el(doc, 'option', null, t); o.value = val; if (String(v) === String(val)) o.selected = true; s.appendChild(o); } return s; };
+        const bkLabel = (b) => {
+            const what = labNow ? agentWords(b.id, pinInfo && pinInfo.launchProfile) : `${b.name}${b.id === 'opencode' ? ' (local model)' : ''}`;
+            return `${what}${b.available ? '' : b.note ? ' (needs set-up)' : b.installed ? ` ${b.version || ''} (not in this version)` : ' (not installed)'}`;
+        };
+        const backend = row('Agent', selEl(bks.map((b) => [b.id, bkLabel(b)]), bkNow));
+        backend.setAttribute('data-oc-backend', '');
+        for (const o of backend.options) o.disabled = !(bks.find((b) => b.id === o.value) || {}).available;
+        const modelSel = el(doc, 'select', null);
+        modelSel.setAttribute('data-oc-model', '');
+        const modelRow = el(doc, 'label', null);
+        modelRow.append(el(doc, 'span', null, 'Model'), modelSel);
+        form.appendChild(modelRow);
+        const savedModels = (d.modelsByBackend && typeof d.modelsByBackend === 'object') ? { ...d.modelsByBackend } : {};
+        if (d.model && d.backend && d.backend !== 'opencode' && !savedModels[d.backend]) savedModels[d.backend] = d.model;
+        const localWrap = el(doc, 'div', 'oc-drawer-form');
+        const localModelNote = el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve.` : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`);
+        const reserved = el(doc, 'input', null); reserved.type = 'number'; reserved.min = '0'; reserved.value = d.reserved || 22528;
+        const win = el(doc, 'input', null); win.type = 'number'; win.min = '1024'; win.placeholder = cfg && cfg.model ? `server: ${cfg.model.ctx}` : 'server context'; win.value = d.window || '';
+        const winRow = el(doc, 'label', null); winRow.append(el(doc, 'span', null, 'Window (blank = server)'), win);
+        const resRow = el(doc, 'label', null); resRow.append(el(doc, 'span', null, 'Compaction reserve'), reserved);
+        const offer = el(doc, 'div', 'oc-offer');
+        localWrap.append(localModelNote);
+        if (!labNow) localWrap.append(winRow, resRow);
+        localWrap.append(offer);
+        form.appendChild(localWrap);
+        host.appendChild(form);
+        const persistFromPop = () => {
+            const isOc = backend.value === 'opencode';
+            const pickedModel = !isOc ? (modelSel.value || null) : null;
+            if (!isOc) savedModels[backend.value] = pickedModel || '';
+            const cur = settings();
+            lsSet(LS_SETTINGS, {
+                ...cur,
+                backend: labNow && backend.value === liveAgent ? 'auto' : backend.value,
+                model: pickedModel,
+                modelsByBackend: savedModels,
+                pinned: labNow ? pinKey : null,
+                reserved: parseInt(reserved.value, 10) || 22528,
+                window: win.value ? parseInt(win.value, 10) : null,
+            });
+            syncComposer();
+            syncDrawerPanel();
+        };
+        const syncPopFields = () => {
+            const bkId = backend.value;
+            const isOc = bkId === 'opencode';
+            const list = modelsForBackend(bkId, bks);
+            modelRow.style.display = list.length ? '' : 'none';
+            modelSel.disabled = !list.length;
+            modelSel.textContent = '';
+            if (list.length) {
+                const want = savedModels[bkId] || '';
+                const defOpt = el(doc, 'option', null, bkId === 'claude' ? 'Claude default' : 'Gemini default');
+                defOpt.value = ''; if (!want) defOpt.selected = true; modelSel.appendChild(defOpt);
+                let matched = !want;
+                for (const mo of list) {
+                    const o = el(doc, 'option', null, mo.label || mo.id);
+                    o.value = mo.id; if (want && want === mo.id) { o.selected = true; matched = true; }
+                    modelSel.appendChild(o);
+                }
+                if (want && !matched) { const o = el(doc, 'option', null, want); o.value = want; o.selected = true; modelSel.appendChild(o); }
+            }
+            localWrap.style.display = isOc ? '' : 'none';
+            if (isOc) buildOfferSection(offer, { bkId, lab: labNow, pinInfo, pinKey });
+            else offer.textContent = '';
+            if (extra) { extra.textContent = ''; mountThinkingSelect(extra, bkId, isOc ? null : (modelSel.value || null)); }
+        };
+        backend.onchange = () => { syncPopFields(); persistFromPop(); };
+        modelSel.onchange = () => { if (extra) { extra.textContent = ''; mountThinkingSelect(extra, backend.value, modelSel.value || null); } persistFromPop(); };
+        win.onchange = persistFromPop;
+        reserved.onchange = persistFromPop;
+        syncPopFields();
+    }
+    function syncNewChatStatus() {
+        if (active && active.chat) return;
+        const statusSlot = doc.getElementById('composer-status-slot');
+        const modeSlot = doc.getElementById('composer-mode-slot');
+        if (!statusSlot || !modeSlot) return;
+        const m = currentMode();
+        if (m === 'chat' || !setup.enabled) {
+            statusSlot.hidden = true;
+            statusSlot._ocNewWired = false;
+            setModelPopOpen(false);
+            return;
+        }
+        statusSlot._ocWired = false;
+        if (!statusSlot._ocNewWired) {
+            statusSlot._ocNewWired = true;
+            statusSlot.textContent = '';
+            const wc = el(doc, 'button', 'oc-chip oc-who-btn', '');
+            wc.type = 'button'; wc.setAttribute('data-oc-who', '');
+            wc.title = 'Choose model, agent backend, thinking effort, or cards';
+            wc.onclick = () => setModelPopOpen(!isModelPopOpen());
+            statusSlot.appendChild(wc);
+        }
+        statusSlot.hidden = false;
+        const wc = statusSlot.querySelector('[data-oc-who]');
+        if (wc) {
+            const wantText = `answering: ${newWhoText()}`;
+            if (wc.textContent !== wantText) wc.textContent = wantText;
+            wc.setAttribute('aria-expanded', isModelPopOpen() ? 'true' : 'false');
+        }
+    }
     const syncComposer = () => {
         try { if (chipLabel) chipLabel(); } catch { /* the chip's own */ }
+        try { syncNewChatStatus(); } catch { /* status keeps what it shows */ }
+        try {
+            const modeSlot = doc.getElementById('composer-mode-slot');
+            const extras = doc.querySelector('.composer-drawer-extras');
+            if (extras && modeSlot) extras.hidden = !!(active && active.chat) || currentMode() !== 'chat';
+        } catch { /* ignore */ }
         try { if (window.ChatHost && typeof window.ChatHost.syncComposer === 'function') window.ChatHost.syncComposer(); } catch { /* the page's */ }
         try { syncThinking(); } catch { /* the select keeps what it shows */ }
     };
@@ -1970,8 +2314,12 @@ function boot() {
             if (!c) return;
             const agentSlot = doc.getElementById('composer-agent-slot');
             const statusSlot = doc.getElementById('composer-status-slot');
+            const hasModeSlot = !!doc.getElementById('composer-mode-slot');
+            const mPop = hasModeSlot ? ensureModelPop() : { pop: null, host: null };
+            const lanesHere = !(window.LMDash && typeof window.LMDash.hasPlugin === 'function') || window.LMDash.hasPlugin('bench');
             const conv = active;
             const cid = conv.chat.id;
+            if (isModelPopOpen()) renderActiveThinkingExtra();
             renderView(c, conv.state, {
                 chat: conv.chat, model: cfg && cfg.model && cfg.model.model, window: (conv.chat.settings && conv.chat.settings.window) || (cfg && cfg.model && cfg.model.ctx),
                 tasks: conv.tasks, error: conv.error, greeting: conv.greeting || null, loading: conv.loading || null, prefill: prefillNow(),
@@ -1993,6 +2341,10 @@ function boot() {
                 onQueueDelete: (qid) => queueOp({ id: qid, delete: true }),
                 settingsHost: agentSlot || null,
                 statusHost: statusSlot || null,
+                modelHost: mPop.host || null,
+                modelOpen: isModelPopOpen(),
+                onWhoClick: mPop.host ? () => setModelPopOpen(!isModelPopOpen()) : null,
+                onTakeover: lanesHere ? openLanesModal : null,
                 onStop: () => api('POST', `/api/oc/chats/${cid}/abort`).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
                 // a queued message's Send now (12-09): stop the running turn, saying why; the queued message(s) go next
                 onSendNow: () => api('POST', `/api/oc/chats/${cid}/abort`, { sendNow: true }).catch((e) => { conv.error = e.message; if (conv === active) draw(); }),
@@ -2094,12 +2446,14 @@ function boot() {
     const onScreen = (conv) => conv === active && chatTabShown() && !doc.hidden;
     function convOf(chat) {
         let conv = convs.get(chat.id);
-        if (!conv) { conv = { chat: { ...chat }, state: null, es: null, tasks: null, error: null, loading: null, greeting: null, unread: 0, polledBusy: false, runs: new Map() }; convs.set(chat.id, conv); }
+        if (!conv) { conv = { chat: { ...chat }, state: null, es: null, tasks: null, error: null, loading: null, greeting: null, unread: 0, polledBusy: false, hasDone: false, runs: new Map() }; convs.set(chat.id, conv); }
+        else if (chat.backend && !conv.chat.backend) conv.chat = { ...conv.chat, backend: chat.backend };
         return conv;
     }
     function drop(id) {
         const conv = convs.get(id);
         if (!conv) return;
+        if (ssGetActive() === id) ssSetActive(null);
         disconnect(conv);
         convs.delete(id);
         drawSwitcher();
@@ -2112,7 +2466,7 @@ function boot() {
     }
     function handleEvent(conv, e) {
         const wasBusy = !!(conv.state && conv.state.busy);
-        if (e.type === 'lldash.snapshot') { conv.loading = null; conv.state = e.state; conv.chat = { ...conv.chat, ...e.chat }; conv.polledBusy = false; if (window.ChatHost) window.ChatHost.updateOc(conv.chat.id, { title: e.chat.title, dir: e.chat.dir }); }
+        if (e.type === 'lldash.snapshot') { conv.loading = null; conv.error = null; conv._streamLost = false; conv.state = e.state; conv.chat = { ...conv.chat, ...e.chat }; conv.polledBusy = false; if (window.ChatHost) window.ChatHost.updateOc(conv.chat.id, { title: e.chat.title, dir: e.chat.dir }); }
         else if (e.type === 'lldash.tasks') conv.tasks = { tasks: Array.isArray(e.tasks) ? e.tasks : [] };
         else if (e.type === 'lldash.sent') {
             conv.state = { ...M.noteSent(conv.state || M.initial(null), e.text), busy: true, ...(e.turn || {}) };
@@ -2137,11 +2491,17 @@ function boot() {
         }
         else if (e.type === 'lldash.progress') { if (conv.state) conv.state = { ...conv.state, progress: e.progress }; }
         else if (conv.state) conv.state = M.reduce(conv.state, e);
+        const prevWord = conv._swWord;
         const nowBusy = !!(conv.state && conv.state.busy);
         const asks = !!(conv.state && (((conv.state.permissions || []).length) || ((conv.state.questions || []).length)));
+        if (nowBusy) conv.hasDone = false;
+        else if (wasBusy) conv.hasDone = true;
+        else if (e.type === 'lldash.snapshot' && conv.state && (conv.state.messages || []).some((m) => m && m.info && m.info.role === 'assistant')) conv.hasDone = true;
         if (e.type !== 'lldash.snapshot' && wasBusy && !nowBusy) replied(conv);
         if (e.type === 'question.asked') replied(conv);   // it waits for Kyle: counted like a reply when he is elsewhere
-        if (wasBusy !== nowBusy || asks !== !!conv._asks || e.type === 'lldash.snapshot') { conv._asks = asks; drawSwitcher(); if (!nowBusy) manageStreams(); }
+        const nextWord = convWords(conv);
+        conv._swWord = nextWord;
+        if (wasBusy !== nowBusy || asks !== !!conv._asks || nextWord !== prevWord || e.type === 'lldash.snapshot' || e.type === 'lldash.progress') { conv._asks = asks; drawSwitcher(); if (!nowBusy) manageStreams(); }
         if (conv === active) draw();
     }
     function connect(conv) {
@@ -2157,9 +2517,14 @@ function boot() {
         es.onerror = () => {
             if (conv.es !== es || es.readyState !== EventSource.CLOSED) return;
             conv.es = null;
+            conv._streamLost = true;
             if (conv.loading) conv.loading = { ...conv.loading, failed: 'the dashboard closed the event stream' };
             conv.error = 'this opencode chat is not on the dashboard any more (Forget removes it from the list)';
-            if (conv === active) draw();
+            if (conv === active) {
+                draw();
+                const retryT = setTimeout(() => { if (conv === active && !conv.es) decorate(); }, 2000);
+                if (retryT && retryT.unref) retryT.unref();
+            }
             drawSwitcher();
         };
     }
@@ -2181,6 +2546,7 @@ function boot() {
             if (Date.now() - conv.loading.since >= LOAD_GIVE_UP_MS) conv.loading = { ...conv.loading, failed: `nothing arrived in ${LOAD_GIVE_UP_MS / 1000} s (the dashboard may be busy or restarting)` };
             if (conv === active) draw();
         }, 1000);
+        if (tick && tick.unref) tick.unref();
     }
     function open(chat) {
         const conv = convOf(chat);
@@ -2189,6 +2555,8 @@ function boot() {
         if (!active && window.ChatHost && typeof window.ChatHost.parkWeb === 'function') { try { window.ChatHost.parkWeb(); } catch { /* the page's */ } }
         queueEdits.clear();
         active = conv;
+        setModelPopOpen(false);
+        ssSetActive(conv.chat.id);
         if (window.ChatHost && typeof window.ChatHost.syncDraft === 'function') window.ChatHost.syncDraft();
         conv.unread = 0;
         if (!conv.state && !conv.loading) { conv.loading = { since: Date.now(), failed: null }; watchLoading(conv); }
@@ -2220,13 +2588,39 @@ function boot() {
         }
         return switcherEl;
     }
-    function convWords(conv) {
-        const st = conv.state || {};
-        if ((st.permissions || []).length || (st.questions || []).length) return 'waiting for you';
-        if (st.busy || conv.polledBusy) return 'working';
-        if (conv.unread) return `${conv.unread} new`;
-        return '';
+    const READ_TOOL_RE = /^(?:read|glob|grep|list|find|webfetch|websearch|view_file|find_by_name|grep_search)$/i;
+    function convPhase(conv) {
+        const st = conv.state;
+        if (!st) return 'working';
+        if (st.progress && st.progress.state === 'reading') return 'reading';
+        const v = typeof M.view === 'function' ? M.view(st) : [];
+        for (let i = v.length - 1; i >= 0; i -= 1) {
+            const e = v[i];
+            if (e.kind === 'user') break;
+            if (e.kind === 'tool' && e.status !== 'completed' && e.status !== 'error') {
+                return READ_TOOL_RE.test(e.tool || '') ? 'reading' : 'working';
+            }
+        }
+        const last = v[v.length - 1];
+        if (last && last.kind === 'compaction' && last.status === 'running') return 'reading';
+        if (last && last.kind === 'reasoning' && !last.ended) return 'thinking';
+        return 'working';
     }
+    function backendBadge(chat) {
+        const b = String((chat && (chat.backend || (chat.settings && chat.settings.backend))) || 'opencode').toLowerCase();
+        if (b === 'agy' || b === 'gemini') return { ch: 'G', label: 'Gemini' };
+        if (b === 'claude') return { ch: 'C', label: 'Claude' };
+        return { ch: 'L', label: 'Local model' };
+    }
+    function convStatus(conv) {
+        const st = conv.state || {};
+        if ((st.permissions || []).length || (st.questions || []).length) return { status: 'asking', words: 'waiting', tip: 'waiting on you' };
+        if (st.busy || conv.polledBusy) { const p = convPhase(conv); return { status: 'busy', words: p, tip: p }; }
+        if (conv.unread) return { status: 'done', words: `${conv.unread} new`, tip: 'completed turn' };
+        if (conv.hasDone || (st.messages || []).some((m) => m && m.info && m.info.role === 'assistant')) return { status: 'done', words: 'done', tip: 'completed turn' };
+        return { status: 'idle', words: '', tip: '' };
+    }
+    function convWords(conv) { return convStatus(conv).words; }
     let switcherSig = null;
     let renamingId = null;   // chat id currently showing an inline rename input in the switcher
     // a chat's interaction mode in a word (2026-12-08): only where the kit's mode plugin gave it one
@@ -2257,12 +2651,22 @@ function boot() {
     function drawSwitcher() {
         const sw = ensureSwitcher();
         if (!sw) return;
-        const web = (window.ChatHost && typeof window.ChatHost.webState === 'function' && window.ChatHost.webState()) || { title: 'Web chat', busy: false, unread: 0 };
-        const tabs = [{ key: 'web', title: web.title || 'Web chat', words: web.busy ? 'working' : web.unread ? `${web.unread} new` : '', on: !active, busy: !!web.busy, pinned: false }];
+        const web = (window.ChatHost && typeof window.ChatHost.webState === 'function' && window.ChatHost.webState()) || { title: 'Chatbot', busy: false, unread: 0 };
+        const webStatus = web.busy ? 'busy' : (web.unread || web.done) ? 'done' : 'idle';
+        const webWords = web.busy ? (web.phase || 'working') : web.unread ? `${web.unread} new` : web.done ? 'done' : '';
+        const webTab = { key: 'web', title: web.title || 'Chatbot', kind: 'L', kindTitle: 'Local model', status: webStatus, words: webWords, tip: web.busy ? webWords : webStatus === 'done' ? 'completed turn' : '', on: !active, busy: !!web.busy, done: webStatus === 'done', asks: false, pinned: false };
+        const pinnedTabs = [];
+        const otherTabs = [];
         for (const conv of convs.values()) {
             const t = chatLabel(conv.chat);   // a name, never a date (12-10)
-            tabs.push({ key: conv.chat.id, title: t, rawTitle: conv.chat.title || '', words: convWords(conv), mode: conv.chat.pinned ? null : modeWord(conv.chat), on: conv === active, busy: convWords(conv) === 'working', asks: convWords(conv) === 'waiting for you', pinned: !!conv.chat.pinned });
+            const st = convStatus(conv);
+            const bk = backendBadge(conv.chat);
+            const tab = { key: conv.chat.id, title: t, rawTitle: conv.chat.title || '', kind: bk.ch, kindTitle: bk.label, status: st.status, words: st.words, tip: st.tip, mode: conv.chat.pinned ? null : modeWord(conv.chat), on: conv === active, busy: st.status === 'busy', done: st.status === 'done', asks: st.status === 'asking', pinned: conv.chat.pinned || false };
+            if (conv.chat.pinned) pinnedTabs.push(tab); else otherTabs.push(tab);
         }
+        pinnedTabs.sort((a, b) => (a.pinned === 'lab' ? -1 : b.pinned === 'lab' ? 1 : 0));
+        const showWeb = !active || !!(web.busy || web.unread || web.done || web.active !== false);
+        const tabs = showWeb ? [...pinnedTabs, webTab, ...otherTabs] : [...pinnedTabs, ...otherTabs];
         const show = convs.size > 0 && chatTabShown();
         const sig = JSON.stringify([show, renamingId, tabs]);
         if (sig === switcherSig) return;
@@ -2274,9 +2678,10 @@ function boot() {
             const canRename = !!(t.on && t.key !== 'web' && !t.pinned);
             if (canRename && renamingId === t.key) {
                 const conv = convs.get(t.key);
-                const box = el(doc, 'div', `oc-tab is-on${t.busy ? ' is-busy' : ''}${t.asks ? ' is-asking' : ''}`);
+                const box = el(doc, 'div', `oc-tab${t.pinned ? ' oc-tab-pinned' : ''} is-on${t.busy ? ' is-busy' : ''}${t.done ? ' is-done' : ''}${t.asks ? ' is-asking' : ''}`);
                 box.setAttribute('data-conv', t.key);
-                if (t.busy || t.asks) { const d = el(doc, 'span', 'oc-tab-dot'); d.setAttribute('aria-hidden', 'true'); box.appendChild(d); }
+                const d = el(doc, 'span', 'oc-tab-dot'); d.setAttribute('aria-hidden', 'true'); box.appendChild(d);
+                if (t.kind) { const k = el(doc, 'span', 'oc-tab-kind', t.kind); k.title = t.kindTitle; box.appendChild(k); }
                 const inp = el(doc, 'input', 'oc-tab-rename');
                 inp.type = 'text';
                 inp.maxLength = 80;
@@ -2296,22 +2701,22 @@ function boot() {
                 });
                 inp.addEventListener('blur', () => finish(true));
                 box.appendChild(inp);
-                if (t.words) box.appendChild(el(doc, 'span', 'oc-tab-words', t.words));
+                box.appendChild(el(doc, 'span', 'oc-tab-words', t.words || ''));
                 sw.appendChild(box);
                 setTimeout(() => { try { inp.focus(); inp.select(); } catch { /* ignore */ } }, 0);
                 continue;
             }
-            const b = el(doc, 'button', `oc-tab${t.on ? ' is-on' : ''}${t.busy ? ' is-busy' : ''}${t.asks ? ' is-asking' : ''}`);
+            const b = el(doc, 'button', `oc-tab${t.pinned ? ' oc-tab-pinned' : ''}${t.on ? ' is-on' : ''}${t.busy ? ' is-busy' : ''}${t.done ? ' is-done' : ''}${t.asks ? ' is-asking' : ''}`);
             b.type = 'button';
             b.setAttribute('role', 'tab');
             b.setAttribute('aria-selected', t.on ? 'true' : 'false');
             b.setAttribute('data-conv', t.key);
-            b.title = `${t.title}${t.words ? ` (${t.words})` : ''}${canRename ? ' — click to rename' : ''}`;
-            if (t.busy || t.asks) { const d = el(doc, 'span', 'oc-tab-dot'); d.setAttribute('aria-hidden', 'true'); b.appendChild(d); }
+            b.title = `${t.title} [${t.kindTitle}]${t.tip ? ` (${t.tip})` : ''}${canRename ? ' — click to rename' : ''}`;
+            const d = el(doc, 'span', 'oc-tab-dot'); d.setAttribute('aria-hidden', 'true'); b.appendChild(d);
+            if (t.kind) { const k = el(doc, 'span', 'oc-tab-kind', t.kind); k.setAttribute('aria-hidden', 'true'); b.appendChild(k); }
             b.appendChild(el(doc, 'span', 'oc-tab-title', t.title));
             if (canRename) { const ed = el(doc, 'span', 'oc-tab-edit', '✎'); ed.setAttribute('aria-hidden', 'true'); b.appendChild(ed); }
-            if (t.mode) { const mw = el(doc, 'span', 'oc-tab-mode', t.mode); mw.setAttribute('data-oc-tab-mode', ''); mw.title = `how the agent works in this chat: ${t.mode}`; b.appendChild(mw); }
-            if (t.words) b.appendChild(el(doc, 'span', 'oc-tab-words', t.words));
+            b.appendChild(el(doc, 'span', 'oc-tab-words', t.words || ''));
             b.onclick = () => {
                 if (t.key === 'web') { renamingId = null; if (active && window.ChatHost && typeof window.ChatHost.showWeb === 'function') window.ChatHost.showWeb(); return; }
                 const conv = convs.get(t.key);
@@ -2397,7 +2802,7 @@ function boot() {
                 grp.setAttribute('role', 'radiogroup');
                 grp.setAttribute('aria-label', 'Chat mode');
                 grp.setAttribute('data-oc-mode-toggle', '');
-                const choices = [['chat', 'Web chat'], ['agent', 'Agent'], ...(hasLab ? [['lab', 'Lab']] : [])];
+                const choices = [['chat', 'Chatbot'], ['agent', 'Agent'], ...(hasLab ? [['lab', 'Lab']] : [])];
                 for (const [val, txt] of choices) {
                     const btn = el(doc, 'button', `oc-seg-btn${cur === val ? ' is-on' : ''}`, txt);
                     btn.type = 'button';
@@ -2497,7 +2902,7 @@ function boot() {
         seg.setAttribute('aria-label', 'Mode');
         const radioName = `oc-mode-${Math.random().toString(36).slice(2, 7)}`;
         const radios = {};
-        const modeOpts = [['chat', 'Web chat'], ['agent', 'Agent'], ...(pinKey ? [['lab', pins[0].title]] : [])];
+        const modeOpts = [['chat', 'Chatbot'], ['agent', 'Agent'], ...(pinKey ? [['lab', pins[0].title]] : [])];
         for (const [val, txt] of modeOpts) {
             const lb = el(doc, 'label', `oc-seg-btn${initMode === val ? ' is-on' : ''}`);
             const r = el(doc, 'input', null);
@@ -2529,6 +2934,15 @@ function boot() {
         const labNow = !!(labBox && labBox.checked);
         const pinInfo = pinKey ? pins.find((x) => x.key === pinKey) || null : null;
         const liveAgent = (pinInfo && pinInfo.backend) || 'opencode';
+        if (footEl && inline) {
+            const mNow = currentMode();
+            if (mNow === 'lab') {
+                agentFields.appendChild(el(doc, 'div', 'oc-note', 'Lab settings (yolo, Wake, schedule) appear here once Lab manager opens. Click answering above to switch model or agent.'));
+                footEl.textContent = '';
+                footEl.hidden = true;
+                return;
+            }
+        }
         const bkLabel = (b) => {
             const what = labNow ? agentWords(b.id, pinInfo && pinInfo.launchProfile) : `${b.name}${b.id === 'opencode' ? ' (local model)' : ''}`;
             return `${what}${b.available ? '' : b.note ? ' (needs set-up)' : b.installed ? ` ${b.version || ''} (not in this version)` : ' (not installed)'}`;
@@ -2539,8 +2953,9 @@ function boot() {
         const backend = row('Agent', sel(bkOpts, bkNow), agentFields);
         backend.setAttribute('data-oc-backend', '');
         for (const o of backend.options) o.disabled = !(bks.find((b) => b.id === o.value) || {}).available;
-        for (const b of bks) if (b.note) agentFields.appendChild(el(doc, 'div', 'oc-note', `${b.name}: ${b.note}`));
-        // Backend-specific model picker for Claude Code / Gemini (agy) — hidden when opencode (local) is selected
+        if (!inline) for (const b of bks) if (b.note) agentFields.appendChild(el(doc, 'div', 'oc-note', `${b.name}: ${b.note}`));
+        if (inline) { backend.closest('label').style.display = 'none'; }
+        // Backend-specific model picker for Claude Code / Gemini (agy) — shown only in legacy #oc-pop fallback; inline uses answering popup
         const modelSel = el(doc, 'select', null);
         modelSel.setAttribute('data-oc-model', '');
         const modelRow = el(doc, 'label', null);
@@ -2550,6 +2965,7 @@ function boot() {
         const savedModels = (d.modelsByBackend && typeof d.modelsByBackend === 'object') ? { ...d.modelsByBackend } : {};
         if (d.model && d.backend && d.backend !== 'opencode' && !savedModels[d.backend]) savedModels[d.backend] = d.model;
         const fillModelOptions = () => {
+            if (inline) { modelRow.style.display = 'none'; modelSel.disabled = true; return; }
             const bkId = backend.value;
             const list = modelsForBackend(bkId, bks);
             modelRow.style.display = list.length ? '' : 'none';
@@ -2600,20 +3016,22 @@ function boot() {
             sayMode();
             ocOnlyWrap.appendChild(modeNote);
         }
-        const reserved = el(doc, 'input', null); reserved.type = 'number'; reserved.min = '0'; reserved.value = d.reserved || 22528; row('Compaction reserve', reserved, ocOnlyWrap);
-        const win = el(doc, 'input', null); win.type = 'number'; win.min = '1024'; win.placeholder = cfg && cfg.model ? `server: ${cfg.model.ctx}` : 'server context'; win.value = d.window || ''; row('Window (blank = server)', win, ocOnlyWrap);
+        const reserved = el(doc, 'input', null); reserved.type = 'number'; reserved.min = '0'; reserved.value = d.reserved || 22528;
+        const win = el(doc, 'input', null); win.type = 'number'; win.min = '1024'; win.placeholder = cfg && cfg.model ? `server: ${cfg.model.ctx}` : 'server context'; win.value = d.window || '';
+        if (!inline) { row('Compaction reserve', reserved, ocOnlyWrap); row('Window (blank = server)', win, ocOnlyWrap); }
         const own = [dir, perms, driver, prompt, docs, agent, reserved, win, ...(modeSel ? [modeSel] : [])];
         const was = own.map((x) => x.disabled);
         const localModelNote = el(doc, 'div', 'oc-note', cfg && cfg.model ? `Model: ${String(cfg.model.model).split('/').pop()} · ${cfg.model.ctx.toLocaleString()} tokens · compacts at window − reserve. Thinking: the Thinking select in this menu, per message.` : labNow ? 'Thinking: the Thinking select in this menu, per message.' : `No model running${cfg && cfg.modelError ? ` (${cfg.modelError})` : ''}.`);
         const syncBackendFields = () => {
             const m = selectedMode();
-            const isOc = backend.value === 'opencode';
+            const curBk = inline ? newBackendOf() : backend.value;
+            const isOc = curBk === 'opencode';
             fillModelOptions();
             ocOnlyWrap.style.display = isOc ? '' : 'none';
-            localModelNote.style.display = isOc ? '' : 'none';
+            localModelNote.style.display = !inline && isOc ? '' : 'none';
             if (inline) {
-                const effBk = m === 'chat' ? null : backend.value;
-                syncThinking({ backend: effBk, model: isOc ? null : (modelSel.value || null) });
+                const effBk = m === 'chat' ? null : curBk;
+                syncThinking({ backend: effBk, model: isOc ? null : (settings().model || null) });
             }
         };
         const syncModeUI = (changedByUser) => {
@@ -2643,77 +3061,16 @@ function boot() {
         const labNote = () => (liveAgent === 'opencode'
             ? (modelUp ? `${lmName} is loaded and in charge.` : `${lmName} not loaded: it loads at the next check-in, or when you press Chat now.`)
             : `${agentWords(liveAgent)} is in charge: no local model is needed.`);
-        if (labNow) agentFields.appendChild(el(doc, 'div', 'oc-note', labNote()));
-        agentFields.appendChild(localModelNote);
+        if (!inline) {
+            if (labNow) agentFields.appendChild(el(doc, 'div', 'oc-note', labNote()));
+            agentFields.appendChild(localModelNote);
+        }
         if (cfg && cfg.roots) agentFields.appendChild(el(doc, 'div', 'oc-note', `Directories under: ${cfg.roots.join(', ')}`));
-        // The model a local-model agent runs on (Kyle 12-04: "offer to let me steal a lane for this, OR to launch a model of
-        // choice, with a default offered"): take over a lane (the Chat tab's lane cards: plan, confirm, Use in Chat), or
-        // start a saved profile through the launcher (its own card-busy and memory checks). Default: the lab manager's
-        // profile (labManager.launchProfile) / the agent chats' (opencode.launchProfile); the pick is remembered here.
         const offer = el(doc, 'div', 'oc-offer');
-        agentFields.appendChild(offer);
+        if (!inline) agentFields.appendChild(offer);
         const drawOffer = () => {
-            offer.textContent = '';
-            const m = selectedMode();
-            const lab = m === 'lab';
-            if (backend.value !== 'opencode') return;
-            offer.setAttribute('data-oc-offer', lab ? 'lab' : 'agent');
-            const running = cfg && cfg.model ? String(cfg.model.model).split('/').pop() : null;
-            offer.appendChild(el(doc, 'div', 'oc-note', lab ? 'Or, now:' : running ? `Model running: ${running}. Or:` : 'No model is running: the agent needs one.'));   // the lab manager's own state is said above, once
-            // the lanes are the bench plugin's: without it there is nothing to take over (2026-12-07)
-            const lanesHere = !(window.LMDash && typeof window.LMDash.hasPlugin === 'function') || window.LMDash.hasPlugin('bench');
-            const take = el(doc, 'button', 'oc-btn', 'Take over a lane…');
-            take.type = 'button'; take.setAttribute('data-oc-takeover', '');
-            take.title = 'The lanes and what each runs are listed above the chat: take one over (its item stops for continuance), then Use in Chat';
-            take.onclick = () => {
-                pop.classList.remove('oc-open');
-                if (window.ChatHost && window.ChatHost.setDrawerOpen) window.ChatHost.setDrawerOpen(false);
-                const le = doc.getElementById('lane-engines'); if (le && le.scrollIntoView) le.scrollIntoView({ block: 'start' });
-            };
-            if (lanesHere) offer.appendChild(take);
-            const pickKey = `${LS_SETTINGS}.launch.${lab ? 'lab' : 'agent'}`;
-            const def = lab ? ((setup.pinned || []).find((x) => x.key === pinKey) || {}).launchProfile : setup.launch && setup.launch.profile;
-            const pick = el(doc, 'select', null); pick.setAttribute('data-oc-launch', '');
-            const go = el(doc, 'button', 'oc-btn', 'Launch'); go.type = 'button';
-            const note = el(doc, 'div', 'oc-note', '');
-            const lbl = el(doc, 'label', null); lbl.appendChild(el(doc, 'span', null, 'or launch')); lbl.appendChild(pick); offer.appendChild(lbl); offer.appendChild(go); offer.appendChild(note);
-            // the Lab manager loads its own profile, through the take-over (a running test pauses for continuance)
-            if (lab) { lbl.style.display = 'none'; go.textContent = 'Load it now (pauses a running test for later)'; }
-            const ramNote = () => {
-                const need = setup.launch && setup.launch.ramGiB ? Number(setup.launch.ramGiB[pick.value]) : NaN;
-                const free = setup.launch ? setup.launch.ramFreeGiB : null;
-                note.textContent = Number.isFinite(need) && free != null ? `needs ~${need} GiB of RAM; ${free} GiB free now${need > free ? ': does NOT fit (stop something first)' : ''}` : '';
-            };
-            pick.onchange = ramNote;
-            api('GET', '/api/launch/simple').then((j) => {
-                const saved = (j && j.saved) || [];
-                const want = lsGet(pickKey, null) || def;
-                for (const x of saved) {
-                    const o = el(doc, 'option', null, `${x.name === def ? '(default) ' : ''}${x.name}${x.runnable ? '' : ` (${x.status}${x.reason ? `: ${x.reason}` : ''})`}`);
-                    o.value = x.name; o.disabled = !x.runnable; if (x.name === want) o.selected = true;
-                    pick.appendChild(o);
-                }
-                if (!saved.length) note.textContent = 'No saved launch profiles.';
-                else ramNote();
-            }).catch((e) => { note.textContent = `launch profiles: ${e.message}`; });
-            go.onclick = async () => {
-                const name = pick.value;
-                // THE LAB MANAGER'S LOCAL MODEL (12-09, Kyle at 2:16 AM got "Card busy ... Launch anyway? The running benchmark
-                // will lose its card"): it takes a card ONLY through the take-over -- the running item pauses for continuance,
-                // the model loads (POST /api/lab-manager/local) -- never by forcing a busy card, and never a browser dialog
-                if (lab) {
-                    lsSet(pickKey, name);
-                    note.textContent = 'asking for a card…';
-                    try { const r = await api('POST', '/api/lab-manager/local', {}); note.textContent = r && r.ok ? (r.note || 'the local model is starting') : `not started: ${(r && r.reason) || 'no answer'}`; }
-                    catch (e) { note.textContent = `not started: ${e.message}`; }
-                    return;
-                }
-                if (!name || !window.LaunchForm) { note.textContent = 'the launcher is not on this page'; return; }
-                lsSet(pickKey, name);
-                note.textContent = `starting ${name}…`;
-                try { const r = await window.LaunchForm.startProfileAs(name, null, { fromChat: true }); note.textContent = r && r.ok === false ? `not started: ${r.error || r.status}` : `started ${name}: it loads in the background`; }
-                catch (e) { note.textContent = `not started: ${e.message}`; }
-            };
+            if (inline) return;
+            buildOfferSection(offer, { bkId: backend.value, lab: selectedMode() === 'lab', pinInfo, pinKey });
         };
         backend.addEventListener('change', () => { syncBackendFields(); drawOffer(); });
         syncModeUI(!(d.pinned && d.backend));
@@ -2721,10 +3078,13 @@ function boot() {
         save.type = 'button'; save.setAttribute('data-oc-save', '');
         save.onclick = async () => {
             const m = selectedMode();
-            const isOc = backend.value === 'opencode';
-            const pickedModel = !isOc ? (modelSel.value || null) : null;
-            if (!isOc) savedModels[backend.value] = pickedModel || '';
-            const s = { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: m === 'lab' && backend.value === liveAgent ? 'auto' : backend.value, model: pickedModel, modelsByBackend: savedModels, pinned: m === 'lab' ? pinKey : null, ...(modeSel ? { mode: modeSel.value } : {}) };
+            const cur = settings();
+            const isOc = inline ? newBackendOf() === 'opencode' : backend.value === 'opencode';
+            const pickedModel = inline ? (cur.model || null) : (!isOc ? (modelSel.value || null) : null);
+            if (!inline && !isOc) savedModels[backend.value] = pickedModel || '';
+            const s = inline
+                ? { ...cur, dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, pinned: m === 'lab' ? pinKey : null, ...(modeSel ? { mode: modeSel.value } : {}) }
+                : { dir: dir.value.trim(), permissions: perms.value, driver: driver.checked, prompt: prompt.checked, docs: docs.checked, agent: agent.value, reserved: parseInt(reserved.value, 10) || 22528, window: win.value ? parseInt(win.value, 10) : null, backend: m === 'lab' && backend.value === liveAgent ? 'auto' : backend.value, model: pickedModel, modelsByBackend: savedModels, pinned: m === 'lab' ? pinKey : null, ...(modeSel ? { mode: modeSel.value } : {}) };
             lsSet(LS_SETTINGS, s);
             lsSet(LS_MODE, m !== 'chat');
             if (s.dir) lsSet(LS_DIRS, [s.dir, ...lsGet(LS_DIRS, []).filter((x) => x !== s.dir)].slice(0, 10));
@@ -2765,23 +3125,39 @@ function boot() {
         let moved = false;
         for (const id of quiet) {
             const conv = convs.get(id), c = by.get(id);
-            if (!conv || !c || conv.es || conv.polledBusy === !!c.busy) continue;
+            if (!conv || !c || conv.es) continue;
+            if (conv === active && conv._streamLost) {
+                conv._streamLost = false;
+                conv.error = null;
+                if (conv.loading) conv.loading = { since: Date.now(), failed: null };
+                conv.polledBusy = !!c.busy;
+                moved = true;
+                continue;
+            }
+            if (conv.polledBusy === !!c.busy) continue;
             conv.polledBusy = !!c.busy;
             moved = true;
         }
-        if (moved) { manageStreams(); drawSwitcher(); }
         for (const h of heads) {
-            const c = by.get(h.dataset.ocId);
+            const id = h.dataset.ocId;
+            const c = by.get(id);
+            if (c && c.busy && unlockedIds.has(id) && !convs.has(id)) {
+                const conv = convOf({ id: c.id, dir: c.dir, title: c.title, ...(c.backend ? { backend: c.backend } : {}), settings: c.settings || {}, ...(c.pinned ? { pinned: c.pinned } : {}) });
+                conv.polledBusy = true;
+                moved = true;
+            }
             const s = h.querySelector('[data-oc-status]');
-            const hasDraft = !!(globalThis.ComposerDraft && globalThis.ComposerDraft.has(`oc:${h.dataset.ocId}`));
+            const hasDraft = !!(globalThis.ComposerDraft && globalThis.ComposerDraft.has(`oc:${id}`));
             if (s) s.textContent = `${!c ? 'gone' : c.busy ? '● working' : 'agent'}${hasDraft ? ' · draft' : ''}`;
         }
+        if (moved) { manageStreams(); drawSwitcher(); }
     }
     const tickTimer = setInterval(() => {
         if (!active || doc.hidden) return;
         const c = container(); if (c) tickTimes(c);
         const s = doc.getElementById('composer-status-slot'); if (s && !s.hidden) tickTimes(s);
     }, 1000);
+    if (tickTimer && tickTimer.unref) tickTimer.unref();
     if (tickTimer && tickTimer.unref) tickTimer.unref();
     const decorateTimer = setInterval(decorate, 5000);
     if (decorateTimer && decorateTimer.unref) decorateTimer.unref();
@@ -2848,28 +3224,32 @@ function boot() {
             host.adoptOc({ id: r.chat.id, dir: r.chat.dir, title: r.chat.title, ...(r.chat.pinned ? { pinned: r.chat.pinned } : {}) });
             open(r.chat);
             if (active && r.greeting) { active.greeting = String(r.greeting); draw(); }
+            restoreOwnedChats({ openUrl: false });
             return true;
         },
-        show(oc) { open({ id: oc.id, dir: oc.dir, title: oc.title, settings: {}, ...(oc.pinned ? { pinned: oc.pinned } : {}) }); },
+        show(oc) { open({ id: oc.id, dir: oc.dir, title: oc.title, ...(oc.backend ? { backend: oc.backend } : {}), settings: {}, ...(oc.pinned ? { pinned: oc.pinned } : {}) }); },
         // the agent chat goes off screen; it stays a conversation (its stream kept while it works)
         leave() {
             active = null;
+            ssSetActive(null);
+            setModelPopOpen(false);
             if (window.ChatHost && typeof window.ChatHost.syncDraft === 'function') window.ChatHost.syncDraft();
             manageStreams();
             drawSwitcher();
             const slot = doc.getElementById('composer-agent-slot');
             if (slot) { slot._ocSig = null; slot.textContent = ''; }
             const statusSlot = doc.getElementById('composer-status-slot');
-            if (statusSlot) { statusSlot.hidden = true; statusSlot._ocWired = false; statusSlot.textContent = ''; }
+            if (statusSlot) { statusSlot.hidden = true; statusSlot._ocWired = false; statusSlot._ocNewWired = false; statusSlot.textContent = ''; }
             syncComposer();
             syncDrawerPanel();
         },
-        onDrawerToggle(open) { if (open) syncDrawerPanel(); },
+        onDrawerToggle(open) { if (open) { setModelPopOpen(false); syncDrawerPanel(); } },
         decorateHistory() { decorate(); },
         isPinnedUnlocked: (key) => unlockedPins.has(key),
         isOcUnlocked: (oc) => !!(oc && ((oc.pinned && unlockedPins.has(oc.pinned)) || (oc.id && unlockedIds.has(oc.id)))),
         isActive: () => !!active,
         activeId: () => (active && active.chat && active.chat.id) || null,
+        selectedBackend: () => (active && active.chat ? (active.chat.backend || 'opencode') : (currentMode() === 'chat' ? null : newBackendOf())),
         // the switcher again (script.js: the web chat started or finished a reply, or another web chat shows)
         refreshSwitcher: () => drawSwitcher(),
         conversations: () => [...convs.values()].map((c) => ({ id: c.chat.id, title: c.chat.title || '', pinned: c.chat.pinned || null, busy: !!(c.state && c.state.busy), unread: c.unread, streaming: !!c.es, onScreen: c === active })),
@@ -2900,10 +3280,12 @@ function boot() {
     // Re-unlock & restore chats owned by this browser's HttpOnly oc_owner cookie across page reloads / PWA kills
     // (and dashboard restarts). localStorage never stores agent chats; unauthenticated visitors get chats=[] so
     // nothing is revealed without the cookie. Also honors ?oc=<32-hex-id> (verified via the same cookie) to reconnect directly.
-    async function restoreOwnedChats() {
+    async function restoreOwnedChats({ openUrl = true } = {}) {
         if (!setup.enabled) return;
         const host = window.ChatHost;
-        const wantId = urlOcId();
+        const urlWant = urlOcId();
+        const ssWant = !urlWant ? ssGetActive() : null;
+        const wantId = urlWant || ssWant;
         const canRestore = !!(host && (typeof host.restoreOc === 'function' || typeof host.ocIds === 'function'));
         if (!canRestore && !wantId) return;
         const knownIds = host && typeof host.ocIds === 'function' ? host.ocIds() : [];
@@ -2917,12 +3299,16 @@ function boot() {
             try {
                 await api('GET', `/api/oc/chats/${wantId}/config`);
                 chats.push({ id: wantId, dir: '', title: 'agent', settings: {} });
-            } catch { /* not owned or missing */ }
+            } catch { if (ssWant && wantId === ssWant) ssSetActive(null); }
         }
-        if (!chats.length) return;
+        if (!chats.length) { if (ssWant) ssSetActive(null); return; }
         for (const c of chats) {
             unlockedIds.add(c.id);
             if (c.pinned) unlockedPins.add(c.pinned);
+            if (c.busy || c.pinned) {
+                const conv = convOf({ id: c.id, dir: c.dir, title: c.title, ...(c.backend ? { backend: c.backend } : {}), settings: c.settings || {}, ...(c.pinned ? { pinned: c.pinned } : {}) });
+                if (c.busy) conv.polledBusy = true;
+            }
         }
         if (host && typeof host.restoreOc === 'function') {
             host.restoreOc(chats);
@@ -2930,12 +3316,20 @@ function boot() {
             for (const c of chats) if (host && typeof host.updateOc === 'function') host.updateOc(c.id, { title: c.title, dir: c.dir });
             if (host && typeof host.refreshHistory === 'function') host.refreshHistory();
         }
+        manageStreams();
+        drawSwitcher();
         decorate();
-        if (wantId) {
+        if (openUrl && wantId) {
             const target = chats.find((c) => c.id === wantId);
             if (target) open(target);
+            else if (ssWant) ssSetActive(null);
         }
     }
+    if (doc && typeof doc.addEventListener === 'function') {
+        doc.addEventListener('visibilitychange', () => { if (!doc.hidden) restoreOwnedChats({ openUrl: false }); });
+    }
+    const restoreTimer = setInterval(() => { if (!doc.hidden) restoreOwnedChats({ openUrl: false }); }, 10000);
+    if (restoreTimer && restoreTimer.unref) restoreTimer.unref();
     const refreshStatus = (retry = true) => api('GET', '/api/oc/status')
         .then((st) => { setup = st && typeof st === 'object' ? st : setup; })
         .catch(() => { if (retry) setTimeout(() => refreshStatus(false), 2000); })

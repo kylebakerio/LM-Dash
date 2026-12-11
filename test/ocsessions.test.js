@@ -265,16 +265,27 @@ test('each chat keeps its owner (a hash, persisted); status answers only the own
     assert.strictEqual((await m2.load(c1.id)).owner, 'o'.repeat(64), 'after a restart too');
 });
 
-test('a chat idle for 12 hours is forgotten (memory and registry)', async () => {
+test('chats do not expire by default even after 30 days', async () => {
     FakeServe.all = [];
     let now = 0;
     const { m, a, home, p } = setup({ now: () => now });
+    const c = await m.open({ dir: a, settings: {}, owner: 'o'.repeat(64) });
+    now = 30 * 24 * 3600 * 1000;
+    assert.ok(m.get(c.id));
+    const m2 = S.createManager({ home, paths: p, allowRoots: [path.join(home, 'code')], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0, now: () => now });
+    assert.ok(await m2.load(c.id));
+});
+
+test('a chat idle for 12 hours is forgotten when expireMs is configured', async () => {
+    FakeServe.all = [];
+    let now = 0;
+    const { m, a, home, p } = setup({ now: () => now, expireMs: 12 * 3600 * 1000 });
     const c = await m.open({ dir: a, settings: {}, owner: 'o'.repeat(64) });
     now = 11 * 3600 * 1000; assert.ok(m.get(c.id));
     now = 13 * 3600 * 1000;
     assert.strictEqual(m.get(c.id), null);
     assert.strictEqual(await m.load(c.id), null);
-    const m2 = S.createManager({ home, paths: p, allowRoots: [path.join(home, 'code')], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0, now: () => now });
+    const m2 = S.createManager({ home, paths: p, allowRoots: [path.join(home, 'code')], ServeImpl: FakeServe, target: async () => ({ baseURL: 'x', port: 1, ctx: 4096, model: 'm' }), env: {}, sweepMs: 0, now: () => now, expireMs: 12 * 3600 * 1000 });
     assert.strictEqual(await m2.load(c.id), null);
 });
 

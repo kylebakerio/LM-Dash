@@ -128,7 +128,7 @@ test('Agent mode, a chat that opens: the greeting, the loading line until its hi
   assert.equal(agents.owner, TOKEN, 'the owner cookie, in memory');
   assert.ok(client.calls.some((c) => c[0] === 'STREAM' && c[3] === `oc_owner=${TOKEN}`));
   assert.match(out, / 1 chat {2}2 agent · proj/, 'the switcher');
-  assert.match(out, /answering: opencode/);
+  assert.match(out, /answering: Qwen4-35B/);
   await type(view, 'please run ls');
   const p = client.calls.find((c) => c[1].endsWith('/prompt'));
   assert.deepEqual(p[2], { text: 'please run ls', variant: 'xhigh' });

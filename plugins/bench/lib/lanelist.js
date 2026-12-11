@@ -42,6 +42,8 @@ function laneRecords({ shown = [], lanes = [], q = {}, lab = null, launch = {}, 
         if (!l || !l.lane || seen.has(l.lane)) continue;
         // a retired lane (local-3060: its runner stopped, the 3060 runs as laptop-3060) shows only while it has work
         if (l.lane === 'local-3060' && !(q.running || {})[l.lane] && !(pending[l.lane] > 0)) continue;
+        // cloud runs API models, not local hardware that can be taken over for local chat
+        if (l.lane === 'cloud') continue;
         const runtime = (q.runtimes || {})[l.lane] || jparse(l.runtime_json);
         const item = (q.running || {})[l.lane] || null;
         const held = Array.isArray(l.held) ? l.held : [];

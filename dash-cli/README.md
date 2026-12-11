@@ -576,7 +576,7 @@ chats, as a reloaded page has none. Inside an agent chat:
   bash: pytest -q`, `[waiting for your approval]`, `[done]`, `[failed]`); a
   finished run longer than 8 keeps its last 5 and `+N earlier steps`;
   compaction is said (`⇣ compacting context · 1m 2s`).
-- The header says who answers (`answering: Claude Code`, `opencode · <model>`)
+- The header says who answers (`answering: Claude Code`, `answering: <model>`)
   and what it is doing (`working · running bash 4m 12s`); `^t` cycles that
   agent's own levels (Claude Code's `--effort`, opencode's from the chat's
   config). Pictures pasted as paths go along to a Claude Code chat.

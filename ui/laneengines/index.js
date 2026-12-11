@@ -30,8 +30,8 @@ const since = (iso) => { const t = Date.parse(iso || ''); return Number.isFinite
 
 let last = { lanes: [], ownServer: false, state: 'stopped' };
 const ui = new Map();   // lane -> { mode: 'confirm' | 'busy' | 'ask-stop' | 'error', plan, msg, force }
-let collapsed = false;
-try { collapsed = localStorage.getItem('laneEnginesCollapsed') === '1'; } catch { /* no storage */ }
+let modalOpen = false;
+let loadedOnce = false;
 
 async function getJson(url, opts) {
     const res = await fetch(url, { cache: 'no-store', ...(opts || {}) });
@@ -138,27 +138,63 @@ function card(l) {
     </div>`;
 }
 
+function syncTriggers() {
+    if (typeof document.querySelectorAll !== 'function') return;
+    for (const el of document.querySelectorAll('#btn-choose-lanes, [data-open-lanes]')) {
+        el.hidden = !LAB;
+        if (el.classList) el.classList.toggle('hidden', !LAB);
+    }
+}
+
 function render() {
+    syncTriggers();
     if (!root) return;
+    if (!modalOpen) { root.innerHTML = ''; return; }
     const lanes = last.lanes || [];
-    if (!lanes.length) { root.innerHTML = ''; return; }
     const yours = lanes.filter((l) => l.state === 'yours').length;
     const busyN = lanes.filter((l) => l.state === 'running' || l.state === 'stopping').length;
     const lent = lanes.filter((l) => l.state === 'lent').length;
-    root.innerHTML = `<div class="max-w-4xl mx-auto pt-3">
-        <button type="button" class="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-gray-400 hover:text-gray-200" data-do="collapse" aria-expanded="${!collapsed}">
-            <span>${collapsed ? '▸' : '▾'}</span> Lanes <span class="normal-case font-normal text-gray-500">${lanes.length} · ${busyN} running${lent ? ` · ${lent} lent` : ''}${yours ? ` · ${yours} reserved for you` : ''}</span>
-        </button>
-        ${collapsed ? '' : `<div class="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-2">${lanes.map(card).join('')}</div>`}
+    const summary = `${lanes.length} local lane${lanes.length === 1 ? '' : 's'} · ${busyN} running${lent ? ` · ${lent} lent` : ''}${yours ? ` · ${yours} reserved` : ''}`;
+    const body = lanes.length
+        ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${lanes.map(card).join('')}</div>`
+        : '<div class="text-sm text-gray-400 py-6 text-center">No local GPU lanes reported yet.</div>';
+    root.innerHTML = `<div class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 md:p-6" data-do="backdrop" role="dialog" aria-modal="true" aria-label="Choose GPU card(s) and lanes">
+        <div class="bg-gray-950 border border-gray-800 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden" data-lanes-dialog>
+            <div class="px-4 py-3 border-b border-gray-800 flex items-center justify-between gap-3 shrink-0">
+                <div class="min-w-0">
+                    <div class="text-sm font-semibold text-gray-100">Choose card(s) &amp; lanes</div>
+                    <div class="text-xs text-gray-400">${esc(summary)}</div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" class="btn btn-sm" data-do="refresh">Refresh</button>
+                    <button type="button" class="btn btn-sm" data-do="close" aria-label="Close modal">Close</button>
+                </div>
+            </div>
+            <div class="p-4 overflow-y-auto">${body}</div>
+        </div>
     </div>`;
 }
 
-async function refresh() {
+async function refresh(force = false) {
     if (!root || root.classList.contains('hidden') || document.hidden) return;   // nothing to draw while hidden (2026-12-07)
+    if (!force && loadedOnce && !modalOpen) return;
     try {
         const r = await getJson(LIST);
-        if (r.ok) { last = r.body; render(); }
+        if (r.ok) { loadedOnce = true; last = r.body; render(); }
     } catch { /* the next run tries again */ }
+}
+
+function openModal() {
+    if (!root) return false;
+    modalOpen = true;
+    render();
+    refresh(true);
+    return true;
+}
+function closeModal() {
+    if (!modalOpen) return;
+    modalOpen = false;
+    render();
 }
 
 const laneOf = (lane) => (last.lanes || []).find((l) => l.lane === lane);
@@ -180,7 +216,7 @@ async function giveBack(lane, a) {
     setUi(lane, { mode: 'busy', msg: last.ownServer && a.stopOwn ? 'stopping your model, then resuming the lane…' : 'giving card back…' });
     const r = await post(a.post, { ...(a.body || {}), ...(a.stopOwn ? { stopModel: true } : {}) });
     setUi(lane, r.body.ok ? null : { mode: 'error', msg: r.body.reason || r.body.error || 'it could not be given back' });
-    refresh();
+    refresh(true);
 }
 
 async function runAction(lane, a) {
@@ -194,17 +230,19 @@ async function runAction(lane, a) {
     setUi(lane, { mode: 'busy', msg: 'working…' });
     const r = await post(a.post, a.body);
     setUi(lane, r.body.ok === false ? { mode: 'error', msg: r.body.refused || r.body.reason || r.body.error } : (r.body.note ? { msg: r.body.note } : null));
-    return refresh();
+    return refresh(true);
 }
 
 root?.addEventListener('click', async (ev) => {
     const b = ev.target.closest('[data-do]');
     if (!b) return;
+    if (b.dataset.do === 'backdrop') { if (ev.target === b) closeModal(); return; }
     const lane = b.dataset.lane;
     const l = lane ? laneOf(lane) : null;
     const what = b.dataset.do;
     try {
-        if (what === 'collapse') { collapsed = !collapsed; try { localStorage.setItem('laneEnginesCollapsed', collapsed ? '1' : '0'); } catch { /* fine */ } return render(); }
+        if (what === 'close') return closeModal();
+        if (what === 'refresh') return refresh(true);
         if (what === 'cancel') return setUi(lane, null);
         if (!l) return;
         if (what === 'action') {
@@ -219,7 +257,7 @@ root?.addEventListener('click', async (ev) => {
             setUi(lane, { mode: 'busy', msg: 'pausing the lane and stopping its task…' });
             const r = await post(u.action.post, { ...u.action.body, force: what === 'go-force' });
             setUi(lane, r.body.ok ? null : { mode: 'error', msg: r.body.refused || r.body.error || 'refused' });
-            return refresh();
+            return refresh(true);
         }
         if (what === 'stop-giveback' || what === 'giveback-only') return giveBack(lane, u.action);
     } catch (err) {
@@ -227,8 +265,16 @@ root?.addEventListener('click', async (ev) => {
     }
 });
 
+globalThis.LaneEngines = { enabled: LAB, openModal, closeModal, isOpen: () => modalOpen, syncTriggers, render, card };
+syncTriggers();
+if (root && typeof document.addEventListener === 'function') {
+    document.addEventListener('click', (ev) => {
+        if (ev.target && typeof ev.target.closest === 'function' && ev.target.closest('#btn-choose-lanes, [data-open-lanes]')) openModal();
+    });
+    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && modalOpen) closeModal(); });
+}
 if (root && globalThis.Poll) globalThis.Poll.every(refresh, POLL_MS, { now: true });
-// shown again (the Chat tab opened): current at once
-if (root) new MutationObserver(() => { if (!root.classList.contains('hidden')) refresh(); }).observe(root, { attributes: true, attributeFilter: ['class'] });
+// shown again (the Chat tab opened): sync triggers / close if hidden
+if (root) new MutationObserver(() => { if (root.classList.contains('hidden')) closeModal(); else if (modalOpen) refresh(true); }).observe(root, { attributes: true, attributeFilter: ['class'] });
 
-export { render, card };
+export { render, card, openModal, closeModal };

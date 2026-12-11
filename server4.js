@@ -163,6 +163,7 @@ const simpleLaunch = require('./lib/simplelaunch');   // the Simple launcher's m
 const ocSessions = require('./lib/ocsessions');
 const ocGate = require('./lib/ocgate');
 const ocRoutesModel = require('./lib/ocroutes');
+const chatbotSessionsModel = require('./lib/chatbotsessions');
 const { CcServe, readToken: ccToken } = require('./lib/ccserve');
 const { AgyServe } = require('./lib/agyserve');   // 2026-12-04: Claude Code as an agent-chat backend
 // 2026-12-02: the first-run setup page (GET /setup, /api/setup/*: this machine only -- lib/setup/routes.js localOnly)
@@ -3071,6 +3072,14 @@ function ocRoutes() {
         backends: () => ag.detector.list().map((b) => { const l = ocManager.limitOf(b.id); return l ? { ...b, available: false, limitedUntil: l.until, limitText: ocManager.limitClock(l), note: `usage limit until ${ocManager.limitClock(l)}` } : b; }), launchInfo });
     return ocRoutesInst;
 }
+let chatbotRoutesInst = null;
+function chatbotRoutes() {
+    if (chatbotRoutesInst) return chatbotRoutesInst;
+    const o = (dashboardFile && dashboardFile.opencode) || {};
+    const store = chatbotSessionsModel.createChatbotStore({ file: o.chatbotSessionsFile || null });
+    chatbotRoutesInst = chatbotSessionsModel.createChatbotRoutes({ store, parseBody, crossOrigin: ocRoutesModel.crossOrigin });
+    return chatbotRoutesInst;
+}
 
 // The 8 GB kit on this machine (lib/simplelaunch.js: dashboard.config.json launcher.kit, LMDASH_KIT_DIR, or the llm-launch
 // wrapper its install-lmdash.sh writes), read for its agent setup; null without one (the lab) or when it cannot be read.
@@ -3325,8 +3334,8 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(403, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ error: 'cross-site request refused' }));
     }
-    // opencode chats are same-origin only (lib/ocroutes.js): no any-origin header, and no preflight ever passes
-    if (req.method === 'OPTIONS' && String(req.url || '').startsWith('/api/oc/')) { res.writeHead(403); return res.end(); }
+    // opencode and chatbot session routes are same-origin only: no any-origin header, and no preflight ever passes
+    if (req.method === 'OPTIONS' && (String(req.url || '').startsWith('/api/oc/') || String(req.url || '').startsWith('/api/chatbot/'))) { res.writeHead(403); return res.end(); }
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -3361,8 +3370,9 @@ const server = http.createServer(async (req, res) => {
         // --- FIRST-RUN SETUP (this machine only, behind the gate when a password is set; lib/setup/routes.js) ---
         if (req.url === '/setup' || String(req.url || '').startsWith('/setup?') || String(req.url || '').startsWith('/api/setup/')) { if (await setupRoutes().handle(req, res)) return; }
 
-        // --- OPENCODE CHATS (behind the tunnel gate above; lib/ocroutes.js) ---
+        // --- OPENCODE & CHATBOT SESSIONS (behind the tunnel gate above) ---
         if (String(req.url || '').startsWith('/api/oc/')) { if (await ocRoutes().handle(req, res)) return; }
+        if (String(req.url || '').startsWith('/api/chatbot/')) { if (await chatbotRoutes().handle(req, res)) return; }
 
         // --- VERSIONED ASSETS: /v/<hash>/script.js, /v/<hash>/ui/models/index.js, ... (lib/assets.js, 2026-10-06) ---
         // Immutable only while <hash> is the current one, and then from the very bytes that were hashed. Under an old

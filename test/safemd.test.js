@@ -99,3 +99,19 @@ test('the vendored DOMPurify is the recorded one (vendor/VENDOR.md: version + sh
     const iP = html.indexOf('vendor/purify.min.js'), iS = html.indexOf('ui/shared/safemd.js');
     assert.ok(iP > 0 && iP < iS, 'purify before safemd');
 });
+
+// Kyle 2026-12-11: GFM single-tilde strikethrough (~foo~) turns prose like "~88-90 t/s and ~49 GiB" or "~/AI and ~/code"
+// into erroneous <del> strikeouts. Only double-tilde ~~strikethrough~~ should render <del>.
+test('single tildes stay literal prose while double tildes still render strikethrough', () => {
+    const out1 = render('~88-90 t/s and ~49 GiB');
+    assert.strictEqual(out1, '<p>~88-90 t/s and ~49 GiB</p>\n');
+    const out2 = render('~88-90 t/s and ~49 GiB and ~~real strike~~ and `~code~` and https://a.com/~u');
+    assert.strictEqual(
+        out2,
+        '<p>~88-90 t/s and ~49 GiB and <del>real strike</del> and <code>~code~</code> and <a href="https://a.com/~u" rel="noopener noreferrer" target="_blank">https://a.com/~u</a></p>\n'
+    );
+    const out3 = render('~/AI/foo and ~/code/bar\n\n| a | b |\n|---|---|\n| ~10 | ~20 |\n\n~~x~~ and ~~a ~b~ c~~');
+    assert.ok(!out3.includes('<del>/AI/foo'), out3);
+    assert.ok(out3.includes('<td>~10</td>') && out3.includes('<td>~20</td>'), out3);
+    assert.ok(out3.includes('<del>x</del>') && out3.includes('<del>a ~b~ c</del>'), out3);
+});

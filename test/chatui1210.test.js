@@ -371,7 +371,7 @@ test('chat switcher includes a + New tab button that leaves active chat and star
         isNewChat: () => true, isModelLoaded: () => false,
         adoptOc() {}, updateOc() {}, forgetOc() {}, syncComposer() {}, syncDraft() {},
         newChat: () => { newChatClicks += 1; },
-        webState: () => ({ title: 'Web chat', busy: false, unread: 0 }),
+        webState: () => ({ title: 'Chatbot', busy: false, unread: 0 }),
     };
     await import(`../ui/occhat/index.js?newtab=${Math.random()}`);
     await new Promise((r) => setTimeout(r, 30));
@@ -383,6 +383,338 @@ test('chat switcher includes a + New tab button that leaves active chat and star
     newBtn.onclick();
     assert.strictEqual(newChatClicks, 1);
     assert.strictEqual(window.OcChat.activeId(), null, 'leaves active agent chat onto the new tab');
+});
+
+test('reload restores working agents into #chat-switcher and anchors Lab manager on the left', async () => {
+    const LAB_ID = 'l'.repeat(32), BUSY_ID = 'b'.repeat(32), IDLE_ID = 'i'.repeat(32), OTHER_ID = 'o'.repeat(32);
+    const { window, document } = parseHTML('<!doctype html><html><body><div id="composer-card"><div id="composer-drawer" hidden><div id="composer-agent-slot"></div></div><textarea id="user-prompt"></textarea><div id="composer-mode-slot"></div></div><div id="chat-container"></div></body></html>');
+    const store = new Map();
+    const streams = [];
+    class ES { constructor(u) { this.url = u; this.closed = false; streams.push(this); } close() { this.closed = true; } }
+    ES.CLOSED = 2;
+    globalThis.OcChatModel = require('../ui/occhat/model.js');
+    globalThis.ChatLive = require('../ui/shared/chatlive.js');
+    globalThis.PageDiet = require('../ui/shared/pagediet.js');
+    Object.assign(globalThis, {
+        window, document,
+        localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) },
+        requestAnimationFrame: (f) => setTimeout(f, 0),
+        EventSource: ES,
+        fetch: async (u) => {
+            const url = String(u);
+            if (url === '/api/oc/status') return { ok: true, status: 200, json: async () => ({ enabled: true, hint: null, backends: [{ id: 'agy', name: 'Gemini (agy)', available: true }], pinned: [{ key: 'lab', title: 'Lab manager' }] }) };
+            if (url === '/api/oc/chats/status') return {
+                ok: true, status: 200, json: async () => ({
+                    chats: [
+                        { id: BUSY_ID, dir: '/home/p', title: 'working-one', busy: true, settings: {} },
+                        { id: IDLE_ID, dir: '/home/q', title: 'idle-one', busy: false, settings: {} },
+                        { id: LAB_ID, dir: '/home', title: 'Lab manager', pinned: 'lab', busy: false, settings: {} },
+                    ],
+                }),
+            };
+            return { ok: true, status: 200, json: async () => ({}) };
+        },
+    });
+    window.ChatHost = {
+        isNewChat: () => true, isModelLoaded: () => false,
+        ocIds: () => [], restoreOc() {}, adoptOc() {}, updateOc() {}, forgetOc() {}, newChat() {}, syncComposer() {}, syncDraft() {},
+        webState: () => ({ title: 'Chatbot', busy: false, unread: 0 }),
+    };
+    await import(`../ui/occhat/index.js?restoreworking=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 40));
+    const sw = document.getElementById('chat-switcher');
+    assert.ok(sw && !sw.hidden, '#chat-switcher auto-shows on reload when Lab manager or working agents exist');
+    assert.deepStrictEqual([...sw.querySelectorAll('[data-conv]')].map((b) => b.getAttribute('data-conv')), [LAB_ID, 'web', BUSY_ID], 'Lab manager anchored leftmost, idle agent excluded, busy agent auto-populated');
+    assert.ok(sw.querySelector(`[data-conv="${LAB_ID}"]`).classList.contains('oc-tab-pinned'));
+    assert.match(sw.querySelector(`[data-conv="${BUSY_ID}"]`).textContent, /working/);
+    assert.ok(streams.some((s) => s.url.includes(BUSY_ID) && !s.closed), 'working agent SSE stream auto-started');
+
+    window.OcChat.show({ id: OTHER_ID, dir: '/home/z', title: 'opened-later', backend: 'agy' });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.deepStrictEqual([...sw.querySelectorAll('[data-conv]')].map((b) => b.getAttribute('data-conv')), [LAB_ID, 'web', BUSY_ID, OTHER_ID], 'Lab manager stays anchored leftmost even as other chats open');
+    window.OcChat.leave();
+});
+
+test('stacked switcher chips show Chatbot, L/G/C badges, fixed width styles, reading/thinking/working phases, and blue/green/yellow dots', async () => {
+    const LOC = 'a'.repeat(32), GEM = 'g'.repeat(32), CLD = 'c'.repeat(32);
+    const { window, document } = parseHTML('<!doctype html><html><head></head><body><div id="composer-card"><div id="composer-drawer" hidden><div id="composer-agent-slot"></div></div><textarea id="user-prompt"></textarea><div id="composer-mode-slot"></div></div><div id="chat-container"></div></body></html>');
+    const store = new Map();
+    const streams = [];
+    class ES { constructor(u) { this.url = u; this.closed = false; streams.push(this); } close() { this.closed = true; } emit(e) { if (!this.closed && this.onmessage) this.onmessage({ data: JSON.stringify(e) }); } }
+    ES.CLOSED = 2;
+    globalThis.OcChatModel = require('../ui/occhat/model.js');
+    globalThis.ChatLive = require('../ui/shared/chatlive.js');
+    globalThis.PageDiet = require('../ui/shared/pagediet.js');
+    Object.assign(globalThis, {
+        window, document,
+        localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v) },
+        requestAnimationFrame: (f) => setTimeout(f, 0),
+        EventSource: ES,
+        fetch: async (u) => {
+            if (String(u) === '/api/oc/status') return { ok: true, status: 200, json: async () => ({ enabled: true, hint: null, backends: [{ id: 'opencode', name: 'opencode', available: true }, { id: 'agy', name: 'Gemini (agy)', available: true }, { id: 'claude', name: 'Claude Code', available: true }] }) };
+            return { ok: true, status: 200, json: async () => ({}) };
+        },
+    });
+    window.ChatHost = {
+        isNewChat: () => true, isModelLoaded: () => false,
+        adoptOc() {}, updateOc() {}, forgetOc() {}, newChat() {}, syncComposer() {}, syncDraft() {},
+        webState: () => ({ title: 'Chatbot', busy: false, done: false, unread: 0 }),
+    };
+    await import(`../ui/occhat/index.js?chips=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 20));
+    const css = [...document.querySelectorAll('style')].map((s) => s.textContent).join('\n');
+    assert.match(css, /\.oc-switch\{[^}]*flex-wrap:wrap/, 'switcher stacks chips instead of sideways scrolling');
+    assert.match(css, /\.oc-tab\{[^}]*width:13\.75rem/, 'fixed chip width avoids CSS thrashing');
+    assert.match(css, /\.oc-tab-words\{[^}]*width:4\.4rem/, 'fixed phase word width prevents jitter');
+    assert.match(css, /\.oc-tab\.is-busy \.oc-tab-dot\{[^}]*background:#3b82f6[^}]*animation:oc-dot/, 'blue pulsing dot when doing work');
+    assert.match(css, /\.oc-tab\.is-done \.oc-tab-dot\{[^}]*background:#22c55e/, 'green dot on completed turn');
+    assert.match(css, /\.oc-tab\.is-asking \.oc-tab-dot\{[^}]*background:#eab308/, 'yellow dot when waiting on you');
+
+    window.OcChat.show({ id: LOC, dir: '/home/l', title: 'local-ses', backend: 'opencode' });
+    const esLoc = streams[streams.length - 1];
+    esLoc.emit({ type: 'lldash.snapshot', chat: { id: LOC, title: 'local-ses', backend: 'opencode', dir: '/home/l' }, state: { ...globalThis.OcChatModel.initial('sL'), busy: true, status: 'busy' } });
+    await new Promise((r) => setTimeout(r, 10));
+    window.OcChat.show({ id: GEM, dir: '/home/g', title: 'gem-ses', backend: 'agy' });
+    const esGem = streams[streams.length - 1];
+    esGem.emit({ type: 'lldash.snapshot', chat: { id: GEM, title: 'gem-ses', backend: 'agy', dir: '/home/g' }, state: { ...globalThis.OcChatModel.initial('sG'), busy: false, status: 'idle', messages: [{ info: { id: 'm1', role: 'assistant' }, parts: [{ type: 'text', text: 'hi' }] }] } });
+    await new Promise((r) => setTimeout(r, 10));
+    window.OcChat.show({ id: CLD, dir: '/home/c', title: 'cld-ses', backend: 'claude' });
+    const esCld = streams[streams.length - 1];
+    esCld.emit({ type: 'lldash.snapshot', chat: { id: CLD, title: 'cld-ses', backend: 'claude', dir: '/home/c' }, state: { ...globalThis.OcChatModel.initial('sC'), busy: true, status: 'busy', questions: [{ id: 'q1', questions: [{ question: 'Go?' }] }] } });
+    await new Promise((r) => setTimeout(r, 10));
+
+    const sw = document.getElementById('chat-switcher');
+    assert.strictEqual(sw.querySelector('[data-conv="web"] .oc-tab-title').textContent, 'Chatbot');
+    assert.strictEqual(sw.querySelector('[data-conv="web"] .oc-tab-kind').textContent, 'L');
+    assert.strictEqual(sw.querySelector(`[data-conv="${LOC}"] .oc-tab-kind`).textContent, 'L');
+    assert.strictEqual(sw.querySelector(`[data-conv="${GEM}"] .oc-tab-kind`).textContent, 'G');
+    assert.strictEqual(sw.querySelector(`[data-conv="${CLD}"] .oc-tab-kind`).textContent, 'C');
+    assert.ok(sw.querySelector(`[data-conv="${GEM}"]`).classList.contains('is-done'), 'completed turn gets green dot');
+    assert.ok(sw.querySelector(`[data-conv="${CLD}"]`).classList.contains('is-asking'), 'waiting on you gets yellow dot');
+    assert.strictEqual(sw.querySelector(`[data-conv="${CLD}"] .oc-tab-words`).textContent, 'waiting');
+
+    // Phase switches: reading -> thinking -> working -> done
+    esLoc.emit({ type: 'lldash.progress', progress: { state: 'reading', done: 100, total: 1000 } });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(sw.querySelector(`[data-conv="${LOC}"] .oc-tab-words`).textContent, 'reading');
+    assert.ok(sw.querySelector(`[data-conv="${LOC}"]`).classList.contains('is-busy'));
+
+    esLoc.emit({ type: 'lldash.progress', progress: { state: 'waiting' } });
+    esLoc.emit({ type: 'message.updated', properties: { info: { id: 'a1', sessionID: 'sL', role: 'assistant' } } });
+    esLoc.emit({ type: 'message.part.updated', properties: { part: { id: 'r1', sessionID: 'sL', messageID: 'a1', type: 'reasoning', text: 'pondering...' } } });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(sw.querySelector(`[data-conv="${LOC}"] .oc-tab-words`).textContent, 'thinking');
+
+    esLoc.emit({ type: 'message.part.updated', properties: { part: { id: 'r1', sessionID: 'sL', messageID: 'a1', type: 'reasoning', text: 'pondering...', time: { end: 1 } } } });
+    esLoc.emit({ type: 'message.part.updated', properties: { part: { id: 't1', sessionID: 'sL', messageID: 'a1', type: 'tool', tool: 'read', state: { status: 'running', input: { filePath: 'a.js' } } } } });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(sw.querySelector(`[data-conv="${LOC}"] .oc-tab-words`).textContent, 'reading');
+
+    esLoc.emit({ type: 'message.part.updated', properties: { part: { id: 't1', sessionID: 'sL', messageID: 'a1', type: 'tool', tool: 'read', state: { status: 'completed', input: { filePath: 'a.js' }, output: 'ok' } } } });
+    esLoc.emit({ type: 'message.part.updated', properties: { part: { id: 't2', sessionID: 'sL', messageID: 'a1', type: 'tool', tool: 'edit', state: { status: 'running', input: { filePath: 'a.js' } } } } });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(sw.querySelector(`[data-conv="${LOC}"] .oc-tab-words`).textContent, 'working');
+
+    esLoc.emit({ type: 'session.status', properties: { sessionID: 'sL', status: { type: 'idle' } } });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(sw.querySelector(`[data-conv="${LOC}"]`).classList.contains('is-done'));
+    window.OcChat.leave();
+});
+
+test('page refresh restores the active agent chat from sessionStorage and reconnects its stream after transient closure', async () => {
+    const GEM = 'd'.repeat(32);
+    const { window, document } = parseHTML('<!doctype html><html><body><div id="composer-card"><div id="composer-drawer" hidden><div id="composer-agent-slot"></div></div><textarea id="user-prompt"></textarea><div id="composer-mode-slot"></div></div><div id="chat-container"></div></body></html>');
+    const lStore = new Map();
+    const sStore = new Map([['occhat.active', GEM]]);
+    const streams = [];
+    class ES {
+        constructor(u) { this.url = u; this.readyState = 1; this.closed = false; streams.push(this); }
+        close() { this.closed = true; this.readyState = 2; }
+        emit(e) { if (!this.closed && this.onmessage) this.onmessage({ data: JSON.stringify(e) }); }
+        drop() { this.readyState = 2; if (this.onerror) this.onerror(); }
+    }
+    ES.CLOSED = 2;
+    globalThis.OcChatModel = require('../ui/occhat/model.js');
+    globalThis.ChatLive = require('../ui/shared/chatlive.js');
+    globalThis.PageDiet = require('../ui/shared/pagediet.js');
+    Object.assign(globalThis, {
+        window, document,
+        localStorage: { getItem: (k) => (lStore.has(k) ? lStore.get(k) : null), setItem: (k, v) => lStore.set(k, v), removeItem: (k) => lStore.delete(k) },
+        sessionStorage: { getItem: (k) => (sStore.has(k) ? sStore.get(k) : null), setItem: (k, v) => sStore.set(k, v), removeItem: (k) => sStore.delete(k) },
+        requestAnimationFrame: (f) => setTimeout(f, 0),
+        EventSource: ES,
+        fetch: async (u) => {
+            const url = String(u);
+            if (url === '/api/oc/status') return { ok: true, status: 200, json: async () => ({ enabled: true, hint: null, backends: [{ id: 'agy', name: 'Gemini (agy)', available: true }] }) };
+            if (url === '/api/oc/chats/status') return { ok: true, status: 200, json: async () => ({ chats: [{ id: GEM, dir: '/home', title: 'multi-device', backend: 'agy', busy: true, settings: {} }] }) };
+            if (url === `/api/oc/chats/${GEM}/config`) return { ok: true, status: 200, json: async () => ({ backends: [{ id: 'agy', name: 'Gemini (agy)', available: true }], defaults: {} }) };
+            return { ok: true, status: 200, json: async () => ({}) };
+        },
+    });
+    window.ChatHost = {
+        isNewChat: () => true, isModelLoaded: () => false,
+        ocIds: () => [], restoreOc() {}, adoptOc() {}, updateOc() {}, forgetOc() {}, newChat() {}, syncComposer() {}, syncDraft() {},
+        webState: () => ({ title: 'Chatbot', busy: false, unread: 0 }),
+    };
+    await import(`../ui/occhat/index.js?ssrestore=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 40));
+
+    assert.strictEqual(window.OcChat.activeId(), GEM, 'reopens active session from sessionStorage after refresh');
+    assert.strictEqual(streams.length, 1);
+    streams[0].emit({ type: 'lldash.snapshot', chat: { id: GEM, title: 'multi-device', backend: 'agy', dir: '/home' }, state: { ...globalThis.OcChatModel.initial('sG'), busy: true, status: 'busy' } });
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Simulate stream closing during server restart, then decorate() recovering when server returns
+    streams[0].drop();
+    await new Promise((r) => setTimeout(r, 15));
+    await window.OcChat.decorateHistory();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(streams.length, 2, 'decorateHistory reopened closed active SSE stream');
+    streams[1].emit({ type: 'lldash.snapshot', chat: { id: GEM, title: 'multi-device', backend: 'agy', dir: '/home' }, state: { ...globalThis.OcChatModel.initial('sG'), busy: true, status: 'busy' } });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(!document.getElementById('chat-container').textContent.includes('not on the dashboard any more'), 'transient stream error cleared on snapshot');
+
+    window.OcChat.leave();
+    assert.strictEqual(sStore.get('occhat.active'), undefined, 'leave clears sessionStorage active chat');
+});
+
+test('answering button owns model/cards popup, cog keeps non-model settings only, inactive Chatbot chip stays hidden, and Gemini hides local options', async () => {
+    const LAB = 'e'.repeat(32);
+    const { window, document } = parseHTML('<!doctype html><html><body><div id="composer-card"><div id="composer-drawer" hidden><div id="composer-agent-slot"></div><div class="composer-drawer-extras"><select id="chat-thinking"><option value="" selected>default</option></select></div><div id="composer-drawer-foot"></div></div><div id="composer-status-slot" hidden></div><textarea id="user-prompt"></textarea><div id="composer-mode-slot"></div></div><div id="chat-container"></div><div id="chat-switcher" hidden></div></body></html>');
+    const store = new Map();
+    const streams = [];
+    class ES {
+        constructor(u) { this.url = u; this.readyState = 1; streams.push(this); }
+        close() { this.readyState = 2; }
+        emit(e) { if (this.onmessage) this.onmessage({ data: JSON.stringify(e) }); }
+    }
+    ES.CLOSED = 2;
+    globalThis.OcChatModel = require('../ui/occhat/model.js');
+    globalThis.ChatLive = require('../ui/shared/chatlive.js');
+    globalThis.PageDiet = require('../ui/shared/pagediet.js');
+    globalThis.LMDash = { hasPlugin: (p) => p === 'bench' };
+    Object.assign(globalThis, {
+        window, document,
+        localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) },
+        sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        requestAnimationFrame: (f) => setTimeout(f, 0),
+        EventSource: ES,
+        fetch: async (u) => {
+            const url = String(u);
+            if (url === '/api/oc/status') return {
+                ok: true, status: 200, json: async () => ({
+                    enabled: true, hint: null, roots: ['/code'],
+                    pinned: [{ key: 'lab', title: 'Lab manager', backend: 'opencode' }],
+                    backends: [
+                        { id: 'opencode', name: 'opencode', available: true },
+                        { id: 'agy', name: 'Gemini (agy)', available: true, models: [{ id: 'g3p', label: 'Gemini 3 Pro', efforts: ['low', 'high'] }] },
+                    ],
+                }),
+            };
+            if (url === `/api/oc/chats/${LAB}/config`) return {
+                ok: true, status: 200, json: async () => ({
+                    backends: [
+                        { id: 'opencode', name: 'opencode', available: true },
+                        { id: 'agy', name: 'Gemini (agy)', available: true, models: [{ id: 'g3p', label: 'Gemini 3 Pro', efforts: ['low', 'high'] }] },
+                    ],
+                    defaults: {}, model: { model: '/m/Qwen4.gguf', ctx: 65536 },
+                }),
+            };
+            return { ok: true, status: 200, json: async () => ({}) };
+        },
+    });
+    window.ChatHost = {
+        isNewChat: () => true, isModelLoaded: () => false,
+        setDrawerOpen() {}, ocIds: () => [], restoreOc() {}, adoptOc() {}, updateOc() {}, forgetOc() {}, newChat() {}, syncComposer() {}, syncDraft() {},
+        webState: () => ({ title: 'Chatbot', busy: false, done: false, unread: 0, active: false }),
+    };
+    await import(`../ui/occhat/index.js?sep=${Math.random()}`);
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Switch to Agent mode + Gemini before sending a message
+    document.querySelector('[data-oc-mode="agent"]').onclick();
+    const whoNew = document.querySelector('#composer-status-slot [data-oc-who]');
+    assert.ok(whoNew && whoNew.tagName === 'BUTTON', 'answering chip is an interactive button in new Agent mode');
+    whoNew.onclick();
+    const mPop = document.getElementById('oc-model-pop');
+    assert.strictEqual(mPop.hidden, false, 'clicking answering opens #oc-model-pop');
+    const newBkSel = mPop.querySelector('[data-oc-backend]');
+    const agyOpt = [...newBkSel.options].find((o) => o.value === 'agy');
+    assert.ok(agyOpt);
+    agyOpt.selected = true;
+    newBkSel.onchange();
+    assert.strictEqual(mPop.querySelector('[data-oc-takeover]'), null, 'Gemini hides Choose card(s) / lanes in answering popup');
+    assert.strictEqual(document.querySelector('.composer-drawer-extras').hidden, true, 'cog hides Chatbot extras in Agent mode');
+
+    // Open a Lab manager chat using Gemini (agy) while carrying localModel/card/onBusy/laneBorrow controls from server
+    window.OcChat.show({ id: LAB, dir: '/lab', pinned: 'lab', title: 'Lab manager', backend: 'agy' });
+    await new Promise((r) => setTimeout(r, 20));
+    streams[streams.length - 1].emit({
+        type: 'lldash.snapshot',
+        chat: {
+            id: LAB, dir: '/lab', pinned: 'lab', title: 'Lab manager', backend: 'agy', settings: {},
+            controls: [
+                { key: 'yolo', type: 'checkbox', label: 'yolo', value: true },
+                { key: 'wake', type: 'select', label: 'Wake', value: 'between', options: [['between', 'between']] },
+                { key: 'localModel', type: 'info', label: 'local model', value: 'Qwen4' },
+                { key: 'card', type: 'info', label: 'card', value: 'no card held' },
+                { key: 'onBusy', type: 'select', label: 'When the card is busy', value: 'takeover', options: [['takeover', 'takeover']] },
+                { key: 'laneBorrow', type: 'select', label: 'Between-runs GPU borrow', value: 'off', options: [['off', 'off']] },
+            ],
+        },
+        state: globalThis.OcChatModel.initial('sLab'),
+    });
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Unused Chatbot tab omitted when Lab chat is active and Chatbot has no active session
+    const sw = document.getElementById('chat-switcher');
+    assert.ok(sw.querySelector(`[data-conv="${LAB}"]`), 'Lab manager stays pinned in top switcher');
+    assert.strictEqual(sw.querySelector('[data-conv="web"]'), null, 'unused Chatbot chip is not pinned when inactive');
+
+    // Cog (#composer-agent-slot) has ONLY non-model Lab settings (yolo, Wake); NO backend/model/local controls
+    const slot = document.getElementById('composer-agent-slot');
+    assert.ok(slot.querySelector('[data-oc-control="yolo"]'));
+    assert.ok(slot.querySelector('[data-oc-control="wake"]'));
+    assert.strictEqual(slot.querySelector('[data-oc-backend]'), null);
+    assert.strictEqual(slot.querySelector('[data-oc-model]'), null);
+    assert.strictEqual(slot.querySelector('[data-oc-control="localModel"]'), null);
+    assert.strictEqual(slot.querySelector('[data-oc-control="card"]'), null);
+    assert.strictEqual(slot.querySelector('[data-oc-control="onBusy"]'), null);
+    assert.strictEqual(slot.querySelector('[data-oc-control="laneBorrow"]'), null);
+
+    // Answering popup (#oc-model-pop) holds backend + Gemini model + Thinking effort, and hides ALL local-model/card controls
+    document.querySelector('#composer-status-slot [data-oc-who]').onclick();
+    assert.strictEqual(mPop.hidden, false);
+    assert.ok(mPop.querySelector('[data-oc-backend]'));
+    assert.ok(mPop.querySelector('[data-oc-model]'));
+    assert.ok(mPop.querySelector('[data-oc-model-thinking]'));
+    assert.strictEqual(mPop.querySelector('[data-oc-control="localModel"]'), null, 'Gemini hides localModel');
+    assert.strictEqual(mPop.querySelector('[data-oc-control="card"]'), null, 'Gemini hides card');
+    assert.strictEqual(mPop.querySelector('[data-oc-control="onBusy"]'), null, 'Gemini hides onBusy');
+    assert.strictEqual(mPop.querySelector('[data-oc-control="laneBorrow"]'), null, 'Gemini hides laneBorrow');
+    assert.strictEqual(mPop.querySelector('[data-oc-takeover]'), null, 'Gemini hides Choose card(s) / lanes');
+    assert.strictEqual(mPop.querySelector('[data-oc-ctx]'), null, 'Gemini hides opencode compaction ctx');
+});
+
+test('phone PWA keeps attach button outside mobile-hidden secondary row and respects viewport-fit=cover + visualViewport height + safe-area insets', () => {
+    const dashDir = path.resolve(__dirname, '..');
+    const html = fs.readFileSync(path.join(dashDir, 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(dashDir, 'vendor', 'tailwind.css'), 'utf8');
+    const { document } = parseHTML(html);
+
+    const vp = document.querySelector('meta[name="viewport"]');
+    assert.ok(vp && /viewport-fit=cover/.test(vp.getAttribute('content') || ''), 'viewport-fit=cover set for notch/home-bar PWAs');
+    assert.match(html, /--app-h/, 'visualViewport height synced into --app-h');
+    assert.ok(document.getElementById('chat-container').classList.contains('min-h-0'), '#chat-container allows flex shrinking on mobile');
+
+    const attach = document.getElementById('attach-image-btn');
+    const secondary = document.getElementById('composer-secondary');
+    const toolbar = document.getElementById('composer-toolbar');
+    assert.ok(attach && toolbar.contains(attach), '#attach-image-btn stays inside #composer-toolbar');
+    assert.ok(!secondary.contains(attach), '#attach-image-btn moved out of #composer-secondary so phones (<768px) always see it');
+
+    assert.match(css, /env\(safe-area-inset-top/, 'topbar accounts for safe-area-inset-top');
+    assert.match(css, /#chat-input-bar\{[^}]*env\(safe-area-inset-bottom/, 'composer bottom respects safe-area-inset-bottom');
 });
 
 

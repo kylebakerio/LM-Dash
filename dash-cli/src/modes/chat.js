@@ -1396,7 +1396,7 @@ export function Chat({ appStore, client, serverUrl, modeGateRef, onMode, onExit,
   const extra = [...(V.resumeRow(resume, W) || []), ...(lab && clockRef.current ? clockRef.current.rows(W) : [])];
 
   // the header: what is on screen
-  const who = conv ? (conv.backend !== 'opencode' ? ({ claude: 'Claude Code', agy: 'Gemini (agy)' }[conv.backend] || conv.backend) : `opencode${conv.cfg && conv.cfg.model && conv.cfg.model.model ? ` · ${displayModelName(conv.cfg.model.model)}` : ''}`) : null;
+  const who = conv ? (conv.backend !== 'opencode' ? ({ claude: 'Claude Code', agy: 'Gemini (agy)' }[conv.backend] || conv.backend) : (conv.cfg && conv.cfg.model && conv.cfg.model.model ? displayModelName(conv.cfg.model.model) : 'local model')) : null;   // just the model's name (12-10, Kyle), not "opencode"
   const tok = agentState && agentState.tokens ? (agentState.tokens.input || 0) + (agentState.tokens.output || 0) + ((agentState.tokens.cache && agentState.tokens.cache.read) || 0) : null;
   const win = conv ? (conv.chat.settings && conv.chat.settings.window) || (conv.cfg && conv.cfg.model && conv.cfg.model.ctx) : onLocal && oc.target ? oc.target.ctx : null;
   const modeBit = newMode === 'agent' ? `new: agent${agentSet.dir ? ` · ${path.basename(agentSet.dir)}` : ''}` : newMode === 'lab' ? `new: ${pins[0] ? pins[0].title : 'Lab manager'}` : null;

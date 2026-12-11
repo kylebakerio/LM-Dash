@@ -2,7 +2,7 @@
 <html lang="en" class="dark">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>LM-Dash</title>
     <!-- KBIO tile (2026-10-22; source set + make.py in experiment-1/favicon-kbio/), served from this dir by server4.js -->
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
@@ -74,7 +74,7 @@
         .mon-v.mon-hot { color: rgb(var(--c-orange-400)); }
         .mon-card.mon-open { border-color: rgb(var(--c-indigo-400)); }
         @media (max-width: 900px) {
-            .app-topbar { flex-wrap: wrap; height: auto; row-gap: 6px; padding-top: 6px; padding-bottom: 6px; }
+            .app-topbar { flex-wrap: wrap; height: auto; row-gap: 6px; padding-top: calc(6px + env(safe-area-inset-top, 0px)); padding-bottom: 6px; }
             .app-topbar > .tab-strip { order: 10; flex: 1 0 100%; }
             .app-topbar > .tab-strip > .nav-tabs { width: 100%; justify-content: space-between; }
             #topbar-engine, body[data-layout="chat"] #theme-toggle { margin-left: auto; }
@@ -166,7 +166,9 @@
            The !important width/display override the desktop-only inline width
            and collapse state, so those never leak onto a phone. */
         .drawer-backdrop { display: none; }
-        @supports (height: 100dvh) { body.h-screen { height: 100dvh; } }
+        html { height: 100%; overflow: hidden; }
+        body.h-screen { height: 100%; height: var(--app-h, 100vh); max-height: var(--app-h, 100vh); overscroll-behavior: none; }
+        @supports (height: 100dvh) { body.h-screen { height: var(--app-h, 100dvh); max-height: var(--app-h, 100dvh); } }
         @media (max-width: 1023px) {
             #left-resizer, #sidebar-resizer { display: none !important; }
             /* swipeable on touch; desktop keeps the scrollbar as a cue that tabs are cut off */
@@ -192,13 +194,22 @@
             input, select, textarea { font-size: 16px !important; }
             #expand-modal .expand-chart-box { aspect-ratio: 4 / 3 !important; }
         }
-        /* The engines running on the cards, above the chat (ui/laneengines): at most about a third of the height, its own
-           scroll beyond that (2026-12-07: on a phone three lane cards took the whole screen and the chat -- with its plan
-           panel -- had no room left) */
-        #lane-engines { max-height: 34vh; overflow-y: auto; overscroll-behavior: contain; }
         /* a web reply still streaming while an agent chat shows (ChatHost.parkWeb): its Abort and "Generating" stay with it */
         body.web-parked #abort-btn, body.web-parked #status-indicator { display: none !important; }
     </style>
+    <script>
+        (function () {
+            const r = document.documentElement;
+            function syncViewportH() {
+                const vv = window.visualViewport;
+                const h = vv && vv.height ? Math.round(vv.height) : window.innerHeight;
+                if (h > 200) r.style.setProperty('--app-h', h + 'px');
+            }
+            syncViewportH();
+            window.addEventListener('resize', syncViewportH, { passive: true });
+            if (window.visualViewport) window.visualViewport.addEventListener('resize', syncViewportH, { passive: true });
+        })();
+    </script>
 </head>
 <body class="bg-gray-950 text-gray-100 font-sans h-screen flex flex-col md:flex-row overflow-hidden" data-layout="chat">
 
@@ -290,7 +301,10 @@
                 <div class="space-y-1.5">
                     <div class="flex justify-between items-center">
                         <span class="field-label !mb-0">Devices <span class="text-indigo-400 cursor-help help-tip" title="Check the GPUs (and RPC workers) the model runs on: one row per physical card in this machine, identical cards numbered. Order is layer order: the first row gets the first layers, the last row the output layer. Share is each device's -ts proportion; leave shares blank to let llama-server split by free VRAM. A build with several backends reaches a card through any of them -- pick one per card.">?</span> <span id="machine-signature" class="ml-1 font-mono font-normal normal-case text-[9px] text-gray-600"></span></span>
-                        <button type="button" id="btn-suggest-split" class="text-[11px] font-medium text-indigo-400 hover:text-indigo-300" title="Set every enabled device's share in proportion to its free VRAM (local cards: as of the last detection; a worker: from telemetry, which only covers it while a launch uses it).">Suggest split</button>
+                        <div class="flex items-center gap-2">
+                            <button type="button" id="btn-choose-lanes" class="hidden text-[11px] font-medium text-indigo-400 hover:text-indigo-300" title="Choose GPU card(s) or take over a busy queue lane for Chat">Lanes…</button>
+                            <button type="button" id="btn-suggest-split" class="text-[11px] font-medium text-indigo-400 hover:text-indigo-300" title="Set every enabled device's share in proportion to its free VRAM (local cards: as of the last detection; a worker: from telemetry, which only covers it while a launch uses it).">Suggest split</button>
+                        </div>
                     </div>
                     <div id="device-detect-status" class="hidden text-[9px] text-amber-400"></div>
                     <div id="device-table" class="space-y-1"></div>
@@ -1012,13 +1026,14 @@
         <!-- the plugins' tab views (lib/pluginpage.js: each one's root is #<id>-view, shown and hidden like the views above) -->
         <!-- plugin:views -->
 
-        <!-- The engines the queue's lanes are running, each one's take-over (ui/laneengines/, 2026-11-27): shown with the chat -->
-        <section id="lane-engines" class="shrink-0 px-3 md:px-8" aria-label="Lanes"></section>
+        <!-- Modal host for choosing GPU card(s) & queue lanes (ui/laneengines/) -->
+        <section id="lane-engines" class="shrink-0" aria-label="Lanes"></section>
 
-        <div id="chat-container" class="flex-1 overflow-y-auto overflow-x-hidden p-3 md:p-6 space-y-6">
+        <div id="chat-container" class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-3 md:p-6 space-y-6">
             <div class="flex flex-col items-center justify-center h-full text-gray-600 text-sm" id="empty-state">
                 <svg class="w-12 h-12 mb-3 opacity-20" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm-1-13h2v6h-2zm0 8h2v2h-2z"/></svg>
-                (no content to show)
+                <span>(no content to show)</span>
+                <button type="button" data-open-lanes class="hidden mt-3 px-3 py-1.5 rounded-lg border border-gray-700 hover:border-indigo-500 text-xs text-gray-300 hover:text-white transition-colors">Choose card(s) / lanes…</button>
             </div>
         </div>
 
@@ -1066,11 +1081,11 @@
                         <button type="button" id="composer-cog-btn" class="icon-btn composer-cog !w-7 !h-7" title="Chat &amp; agent settings" aria-expanded="false" aria-controls="composer-drawer">
                             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                         </button>
+                        <button type="button" id="attach-image-btn" class="icon-btn !w-7 !h-7" title="Attach image(s), a video, or audio for multimodal models -- video/audio go in via llama.cpp's native input_video/input_audio support (server-side ffmpeg frame sampling + a built-in audio decoder), so this only works if the loaded model/mmproj actually supports it" disabled>
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 01-6.364-6.364l10.94-10.94A3 3 0 1119.5 7.372L8.552 18.32m.009-.01l-.01.01m5.699-9.941l-7.81 7.81a1.5 1.5 0 002.112 2.13"/></svg>
+                        </button>
+                        <input type="file" id="image-file-input" accept="image/*,video/*,audio/*" multiple class="hidden">
                         <div id="composer-secondary" class="composer-secondary">
-                            <button type="button" id="attach-image-btn" class="icon-btn !w-7 !h-7" title="Attach image(s), a video, or audio for multimodal models -- video/audio go in via llama.cpp's native input_video/input_audio support (server-side ffmpeg frame sampling + a built-in audio decoder), so this only works if the loaded model/mmproj actually supports it" disabled>
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8"><path stroke-linecap="round" stroke-linejoin="round" d="M18.375 12.739l-7.693 7.693a4.5 4.5 0 01-6.364-6.364l10.94-10.94A3 3 0 1119.5 7.372L8.552 18.32m.009-.01l-.01.01m5.699-9.941l-7.81 7.81a1.5 1.5 0 002.112 2.13"/></svg>
-                            </button>
-                            <input type="file" id="image-file-input" accept="image/*,video/*,audio/*" multiple class="hidden">
                             <label class="composer-chip cursor-pointer" title="Show or hide the thinking/reasoning blocks in the transcript (the model still thinks either way)">
                                 <input type="checkbox" id="chat-show-thinking" checked class="accent-indigo-500 rounded">
                                 show thinking
@@ -1078,6 +1093,10 @@
                             <label class="composer-chip cursor-pointer" title="Web calls on or off. When on, the model gets two tools: web_search (keyless DuckDuckGo, top 5 results with title, url and a short snippet) and web_fetch (reads one page: its readable text as markdown, capped at 12,000 characters; public sites only, never your LAN), with no limit on how many it may use per answer. When off, it gets no web tools.">
                                 <input type="checkbox" id="chat-web-calls" checked class="accent-indigo-500 rounded">
                                 web calls
+                            </label>
+                            <label id="chat-private-chip" class="composer-chip cursor-pointer" title="Private session: stored only in this browser's localStorage and never synced to the server or other devices">
+                                <input type="checkbox" id="chat-private" class="accent-indigo-500 rounded">
+                                private
                             </label>
                             <span id="input-token-count" class="text-[11px] text-gray-500 font-mono">~0 tokens</span>
                         </div>

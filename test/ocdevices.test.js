@@ -101,3 +101,53 @@ test('the phrase remembers the browser; its next first message goes to the chat 
         assert.deepStrictEqual(await (await post(`${base}/api/oc/first`, { text: 'hello', settings: { pinned: 'lab' } }, { Cookie: `oc_device=${tok3}` })).json(), { plain: true });
     } finally { srv.close(); }
 });
+
+test('remembered devices share ownerKey so a second unlocked device sees and continues Device A chats; unrecognized callers still 404', async () => {
+    const dir = tmp();
+    const devices = D.createDevices({ file: path.join(dir, 'devices.json') });
+    const chats = new Map();
+    const ID2 = 'c'.repeat(32);
+    const manager = {
+        roots: () => ['/home/u/code'],
+        async open(o) { const c = { id: chats.size ? ID2 : ID, owner: o.owner, dir: o.dir, title: 'devA', settings: o.settings || {}, createdAt: 1, updatedAt: 1 }; chats.set(c.id, c); return c; },
+        async openPinned(o) { const c = { id: ID, owner: o.owner, pinned: o.key, title: 'lab', settings: o.settings || {}, createdAt: 1, updatedAt: 1 }; chats.set(c.id, c); return c; },
+        async load(id) { return chats.get(id) || null; },
+        get(id) { return chats.get(id) || null; },
+        async prompt(id, text) { const c = chats.get(id); if (c) c.lastPrompt = text; },
+        rebind(from, to) { for (const c of chats.values()) if (c.owner === from) c.owner = to; },
+        statuses(ids, owner) { return ids.map((id) => chats.get(id)).filter((c) => c && c.owner === owner); },
+        ownedStatuses(owner) { return [...chats.values()].filter((c) => c.owner === owner); },
+        subscribe() { return () => {}; },
+    };
+    const { srv, base } = await server(manager, devices, []);
+    try {
+        // Device A passes the gate and creates a chat
+        const rA = await post(`${base}/api/oc/first`, { text: FAKE, settings: { dir: '/home/u/code/proj' } });
+        const devA = rA.headers.getSetCookie().find((c) => c.startsWith('oc_device=')).split(';')[0];
+        assert.strictEqual(rA.status, 200);
+        assert.ok(chats.has(ID));
+
+        // Unauthenticated Device C (no cookies) sees nothing and gets 404
+        const rCStatus = await (await post(`${base}/api/oc/chats/status`, { ids: [ID], owned: true })).json();
+        assert.deepStrictEqual(rCStatus.chats, []);
+        const rCPrompt = await post(`${base}/api/oc/chats/${ID}/prompt`, { text: 'steal' });
+        assert.strictEqual(rCPrompt.status, 404);
+
+        // Device B unlocks once with passphrase -> gets its own oc_device, shares ownerKey with Device A
+        const rB = await post(`${base}/api/oc/first`, { text: FAKE, settings: { pinned: 'lab' } });
+        const devB = rB.headers.getSetCookie().find((c) => c.startsWith('oc_device=')).split(';')[0];
+        assert.notStrictEqual(devA, devB);
+
+        // Device B (using ONLY its oc_device cookie, without oc_owner from Device A) sees Device A's chat and can prompt it
+        const rBStatus = await (await post(`${base}/api/oc/chats/status`, { ids: [], owned: true }, { Cookie: devB })).json();
+        assert.ok(rBStatus.chats.some((c) => c.id === ID), 'Device B lists Device A chat');
+        const rBPrompt = await post(`${base}/api/oc/chats/${ID}/prompt`, { text: 'hello from tablet' }, { Cookie: devB });
+        assert.strictEqual(rBPrompt.status, 200);
+        assert.strictEqual(chats.get(ID).lastPrompt, 'hello from tablet');
+
+        // Revoking all devices rotates/clears ownerKey so old device cookies no longer match
+        devices.revokeAll();
+        const rRevoked = await (await post(`${base}/api/oc/chats/status`, { ids: [ID], owned: true }, { Cookie: devB })).json();
+        assert.deepStrictEqual(rRevoked.chats, []);
+    } finally { srv.close(); }
+});

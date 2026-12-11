@@ -141,6 +141,18 @@
             const t = m.info && m.info.tokens;
             if (m.info && m.info.role === 'assistant' && t && t.input && !isCompactionAssistant(m.info)) st.tokens = t;
         }
+        // the todo list survives the reload (12-10, Kyle: "I still don't see the todolist"): the newest todowrite call in
+        // the history is the list opencode holds, until the next todo.updated event says otherwise.
+        for (let i = st.messages.length - 1; i >= 0 && !st.todos.length; i -= 1) {
+            const parts = st.messages[i].parts || [];
+            for (let j = parts.length - 1; j >= 0; j -= 1) {
+                const x = parts[j];
+                if (!x || x.type !== 'tool' || !/^todo/i.test(x.tool || '')) continue;
+                const s = x.state || {};
+                const todos = (s.input && s.input.todos) || (Array.isArray(s.output) ? s.output : null) || (s.metadata && s.metadata.todos) || null;
+                if (Array.isArray(todos) && todos.length) { st.todos = todos; break; }
+            }
+        }
         return st;
     }
 

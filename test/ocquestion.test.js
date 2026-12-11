@@ -174,7 +174,7 @@ test('the view: the question with its options; a click answers it; several picks
     assert.match(b2.querySelector('[data-oc-option="laptop-3060"]').textContent, /^✓ /, 'a pick says so in words');
     b2.querySelector('[data-oc-answer-send]').click();
     assert.deepStrictEqual(answered[2], ['que_m', [['laptop-3060', 'local-rocm1']]]);
-    assert.match(r2.querySelector('[data-oc-busy]').textContent, /waiting for your answer/);
+    assert.strictEqual(r2.querySelector('[data-oc-busy]').textContent, 'working');
 });
 
 test('the route: POST /api/oc/chats/:id/question {requestId, answers} or {requestId, reject: true}', async (t) => {

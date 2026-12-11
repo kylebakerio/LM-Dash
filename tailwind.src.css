@@ -227,8 +227,9 @@
         display: flex;
         align-items: center;
         gap: 0.5rem;
-        height: 52px;
-        padding: 0 0.75rem;
+        min-height: 52px;
+        height: calc(52px + env(safe-area-inset-top, 0px));
+        padding: env(safe-area-inset-top, 0px) 0.75rem 0;
         border-bottom: 1px solid var(--border);
         background: rgba(10, 10, 10, 0.85);
         backdrop-filter: blur(10px);
@@ -568,6 +569,12 @@
     .chat-avatar-ast { background: rgb(var(--c-indigo-400)); color: rgb(var(--accent-ink)); }
 
     /* Composer */
+    #chat-input-bar {
+        padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+    }
+    @media (min-width: 768px) {
+        #chat-input-bar { padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px)); }
+    }
     .composer {
         background: var(--surface-1);
         border: 1px solid var(--border-strong);
@@ -684,14 +691,14 @@
        the text of every field 16px (a smaller one makes iOS zoom the page when it is tapped). The utilities that size the composer's
        icon buttons are !important, so these are too. */
     @media (max-width: 480px) {
-        .icon-btn { width: 44px; height: 44px; }
-        .icon-btn.composer-cog, button#attach-image-btn.icon-btn { width: 44px !important; height: 44px !important; }
+        .icon-btn { width: 40px; height: 40px; }
+        .icon-btn.composer-cog, button#attach-image-btn.icon-btn { width: 40px !important; height: 40px !important; }
         .nav-tab, .theme-toggle { min-height: 44px; }
-        .btn, .btn-sm { min-height: 44px; padding-left: 0.9rem; padding-right: 0.9rem; font-size: 14px; }
-        #user-prompt.composer-input { font-size: 16px; min-height: 44px; }
-        .composer-toolbar { gap: 8px; padding: 6px 10px 10px; }
-        .composer-toolbar .composer-chip { height: 44px; padding: 0 0.85rem; font-size: 14px; gap: 0.55rem; }
-        .composer-toolbar .composer-chip input[type="checkbox"] { width: 20px; height: 20px; }
+        .btn, .btn-sm { min-height: 40px; padding-left: 0.75rem; padding-right: 0.75rem; font-size: 13.5px; }
+        #user-prompt.composer-input { font-size: 16px; min-height: 40px; }
+        .composer-toolbar { gap: 5px; padding: 4px 8px 6px; }
+        .composer-toolbar .composer-chip { height: 40px; padding: 0 0.75rem; font-size: 13.5px; gap: 0.45rem; }
+        .composer-toolbar .composer-chip input[type="checkbox"] { width: 18px; height: 18px; }
         #input-token-count { font-size: 12px; }
         .composer-drawer-field { flex-basis: 100%; font-size: 13px; }
         .composer-drawer-field input, .composer-drawer-field select { height: 44px; font-size: 16px; }

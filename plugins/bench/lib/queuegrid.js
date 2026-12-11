@@ -41,6 +41,18 @@ function loadCtxLabel() {
 // What says where an item runs, on which problem and as whose continuation, not what it runs: not part of a row's identity.
 const NOT_CONFIG = /^CODEBENCH_(?:PROMPT_LEVEL|DEVICES|ALLOW_RERUN|RESEND_ON_EARLY_STOP|MATERIALIZE|VERIFY_ON_FAIL|CONTINUE_\w+|REVIEW_\w+|PLAN_FROM_FINAL)$|^HIPFIRE_SHIM_|^QUEUE_/;
 const words = (cmd) => (String(cmd || '').match(/'[^']*'|"[^"]*"|\S+/g) || []);
+/**
+ * The Radiance launcher dir bin-radiance270 (sweeps/radiance-qwen4-1209) ran the 2.8.0 image from 2026-12-10 13:59 MST (20:59Z) on, its header
+ * still saying 2.7.0; bin-radiance280 is its copy pinned to the 2.8.0 digest. A command through the old dir that started then, or has not started
+ * (it will run 2.8.0), is read as the new dir, so a finished run and a queued item of one engine are one config and the engine says radiance280;
+ * one that started before the cutover keeps radiance270. `started` is the item's or run's start (ISO UTC; null = not started).
+ */
+const RADIANCE_280_FROM = '2026-12-10T20:59:00Z';
+function engineAlias(cmd, started) {
+    if (!/bin-radiance270\//.test(String(cmd || ''))) return cmd;
+    if (started && String(started) < RADIANCE_280_FROM) return cmd;
+    return String(cmd).replace(/bin-radiance270\//g, 'bin-radiance280/');
+}
 /** The launch command's parts ("-c 131072"), the port dropped and the cards named by kind and number, not by index ("-dev ROCm,ROCm"): two
  *  lanes of one machine serve the same config on different cards. */
 function commandParts(cmd) {
@@ -62,17 +74,18 @@ function commandParts(cmd) {
 function configOf(item, N) {
     loadCtxLabel();
     const env = item.env || {};
-    const d = N.describeRun({ label: item.label, kind: 'run', runner: item.runner, model: item.model, launch_cmd: item.launch_cmd, env: { ...env, CODEBENCH_PROMPT_LEVEL: null }, tasks: [] });
+    const launch = engineAlias(item.launch_cmd, item.started_at);
+    const d = N.describeRun({ label: item.label, kind: 'run', runner: item.runner, model: item.model, launch_cmd: launch, env: { ...env, CODEBENCH_PROMPT_LEVEL: null }, tasks: [] });
     // the engine's install dir ("avalon-3f0b124e1-rocm10.2"; behind a lane's wrapper, the dir it is pointed at: "bin-prism-b12232-cuda")
-    const bits = String(env.LAPTOP_LANE_BIN || (words(item.launch_cmd)[0] || '')).replace(/['"]/g, '').split('/').filter(Boolean);
+    const bits = String(env.LAPTOP_LANE_BIN || (words(launch)[0] || '')).replace(/['"]/g, '').split('/').filter(Boolean);
     const engine = env.LAPTOP_LANE_BIN ? bits[bits.length - 2] || null : bits[bits.length - 2] === 'bin' ? bits[bits.length - 4] || bits[bits.length - 3] : null;
     const chips = d.chips || [];
     const quant = chips[0] && /\d/.test(chips[0]) && /Q|F16|BPW|IQ/i.test(chips[0]) ? chips[0] : null;
     const more = ['CODEBENCH_ROW_VARIANT', 'CODEBENCH_OC_PLUGINS', 'CODEBENCH_RUNNER'].filter((k) => env[k]).map((k) => `${k.slice('CODEBENCH_'.length).toLowerCase().replace(/_/g, ' ')} ${env[k]}`);
     if (env.CODEBENCH_DOCS === 'off') more.push('docs off');   // on is the rule (Kyle 11-29: docs ON for every run)
-    const parts = [...commandParts(item.launch_cmd), ...Object.keys(env).filter((k) => env[k] != null && env[k] !== '' && !NOT_CONFIG.test(k)).sort().map((k) => `${k}=${k === 'HIP_VISIBLE_DEVICES' ? String(env[k]).replace(/\d+/g, '') : env[k]}`)];
+    const parts = [...commandParts(launch), ...Object.keys(env).filter((k) => env[k] != null && env[k] !== '' && !NOT_CONFIG.test(k)).sort().map((k) => `${k}=${k === 'HIP_VISIBLE_DEVICES' ? String(env[k]).replace(/\d+/g, '') : env[k]}`)];
     const detail = (quant ? chips.slice(1) : chips).concat(engine && !chips.includes(engine) ? [engine.replace(/^bin-/, '')] : [], more).join(' · ');
-    return { key: JSON.stringify([d.model, quant, item.runner || null, item.launch_cmd ? null : item.model || null, parts]), parts, model: [d.model, quant].filter(Boolean).join(' '), detail };
+    return { key: JSON.stringify([d.model, quant, item.runner || null, launch ? null : item.model || null, parts]), parts, model: [d.model, quant].filter(Boolean).join(' '), detail };
 }
 /** Rows whose names read alike get what tells them apart, from the parts of their commands and settings. */
 function tellApart(rows) {
@@ -179,7 +192,7 @@ async function buildQueueGrid({ db, board = null, cfg = null, N, readers = null,
     let seen = 0;
     for (const q of done) {
         if (breathe && ++seen % 200 === 0) await breathe();
-        const mk = JSON.stringify([q.launch_cmd, q.env_json, q.runner, q.model]), m = memo.get(mk) || configOf(q, N).key;
+        const mk = JSON.stringify([engineAlias(q.launch_cmd, q.started_at), q.env_json, q.runner, q.model]), m = memo.get(mk) || configOf(q, N).key;
         memo.set(mk, m);
         const e = entries.find((x) => (x.fresh_prefixes || [x.fresh_prefix]).some((p) => p && String(q.label || '').startsWith(p)));
         const row = rowsMap.get(e ? `e:${e.id}` : `c:${m}`);
@@ -242,4 +255,4 @@ async function answer({ catalog, L, N, db, breathe = null, now = Date.now() }) {
     const g = await buildQueueGrid({ db, board, cfg, N, catalog, keepProblem: RG.problemFilter(catalog, L), breathe, now });
     return { code: 200, body: JSON.stringify(g), etag: null };
 }
-module.exports = { buildQueueGrid, placeQueue, configOf, laneShorts, shortOf, signature, answer, QUEUE_ROWS_MAX };
+module.exports = { buildQueueGrid, placeQueue, configOf, engineAlias, laneShorts, shortOf, signature, answer, QUEUE_ROWS_MAX };
