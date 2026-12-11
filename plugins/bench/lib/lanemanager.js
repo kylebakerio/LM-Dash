@@ -374,7 +374,12 @@ function createLaneManager(deps = {}) {
         if (phase === 'taking') return `holding ${lane} for you${pausedItem ? `: pausing ${pausedItem.label} for continuance` : ''}`;
         if (phase === 'loading') return `loading the local model on ${activeDevices.join(', ')} (your hold of ${lane})`;
         if (phase === 'launching') return `loading the local model on ${activeDevices.join(', ')} (${lane})`;
-        if (phase === 'running') return `local model up on ${lane} since ${clock(startedAt)}${doing ? `: working on ${doing}` : ''}${sticky ? ` (gives the card back after ${settings().idleMinutes} min idle or a switch)` : ''}`;
+        if (phase === 'running') {
+            // name the weights actually running (12-10, Kyle: "I'd like to see what model is actually running")
+            const m = loadedModel(launchState() || {});
+            const dev = (activeDevices || []).length ? ` (${activeDevices.join(', ')})` : '';
+            return `local model ${m ? `${m} ` : ''}up on ${lane}${dev} since ${clock(startedAt)}${doing ? `: working on ${doing}` : ''}${sticky ? ` (gives the card back after ${settings().idleMinutes} min idle or a switch)` : ''}`;
+        }
         if (phase === 'releasing') return `giving ${lane} back to the tests`;
         // the dashboard's holds for Kyle (take-overs, from any page) are what is held when the Lab manager borrows nothing
         // (12-09: the panel said "no card held" while Flash-Next ran on his hold of ROCm1)

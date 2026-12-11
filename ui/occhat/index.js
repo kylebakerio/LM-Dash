@@ -995,10 +995,16 @@ function reconcileList(parent, specs) {
 // WHO is answering, in plain words (12-04, Kyle: "I am genuinely not sure if it's claude that responded or qwen")
 const AGENT_NAMES = { claude: 'Claude Code', agy: 'Gemini', opencode: 'opencode' };
 const INTERNAL_MODES = new Set(['build', 'plan', 'compaction']);
+// the weights stem behind a path or a name (12-10, Kyle: "I'd like to see what model is actually running", not "opencode")
+const modelStem = (s) => (s ? String(s).split('/').pop().replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '') : '');
+// the lane manager's own status names the model its card is held for: "local model <stem> up on <lane> (devices) since ..."
+const cardModel = (card) => { const m = /local model (\S+) up on/.exec(String(card || '')); return m ? modelStem(m[1]) : ''; };
+const cardHasModel = (card) => /local model (?:\S+ )?up on/.test(String(card || ''));
 export function whoOf(chat, model) {
     const b = (chat && chat.backend) || 'opencode';
     if (b !== 'opencode') return AGENT_NAMES[b] || b;
-    const m = model ? String(model).split('/').pop().replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '') : '';
+    const card = ((chat && chat.controls) || []).find((c) => c.key === 'card');
+    const m = modelStem(model) || cardModel(card && card.value);
     return `opencode${m ? ` · ${m}` : ''}`;
 }
 
@@ -1101,13 +1107,19 @@ const nowLine = (state, now) => { const b = M.busyLine(state, now); const pt = p
 export function pinnedStatus(chat = {}, state = null, { model = null, now = Date.now() } = {}) {
     const nm = (b) => ({ claude: 'Claude Code', agy: 'Gemini', opencode: 'the local model' })[b] || b || '?';
     const bk = chat.backend || 'opencode';
-    const short = (m) => (m ? String(m).split('/').pop().replace(/\.gguf$/i, '').replace(/-\d{5}-of-\d{5}$/, '') : '');
+    const short = modelStem;
     const card = ((chat.controls || []).find((c) => c.key === 'card') || {}).value || '';
     const lines = [];
     if (bk === 'opencode') {
-        const m = short(model) || chat.agentModel || (state && state.agentModel) || '';
+        const m = short(model) || chat.agentModel || (state && state.agentModel) || cardModel(card);
         const srv = state && state.progress && state.progress.server ? ` (server ${state.progress.server})` : '';
-        lines.push(model ? `In charge: local model ${m}, loaded${srv}${card ? ` · ${card}` : ''}` : `In charge: the local model, NOT loaded now${card ? ` · ${card}` : ''} -- your message gets it a card ("Chat now") or waits for the next check-in`);
+        // ONE answer, not two (12-10, Kyle): the card is the lane manager's own account of the model and the hold, so
+        // when it says the model is up it IS up -- never "NOT loaded now" above a card that says it is working on your
+        // message. With no model in hand the card's own sentence is the answer (it names the weights and the card).
+        if (!model && cardHasModel(card)) lines.push(`In charge: ${card}`);
+        else if (model || cardHasModel(card) || (state && state.busy)) {
+            lines.push(`In charge: local model ${m || 'the local model'}, loaded${srv}${card ? ` · ${card}` : ''}`);
+        } else lines.push(`In charge: the local model, NOT loaded now${card ? ` · ${card}` : ''}`);
     } else lines.push(`In charge: ${nm(bk)}${card && !/^no card held/.test(card) ? ` · ${card}` : ''}`);
     if (state && state.busy) {
         const t = state.turnStartedAt ? new Date(state.turnStartedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null;
@@ -1188,6 +1200,10 @@ export function renderView(root, state, opts = {}) {
     } else {
         bar.style.display = '';
     }
+    // One sticky strip, not two (12-10, Kyle: the status "weirdly hovers and has text that slides underneath and behind
+    // it"): the pinned status panel and the answering strip were both sticky at top:0, so the strip slid behind the panel.
+    if (pinBox) bar.style.top = `${pinBox.offsetHeight || 0}px`;
+    else bar.style.top = '';
 
     // ---- status strip + settings fold (patched in place so controls stay interactive while streaming)
     const who = whoOf(chat, opts.model);

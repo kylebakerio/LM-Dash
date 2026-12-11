@@ -810,6 +810,24 @@ test('pinned chat: an always-visible status panel on top; Cancel undoes a schedu
     assert.strictEqual(r2.querySelector('[data-oc-part="pinstat"]'), null);
 });
 
+// Kyle 12-10 ~8:30 PM: the panel said "the local model, NOT loaded now" while the card underneath said "local model up
+// on local-gpu since 8:20 PM: working on your message" -- two answers to one question. And: "I'd like to see what model
+// is actually running", not "opencode".
+test('the status is one answer: a card that says the model is up never sits under "NOT loaded now", and names the model', async () => {
+    const { pinnedStatus, whoOf } = await load();
+    const card = 'local model Qwen4-35B-A3B-UD-IQ4_XS up on local-gpu (ROCm0) since 8:20 PM: working on your message (gives the card back after 15 min idle or a switch)';
+    const chat = { pinned: 'lab', backend: 'opencode', controls: [{ key: 'card', type: 'info', label: 'card', value: card }] };
+    const ps = pinnedStatus(chat, null, { model: null });
+    assert.doesNotMatch(ps.lines[0], /NOT loaded now/, 'the card says the model is up, so it is');
+    assert.match(ps.lines[0], /Qwen4-35B-A3B-UD-IQ4_XS/, 'the model actually running is named');
+    assert.match(ps.lines[0], /local-gpu/, 'and the card it holds');
+    assert.match(whoOf(chat, null), /Qwen4-35B-A3B-UD-IQ4_XS/, 'the answering chip names the model too');
+    // still honest when nothing is up
+    const idle = pinnedStatus({ pinned: 'lab', backend: 'opencode', controls: [{ key: 'card', value: 'no card held' }] }, null, { model: null });
+    assert.match(idle.lines[0], /NOT loaded now/);
+    assert.strictEqual(whoOf({ pinned: 'lab', backend: 'opencode', controls: [{ key: 'card', value: 'no card held' }] }, null), 'opencode');
+});
+
 // Kyle 12-09, 2:45 AM: "The compacting context tool should also do the sentence flashes like the thinking chunks do."
 test('a running compaction shows its summary as it is written (tail, then whole-sentence flashes past reading speed); done, the line goes', async () => {
     const { renderView } = await load();
